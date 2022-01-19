@@ -1,88 +1,42 @@
-from distutils.core import setup
-from distutils.extension import Extension
-from Cython.Distutils import build_ext
+from setuptools import setup, Extension
 from Cython.Build import cythonize
-
-import cython
-import numpy
-import scipy
-import matplotlib
-import sys
 import os
+import glob
 
-print('\nDependencies versions:')
-print('python: ' + str(sys.version_info[0])+'.'+str(sys.version_info[1])+'.'+str(sys.version_info[2]))
-print('cython: ' + cython.__version__)
-print('numpy: ' + numpy.__version__)
-print('scipy: ' + scipy.__version__)
-print('matplotlib: ' + matplotlib.__version__)
-print()
-
-ecadef = ["-O3", "-Wunused-but-set-variable"]
-iddef = ["/usr/local/include/", "./", numpy.get_include()]
-lddef = ["/usr/local/lib/"]
+eca = ['-O3', '-Wunused-variable','-Wunused-function', '-std=c++20']
+eca = ['-O0', '-std=c++20'] # TODO Development
+ld = ['/usr/local/lib/']
 compdir = {'boundscheck': False, 'nonecheck': False, 'wraparound': False, 'cdivision': True, 
-           'profile': False, 'infer_types': False, 'language_level' : '3'}
+           'profile': False, 'infer_types': False, 'binding': False, 'language_level' : '3',
+           'warn.maybe_uninitialized' : 'True'}
 
-extensions = cythonize([
-                        Extension('openConv.base',
-                            sources=['openConv/base.pyx'],
-                            extra_compile_args = ecadef,
-                            include_dirs = iddef
-                            ),
-                        Extension('openConv.trap',
-                            sources=['openConv/trap.pyx'],
-                            extra_compile_args = ecadef,
-                            include_dirs = iddef
-                            ),
-                        Extension('openConv.fft',
-                            sources=['openConv/fft.pyx'],
-                            extra_compile_args = ecadef + ['-lfftw3', '-lm'],
-                            extra_link_args = ['-lfftw3', '-lm'],
-                            include_dirs = iddef
-                            ),
-                        Extension('openConv.fmm',
-                            sources=['openConv/fmm.pyx'],
-                            extra_compile_args = ecadef,
-                            include_dirs = iddef
-                            ),
-                        Extension('openConv.wrap',
-                            sources=['openConv/wrap.pyx'],
-                            extra_compile_args = ecadef,
-                            include_dirs = iddef
-                            ),
-                        Extension('openConv.constants',
-                            sources=['openConv/constants.pyx'],
-                            extra_compile_args = ecadef,
-                            include_dirs = iddef
-                            ),
-                        Extension('openConv.mathFun',
-                            sources=['openConv/mathFun.pyx'],
-                            extra_compile_args = ecadef,
-                            include_dirs = iddef
-                            ),
-                        Extension('openConv.interpolate',
-                            sources=['openConv/interpolate.pyx'],
-                            extra_compile_args = ecadef,
-                            include_dirs = iddef
-                            ),
-                        Extension('openConv.cheb',
-                            sources=['openConv/cheb.pyx'],
-                            extra_compile_args = ecadef + ['-lfftw3', '-lm'],
-                            extra_link_args = ['-lfftw3', '-lm'],
-                            include_dirs = iddef
-                            )
-                        ], 
-                        compiler_directives = compdir
-                        )
+eca += []
+ela = ['-lmpfr','-lgmp','-lmpc']
+allPaths = sorted(glob.glob('.' + '/openConv/**/*.pyx', recursive=True))
 
-vers = '0.2'
+# Get all *.pyx and compile. Easier than listing everything explicitly.
+extensions = []
+for path in allPaths:
+    extensions.append(Extension(os.path.splitext(path)[0][2:].replace('/', '.'), sources = [path], 
+        extra_compile_args = eca, extra_link_args = ela, library_dirs = ld, language = 'c++'))
+
+
+vers = '0.4'
 setup(name = 'openConv',
-      version=vers,
-      packages = ['openConv'],
-      package_data={'openConv': ['*.pxd','coeffsData/*']},
-      cmdclass = {'build_ext': build_ext},
-      ext_modules = extensions
+      version = vers,
+      packages = ['openConv',
+                  'openConv.abel',
+#                  'openConv.hankel',
+#                  'openConv.conv',
+                  'openConv.utility'],
+      package_data = {'openConv': ['*.pxd','coeffs/*'],
+                      'openConv.abel': ['*.pxd'],
+#                      'openConv.hankel': ['*.pxd'],
+#                      'openConv.conv': ['*.pxd'],
+                      'openConv.utility': ['*.pxd']},
+      ext_modules = cythonize(extensions, compiler_directives = compdir, nthreads = 4),
+      include_dirs = ['openConv'],
+      zip_safe = False  # Need this in for *.pxd to be usable from outside
      )
 
 logoArt = """
@@ -94,9 +48,13 @@ logoArt = """
              |_|                             
                                   
               
-openConv """+vers+"""  Copyright (C) 2017-2020  Oliver Sebastian Haas
+openConv """+vers+"""  Copyright (C) 2017-2021  Oliver Sebastian Haas
                                              
 """
 print(logoArt)
-     
+
+#if input('Do you want to do the recommended precalculations (e.g. end correction coefficients)? [Y/n] ') == 'Y':
+#    print('TODO')
+#if input('Do you want to run the unittests? [Y/n] ') == 'Y':
+#    print('TODO')
      
