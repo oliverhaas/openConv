@@ -486,7 +486,7 @@ where $f_0$ and $f_e$ are smooth and the declared parts are:
 **Result form (`result=`).** `execute` returns the samples of $g/R$, where $R$ is the product of the factors.
 
 - Each term's coefficient gains the factor $1/R(y)$.
-- At outputs where $R$ is zero or infinite, the row is the limit of the local problem as the output approaches that point (math item 8).
+- At outputs where $R$ is zero or infinite, the row is the limit of the local problem as the output approaches that point. For mode $-2$ at $y = 0$ (the example below) the moments tend to $Z_0 = -1$ and $Z_m = 0$ for $m \ge 1$, so the row is weight $1$ on the node at $r = 0$. It returns $H(0) = 2 h(0)$ exactly, and at a gap of $\varepsilon$ steps the weights differ from it by about $(\pi/2)\, \varepsilon$ (check Q, math item 8).
 - `extra` lists the families that $g/R$ still carries. In this plan it does not change the numbers: it is there for the next plan in a chain, which takes this form as its data form. `summary()` compares it with the predicted meeting points and warns about predicted families that are missing.
 
 **Chains.** The samples a plan returns are the samples the next plan takes, when:
