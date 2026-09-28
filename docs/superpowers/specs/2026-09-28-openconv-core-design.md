@@ -64,10 +64,10 @@ openAbel stays a separate, closed package. openConv does not depend on it; its A
 
 ## 3. Success criteria
 
-1. **Tables.** The weight engine regenerates the stored tables of checks A and E, for $k = 1$ to $19$:
-   - openConv `coeffs_smooth` within $2 \times 10^{-17}$ (absolute);
-   - openAbel `coeffs_inv_sqrt_sing` and row 0 of the three `*_sing_large` tables, exactly;
-   - openAbel `coeffs_inv_sqrt_diff_sq_lin_sing_small` for $n = 0$ to $128$, exactly.
+1. **Tables.** The weight engine regenerates every stored table for $k = 1$ to $19$ (checks A, E and J), apart from two parts that the notebook built otherwise and the tests rebuild as they are (Section 9.6). The rounded weights equal the stored doubles, with three exceptions:
+   - openConv `coeffs_smooth`, and its copy `coeffs_smooth_halfShift`, within $2 \times 10^{-17}$ (absolute);
+   - the minimum-norm rows of openAbel's `coeffs_inv_sqrt_diff_sq_sing_small`, within $3 \times 10^{-16}$ of the row's largest entry;
+   - entries that are zero in exact arithmetic, which the tables store as $0$ or below $10^{-150}$ and the weights give below $10^{-40}$.
 
    openAbel's tables are named as in 0.7.0. That release dropped `coeffs_inv_sqrt_sing` as unused; it remains in openAbel's history.
 2. **Order.** For every built-in kernel on every grid it supports, with smooth reference data, the observed order between $h$ and $h/2$ is within $0.3$ of the order the rule predicts for the least regular site ($k + 1 + \alpha$, with the error divided by $\lvert \log h \rvert^{p}$ at sites with $p$ log factors), until the data resolution or rounding limits it.
@@ -118,7 +118,7 @@ The weights depend only on $w$, the sides, $\theta$, the stencil $S$ and $k$. Th
 
 This one rule does three things:
 
-- It reproduces the stored openConv and openAbel tables (checks A and E).
+- It reproduces every stored openConv and openAbel table (checks A, E and J).
 - It handles merging points. For the Abel kernel at small $y$, $w_n(\xi) = (n + \xi)/\sqrt{\xi(\xi + 2n)}$ with $n = y/h$, and the error is about $10^{-13}$ uniformly in $y$ (check F).
 - It applies unchanged on mapped grids (check C).
 
@@ -573,14 +573,17 @@ Families with $\gamma_c \ge k$ need no correction.
 
 ### 9.6 Validation
 
-The tests regenerate every stored table the rule reproduces (checks A to E).
+The tests regenerate every stored table (checks A, E and J; criterion 1):
 
-Two groups of tables are not matched yet:
+- openConv's `coeffs_smooth`, and its byte copy `coeffs_smooth_halfShift`: the smooth end with $S_+$, stored mirrored and without the endpoint's $\tfrac12$;
+- openAbel's `coeffs_inv_sqrt_sing`: the end of $x^{-1/2}$ with $S_-$;
+- openAbel's `coeffs_inv_sqrt_nonsing_small` and `coeffs_inv_sqrt_nonsing_large`: a grid end $N$ steps from the point of $x^{-1/2}$, after the point's own universal correction, stored as $\sqrt{N}\, d - \tfrac12 \delta_{j0}$ with $S_-$. The moments come from finite sums for $N \le 127$ and from the Euler-Maclaurin series of $(N + \xi)^{-1/2}$ at $N = 32512/i$; row 0 is the regular end;
+- the three Abel families: `*_sing_small` at gaps $n = 0, \dots, 128$, `*_sing_small_half_shift` at gaps $n + \tfrac12$, and `*_sing_large` at $n = 32768/i$ from the large-$n$ series, with row 0 the limit $n \to \infty$.
 
-- The $\theta = \tfrac12$ tables: openAbel's `*_sing_small_half_shift` and openConv's `coeffs_smooth_halfShift`. They are not checked yet; M0 checks them.
-- openAbel's `coeffs_inv_sqrt_diff_sq_sing_small` and `coeffs_inv_sqrt_diff_sq_y2_over_r2_sing_small` for $n \le \lfloor k/2 \rfloor$. The notebook computed them by least squares in a different basis.
+Two parts of these tables come from other constructions, which the tests reproduce as they are:
 
-Where a table is not matched, the tests compare accuracy against closed forms instead.
+- `coeffs_inv_sqrt_diff_sq_sing_small` for $n \le \lfloor k/2 \rfloor$: the notebook's minimum-norm weights for the basis $(r/h)^i$, $i = 1, \dots, k - 1$;
+- row 0 of `coeffs_inv_sqrt_diff_sq_y2_over_r2_sing_small`: the limit row at $y = 0$, weight $1$ on the node at $y$ (Section 8, math item 8).
 
 ## 10. Planner
 
@@ -720,7 +723,7 @@ The merged FMM works as follows:
 - kernels: flags, terms against `value`, built-in formulas against the references, and one kernel object in plans on two grids, unchanged by planning;
 - forms;
 - weight engine:
-  - checks A to E as regression tests, with a sample in the default run and the full set in the slow job;
+  - checks A to E and J as regression tests, with a sample in the default run and the full set in the slow job;
   - check H as a cross-check of the routes;
   - samples recomputed at 80 digits;
   - mixed families;
