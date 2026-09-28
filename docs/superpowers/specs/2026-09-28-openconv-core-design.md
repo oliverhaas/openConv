@@ -171,15 +171,15 @@ where the sum runs over the factors that meet, and $g_0$ and $g_1$ are smooth. T
 Let the integrand near an end at $x = 0$ be $\Phi(x) = \sum_c x^{\gamma_c}\, u_c(x)$, known only as samples $\Phi_j$, with $\gamma_0 = 0$ for the smooth part. The correction $h \sum_{j \in S} e_j \Phi_j$ corrects every family at once if
 
 $$
-\sum_{j \in S} e_j\, (j + \theta)^{\gamma_c + m} = -\zeta(-\gamma_c - m, a), \qquad m < k - \lceil \gamma_c \rceil ,
+\sum_{j \in S} e_j\, (j + \theta)^{\gamma_c + m} = -\zeta(-\gamma_c - m, a), \qquad m < k - \gamma_c ,
 $$
 
-for every $c$. Logs follow from the derivative in $\gamma$, and near kernel points the right side becomes $-Z^{(c)}_m$.
+for every $c$. That is $\lceil k - \gamma_c \rceil$ conditions for family $c$, which correct it to order $k + 1$ like the smooth part; one fewer, $k - \lceil \gamma_c \rceil$, gives only $k + \tfrac12$ for $\gamma_c = \tfrac12$ and $\tfrac32$ (check R). Logs follow from the derivative in $\gamma$, and near kernel points the right side becomes $-Z^{(c)}_m$.
 
-Check I shows that this works, at a cost:
+Checks I and R show that this works, at a cost:
 
-- The weights grow, up to $2 \times 10^5$ at $k = 10$ with minimum-norm stencils twice as wide. For smooth data at $k = 10$ they are $7$.
-- The accuracy stays high. At $k = 10$, $N = 80$ and noise of $10^{-16}$, the error is $6.3 \times 10^{-13}$ for the family $x^{1/2}$ and $1.4 \times 10^{-14}$ for $x^2 \log x$.
+- The weights grow, up to $4 \times 10^4$ with the stencil widths of Section 9.4. For smooth data at $k = 10$ they are $7$.
+- The accuracy stays high. At $k = 10$, $N = 160$ and noise of $10^{-16}$, the error is $1.0 \times 10^{-14}$ for the family $x^{1/2}$ and $1.7 \times 10^{-15}$ for $x^2 \log x$.
 
 ## 5. Architecture
 
@@ -577,7 +577,17 @@ A first use of a few minutes is acceptable. Tables in $n$ run up to $n = 31$. Be
 
 ### 9.4 Mixed weights for extra families
 
-The weights of Section 4.3 treat all families at once, on the samples. Square systems (as many nodes as conditions) give weights up to $3 \times 10^9$ at $k = 10$ and stall under noise. Minimum-norm weights on stencils twice as wide stay at or below $2 \times 10^5$ but need the data resolved over more nodes (check I). Math item 9 fixes the stencil width for each family and order.
+The weights of Section 4.3 treat all families at once, on the samples. Their stencil has as many nodes as conditions (square) or more, with minimum-norm weights. Check R (math item 9) chose the width for each family and order: the narrowest of 1, 1.5, 2 and 3 times the number of conditions whose error under noise of $10^{-16}$ at $N = 160$ is within 10 times the best.
+
+| family | $k = 2$ | $k = 6$ | $k = 10$ |
+|---|---|---|---|
+| $x^{1/2}$ | square | square | 3 times |
+| $x^{3/2}$ | square | square | 3 times |
+| $x^2 \log x$ | square | square | 2 times |
+
+With these widths the weights stay at or below $4 \times 10^4$, and at $k = 10$ and $N = 160$ the error is $1.0 \times 10^{-14}$, $5.4 \times 10^{-16}$ and $1.7 \times 10^{-15}$ for the three families. Square weights at $k = 10$ reach $3 \times 10^9$ and stall under noise. Wider stencils need $u_c$ resolved over more nodes, so on coarse grids narrower ones win: at $N = 20$ and $k = 10$ the error for $x^{1/2}$ is $3.9 \times 10^{-10}$ with 1.5 times the width and $8.5 \times 10^{-8}$ with 3 times.
+
+Between the measured orders M5 takes the width of the next one above: square up to $k = 6$, and the width of $k = 10$ from $k = 7$ on. Other families are square up to $k = 6$ and take 3 times the number of conditions from $k = 7$ on, the widest of the chosen widths. Orders above $10$ are not measured; M5 extends check R to them before it allows extra families there.
 
 Families with $\gamma_c \ge k$ need no correction.
 
