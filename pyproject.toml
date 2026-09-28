@@ -1,0 +1,123 @@
+[build-system]
+build-backend = "setuptools.build_meta"
+requires = ["cython>=3.1", "scipy>=1.13", "setuptools>=77"]
+
+[project]
+authors = [{ email = "ohaas@e1plus.de", name = "Oliver Haas" }]
+classifiers = [
+  "Development Status :: 2 - Pre-Alpha",
+  "Intended Audience :: Science/Research",
+  "Operating System :: MacOS",
+  "Operating System :: POSIX :: Linux",
+  "Programming Language :: Cython",
+  "Programming Language :: Python :: 3 :: Only",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Programming Language :: Python :: 3.14",
+  "Topic :: Scientific/Engineering :: Mathematics",
+  "Topic :: Scientific/Engineering :: Physics",
+]
+dependencies = ["mpmath", "numpy>=2.0", "platformdirs", "scipy>=1.13"]
+description = "One-dimensional integral transforms of sampled data with singular kernels: trapezoidal sums with end corrections of arbitrary order"
+keywords = [
+  "convolution",
+  "cython",
+  "end corrections",
+  "fast multipole method",
+  "integral transforms",
+  "singular kernels",
+]
+license = "GPL-3.0-or-later"
+license-files = ["LICENSE"]
+name = "openconv"
+readme = "README.md"
+requires-python = ">=3.12"
+version = "0.1.0.dev0"
+
+[project.urls]
+Changelog = "https://github.com/oliverhaas/openConv/blob/master/docs/reference/changelog.md"
+Documentation = "https://oliverhaas.github.io/openConv/"
+Homepage = "https://github.com/oliverhaas/openConv"
+Issues = "https://github.com/oliverhaas/openConv/issues"
+Repository = "https://github.com/oliverhaas/openConv"
+
+[dependency-groups]
+dev = [
+  "cython==3.3.0",
+  "pre-commit==4.6.2",
+  "pytest==9.1.1",
+  "ruff==0.16.8",
+  "setuptools==84.0.0",
+  "ty==0.0.83",
+]
+docs = ["mike==2.2.0", "mkdocs==1.6.1", "mkdocs-material==9.7.7"]
+# Not installed by default: only the example scripts need it.
+examples = ["matplotlib==3.11.2"]
+
+[tool.uv]
+default-groups = ["dev", "docs"]
+
+[tool.setuptools]
+include-package-data = false
+
+[tool.setuptools.packages.find]
+namespaces = false
+where = ["src"]
+
+[tool.setuptools.package-data]
+"openconv" = ["*.pxd"]
+
+[tool.setuptools.exclude-package-data]
+"*" = ["*.c", "*.html"]
+
+[tool.cibuildwheel]
+build = ["cp312-*", "cp313-*", "cp314-*", "cp314t-*"]
+build-frontend = "build[uv]"
+build-verbosity = 1
+test-command = "python -m pytest {project}/tests"
+test-requires = ["pytest"]
+
+[tool.cibuildwheel.linux]
+archs = ["x86_64"]
+
+[tool.cibuildwheel.macos]
+archs = ["arm64"]
+
+[tool.pytest.ini_options]
+addopts = "-m 'not slow' --strict-markers"
+markers = ["slow: long regression runs; select with -m slow or -m ''"]
+testpaths = ["tests"]
+xfail_strict = true
+
+[tool.ruff]
+extend-exclude = ["add", "docs/superpowers", "notes"]
+fix = true
+line-length = 120
+target-version = "py312"
+
+[tool.ruff.lint]
+ignore = ["COM812", "CPY", "D", "E501", "EM", "TRY003"]
+select = ["ALL"]
+
+[tool.ruff.lint.per-file-ignores]
+"examples/**" = [
+  "ANN",
+  "ARG001",
+  "B007",
+  "ERA001",
+  "F841",
+  "FBT003",
+  "ICN001",
+  "INP001",
+  "NPY002",
+  "PLR2004",
+  "PTH",
+  "T201",
+]
+"tests/**" = ["ANN", "INP001", "PLR2004", "PT011", "S101"]
+
+[tool.ty.environment]
+python-version = "3.12"
+
+[tool.ty.src]
+include = ["src", "tests"]
