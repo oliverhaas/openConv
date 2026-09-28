@@ -71,7 +71,7 @@ openAbel stays a separate, closed package. openConv does not depend on it; its A
 
    openAbel's tables are named as in 0.7.0. That release dropped `coeffs_inv_sqrt_sing` as unused; it remains in openAbel's history.
 2. **Order.** For every built-in kernel on every grid it supports, with smooth reference data, the observed order between $h$ and $h/2$ is within $0.3$ of the order the rule predicts for the least regular site ($k + 1 + \alpha$, with the error divided by $\lvert \log h \rvert^{p}$ at sites with $p$ log factors), until the data resolution or rounding limits it.
-3. **Uniform accuracy.** Near merging points, grid ends and declared points the error is at most 10 times the error at outputs far from them. Check F has $10^{-13}$ at every $n$ for the Abel kernel with $k = 6$ and $h = 1/64$.
+3. **Uniform accuracy.** Near merging points, grid ends and declared points the accuracy is uniform in the number of steps $n$ to the meeting: the largest error over the outputs within a fixed distance of it has an observed order of at least $k - 0.3$ between $h$ and $h/2$ (check M). It can exceed the error far away, where the order is higher, by a factor that grows as $h \to 0$: for kernel 8 with $\nu = \tfrac12$, $\theta = 0$, $k = 10$ and $h = 1/64$ it is $4 \times 10^{-21}$ at $n = 1$ and $8 \times 10^{-24}$ at $n = 64$. For the Abel kernel with $k = 6$ and $h = 1/64$ it is $10^{-13}$ at every $n$ (check F).
 4. **Per-output FMM accuracy.** Every FMM output is within $10\, \varepsilon \sum_j \lvert K_{ij} f_j \rvert$ of the dense result, including the tails of exponentially decaying kernels. This holds on non-uniform source and target points too (Section 19).
 5. **Scaling.** FMM execute time and memory grow linearly in $N$ from $10^4$ to $10^6$. Per-pair operators take at most twice $70\, N p$ bytes.
 6. **Chains.** The chain examples (Section 15) reach the accuracy of their single plans when the forms are declared. When a declared family is removed, `estimate_error` shows the lower order.
@@ -88,7 +88,7 @@ At a site (a declared point, a support boundary or a grid end), measure $t$ in g
 
 Split the integrand into two parts:
 
-- $W$, the product of the declared factors within reach of the site;
+- $W$, the product of the declared factors that the site's local problem holds (Section 9.1): its own, and those of earlier sites and of points outside the summed range within reach;
 - $u$, everything else: the coefficient, the far factors, the grid distortion, $\varphi'$ and the data.
 
 If the exponents in $W$ add up to $p$, then $W = h^p\, w(\xi)$ and
@@ -114,7 +114,7 @@ Two cases:
 - **One factor.** For $w = \xi^{\alpha}$ on one unbounded side, $Z_m = \zeta(-\alpha - m, a)$, with $a = 1$ for $\theta = 0$ and $a = \theta$ otherwise (Navot 1961). The error is $O(h^{k + 1 + \alpha})$.
 - **Log factors.** They make $h^p$ a polynomial in $\log h$, and the weights come as one set per power of $\log h$. For a single log this is $d_j \log h + e_j$ with $\sum_j e_j (j + \theta)^m = \zeta'(-\alpha - m, a)$.
 
-The weights depend only on $w$, the sides, $\theta$, the stencil $S$ and $k$. They do not depend on $h$, the coefficient or the data.
+The weights depend only on $w$, the sides, $\theta$, the stencil $S$ and $k$, and at a later site (Section 9.1) on the offsets and stencils of the earlier ones. They do not depend on $h$, the coefficient or the data.
 
 This one rule does three things:
 
@@ -125,7 +125,7 @@ This one rule does three things:
 **Moments.** Three routes compute $Z_m$ (notes Section 6):
 
 - closed forms (Hurwitz $\zeta$, $\zeta'$, digamma) for a single factor with unbounded sides;
-- finite sums and integrals when a grid end is within reach;
+- finite sums and integrals between a site and the earlier sites within reach (Section 9.1);
 - otherwise, for each unbounded side, the Abel-Plana formula
 
 $$
@@ -399,7 +399,7 @@ The middle step of a chain convolves two computed functions, for example the Abe
 | 5 | `causal_exponential(tau)` | $e^{-(y - r)/\tau}$, $r < y$ | jump at $y$ | difference | `Uniform` | erfc |
 | 6 | `running_integral()` | $1$, $r < y$ | jump at $y$ | difference | `Uniform` | erf |
 | 7 | `riesz(alpha)` | $\lvert y - r \rvert^{-\alpha}$, $0 < \alpha < 1$ | power at $y$ | difference | `Uniform` | ${}_1F_1$ |
-| 8 | `riemann_liouville(nu)` | $(y - r)^{\nu - 1} / \Gamma(\nu)$, $r < y$ | one-sided power at $y$ | difference | `Uniform` | incomplete $\Gamma$ |
+| 8 | `riemann_liouville(nu)` | $(y - r)^{\nu - 1} / \Gamma(\nu)$, $r < y$ | one-sided power at $y$, meets the grid start | difference | `Uniform` | incomplete $\Gamma$ |
 | 9 | `logarithmic()` | $\log \lvert y - r \rvert$ | log at $y$ | difference | `Uniform` | mpmath |
 | 10 | `hilbert()` | $\frac{1}{\pi (y - r)}$ | principal value at $y$ | difference | `Uniform` | Dawson |
 | 11 | `finite_hilbert()` | $\frac{1}{\pi (y - r)}$ on $[-1, 1]$ | principal value at $y$, meets the ends | difference | `Uniform` | log formula |
@@ -440,7 +440,7 @@ oc.grids.Mapped(phi, dphi, inverse, h=0.01, n=1000, t0=0.0)
 
 **Outputs.** They sit at $\varphi(t_0 + (i + \theta) h)$ for $i = 0, \dots, n - 1$. On a Log grid the shift is a fixed ratio.
 
-**Ends.** The integral runs over the range of the grid, from $\varphi(t_0)$ to $\varphi(t_{n-1})$. Data outside it counts as zero, except for its mirror image under parity. Both ends of every grid get end corrections automatically. A Log grid has no $r = 0$, so an integral that starts at $0$ misses $[0, r_0]$. The user chooses $r_0$; each decade of $r$ costs about $2.3/h$ nodes.
+**Ends.** The integral runs over the range of the grid, from $\varphi(t_0)$ to $\varphi(t_{n-1})$. Data outside it counts as zero, except for its mirror image under parity. Both ends of every grid get end corrections automatically. An end within reach of a point is a later site, whose moments hold the point's factor after its correction (Section 9.1). A Log grid has no $r = 0$, so an integral that starts at $0$ misses $[0, r_0]$. The user chooses $r_0$; each decade of $r$ costs about $2.3/h$ nodes.
 
 **Parity.** `parity="even"` or `"odd"` declares the data even or odd about $r = 0$.
 
@@ -477,7 +477,7 @@ where $f_0$ and $f_e$ are smooth and the declared parts are:
 
 **Data form (`data=`).** `execute` takes the samples of $f/S$.
 
-- $S$ becomes one more factor of every term. It needs no new kind of weight, only new sites where its point meets kernel points and grid ends (math item 3).
+- $S$ becomes one more factor of every term. It needs no new kind of weight, only new sites where its point meets kernel points and grid ends (math item 3). The data point is a later site than the kernel points (Section 9.1), and one site with a kernel point where they coincide (check M).
 - The extra families are corrected on the samples with mixed weights (Section 9.4).
 
 **Result form (`result=`).** `execute` returns the samples of $g/R$, where $R$ is the product of the factors.
@@ -524,26 +524,35 @@ The rule gives a superset of the terms, because cancellations such as the zeros 
 
 ### 9.1 Local problem
 
-The planner hands the engine a local problem in grid units. It never sees the data, the coefficients or $h$. The problem names its rule, in v1 always the corrected trapezoidal rule, and has four parts:
+The planner hands the engine a local problem in grid units. It never sees the data, the coefficients or $h$. The problem names its rule, in v1 always the corrected trapezoidal rule, and has five parts:
 
-- **$w$:** the declared factors within reach of the site, with their types, exponents, log powers and positions. Positions can be real or complex.
-- **Sides:** left and right. Each is absent, unbounded, or ends at a grid end $n$ steps away.
+- **$w$:** the site's own factor, the factors of the earlier sites within reach (see Ordered sites below) and the factors of points outside the summed range within reach, with their types, exponents, log powers and positions. Positions can be real or complex.
+- **Earlier sites:** the offset $\theta$ and the stencil of each earlier site within reach, from which the engine recomputes its weights.
+- **Sides:** left and right, each absent or unbounded. A grid end is a site of its own.
 - **Rule inputs:** the offset $\theta$, the stencil $S$ and the order $k$.
 - **Families:** for mixed weights only, the exponents and log powers of the extra families and their positions.
 
 The engine returns the weights: one set per power of $\log h$, and for mixed weights the $e_j$ of Section 4.3.
 
-**Stencils.** $S$ is $k$ consecutive nodes, $S_+ = \{-\lfloor (k - 1)/2 \rfloor, \dots, \lfloor k/2 \rfloor\}$ around the site. Where data does not exist on one side it is shifted to stay inside the grid, one-sided at a grid end. Mirrored nodes count as data when parity applies. The tests also use $S_-$, to reproduce openAbel's `coeffs_inv_sqrt_sing`. Extra families use wider stencils (Section 9.4).
+**Stencils.** $S$ is $k$ consecutive nodes, $S_+ = \{-\lfloor (k - 1)/2 \rfloor, \dots, \lfloor k/2 \rfloor\}$ around the site. Where data does not exist on one side it is shifted to stay inside the grid, one-sided at a grid end. Mirrored nodes count as data when parity applies. The tests also use $S_-$, to reproduce openAbel's `coeffs_inv_sqrt_sing`. Extra families use wider stencils (Section 9.4). Each site has its own stencil, and the weights of all sites add. A node of an earlier site's stencil that lies on a later site where the later factor is infinite gives way to the next node past the other end of the stencil.
 
-**Reach.** Points and grid ends within reach $R$ of a site join its local problem. Beyond $R$, the site uses universal weights and the far points go into $u$. $R$ depends on $k$ and `eps` and comes from an error estimate (math item 5). openAbel's tables stop at $n = 128$ and interpolate in $1/n$ beyond.
+**Ordered sites.** Sites within reach of each other are corrected in order: kernel points first, then data points, then grid ends and support boundaries. Points that coincide are one site, with their exponents added.
+
+- The first site gets the weights of its own factor, joined by the factors of the points outside the summed range within reach; with none of those, they are its universal weights.
+- A later site's moments are those of the product of its own factor and the earlier sites' factors, plus the earlier sites' weights applied to its factor times $\xi^m$, with $\xi$ measured from the later site. At a grid end, whose factor is $1$, that second part is minus the earlier sites' moments, moved to the end. With the sign of Section 4.1, all corrections together are then exact for polynomial $u$ of degree below $k$.
+- Points outside the summed range, such as Abel's $-y$ and the pole of kernel 16, need no stencil. Their factors join $w$ at every site within reach.
+
+openAbel's `coeffs_inv_sqrt_nonsing` tables are ordered sites: the point of $x^{-1/2}$ first, the grid end $N$ steps away second (checks J and M). One stencil for several sites is exact only while all of them fit in it. Beyond that its error grows like $(nh)^k$, and its largest error near the meeting converges at order $1.53$ or less (check M).
+
+**Reach.** A site's local problem holds the earlier sites and the outside points within reach $R$ of it. Beyond $R$, the site uses universal weights and the far points go into $u$. $R$ depends on $k$ and `eps` and comes from an error estimate (math item 5). openAbel's tables stop at $n = 128$ and interpolate in $1/n$ beyond.
 
 ### 9.2 Routes
 
-All routes run in mpmath at 40 digits, the precision at which the rule reproduced openAbel's tables bit for bit up to $k = 19$. The weights are rounded to double at the end.
+All routes run in mpmath at 40 digits, the precision at which the rule reproduced openAbel's tables bit for bit up to $k = 19$. Moments that hold a factor $n$ steps away are the exception: their finite sums and shifts cancel about $m \log_{10} n$ digits of $Z_m$, so they run at $20 \log_{10}(n + 1) + 20$ more digits, enough for every $m < 20$ (checks J and M). The weights are rounded to double at the end.
 
 - **Closed forms:** Hurwitz $\zeta$, $\zeta'$ and digamma (for principal values), for a single factor with unbounded sides. These give the universal weights.
-- **Finite sums and integrals:** used directly when a grid end is within reach.
-- **Abel-Plana:** for unbounded sides with other points within reach, which covers merging pairs and complex points near the axis. It needs $w$ analytic from the first node of each side on. That holds when the other points lie outside the summed range, as they do for all 20 built-ins.
+- **Finite sums and integrals:** for a later site, over the nodes between it and the earlier sites, less the (finite-part) Beta integrals; at a grid end, less the earlier sites' moments moved to it as well (Section 9.1).
+- **Abel-Plana:** for unbounded sides with other points within reach, which covers merging pairs and complex points near the axis. It needs $w$ analytic from the first node of each side on. That holds when the other points lie outside the summed range, as they do for all 20 built-ins. A point inside the range, such as a data point, is a site of its own: a later site's moments then take Abel-Plana beyond the outermost site on each side and finite sums between the sites (check M).
 
 The large-$n$ zeta series stays a cross-check in the tests.
 
@@ -556,7 +565,7 @@ The large-$n$ zeta series stays a cross-check in the tests.
 | per site | non-integer gaps at a few sites (Atomic near $r = 0$) | about 2 s per site |
 | Chebyshev in a parameter | a gap that changes at many sites (complex points on mapped grids) | one table per factor structure (math item 6) |
 
-A first use of a few minutes is acceptable.
+A first use of a few minutes is acceptable. Tables in $n$ for ordered sites (Section 9.1) cost, for $m < 20$ at 40 digits on one core, 0.1 to 0.3 s per $n$ at a grid end and 6 to 12 s per gap at a data point. That is about 20 min for $n \le 128$ per pair of $\theta$ at a data point, so the engine computes those gaps in parallel (check M).
 
 ### 9.4 Mixed weights for extra families
 
@@ -566,7 +575,7 @@ Families with $\gamma_c \ge k$ need no correction.
 
 ### 9.5 Cache and shipped tables
 
-- **Moments, not weights.** The engine caches moments $Z_m$ for $m < 20$. One set serves every $k \le 19$ and every stencil. A solve takes about $0.014$ s.
+- **Moments, not weights.** The engine caches moments $Z_m$ for $m < 20$. One set serves every $k \le 19$ and every stencil. At a data point the set holds the earlier sites' weights, so their stencils are part of the local problem and of the key (Section 9.1). A solve takes about $0.014$ s.
 - **Location.** Moments go into `.npy` files in `$OPENCONV_CACHE_DIR` if it is set, and otherwise in `platformdirs.user_cache_dir("openconv")`.
 - **Files.** Each file is keyed by a hash of the local problem in canonical form, including its rule and a format version, so that other rules (Section 19) and later formats get their own files. Files are written atomically (a temporary file, then a rename), so parallel processes can share the cache.
 - **Shipped tables.** Built-in kernels ship the moments of their universal weights and tables in $n$ for $\theta = 0$ and $\tfrac12$ as package data (Section 6.5). The engine generates them at release time.
@@ -577,7 +586,7 @@ The tests regenerate every stored table (checks A, E and J; criterion 1):
 
 - openConv's `coeffs_smooth`, and its byte copy `coeffs_smooth_halfShift`: the smooth end with $S_+$, stored mirrored and without the endpoint's $\tfrac12$;
 - openAbel's `coeffs_inv_sqrt_sing`: the end of $x^{-1/2}$ with $S_-$;
-- openAbel's `coeffs_inv_sqrt_nonsing_small` and `coeffs_inv_sqrt_nonsing_large`: a grid end $N$ steps from the point of $x^{-1/2}$, after the point's own universal correction, stored as $\sqrt{N}\, d - \tfrac12 \delta_{j0}$ with $S_-$. The moments come from finite sums for $N \le 127$ and from the Euler-Maclaurin series of $(N + \xi)^{-1/2}$ at $N = 32512/i$; row 0 is the regular end;
+- openAbel's `coeffs_inv_sqrt_nonsing_small` and `coeffs_inv_sqrt_nonsing_large`: a grid end $N$ steps from the point of $x^{-1/2}$, after the point's own universal correction (ordered sites, Section 9.1), stored as $\sqrt{N}\, d - \tfrac12 \delta_{j0}$ with $S_-$. The moments come from finite sums for $N \le 127$ and from the Euler-Maclaurin series of $(N + \xi)^{-1/2}$ at $N = 32512/i$; row 0 is the regular end;
 - the three Abel families: `*_sing_small` at gaps $n = 0, \dots, 128$, `*_sing_small_half_shift` at gaps $n + \tfrac12$, and `*_sing_large` at $n = 32768/i$ from the large-$n$ series, with row 0 the limit $n \to \infty$.
 
 Two parts of these tables come from other constructions, which the tests reproduce as they are:
@@ -598,9 +607,9 @@ The planner runs in Python, once per `Conv`. It takes these steps:
    - a support boundary;
    - a grid end.
 
-   Sites within reach of each other merge into one local problem.
+   Sites within reach of each other are corrected in order, each with its own local problem and stencil (Section 9.1). Points that coincide are one site.
 6. **Correct each site.**
-   - Split the factors into $W$ and $u$. The coefficient, the far factors, the distortion and $\varphi'$ go into $u$.
+   - Split the factors into $W$ and $u$. $W$ holds the site's own factor, those of the earlier sites within reach and those of the outside points within reach. The later sites' factors, the coefficient, the far factors, the distortion and $\varphi'$ go into $u$.
    - Take $\theta$ from the site's position relative to the nodes.
    - Choose the stencil and get the weights from the engine.
    - For each stencil node $t_j$, at offset $\ell$ from the site, add $h^{1 + p} d_\ell\, \tilde u_i(t_j)$ to $C_{ij}$. Here $\tilde u$ is $u$ without the data, and $d_\ell$ has the powers of $\log h$ summed in.
@@ -621,7 +630,7 @@ $C$ is a `scipy.sparse` CSR matrix with about $k$ entries per site and a few sit
 
 A site is skipped only when its entries underflow. The per-output accuracy goal rules out dropping entries that are small but nonzero.
 
-If a local problem diverges, for example when the merged exponents at an output node add up to $-1$ or less, the planner raises (Section 13).
+If a local problem diverges, for example when the exponents of points that coincide at an output add up to $-1$ or less, the planner raises (Section 13).
 
 ## 11. Backends and accuracy
 
@@ -711,7 +720,7 @@ The merged FMM works as follows:
 
 - The coarse plans use output shifts $\theta/2$ and $\theta/4$, so their outputs coincide with the fine ones.
 - It needs $n - 1$ divisible by 4. Otherwise it uses the largest leading part that is, and says so.
-- A wrong or missing declaration shows up as an order below the expected one.
+- A wrong or missing declaration shows up as an order below the expected one. Within a few coarse steps of a grid end or a meeting point the observed order can be as low as $k$ without a wrong declaration (criterion 3).
 - The coarse plans are built on the first call and kept.
 
 ## 14. Testing
@@ -732,7 +741,7 @@ The merged FMM works as follows:
 - backends: FMM and FFT against dense, per output; the FMM also against dense on non-uniform source and target points with random quadrature weights, including targets outside the range of the sources;
 - execute: shapes, dtypes, complex data.
 
-**Accuracy matrix.** Every built-in runs on every grid it supports, for $k \in \{2, 6, 10\}$ and $\theta \in \{0, \tfrac12\}$, against its reference. The default run covers each kernel on its natural grid. The full matrix is marked slow. Complex points are tested from $10^{-4}$ to $10$ steps from the axis. With the output on a node, the Lorentzian's error is proportional to $\lambda = a/h$ for $\lambda < 1$, so at a fixed $a$ below $h$ its order is $k - 1$ (check L).
+**Accuracy matrix.** Every built-in runs on every grid it supports, for $k \in \{2, 6, 10\}$ and $\theta \in \{0, \tfrac12\}$, against its reference. The default run covers each kernel on its natural grid. The full matrix is marked slow. Uniform accuracy (criterion 3) is tested as the largest error over the outputs within a fixed distance of each meeting point, at two step sizes. Complex points are tested from $10^{-4}$ to $10$ steps from the axis. With the output on a node, the Lorentzian's error is proportional to $\lambda = a/h$ for $\lambda < 1$, so at a fixed $a$ below $h$ its order is $k - 1$ (check L).
 
 **openAbel cross-check.** When openAbel is installed, an optional test dependency, the Abel kernels are compared with its transforms, including mode $-2$.
 
