@@ -70,7 +70,7 @@ openAbel stays a separate, closed package. openConv does not depend on it; its A
    - entries that are zero in exact arithmetic, which the tables store as $0$ or below $10^{-150}$ and the weights give below $10^{-40}$.
 
    openAbel's tables are named as in 0.7.0. That release dropped `coeffs_inv_sqrt_sing` as unused; it remains in openAbel's history.
-2. **Order.** For every built-in kernel on every grid it supports, with smooth reference data, the observed order between $h$ and $h/2$ is within $0.3$ of the order the rule predicts for the least regular site ($k + 1 + \alpha$, with the error divided by $\lvert \log h \rvert^{p}$ at sites with $p$ log factors), until the data resolution or rounding limits it.
+2. **Order.** For every built-in kernel on every grid it supports, with smooth reference data, the observed order between $h$ and $h/2$, at the outputs a fixed distance from every meeting point (Section 8), is at most $0.3$ below the order the rule predicts for the least regular site ($k + 1 + \alpha$, with the error divided by $\lvert \log h \rvert^{p}$ at sites with $p$ log factors), until the data resolution or rounding limits it. It can be higher: for kernel 8 with $\nu = \tfrac12$, $\theta = 0$ and $k = 10$ it is $11.55$ at the distance $0.5$ from the grid start, where the rule predicts $k + \tfrac12$ (check M). Near meeting points criterion 3 applies, and its exception for the Lorentzian holds here too.
 3. **Uniform accuracy.** Near merging points, grid ends and declared points the accuracy is uniform in the number of steps $n$ to the meeting: the largest error over the outputs within a fixed distance of it has an observed order of at least $k - 0.3$ between $h$ and $h/2$ (check M). It can exceed the error far away, where the order is higher, by a factor that grows as $h \to 0$: for kernel 8 with $\nu = \tfrac12$, $\theta = 0$, $k = 10$ and $h = 1/64$ it is $4 \times 10^{-21}$ at $n = 1$ and $8 \times 10^{-24}$ at $n = 64$. For the Abel kernel with $k = 6$ and $h = 1/64$ it is $10^{-13}$ at every $n$ (check F). The Lorentzian is the exception: with the output on a node and a fixed $a < h$, its error is proportional to $a/h$, so its observed order is $k - 1$ (checks L and P).
 4. **Per-output FMM accuracy.** Every FMM output is within $10\, \varepsilon \sum_j \lvert K_{ij} f_j \rvert$ of the dense result, including the tails of exponentially decaying kernels. This holds on non-uniform source and target points too (Section 19).
 5. **Scaling.** FMM execute time and memory grow linearly in $N$ from $10^4$ to $10^6$. Per-pair operators take at most twice $70\, N p$ bytes.
@@ -740,7 +740,7 @@ The merged FMM works as follows:
 
 - The coarse plans use output shifts $\theta/2$ and $\theta/4$, so their outputs coincide with the fine ones.
 - It needs $n - 1$ divisible by 4. Otherwise it uses the largest leading part that is, and says so.
-- A wrong or missing declaration shows up as an order below the expected one. Within a few coarse steps of a grid end or a meeting point the observed order can be as low as $k$ without a wrong declaration (criterion 3).
+- A wrong or missing declaration shows up as an order below the expected one. Within a few coarse steps of a grid end or a meeting point the observed order can be as low as $k$ without a wrong declaration, and for the Lorentzian with $a < h$ and the outputs on nodes it is $k - 1$ at every output (criterion 3).
 - The coarse plans are built on the first call and kept.
 
 ## 14. Testing
@@ -880,7 +880,7 @@ Each milestone gets its own implementation plan, written when it is next. M1 com
 
 **Verdicts.** M0 checked every item except 7, which belongs to M3 (notes Section 12, checks K to S):
 
-- **Item 1** passes: every kernel reaches its predicted order for $k$ up to 10, with the declarations of Section 6.5 (check K).
+- **Item 1** passes for the order: every kernel reaches its predicted order for $k$ up to 10 at $y = 0.3$ and $1.7$, with the declarations of Section 6.5 (check K). Its uniform accuracy near grid ends was not run (below).
 - **Item 2** passes for kernels 2 and 3, with no bound on the distance from the axis. The weights agree with Wu's coefficients, and the node on a complex site goes into $C$ (Section 10, step 7; check L).
 - **Item 3** passes with ordered sites (Section 9.1) for kernels 8, 11 and 16 and for data points. Criterion 3 is stated as an order (Section 3; check M).
 - **Item 4** passes for kernels 12 to 16, with per-site weights for $y < r_0$ and universal weights beyond. Kernels 17 and 20 were not run, so they do not support Atomic grids in v1 (check N).
@@ -890,7 +890,16 @@ Each milestone gets its own implementation plan, written when it is next. M1 com
 - **Item 9** sets the stencil widths (Sections 4.3 and 9.4; check R).
 - **Item 10** passes, with $\gamma$ read as the lowest exponent that can occur. A complex point counts $\alpha/2$, and factors in $y$ go into $R$ (Sections 4.3 and 8; check S).
 
-**Not run.** The milestone that builds each of these cases checks it first: data points at gaps beyond 31 steps and the rows in $1/n$ at $\theta = \tfrac12$ (Section 9.3); a grid end with an earlier site and an outside point (Section 9.1); a complex site within reach of a grid end, or of its mirror under parity; and complex points on Sinh and Atomic grids end to end, where check P checked only the maps.
+**Not run.** The milestone named with each case checks it before it builds the case. A case that fails leaves v1 for the kernels and grids it concerns, as in the last column of the table, unless another fallback is named with it.
+
+- Data points at gaps beyond 31 steps, and the rows in $1/n$ at $\theta = \tfrac12$ (Section 9.3; M2). If the rows fail for data points, those gaps take Abel-Plana, at 6 to 12 s per gap and in parallel (check M).
+- A grid end with an earlier site and an outside point (Section 9.1; M2).
+- Uniform accuracy near grid ends for kernels 4, 7, 9, 10 and 17 to 20 (item 1), since check K ran the outputs $y = 0.3$ and $1.7$ only (M4).
+- Kernels 17 and 20 on Uniform and Sinh grids, where check K did not run them (M4).
+- Sinh and Atomic grids with `t0 = h/2` (Section 7; M4).
+- `cormack(n)` with $n \ge 3$ on Atomic grids, and for $n \ge 2$ its pole at the grid start of Uniform and Sinh grids (M4).
+- A complex site within reach of a grid end, or of its mirror under parity (M4).
+- Complex points on Sinh and Atomic grids end to end, where check P checked only the maps (M4).
 
 ## 19. After v1: quadrature on panels
 
