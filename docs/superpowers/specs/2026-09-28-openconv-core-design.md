@@ -166,7 +166,7 @@ $$
 g(y) = g_0(y) + \lvert y - y_* \rvert^{\gamma} \bigl( \log \lvert y - y_* \rvert \bigr)^{p}\, g_1(y), \qquad \gamma = 1 + \sum_i \alpha_i ,
 $$
 
-where the sum runs over the factors that meet, and $g_0$ and $g_1$ are smooth. The next plan in a chain then sees data with extra families.
+where the sum runs over the factors that meet, and $g_0$ and $g_1$ are smooth. A complex point counts $\alpha/2$, since its declaration stands for the conjugate pair. For the samples $g/R$ that a plan returns (Section 8), the order of $1/R$ at $y_*$ adds to $\gamma$. Cancellations can remove the first terms, so $\gamma$ is the lowest exponent that can occur (check S). The next plan in a chain then sees data with extra families.
 
 Let the integrand near an end at $x = 0$ be $\Phi(x) = \sum_c x^{\gamma_c}\, u_c(x)$, known only as samples $\Phi_j$, with $\gamma_0 = 0$ for the smooth part. The correction $h \sum_{j \in S} e_j \Phi_j$ corrects every family at once if
 
@@ -487,37 +487,39 @@ where $f_0$ and $f_e$ are smooth and the declared parts are:
 
 - Each term's coefficient gains the factor $1/R(y)$.
 - At outputs where $R$ is zero or infinite, the row is the limit of the local problem as the output approaches that point. For mode $-2$ at $y = 0$ (the example below) the moments tend to $Z_0 = -1$ and $Z_m = 0$ for $m \ge 1$, so the row is weight $1$ on the node at $r = 0$. It returns $H(0) = 2 h(0)$ exactly, and at a gap of $\varepsilon$ steps the weights differ from it by about $(\pi/2)\, \varepsilon$ (check Q, math item 8).
-- `extra` lists the families that $g/R$ still carries. In this plan it does not change the numbers: it is there for the next plan in a chain, which takes this form as its data form. `summary()` compares it with the predicted meeting points and warns about predicted families that are missing.
+- `extra` lists the families that $g/R$ still carries. In this plan it does not change the numbers: it is there for the next plan in a chain, which takes this form as its data form. `summary()` lists it next to the predicted meeting points and warns about each meeting point where no family is declared. It does not warn about single predicted terms, since the prediction is a superset: for the screened atom of the example below it contains $y^2 \log y$, which that data does not have.
 
 **Chains.** The samples a plan returns are the samples the next plan takes, when:
 
 - the next plan's data form is the previous plan's result form;
 - its grid is the previous `output_grid`.
 
-**Example: openAbel's modified forward transform** (`forward_backward=-2`). It is the kernel $2y/\sqrt{r^2 - y^2}$ with data factor $r^{-2}$ and result factor $y^{-1}$:
+**Example: openAbel's modified forward transform** (`forward_backward=-2`). It is the kernel $2y/\sqrt{r^2 - y^2}$ with data factor $r^{-2}$ and result factor $y^{-1}$. The factor $y$ of the kernel goes into the result factor, where the meeting-point rule sees its zero (check S), so the plan has the kernel $2/\sqrt{r^2 - y^2}$ and the result factor $y^{-2}$:
 
 ```python
 proj = oc.Conv(
-    oc.Kernel(oc.Term(lambda y, r: 2 * y,
+    oc.Kernel(oc.Term(lambda y, r: 2.0,
                       oc.power(-0.5, at=lambda y: y),
                       oc.power(-0.5, at=lambda y: -y)),
               support="r > y"),
     grid,
     data=oc.Form(oc.power(-2, at=0)),                  # execute takes h, where E = h / r^2
-    result=oc.Form(oc.power(-1, at=0),                 # returns H = y g, which is finite at y = 0
-                   extra=[oc.power(4, at=0, logs=1)]), # H still has y^4 log y
+    result=oc.Form(oc.power(-2, at=0),                 # returns H = y^2 g, which is finite at y = 0
+                   extra=[oc.power(4, at=0, logs=1)]), # a screened atom's H has y^4 log y
 )
 H = proj.execute(h)
 ```
 
-**Where results become singular.** At every $y_*$ where declared points meet, `summary()` lists the meeting and the predicted leading exponent $\gamma = 1 + \sum \alpha$ (Section 4.3), with a log where $\gamma + m$ hits a power of the regular series. Meetings are of four kinds:
+**Where results become singular.** At every $y_*$ where declared points meet, `summary()` lists the meeting, the lowest exponent $\gamma = 1 + \sum \alpha$ (Section 4.3) and the possible terms $\lvert y - y_* \rvert^{\gamma + m}$, $m = 0, 1, \dots$, with a log where $\gamma + m$ hits a power of the regular series. For the samples $g/R$, the regular series is $1/R$ times the powers of $y - y_*$. Meetings are of four kinds:
 
 - kernel points with data points;
 - kernel points with each other;
 - points with grid ends or support boundaries;
 - complex points with the real axis.
 
-The rule gives a superset of the terms, because cancellations such as the zeros of the Beta function remove some (notes Section 10).
+A result family at a complex $y_*$ is declared like a data factor there, for the conjugate pair, so with the exponent $2\gamma$. For example, the Abel transform of $1/(1 + r^2)$ is $\pi/\sqrt{y^2 + 1} = \pi \lvert y - \mathrm{i} \rvert^{-1}$ on real $y$; it has $\gamma = -\tfrac12$ at $y_* = \mathrm{i}$ and is declared as `power(-1, at=1j)`.
+
+The rule gives a superset of the terms, with the right logs (check S, math item 10). Cancellations remove some terms, the first one included. The Abel transform of smooth data has $\gamma = 1$ at $y = 0$, but its first term carries $B(-\tfrac12, \tfrac12) = 0$, so for data with $f'(0) \ne 0$ its singular part starts at $y^2 \log y$. The terms that drop out are those that are smooth in $r^2$ (notes Section 10).
 
 **Results are not split into parts.** The split $g = g_0 + \lvert y - y_* \rvert^{\gamma} g_1$ is fixed only asymptotically at $y_*$. Taking a local polynomial for $g_1$ from $k$ nodes and extending it over $L$ nodes multiplies rounding errors by about $(2L)^k$. So a plan returns samples of $g$ or $g/R$, and passes the families on as declarations.
 
@@ -732,7 +734,7 @@ The merged FMM works as follows:
 - the memory of $T$ and $C$;
 - the sites in each weight class, and where each weight set came from (shipped, cached or computed);
 - plan timings;
-- the meeting points with their predicted leading exponents, and warnings about predicted families that the result form does not declare.
+- the meeting points with their lowest exponents and possible terms, next to the declared families, and a warning for each meeting point where no family is declared.
 
 **`conv.estimate_error(f)`** reruns the transform on every second and every fourth node and returns an error estimate and the observed order for each output the three grids share (every fourth output).
 
