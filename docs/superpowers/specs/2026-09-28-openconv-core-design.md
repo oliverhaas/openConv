@@ -1,8 +1,8 @@
 # openConv core: design
 
 - **Date:** 2026-09-28.
-- **Status:** approved on 2026-09-28. The design was approved section by section on 2026-09-27 (architecture, kernels, grids, weight engine, planner and backends, errors and tests, and the revised backends after the FFT correction) and on 2026-09-28 (singular data and results; the v2 direction of Section 19 and the interfaces v1 keeps open for it). Milestone M0 updates this spec where its checks require it (Section 17).
-- **Background:** the math, with every check and its numbers, is in `notes/end-corrections.md` (Sections 1 to 11) and `notes/checks.py` (checks A to I). Both are local working notes and are not tracked in git. Section 16 says where their content goes.
+- **Status:** approved on 2026-09-28. The design was approved section by section on 2026-09-27 (architecture, kernels, grids, weight engine, planner and backends, errors and tests, and the revised backends after the FFT correction) and on 2026-09-28 (singular data and results; the v2 direction of Section 19 and the interfaces v1 keeps open for it). Milestone M0 checked the math items and updated this spec where the checks required it; the verdicts are in Section 18.
+- **Background:** the math, with every check and its numbers, is in `notes/end-corrections.md` (Sections 1 to 12), `notes/checks.py` (checks A to I) and `notes/check_j.py` to `notes/check_s.py` (checks J to S). All are local working notes and are not tracked in git. Section 16 says where their content goes.
 
 ## 1. Purpose
 
@@ -851,7 +851,7 @@ The merged FMM works as follows:
 
 ## 17. Milestones
 
-Each milestone gets its own implementation plan, written when it is next. M0 and M1 do not depend on each other and come first.
+Each milestone gets its own implementation plan, written when it is next. M1 comes first and M0 second, since M0's checks read the reference tables that M1 puts in `tests/data/`.
 
 | | milestone | contents | done when |
 |---|---|---|---|
@@ -877,6 +877,20 @@ Each milestone gets its own implementation plan, written when it is next. M0 and
 | 8 | Limit rows where a result factor is zero or infinite | mode $-2$ at $y = 0$, where $H(0) = 2h(0)$ | against closed forms | such result factors leave v1, and the user keeps $\theta = \tfrac12$ |
 | 9 | Node count per order for extra families | Section 9.4 | square against minimum-norm weights under noise (check I) | sets the stencil width per family |
 | 10 | Meeting-exponent rule | `summary`, chain examples | predicted exponents and logs against the closed forms of notes Section 10 | `summary` shows the leading exponent only |
+
+**Verdicts.** M0 checked every item except 7, which belongs to M3 (notes Section 12, checks K to S):
+
+- **Item 1** passes: every kernel reaches its predicted order for $k$ up to 10, with the declarations of Section 6.5 (check K).
+- **Item 2** passes for kernels 2 and 3, with no bound on the distance from the axis. The weights agree with Wu's coefficients, and the node on a complex site goes into $C$ (Section 10, step 7; check L).
+- **Item 3** passes with ordered sites (Section 9.1) for kernels 8, 11 and 16 and for data points. Criterion 3 is stated as an order (Section 3; check M).
+- **Item 4** passes for kernels 12 to 16, with per-site weights for $y < r_0$ and universal weights beyond. Kernels 17 and 20 were not run, so they do not support Atomic grids in v1 (check N).
+- **Item 5** sets the reach (Section 9.1) and the tables: tables in $n$ below 32, and 35 rows in $1/n$ beyond (Section 9.3; check O).
+- **Item 6** passes, but v1 needs no table: per-site closed forms give the moments at complex points on mapped grids as fast as a lookup, with nothing to build or ship (Sections 9.2 and 9.3; check P).
+- **Item 8** passes: the limit row returns $H(0) = 2 h(0)$ exactly, and M5 builds limit rows (Section 8; check Q).
+- **Item 9** sets the stencil widths (Sections 4.3 and 9.4; check R).
+- **Item 10** passes, with $\gamma$ read as the lowest exponent that can occur. A complex point counts $\alpha/2$, and factors in $y$ go into $R$ (Sections 4.3 and 8; check S).
+
+**Not run.** The milestone that builds each of these cases checks it first: data points at gaps beyond 31 steps and the rows in $1/n$ at $\theta = \tfrac12$ (Section 9.3); a grid end with an earlier site and an outside point (Section 9.1); a complex site within reach of a grid end, or of its mirror under parity; and complex points on Sinh and Atomic grids end to end, where check P checked only the maps.
 
 ## 19. After v1: quadrature on panels
 
