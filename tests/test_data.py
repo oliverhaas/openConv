@@ -8,7 +8,6 @@ import pytest
 DATA = Path(__file__).parent / "data"
 ORDERS = range(1, 20)
 
-# Each family: its directory, its file name pattern and its number of rows (None for tables of shape (k,)).
 FAMILIES = [
     ("openconv_2020", "coeffs_smooth_{k:02d}.npy", None),
     ("openconv_2020", "coeffs_smooth_halfShift{k:02d}.npy", None),
