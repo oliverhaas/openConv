@@ -122,10 +122,11 @@ This one rule does three things:
 - It handles merging points. For the Abel kernel at small $y$, $w_n(\xi) = (n + \xi)/\sqrt{\xi(\xi + 2n)}$ with $n = y/h$, and the error is about $10^{-13}$ uniformly in $y$ (check F).
 - It applies unchanged on mapped grids (check C).
 
-**Moments.** Three routes compute $Z_m$ (notes Section 6):
+**Moments.** Four routes compute $Z_m$ (notes Section 6):
 
 - closed forms (Hurwitz $\zeta$, $\zeta'$, digamma) for a single factor with unbounded sides;
 - finite sums and integrals between a site and the earlier sites within reach (Section 9.1);
+- the large-$n$ series, when the other points lie tens of steps away (checks J and O);
 - otherwise, for each unbounded side, the Abel-Plana formula
 
 $$
@@ -419,7 +420,7 @@ Conventions and notes:
 - **References.** Every closed-form reference agrees with mpmath quadrature at $y = 0.3$ and $1.7$.
 - **Grids.** Each built-in lists the grids it supports, and the accuracy tests cover exactly those. The natural grid is the grid of its default test and its example. Kernels 12 to 16 support Atomic grids (check N); kernels 17 and 20 do not in v1 (math item 4).
 - **Declarations.** Check K (math item 1) fixed them. Kernel 4 is declared as a kink (rule 5): `value` gives the kernel, and the term $-\sinh(\kappa (r - y))/(r - y)$ times `power(1, at=y)` carries the kink, which gives order $k + 2$; as two pieces it would give $k + 1$. Kernels 18 and 19 are declared as two pieces with their own support. Kernels 7, 9, 10, 17 and 20 are declared by their factor at $y$; kernel 20 takes the coefficient of $\log \lvert r - y \rvert$ from $K(m)$ and the rest from `value`. On a Log grid the point $-y$ of kernels 17 and 20 lies at $t = s + \mathrm{i}\pi$, far from the axis. Kernels 12 and 15 declare the zero of $2r$ at $r = 0$, as the hand-made Abel kernel of Section 5.3 does, and kernel 14 declares its pole there for $n \ge 2$. Left in $u$, the zero costs kernel 12 up to half an order near the axis of an Atomic grid, and the pole drops kernel 14's order there to about 1 (check N).
-- **Shipped tables.** Built-ins ship the moments of their universal weights and of their tables in $n$, for $\theta = 0$ and $\tfrac12$ (Section 9.5). Moments that depend on a parameter are computed at first use: those of the free exponents (7, 8, 15) and those of the complex points, whose distance from the axis is set by $a/h$ or $\varepsilon/h$ (2, 3).
+- **Shipped tables.** Built-ins ship the moments of their universal weights, of their tables in $n$ below 32 and of their rows in $1/n$, for $\theta = 0$ and $\tfrac12$ (Section 9.5). Moments that depend on a parameter are computed at first use: those of the free exponents (7, 8, 15) and those of the complex points, whose distance from the axis is set by $a/h$ or $\varepsilon/h$ (2, 3).
 
 ## 7. Grids
 
@@ -544,7 +545,11 @@ The engine returns the weights: one set per power of $\log h$, and for mixed wei
 
 openAbel's `coeffs_inv_sqrt_nonsing` tables are ordered sites: the point of $x^{-1/2}$ first, the grid end $N$ steps away second (checks J and M). One stencil for several sites is exact only while all of them fit in it. Beyond that its error grows like $(nh)^k$, and its largest error near the meeting converges at order $1.53$ or less (check M).
 
-**Reach.** A site's local problem holds the earlier sites and the outside points within reach $R$ of it. Beyond $R$, the site uses universal weights and the far points go into $u$. $R$ depends on $k$ and `eps` and comes from an error estimate (math item 5). openAbel's tables stop at $n = 128$ and interpolate in $1/n$ beyond.
+**Reach.** A site's local problem holds the earlier sites and the outside points within reach of it. Beyond reach, the site uses universal weights and the far points go into $u$. Check O sets the reach:
+
+- **Complex points** are within reach while they lie less than $R = \ln(2/\varepsilon)/(2\pi)$ steps from the axis, with $\varepsilon$ = `eps`: $3.04$, $4.51$ and $5.97$ steps for $10^{-8}$, $10^{-12}$ and $10^{-16}$, for every $k$. Leaving a pair $\lambda$ steps from the axis in $u$ costs about $2 e^{-2\pi\lambda}$ of the result.
+- **Real points and grid ends** are within reach at every distance. For Abel's kernels, leaving the point $-y$ in $u$ changes the result by 0.042 to 42 times the site's own error at $n = 64$, and by 0.042 to 9.7 times at $n = 512$. At a grid end the change falls half an order faster, but a reach in steps would still depend on $k$, `eps` and the data. Their weights come from tables in $n$ below 32 and rows in $1/n$ beyond (Section 9.3), as openAbel's do from $n = 128$ on; data points have no rows in $1/n$ yet.
+- **A grid end with an earlier site and an outside point**, such as the far end of Abel's kernel on a Uniform grid, $N$ steps from $y$ and $N + 2n$ from $-y$, holds only the earlier site's factor, and the outside point goes into $u$, as in openAbel. Otherwise its moments would depend on two gaps. By check O, a factor left in $u$ at a grid end changes the error at order $k + 1$, the order of a regular end; this case itself was not run.
 
 ### 9.2 Routes
 
@@ -553,19 +558,20 @@ All routes run in mpmath at 40 digits, the precision at which the rule reproduce
 - **Closed forms:** Hurwitz $\zeta$, $\zeta'$ and digamma (for principal values), for a single factor with unbounded sides. These give the universal weights.
 - **Finite sums and integrals:** for a later site, over the nodes between it and the earlier sites, less the (finite-part) Beta integrals; at a grid end, less the earlier sites' moments moved to it as well (Section 9.1).
 - **Abel-Plana:** for unbounded sides with other points within reach, which covers merging pairs and complex points near the axis. It needs $w$ analytic from the first node of each side on. That holds when the other points lie outside the summed range, as they do for all 20 built-ins. A point inside the range, such as a data point, is a site of its own: a later site's moments then take Abel-Plana beyond the outermost site on each side and finite sums between the sites (check M).
+- **Large-$n$ series:** the series in $1/n$ of check J, for the rows of tables in $n$ beyond $n = 31$ (Section 9.3). At 40 digits it agrees with Abel-Plana to $10^{-38}$ from $n = 12$ for kernels 12 and 13 and from $n = 24$ for the $y^2/r^2$ family, where the point $-y$ lies $2n$ steps from the site, and from $N = 23$ at a grid end $N$ steps from the point of $x^{-1/2}$ (check O). It takes under $0.1$ s per site, against about 2 s by Abel-Plana (check N).
 
-The large-$n$ zeta series stays a cross-check in the tests.
+The tests check the series and Abel-Plana against each other (check O).
 
 ### 9.3 Weight classes and cost
 
 | class | when | first use |
 |---|---|---|
 | universal | nothing else within reach | under $0.1$ s |
-| table in $n$ | gaps that change by whole steps from output to output (Uniform, Sinh) | up to about 4 min for $n \le 128$, per $\theta$ |
+| table in $n$ | gaps that change by whole steps from output to output (Uniform, Sinh) | about 1 min per $\theta$: Abel-Plana for $n < 32$, the series for 35 rows in $1/n$ (check O) |
 | per site | non-integer gaps (Atomic, $y < r_0$) | about 2 s per site where the gap is below 22 steps, under 0.1 s beyond (check N) |
 | Chebyshev in a parameter | a gap that changes at many sites (complex points on mapped grids) | one table per factor structure (math item 6) |
 
-A first use of a few minutes is acceptable. Tables in $n$ for ordered sites (Section 9.1) cost, for $m < 20$ at 40 digits on one core, 0.1 to 0.3 s per $n$ at a grid end and 6 to 12 s per gap at a data point. That is about 20 min for $n \le 128$ per pair of $\theta$ at a data point, so the engine computes those gaps in parallel (check M). Per-site moments on Atomic grids are computed at first use. Abel-Plana is needed only where the gap $g$ from the output to $-y$ is below 22 steps, at no more than 11 outputs per grid and $\theta$. From $g = 22$ on the series in $1/g$ serves, and from $g = 64$ on the rows of kernel 13's table in $n$, interpolated in $2/g$, which do not depend on the grid. A free exponent (kernel 15) takes Abel-Plana at every site (check N).
+A first use of a few minutes is acceptable. Tables in $n$ run up to $n = 31$. Beyond, 35 rows of moments at $x = 1/n = i/1024$, $i = 0, \dots, 34$, come from the large-$n$ series and are interpolated in $x$ with degree 5. They are scaled as in openAbel's large tables, so that the row $x = 0$ holds the moments of the universal weights. The weights solved from them agree with the direct ones to $2 \times 10^{-18}$ of the largest weight or better in the four cases of check O. Tables in $n$ for ordered sites (Section 9.1) cost, for $m < 20$ at 40 digits on one core, 0.1 to 0.3 s per $n$ at a grid end and 6 to 12 s per gap at a data point. That is up to about 6 min for $n < 32$ per pair of $\theta$ at a data point, so the engine computes those gaps in parallel (check M). Data points have no rows in $1/n$ yet. Until a large-gap route for them is checked, each gap beyond 31 steps costs 6 to 12 s as well, one gap per output on a Uniform grid. The series of check O could serve on their unbounded sides, with finite sums between the sites; that route was not run. Per-site moments on Atomic grids are computed at first use. Abel-Plana is needed only where the gap $g$ from the output to $-y$ is below 22 steps, at no more than 11 outputs per grid and $\theta$. From $g = 22$ on the series in $1/g$ serves, and from $g = 64$ on the rows of kernel 13's table in $n$, interpolated in $2/g$, which do not depend on the grid. A free exponent (kernel 15) takes Abel-Plana at every site (check N).
 
 ### 9.4 Mixed weights for extra families
 
@@ -578,7 +584,7 @@ Families with $\gamma_c \ge k$ need no correction.
 - **Moments, not weights.** The engine caches moments $Z_m$ for $m < 20$. One set serves every $k \le 19$ and every stencil. At a data point the set holds the earlier sites' weights, so their stencils are part of the local problem and of the key (Section 9.1). A solve takes about $0.014$ s.
 - **Location.** Moments go into `.npy` files in `$OPENCONV_CACHE_DIR` if it is set, and otherwise in `platformdirs.user_cache_dir("openconv")`.
 - **Files.** Each file is keyed by a hash of the local problem in canonical form, including its rule and a format version, so that other rules (Section 19) and later formats get their own files. Files are written atomically (a temporary file, then a rename), so parallel processes can share the cache.
-- **Shipped tables.** Built-in kernels ship the moments of their universal weights and tables in $n$ for $\theta = 0$ and $\tfrac12$ as package data (Section 6.5). The engine generates them at release time.
+- **Shipped tables.** Built-in kernels ship the moments of their universal weights, of their tables in $n$ below 32 and of their rows in $1/n$, for $\theta = 0$ and $\tfrac12$, as package data (Section 6.5). The engine generates them at release time.
 
 ### 9.6 Validation
 
@@ -603,7 +609,7 @@ The planner runs in Python, once per `Conv`. It takes these steps:
 3. **Apply the forms.** Data factors join every term, and the result factor divides every coefficient.
 4. **Map** every declared point of every output to $t$: $\tau = \varphi^{-1}(\sigma(y_i))$.
 5. **List the sites** of each output. A site is one of:
-   - a declared point within reach of the grid's real range, where a complex point counts by its distance from the axis;
+   - a declared point in the grid's real range, or a complex point within reach of it (Section 9.1);
    - a support boundary;
    - a grid end.
 
@@ -734,7 +740,7 @@ The merged FMM works as follows:
 - forms;
 - weight engine:
   - checks A to E and J as regression tests, with a sample in the default run and the full set in the slow job;
-  - check H as a cross-check of the routes;
+  - checks H and O as cross-checks of the routes: Abel-Plana, the large-$n$ series and the closed forms against each other;
   - samples recomputed at 80 digits;
   - mixed families;
 - planner: small cases against mpmath quadrature, including a complex site $10^{-4}$ steps from the axis, whose float64 rounding stays near machine precision (check L);
