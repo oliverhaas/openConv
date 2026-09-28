@@ -604,9 +604,10 @@ The planner runs in Python, once per `Conv`. It takes these steps:
    - Take $\theta$ from the site's position relative to the nodes.
    - Choose the stencil and get the weights from the engine.
    - For each stencil node $t_j$, at offset $\ell$ from the site, add $h^{1 + p} d_\ell\, \tilde u_i(t_j)$ to $C_{ij}$. Here $\tilde u$ is $u$ without the data, and $d_\ell$ has the powers of $\log h$ summed in.
-7. **Nodes on sites.** For output $i$, $T$ leaves out every node that lies on one of its sites (within $10^{-12} h$): on a declared point, a support boundary or a grid end. $C$ carries the full weight there:
+7. **Nodes on sites.** For output $i$, $T$ leaves out every node that lies on one of its sites (within $10^{-12} h$), on a declared point, a support boundary or a grid end, and the node of each of its complex sites. $C$ carries the full weight there:
    - at one-sided sites, the weights include the node's share, as the $\tfrac12$ of the trapezoidal end weight;
-   - at two-sided sites, $C$ adds $h$ times the terms without a factor at that point.
+   - at two-sided sites, $C$ adds $h$ times the terms without a factor at that point;
+   - at complex sites, the moments leave out the site's node, so $d_0$ carries its kernel value. With that node in $T$, the float64 rounding grows like $1/\lambda$, to $3 \times 10^{-12}$ at $\lambda = 10^{-4}$ steps from the axis (check L).
 8. **Build $T$** on the backend. The planner hands it points, not a grid:
    - the targets $s_i$ and the sources $t_j$;
    - the quadrature weights $\omega_j$: $h$, and $0$ at nodes that every output leaves out (grid ends, nodes on constant points);
@@ -696,7 +697,7 @@ The merged FMM works as follows:
 
 `execute` raises `ValueError` if the length of the data does not match the grid, and `TypeError` for input that is not a numeric array.
 
-**Warnings.** Built-in kernels with a length scale that the corrections do not handle warn when the grid does not resolve it: the Gaussian, the exponentials and the screened multipole. The Lorentzian and the soft Coulomb kernel warn only if math item 2 sets a bound on the distance of their points from the axis. The accuracy tests set the thresholds.
+**Warnings.** Built-in kernels with a length scale that the corrections do not handle warn when the grid does not resolve it: the Gaussian, the exponentials and the screened multipole. The Lorentzian and the soft Coulomb kernel do not warn: math item 2 sets no bound on the distance of their points from the axis (check L). The accuracy tests set the thresholds.
 
 **`conv.summary()`** returns a text report of:
 
@@ -727,11 +728,11 @@ The merged FMM works as follows:
   - check H as a cross-check of the routes;
   - samples recomputed at 80 digits;
   - mixed families;
-- planner: small cases against mpmath quadrature;
+- planner: small cases against mpmath quadrature, including a complex site $10^{-4}$ steps from the axis, whose float64 rounding stays near machine precision (check L);
 - backends: FMM and FFT against dense, per output; the FMM also against dense on non-uniform source and target points with random quadrature weights, including targets outside the range of the sources;
 - execute: shapes, dtypes, complex data.
 
-**Accuracy matrix.** Every built-in runs on every grid it supports, for $k \in \{2, 6, 10\}$ and $\theta \in \{0, \tfrac12\}$, against its reference. The default run covers each kernel on its natural grid. The full matrix is marked slow.
+**Accuracy matrix.** Every built-in runs on every grid it supports, for $k \in \{2, 6, 10\}$ and $\theta \in \{0, \tfrac12\}$, against its reference. The default run covers each kernel on its natural grid. The full matrix is marked slow. Complex points are tested from $10^{-4}$ to $10$ steps from the axis. With the output on a node, the Lorentzian's error is proportional to $\lambda = a/h$ for $\lambda < 1$, so at a fixed $a$ below $h$ its order is $k - 1$ (check L).
 
 **openAbel cross-check.** When openAbel is installed, an optional test dependency, the Abel kernels are compared with its transforms, including mode $-2$.
 
