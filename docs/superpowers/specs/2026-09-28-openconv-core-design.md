@@ -1,0 +1,896 @@
+# openConv core: design
+
+- **Date:** 2026-09-28.
+- **Status:** approved on 2026-09-28. The design was approved section by section on 2026-09-27 (architecture, kernels, grids, weight engine, planner and backends, errors and tests, and the revised backends after the FFT correction) and on 2026-09-28 (singular data and results; the v2 direction of Section 19 and the interfaces v1 keeps open for it). Milestone M0 updates this spec where its checks require it (Section 17).
+- **Background:** the math, with every check and its numbers, is in `notes/end-corrections.md` (Sections 1 to 11) and `notes/checks.py` (checks A to I). Both are local working notes and are not tracked in git. Section 16 says where their content goes.
+
+## 1. Purpose
+
+openConv v1 is a toolkit for one-dimensional integral transforms
+
+$$
+g(y) = \int K(y, r)\, f(r)\, \mathrm{d}r
+$$
+
+of smooth data $f$ sampled on a grid, with kernels that are singular or nearly singular at points the user declares. Every transform is a plain trapezoidal sum plus a sparse correction,
+
+$$
+g = T f + C f ,
+$$
+
+where $C$ holds end corrections of arbitrary order at every declared point, support boundary and grid end, and $T$ runs on a dense or fast multipole (FMM) backend.
+
+The goals, as set on 2026-09-27:
+
+- arbitrary kernels, with singularities treated directly or moved by a change of grid;
+- automatic end corrections;
+- log grids and mixed grids as used in atomic structure codes;
+- Chebyshev approximations, in the FMM far field and for kernels of the form "singular factor times Chebyshev fit, possibly times an exponential tail";
+- one rule for all singularity types (notes Sections 2 and 6).
+
+A plan also takes the singular structure of its data and of its result (Section 8), so that chains such as Abel transform, convolution, inverse Abel transform stay accurate.
+
+Section 19 sketches the planned next step, quadrature on panels for data given as functions, and lists the interfaces v1 keeps open for it.
+
+openAbel stays a separate, closed package. openConv does not depend on it; its Abel kernels are tested against it.
+
+**Accuracy is per output.** The error of each output is about $\varepsilon \sum_j \lvert K_{ij} f_j \rvert$, relative to what contributes to that output and not to the largest output. An output many decades below the peak keeps its relative accuracy unless its integrand cancels. This is why no default path uses the FFT, whose error scales with the largest output (Section 11).
+
+## 2. Scope
+
+**In v1:**
+
+- Kernels declared as sums of terms: a smooth coefficient times power, odd power and log factors at real or complex points that may depend on $y$ (Section 6). 20 built-in kernels, `Fitted` kernels and `Sampled` kernels.
+- Grids uniform in a variable $t$ with a map $r = \varphi(t)$: `Uniform`, `Log`, `Sinh`, `Atomic` and user maps (Section 7). Data that is even or odd about $r = 0$.
+- Outputs on the input grid, or on it shifted by a fixed fraction $\theta$ of a step.
+- End corrections of order $k$ up to 19 at every declared point, support boundary and grid end. Order 0 is the plain sum, for comparisons.
+- Singular data and singular results: data factors, result factors, and extra families corrected on samples (Section 8).
+- Backends: dense and FMM. The FFT only as an opt-in comparison.
+- Data of shape `(n,)` or `(n, m)`, real or complex. Kernels are real.
+- Diagnostics, tests, one example per built-in kernel, how-to and chain examples, and docs.
+
+**Not in v1:**
+
+- Oscillatory kernels (Hankel, Fourier, Airy). They need the oscillation resolved and a high-frequency FMM.
+- The inverse Abel transform as a whole, which needs $f'$. Kernel 13 is its kernel, and the user supplies the derivative.
+- Kinks and cusps that are not declared, in the data or hidden in a kernel.
+- Grids glued from pieces, arbitrary node arrays, separate input and output grids, and arbitrary output points, in the API. The backends take arbitrary points already (Section 19).
+- Complex kernels.
+- Recomputing the FMM operators at each execute, for $N$ beyond what memory allows.
+- Exact chaining, where a plan hands the Taylor coefficients of its result's singular part to the next plan (Section 8).
+- Data given as a function or as Chebyshev panels, with quadrature on panels. This is the planned v2 direction, and v1 keeps its interfaces open for it (Section 19).
+- `Fitted` kernels in two variables (Section 6.3).
+- The FFT as a default or automatic path.
+
+## 3. Success criteria
+
+1. **Tables.** The weight engine regenerates the stored tables of checks A and E, for $k = 1$ to $19$:
+   - openConv `coeffs_smooth` within $2 \times 10^{-17}$ (absolute);
+   - openAbel `coeffs_inv_sqrt_sing` and row 0 of the three `*_sing_large` tables, exactly;
+   - openAbel `coeffs_inv_sqrt_diff_sq_lin_sing_small` for $n = 0$ to $128$, exactly.
+
+   openAbel's tables are named as in 0.7.0. That release dropped `coeffs_inv_sqrt_sing` as unused; it remains in openAbel's history.
+2. **Order.** For every built-in kernel on every grid it supports, with smooth reference data, the observed order between $h$ and $h/2$ is within $0.3$ of the order the rule predicts for the least regular site ($k + 1 + \alpha$, with the error divided by $\lvert \log h \rvert^{p}$ at sites with $p$ log factors), until the data resolution or rounding limits it.
+3. **Uniform accuracy.** Near merging points, grid ends and declared points the error is at most 10 times the error at outputs far from them. Check F has $10^{-13}$ at every $n$ for the Abel kernel with $k = 6$ and $h = 1/64$.
+4. **Per-output FMM accuracy.** Every FMM output is within $10\, \varepsilon \sum_j \lvert K_{ij} f_j \rvert$ of the dense result, including the tails of exponentially decaying kernels. This holds on non-uniform source and target points too (Section 19).
+5. **Scaling.** FMM execute time and memory grow linearly in $N$ from $10^4$ to $10^6$. Per-pair operators take at most twice $70\, N p$ bytes.
+6. **Chains.** The chain examples (Section 15) reach the accuracy of their single plans when the forms are declared. When a declared family is removed, `estimate_error` shows the lower order.
+7. **Cross-check.** The Abel built-ins agree with openAbel within the tolerances of both.
+8. **Engineering.** CI passes on the matrix of Section 14, `mkdocs build --strict` passes, and a test runs every example.
+
+## 4. Method in brief
+
+### 4.1 The rule
+
+This summarizes notes Sections 2, 3 and 6.
+
+At a site (a declared point, a support boundary or a grid end), measure $t$ in grid units, $\xi = (t - t_*)/h$. The nodes sit at $\xi_j = j + \theta$ with $0 \le \theta < 1$.
+
+Split the integrand into two parts:
+
+- $W$, the product of the declared factors within reach of the site;
+- $u$, everything else: the coefficient, the far factors, the grid distortion, $\varphi'$ and the data.
+
+If the exponents in $W$ add up to $p$, then $W = h^p\, w(\xi)$ and
+
+$$
+\int W u \,\mathrm{d}t \approx h \sum_{\xi_j \ne 0} W(\xi_j)\, u(\xi_j) + h^{1 + p} \sum_{j \in S} d_j\, u(\xi_j) .
+$$
+
+The first sum leaves out a node on the site. The weights solve
+
+$$
+\sum_{j \in S} d_j\, (j + \theta)^m = -Z_m, \qquad m = 0, \dots, k - 1,
+$$
+
+with the regularized moments of $w$ over the sides of the site (Section 9):
+
+$$
+Z_m = \operatorname{reg} \Bigl[ \sum_{\xi_j \ne 0} w(\xi_j)\, \xi_j^{\,m} - \int w(\xi)\, \xi^m \,\mathrm{d}\xi \Bigr] .
+$$
+
+Two cases:
+
+- **One factor.** For $w = \xi^{\alpha}$ on one unbounded side, $Z_m = \zeta(-\alpha - m, a)$, with $a = 1$ for $\theta = 0$ and $a = \theta$ otherwise (Navot 1961). The error is $O(h^{k + 1 + \alpha})$.
+- **Log factors.** They make $h^p$ a polynomial in $\log h$, and the weights come as one set per power of $\log h$. For a single log this is $d_j \log h + e_j$ with $\sum_j e_j (j + \theta)^m = \zeta'(-\alpha - m, a)$.
+
+The weights depend only on $w$, the sides, $\theta$, the stencil $S$ and $k$. They do not depend on $h$, the coefficient or the data.
+
+This one rule does three things:
+
+- It reproduces the stored openConv and openAbel tables (checks A and E).
+- It handles merging points. For the Abel kernel at small $y$, $w_n(\xi) = (n + \xi)/\sqrt{\xi(\xi + 2n)}$ with $n = y/h$, and the error is about $10^{-13}$ uniformly in $y$ (check F).
+- It applies unchanged on mapped grids (check C).
+
+**Moments.** Three routes compute $Z_m$ (notes Section 6):
+
+- closed forms (Hurwitz $\zeta$, $\zeta'$, digamma) for a single factor with unbounded sides;
+- finite sums and integrals when a grid end is within reach;
+- otherwise, for each unbounded side, the Abel-Plana formula
+
+$$
+Z_m = \tfrac12 F(a) - 2 \int_0^\infty \frac{\operatorname{Im} F(a + \mathrm{i} t)}{e^{2\pi t} - 1}\, \mathrm{d}t - \int_0^a F(\xi)\, \mathrm{d}\xi,
+\qquad F(\xi) = w(\xi)\, \xi^m ,
+$$
+
+  which needs $w$ analytic for $\operatorname{Re} \xi \ge a$. At 40 digits it matches the large-$n$ series to $10^{-39}$ up to $n = 128$ and at $\theta = \tfrac12$ (check H). It costs about $0.1$ s per moment.
+
+### 4.2 Grids
+
+This summarizes notes Section 7.
+
+The toolkit integrates in $t$:
+
+$$
+g(y) = \int K\bigl(y, \varphi(t)\bigr)\, f\bigl(\varphi(t)\bigr)\, \varphi'(t)\, \mathrm{d}t .
+$$
+
+A map keeps the type of each singular point and moves its location. The factor $\lvert \varphi(t) - \varphi(\tau) \rvert^{\alpha}$ is $\lvert t - \tau \rvert^{\alpha}$ times a smooth factor, so the same weights apply in $t$ and the distortion goes into $u$ (check C).
+
+Where a declared point lands decides the weight class. Take Abel's $r = -y$:
+
+- on Uniform and Sinh grids it lies at $t = -s$, so the weights form tables in $n$;
+- on a Log grid it lies at $t = s + \mathrm{i}\pi$, and universal weights serve every $y$ (check G);
+- on an Atomic grid it lies between nodes, so the weights are computed per site (math item 4).
+
+### 4.3 Singular data and singular results
+
+This summarizes notes Section 10.
+
+Results turn singular where declared points meet as $y$ varies. Near such a $y_*$,
+
+$$
+g(y) = g_0(y) + \lvert y - y_* \rvert^{\gamma} \bigl( \log \lvert y - y_* \rvert \bigr)^{p}\, g_1(y), \qquad \gamma = 1 + \sum_i \alpha_i ,
+$$
+
+where the sum runs over the factors that meet, and $g_0$ and $g_1$ are smooth. The next plan in a chain then sees data with extra families.
+
+Let the integrand near an end at $x = 0$ be $\Phi(x) = \sum_c x^{\gamma_c}\, u_c(x)$, known only as samples $\Phi_j$, with $\gamma_0 = 0$ for the smooth part. The correction $h \sum_{j \in S} e_j \Phi_j$ corrects every family at once if
+
+$$
+\sum_{j \in S} e_j\, (j + \theta)^{\gamma_c + m} = -\zeta(-\gamma_c - m, a), \qquad m < k - \lceil \gamma_c \rceil ,
+$$
+
+for every $c$. Logs follow from the derivative in $\gamma$, and near kernel points the right side becomes $-Z^{(c)}_m$.
+
+Check I shows that this works, at a cost:
+
+- The weights grow, up to $2 \times 10^5$ at $k = 10$ with minimum-norm stencils twice as wide. For smooth data at $k = 10$ they are $7$.
+- The accuracy stays high. At $k = 10$, $N = 80$ and noise of $10^{-16}$, the error is $6.3 \times 10^{-13}$ for the family $x^{1/2}$ and $1.4 \times 10^{-14}$ for $x^2 \log x$.
+
+## 5. Architecture
+
+### 5.1 Layers
+
+```
+plan (once, in Python; the only place kernels are evaluated)
+
+  Kernel ----+
+  Grid ------+
+  Forms -----+--> Planner --> local problems --> Weight engine --> weights
+  k, theta --+       |                           (mpmath, .npy cache)
+                     +--> C: scipy.sparse; weights times the smooth part at stencil nodes
+                     +--> T: points and quadrature weights (trapezoidal in v1), on a backend:
+                             dense | FMM   (FFT: opt-in comparison only)
+
+execute (many times; no kernel calls)
+
+  g = T f + C f
+```
+
+Each unit has one job, a small interface and few dependencies:
+
+| unit | does | depends on |
+|---|---|---|
+| `grids` | maps $\varphi$, $\varphi'$, $\varphi^{-1}$ (complex-capable), nodes, output points | NumPy |
+| `kernels` | declarations (terms, factors, `value`, support, flags), the catalogue, `Fitted`, `Sampled` | NumPy, SciPy special functions |
+| `forms` | data and result factors, extra families | the factor types of `kernels` |
+| `weights` | pure function from a local problem in grid units to weights; moment cache | mpmath, NumPy |
+| `trapezoid` | the v1 rule: lists sites, builds $C$, gives the points and quadrature weights of $T$ | `grids`, `kernels`, `forms`, `weights` |
+| `plan` | `Conv`: checks, folds, applies forms, maps points to $t$, calls the rule and the backend | all of the above |
+| `backends` | apply $T$ from kernel values in $t$ at given points with quadrature weights: dense, FMM (Cython), FFT (comparison) | NumPy, SciPy, Cython |
+| `diagnostics` | `summary`, `estimate_error` | `plan` |
+
+The weight engine knows nothing of grids, kernels or data. The backends know nothing of grids or correction weights: they take points and quadrature weights. Both can be tested alone.
+
+### 5.2 Module layout
+
+```
+src/openconv/
+  __init__.py      Conv, Kernel, Term, power, log, Form, grids, kernels
+  grids.py         maps and grids
+  kernels/         Kernel, Term and factors; built-in catalogue; Fitted; Sampled
+  forms.py
+  weights/         linear solves, moments (routes), mixed families, cache, shipped tables
+  trapezoid.py     the v1 rule: sites, stencils, C, the points of T
+  plan.py          Conv: checks, folding, forms, points in t
+  diagnostics.py
+  backends/        dense.py, fmm.pyx, fft.py (comparison only)
+tests/  examples/  docs/
+```
+
+Planning is Python. Kernels are vectorized callables evaluated on whole arrays, and only at plan time, so a NumPy kernel stays within a small factor of a Cython one. The FMM is Cython. Built-in kernels move to Cython only where a plan-time benchmark shows it matters, most likely in the FMM setup.
+
+### 5.3 Public API
+
+```python
+conv = oc.Conv(kernel, grid, order=6, output_shift=0.0, eps=1e1 * machine_epsilon,
+               parity=None, backend="auto", data=None, result=None)
+g = conv.execute(f)
+```
+
+| argument | default | meaning |
+|---|---|---|
+| `kernel` | | a `Kernel`: user-declared, built-in, `Fitted` or `Sampled` |
+| `grid` | | a grid from `oc.grids` |
+| `order` | `6` | $k$, from 0 to 19. Order 0 gives the plain sum without corrections, for comparisons |
+| `output_shift` | `0.0` | $\theta$: outputs sit at $\varphi(t_0 + (i + \theta) h)$, with $0 \le \theta < 1$ |
+| `eps` | $10 \times$ machine epsilon | FMM accuracy per output, as in openAbel |
+| `parity` | `None` | `"even"` or `"odd"`: the data is even or odd about $r = 0$ |
+| `backend` | `"auto"` | `"auto"` (dense up to $n = 2000$, FMM above), `"dense"`, `"fmm"`, `"fft"` (comparison only) |
+| `data` | `None` | a `Form`: `execute` takes samples of $f/S$ |
+| `result` | `None` | a `Form`: `execute` returns samples of $g/R$ |
+
+Choices behind the defaults:
+
+- **Order 6.** The notes' checks run at $k = 6$. For smooth data the weights stay below 1 at $k = 6$, so noise is not amplified. openAbel defaults to 2 and the 2020 openConv to 1.
+- **The name `output_shift`.** openAbel's `shift` means something else: the offset of the grid from $r = 0$. Here that offset is the grid's `start` (Section 7).
+
+`conv` also has these members:
+
+- `conv.y`: the output points in $r$.
+- `conv.output_grid`: the grid of the outputs, to use as the next plan's grid in a chain.
+- `conv.summary()` and `conv.estimate_error(f)`: see Section 13.
+
+Examples:
+
+```python
+import numpy as np
+import openconv as oc
+
+grid = oc.grids.Log(r0=1e-6, h=0.02, n=1500)
+abel = oc.Conv(oc.kernels.abel(), grid)
+g = abel.execute(np.exp(-grid.r**2))
+```
+
+The same kernel declared by hand:
+
+```python
+abel = oc.Kernel(
+    oc.Term(lambda y, r: 2.0,
+            oc.power(1, at=0),                 # the zero of 2r meets the merged pole at y = 0
+            oc.power(-0.5, at=lambda y: y),
+            oc.power(-0.5, at=lambda y: -y)),  # outside the domain, but close at small y
+    support="r > y",
+    homogeneous=0,                             # shares weights and FMM operators on Log grids
+)
+```
+
+A Lorentzian, whose poles at $y \pm \mathrm{i} a$ are one declaration:
+
+```python
+a = 0.05
+lorentzian = oc.Kernel(
+    oc.Term(lambda y, r: a / np.pi, oc.power(-2, at=lambda y: y + 1j * a)),
+    difference=True,
+)
+```
+
+## 6. Kernels
+
+Kernel objects hold no grid, and planning does not change them: a plan keeps its own fits, samples and flag checks. So one kernel serves plans on several grids, and later on panels (Section 19). `Sampled` kernels are the exception, because their values belong to one grid.
+
+### 6.1 Declaring a kernel
+
+```python
+oc.Kernel(*terms, value=None, support="all", difference=False, homogeneous=None)
+oc.Term(coefficient, *factors, support=None)
+oc.power(alpha, at, odd=False, logs=0)   # |r - s|^alpha (log|r - s|)^logs; odd: sign(r - s)|r - s|^alpha
+oc.log(at)                               # log|r - s|, the same as power(0, at, logs=1)
+```
+
+**Terms and coefficients.** A kernel is a sum of terms. Each term is a coefficient $c(y, r)$ times factors.
+
+- The coefficient is a number or a vectorized callable $c(y, r)$. A callable takes arrays `y` and `r` that broadcast against each other and returns an array of the broadcast shape, or a scalar.
+- It must be smooth wherever the term is corrected (rule 4 below).
+
+**Factors.** A factor sits at a point $\sigma$, given in $r$ as a number or as a vectorized callable $\sigma(y)$. It has one of three forms:
+
+- `power(alpha, at=s)`: $\lvert r - \sigma \rvert^{\alpha}$, optionally with $(\log \lvert r - \sigma \rvert)^{\text{logs}}$;
+- the odd version, `odd=True`: $\operatorname{sign}(r - \sigma)\, \lvert r - \sigma \rvert^{\alpha}$. Here $\alpha = -1$ gives a principal value and $\alpha = 0$ a jump;
+- `log(at=s)`: $\log \lvert r - \sigma \rvert$.
+
+**Complex points.** A point may be complex. On real $r$:
+
+- $\lvert r - \sigma \rvert^{\alpha}$ means $\bigl((r - \sigma)(r - \bar\sigma)\bigr)^{\alpha/2}$, so one declaration covers the conjugate pair;
+- $\log \lvert r - \sigma \rvert$ means $\tfrac12 \log\bigl((r - \sigma)(r - \bar\sigma)\bigr)$;
+- the odd version needs a real point.
+
+Examples:
+
+- the Lorentzian is $(a/\pi)$ `power(-2, at=y + 1j*a)`;
+- the soft Coulomb kernel is `power(-1, at=y + 1j*eps)`;
+- $1/(r^2 + c^2)$ is `power(-2, at=1j*c)`.
+
+**`value`.** An optional vectorized callable that gives the full kernel. $T$ sums `value` when it is given, and the terms otherwise.
+
+**Support.** `support` is `"all"`, `"r > y"` or `"r < y"`. The correction at a support boundary is one-sided. A term's own `support` overrides the kernel's, for kernels made of pieces.
+
+**Flags.** They are checked on sample points at plan time.
+
+- `difference=True` states $K(y, r) = \kappa(y - r)$.
+- `homogeneous=q` states $K(\lambda y, \lambda r) = \lambda^q K(y, r)$ for $\lambda > 0$.
+
+They let the planner share weights between sites and the FMM share operators between boxes.
+
+### 6.2 Rules for declarations
+
+1. **Every nearby point.** Declare every point where the kernel is singular or has a kink and that can come within reach of the grid. This includes points outside the domain, such as Abel's $r = -y$. A point that is not declared cannot be corrected.
+2. **Zeros.** Declare zeros that meet a singular point. Abel's $2r$ is `power(1, at=0)`, because at $y = 0$ it cancels the merged pole $\lvert r \rvert^{-1}$.
+3. **Terms near the points.** The terms add up to the kernel near every declared point. When they hold only near the points, pass `value`. An example is the thin disc, $A \log \lvert r - y \rvert + B$ from a series.
+4. **Smooth coefficients.** A term's coefficient must be smooth over the stencil at every site where the term is corrected. This includes a few nodes past its support boundary, because stencils use nodes on both sides of a site where data exists there. A coefficient with singular points of its own declares them as factors.
+5. **Kinks.** A declared kink is a factor with $\alpha = 1$, when the kernel splits into smooth parts: $e^{-\kappa \lvert x \rvert} = \cosh(\kappa x) - \lvert x \rvert \sinh(\kappa x)/x$. When such a split puts singularities into the parts, declare the pieces as terms with their own support instead. For $r_<^l / r_>^{l+1}$ both parts of the split have a pole at $r = 0$, which the kernel itself does not have.
+
+### 6.3 Fitted kernels
+
+```python
+oc.kernels.Fitted(smooth, *factors, difference=False, homogeneous=None,
+                  support="all", tail=None, tol=1e-14)
+```
+
+A black-box smooth part times declared factors, for the case "singular factor times Chebyshev fit, possibly times an exponential tail". In v1 the smooth part is a function of one variable:
+
+- **Difference kernels:** $K(y, r) = s(y - r) \prod_c F_c(y, r)$.
+- **Homogeneous kernels:** $K(y, r) = y^{\,q - \sum_c \alpha_c}\, s\bigl(\log(r/y)\bigr) \prod_c F_c(y, r)$, where $\log(r/y)$ is the offset in $t$ on a Log grid.
+
+Here $F_c$ are the declared factors, with their points in $r$ as for `Kernel`.
+
+- **The fit.** At plan time, the plan fits $s$ with piecewise Chebyshev series on the range of offsets its grid needs, to relative accuracy `tol`, and keeps the fit. It fits each side of $0$ separately. After the fit, the black box is not called again.
+- **`smooth`.** Any vectorized callable, including a `numpy.polynomial.Chebyshev` series.
+- **`tail=kappa`.** States that $s$ decays like $e^{-\kappa \lvert x \rvert}$. The fit is then of $s(x)\, e^{\kappa \lvert x \rvert}$, which keeps its relative accuracy in the tail, and $\kappa$ is the FMM's exact shift rate.
+
+### 6.4 Sampled kernels
+
+```python
+oc.kernels.Sampled(values, difference=True, parity=None, support="all", form=None)
+oc.kernels.Sampled(values, homogeneous=q, support="all", form=None)
+```
+
+The middle step of a chain convolves two computed functions, for example the Abel transforms of both inputs. For a difference kernel on a Uniform grid, and for a homogeneous kernel on a Log grid, the plan needs the kernel only at grid offsets in $t$. So the samples serve directly, as the 2020 `kernelIn` did.
+
+**The samples.** `values` holds the kernel at the offsets of the plan, in increasing order, for $m = 0, \dots, 2n - 2$:
+
+- **Difference kernel on a Uniform grid:** `values[m]` $= \kappa\bigl((m - (n - 1) + \theta)\, h\bigr)$, the offsets $y_i - r_j$.
+- **Even or odd difference kernel** (`parity="even"` or `"odd"`, the parity of $\kappa$): `values[m]` $= \kappa\bigl((m + \theta) h\bigr)$ for $m = 0, \dots, n - 1$ only. The negative offsets follow from the parity, which needs $\theta = 0$ or $\tfrac12$.
+- **Homogeneous kernel on a Log grid:** `values[m]` $= K\bigl(1, e^{(m - (n - 1) - \theta) h}\bigr)$, the ratios $r_j / y_i$, and $K(y, r) = y^q K(1, r/y)$.
+
+**`form`.** A `Form` (Section 8) for the kernel's own singular structure, in the kernel's own variable: $x = y - r$ for a difference kernel, with its point at $x = 0$, and $\rho = r/y$ for a homogeneous kernel, with its point at $\rho = 1$. Its factors $S$ mean that `values` holds samples of $\kappa / S$, or of $K(1, \rho) / S$. Its extra families are corrected like data families.
+
+**Interpolation.** $T$ and the corrections use the samples as they are. The FMM far field needs kernel values between samples. It interpolates them locally with equidistant polynomials, in log scale where the samples are positive, as the 2020 FMM did. Far-field pairs are away from the kernel's point, so the samples are smooth there. Math item 7 measures the error this adds.
+
+### 6.5 Built-in catalogue
+
+| # | constructor | $K(y, r)$ | singular points | structure | natural grid | reference |
+|---|---|---|---|---|---|---|
+| 1 | `gaussian(sigma)` | $e^{-(y - r)^2 / (2\sigma^2)}$ | none | difference | `Uniform` | Gaussian |
+| 2 | `lorentzian(a)` | $\frac{a}{\pi ((y - r)^2 + a^2)}$ | poles at $y \pm \mathrm{i} a$ | difference | `Uniform` | Voigt |
+| 3 | `soft_coulomb(eps)` | $((y - r)^2 + \varepsilon^2)^{-1/2}$ | branch points at $y \pm \mathrm{i} \varepsilon$ | difference | `Uniform` | mpmath |
+| 4 | `exponential(kappa)` | $e^{-\kappa \lvert y - r \rvert}$ | kink at $y$ | difference | `Uniform` | erfc |
+| 5 | `causal_exponential(tau)` | $e^{-(y - r)/\tau}$, $r < y$ | jump at $y$ | difference | `Uniform` | erfc |
+| 6 | `running_integral()` | $1$, $r < y$ | jump at $y$ | difference | `Uniform` | erf |
+| 7 | `riesz(alpha)` | $\lvert y - r \rvert^{-\alpha}$, $0 < \alpha < 1$ | power at $y$ | difference | `Uniform` | ${}_1F_1$ |
+| 8 | `riemann_liouville(nu)` | $(y - r)^{\nu - 1} / \Gamma(\nu)$, $r < y$ | one-sided power at $y$ | difference | `Uniform` | incomplete $\Gamma$ |
+| 9 | `logarithmic()` | $\log \lvert y - r \rvert$ | log at $y$ | difference | `Uniform` | mpmath |
+| 10 | `hilbert()` | $\frac{1}{\pi (y - r)}$ | principal value at $y$ | difference | `Uniform` | Dawson |
+| 11 | `finite_hilbert()` | $\frac{1}{\pi (y - r)}$ on $[-1, 1]$ | principal value at $y$, meets the ends | difference | `Uniform` | log formula |
+| 12 | `abel()` | $\frac{2r}{\sqrt{r^2 - y^2}}$, $r > y$ | power at $y$, meets $-y$ | homogeneous, $q = 0$ | `Log` | Gaussian |
+| 13 | `abel_inverse_kernel()` | $\frac{1}{\sqrt{r^2 - y^2}}$, $r > y$ | as 12 | homogeneous, $q = -1$ | `Log` | $K_0$ |
+| 14 | `cormack(n)` | $\frac{2r\, T_n(y/r)}{\sqrt{r^2 - y^2}}$, $r > y$ | as 12 | homogeneous, $q = 0$ | `Log` | Hermite times Gaussian |
+| 15 | `erdelyi_kober(nu)` | $\frac{2r\, (r^2 - y^2)^{\nu - 1}}{\Gamma(\nu)}$, $r > y$ | power at $y$, meets $-y$ | homogeneous, $q = 2\nu - 1$ | `Log` | Gaussian |
+| 16 | `stieltjes()` | $\frac{1}{y + r}$ | pole at $-y$, meets the end $r = 0$ | homogeneous, $q = -1$ | `Log` | mpmath |
+| 17 | `kramers_kronig()` | $\frac{2}{\pi} \frac{r}{r^2 - y^2}$ | principal value at $y$, pole at $-y$ | homogeneous, $q = -1$ | `Log` | Dawson |
+| 18 | `multipole(l)` | $r_<^l / r_>^{l + 1}$ | kink at $y$ | homogeneous, $q = -1$ | `Log` | erf ($l = 0$) |
+| 19 | `screened_multipole(l, kappa)` | $(2l + 1)\, \kappa\, i_l(\kappa r_<)\, k_l(\kappa r_>)$ | kink at $y$ | none | `Atomic` | erfc ($l = 0$) |
+| 20 | `thin_disc()` | $\frac{4r}{r + y}\, K\bigl(\frac{4ry}{(r + y)^2}\bigr)$ | log at $y$, meets $-y$ | homogeneous, $q = 0$ | `Log` | Kuzmin disc |
+
+Conventions and notes:
+
+- **Special functions.** $r_< = \min(r, y)$ and $r_> = \max(r, y)$. The modified spherical Bessel functions are $i_l(x) = \sqrt{\pi/(2x)}\, I_{l + 1/2}(x)$ and $k_l(x) = \sqrt{2/(\pi x)}\, K_{l + 1/2}(x)$, so kernel 19 tends to kernel 18 as $\kappa \to 0$. In kernel 20, $K(m)$ is the complete elliptic integral of the first kind with parameter $m$, as in `scipy.special.ellipk`.
+- **References.** Every closed-form reference agrees with mpmath quadrature at $y = 0.3$ and $1.7$.
+- **Grids.** Each built-in lists the grids it supports, and the accuracy tests cover exactly those. The natural grid is the grid of its default test and its example.
+- **Declarations.** Kernels 18 and 19 are declared as two pieces with their own support (rule 5). For the kernels of math item 1 (4, 7, 9, 10 and 17 to 20), that check fixes the declaration.
+- **Shipped tables.** Built-ins ship the moments of their universal weights and of their tables in $n$, for $\theta = 0$ and $\tfrac12$ (Section 9.5). Moments that depend on a parameter are computed at first use: those of the free exponents (7, 8, 15) and those of the complex points, whose distance from the axis is set by $a/h$ or $\varepsilon/h$ (2, 3).
+
+## 7. Grids
+
+```python
+oc.grids.Uniform(h=0.01, n=1000, start=0.0)       # r_j = start + jh
+oc.grids.Log(r0=1e-6, h=0.02, n=1500)             # r_j = r0 e^(jh)
+oc.grids.Sinh(r0=0.01, h=0.02, n=800, t0=0.0)     # r_j = r0 sinh(t0 + jh)
+oc.grids.Atomic(r0=0.01, h=0.02, n=800, t0=0.0)   # r_j = r0 (e^(t0 + jh) - 1)
+oc.grids.Mapped(phi, dphi, inverse, h=0.01, n=1000, t0=0.0)
+```
+
+**Nodes and maps.**
+
+- Every grid has nodes $t_j = t_0 + jh$ for $j = 0, \dots, n - 1$ and a map $r = \varphi(t)$.
+- `Sinh` and `Atomic` take `t0 = h/2` for grids that start half a step from $r = 0$ in $t$. For `Uniform`, `start` is $t_0$.
+- A grid exposes `t`, `r`, `h`, `n` and its map as `grid.map`, an object with $\varphi$, $\varphi'$ and $\varphi^{-1}$ that other node layouts can reuse (Section 19). `grid.shifted(theta)` gives the grid of the outputs.
+- A user map gives $\varphi$, $\varphi'$ and $\varphi^{-1}$. All three are vectorized and analytic and accept complex arguments, and $\varphi$ is increasing on the real axis. Complex arguments are needed because declared points can be complex or map to complex $t$.
+
+**Outputs.** They sit at $\varphi(t_0 + (i + \theta) h)$ for $i = 0, \dots, n - 1$. On a Log grid the shift is a fixed ratio.
+
+**Ends.** The integral runs over the range of the grid, from $\varphi(t_0)$ to $\varphi(t_{n-1})$. Data outside it counts as zero, except for its mirror image under parity. Both ends of every grid get end corrections automatically. A Log grid has no $r = 0$, so an integral that starts at $0$ misses $[0, r_0]$. The user chooses $r_0$; each decade of $r$ costs about $2.3/h$ nodes.
+
+**Parity.** `parity="even"` or `"odd"` declares the data even or odd about $r = 0$.
+
+- The planner folds the kernel into $K(y, r) \pm K(y, -r)$ on $r > 0$, as `symData` did in 2020. The mirrored points are declared automatically, so the Hilbert kernel with odd data becomes the Kramers-Kronig kernel, up to sign.
+- Parity needs a grid that starts at $r = 0$ or half a step from it, or a Log grid.
+- Stencils use mirrored nodes where the map is odd about $r = 0$: Uniform with `start` $0$ or $h/2$, and Sinh with `t0` $0$ or $h/2$. On other grids the stencils stay inside the grid.
+- openAbel's `shift=0.5` is `Uniform(h, n, start=h/2)` with `parity="even"` and `output_shift=0`.
+
+**Where Abel's $r = -y$ lands**, with $y = \varphi(s)$:
+
+| grid | $r = -y$ lies at | weights needed |
+|---|---|---|
+| Uniform | $t = -s$ | table in $n = s/h$ |
+| Log | $t = s + \mathrm{i} \pi$, far from the axis | one set for every $y$ |
+| Sinh | $t = -s$ | the same table in $n$ |
+| Atomic | $t = \ln(1 - y/r_0)$, between nodes for $y < r_0$ | per site near $r = 0$ (math item 4) |
+
+## 8. Forms: singular data and singular results
+
+```python
+oc.Form(*factors, extra=())
+```
+
+A form describes a function, independent of the grid, as
+
+$$
+f(r) = S(r) \Bigl[ f_0(r) + \sum_e R_e(r)\, f_e(r) \Bigr] ,
+$$
+
+where $f_0$ and $f_e$ are smooth and the declared parts are:
+
+- the factors $S$: `power` and `log` factors at constant real or complex points;
+- the extra families $R_e$: single factors, listed in `extra`.
+
+**Data form (`data=`).** `execute` takes the samples of $f/S$.
+
+- $S$ becomes one more factor of every term. It needs no new kind of weight, only new sites where its point meets kernel points and grid ends (math item 3).
+- The extra families are corrected on the samples with mixed weights (Section 9.4).
+
+**Result form (`result=`).** `execute` returns the samples of $g/R$, where $R$ is the product of the factors.
+
+- Each term's coefficient gains the factor $1/R(y)$.
+- At outputs where $R$ is zero or infinite, the row is the limit of the local problem as the output approaches that point (math item 8).
+- `extra` lists the families that $g/R$ still carries. In this plan it does not change the numbers: it is there for the next plan in a chain, which takes this form as its data form. `summary()` compares it with the predicted meeting points and warns about predicted families that are missing.
+
+**Chains.** The samples a plan returns are the samples the next plan takes, when:
+
+- the next plan's data form is the previous plan's result form;
+- its grid is the previous `output_grid`.
+
+**Example: openAbel's modified forward transform** (`forward_backward=-2`). It is the kernel $2y/\sqrt{r^2 - y^2}$ with data factor $r^{-2}$ and result factor $y^{-1}$:
+
+```python
+proj = oc.Conv(
+    oc.Kernel(oc.Term(lambda y, r: 2 * y,
+                      oc.power(-0.5, at=lambda y: y),
+                      oc.power(-0.5, at=lambda y: -y)),
+              support="r > y"),
+    grid,
+    data=oc.Form(oc.power(-2, at=0)),                  # execute takes h, where E = h / r^2
+    result=oc.Form(oc.power(-1, at=0),                 # returns H = y g, which is finite at y = 0
+                   extra=[oc.power(4, at=0, logs=1)]), # H still has y^4 log y
+)
+H = proj.execute(h)
+```
+
+**Where results become singular.** At every $y_*$ where declared points meet, `summary()` lists the meeting and the predicted leading exponent $\gamma = 1 + \sum \alpha$ (Section 4.3), with a log where $\gamma + m$ hits a power of the regular series. Meetings are of four kinds:
+
+- kernel points with data points;
+- kernel points with each other;
+- points with grid ends or support boundaries;
+- complex points with the real axis.
+
+The rule gives a superset of the terms, because cancellations such as the zeros of the Beta function remove some (notes Section 10).
+
+**Results are not split into parts.** The split $g = g_0 + \lvert y - y_* \rvert^{\gamma} g_1$ is fixed only asymptotically at $y_*$. Taking a local polynomial for $g_1$ from $k$ nodes and extending it over $L$ nodes multiplies rounding errors by about $(2L)^k$. So a plan returns samples of $g$ or $g/R$, and passes the families on as declarations.
+
+**Not in v1: exact chaining.** The earlier plan knows the smooth input near $y_*$, and the Taylor coefficients of $g_1$ follow from it with constants such as the Beta values in the notes. Handing them to the next plan would replace the fit from samples and keep the weights small, but it needs these constants for each kind of meeting.
+
+## 9. Weight engine
+
+### 9.1 Local problem
+
+The planner hands the engine a local problem in grid units. It never sees the data, the coefficients or $h$. The problem names its rule, in v1 always the corrected trapezoidal rule, and has four parts:
+
+- **$w$:** the declared factors within reach of the site, with their types, exponents, log powers and positions. Positions can be real or complex.
+- **Sides:** left and right. Each is absent, unbounded, or ends at a grid end $n$ steps away.
+- **Rule inputs:** the offset $\theta$, the stencil $S$ and the order $k$.
+- **Families:** for mixed weights only, the exponents and log powers of the extra families and their positions.
+
+The engine returns the weights: one set per power of $\log h$, and for mixed weights the $e_j$ of Section 4.3.
+
+**Stencils.** $S$ is $k$ consecutive nodes, $S_+ = \{-\lfloor (k - 1)/2 \rfloor, \dots, \lfloor k/2 \rfloor\}$ around the site. Where data does not exist on one side it is shifted to stay inside the grid, one-sided at a grid end. Mirrored nodes count as data when parity applies. The tests also use $S_-$, to reproduce openAbel's `coeffs_inv_sqrt_sing`. Extra families use wider stencils (Section 9.4).
+
+**Reach.** Points and grid ends within reach $R$ of a site join its local problem. Beyond $R$, the site uses universal weights and the far points go into $u$. $R$ depends on $k$ and `eps` and comes from an error estimate (math item 5). openAbel's tables stop at $n = 128$ and interpolate in $1/n$ beyond.
+
+### 9.2 Routes
+
+All routes run in mpmath at 40 digits, the precision at which the rule reproduced openAbel's tables bit for bit up to $k = 19$. The weights are rounded to double at the end.
+
+- **Closed forms:** Hurwitz $\zeta$, $\zeta'$ and digamma (for principal values), for a single factor with unbounded sides. These give the universal weights.
+- **Finite sums and integrals:** used directly when a grid end is within reach.
+- **Abel-Plana:** for unbounded sides with other points within reach, which covers merging pairs and complex points near the axis. It needs $w$ analytic from the first node of each side on. That holds when the other points lie outside the summed range, as they do for all 20 built-ins.
+
+The large-$n$ zeta series stays a cross-check in the tests.
+
+### 9.3 Weight classes and cost
+
+| class | when | first use |
+|---|---|---|
+| universal | nothing else within reach | under $0.1$ s |
+| table in $n$ | gaps that change by whole steps from output to output (Uniform, Sinh) | up to about 4 min for $n \le 128$, per $\theta$ |
+| per site | non-integer gaps at a few sites (Atomic near $r = 0$) | about 2 s per site |
+| Chebyshev in a parameter | a gap that changes at many sites (complex points on mapped grids) | one table per factor structure (math item 6) |
+
+A first use of a few minutes is acceptable.
+
+### 9.4 Mixed weights for extra families
+
+The weights of Section 4.3 treat all families at once, on the samples. Square systems (as many nodes as conditions) give weights up to $3 \times 10^9$ at $k = 10$ and stall under noise. Minimum-norm weights on stencils twice as wide stay at or below $2 \times 10^5$ but need the data resolved over more nodes (check I). Math item 9 fixes the stencil width for each family and order.
+
+Families with $\gamma_c \ge k$ need no correction.
+
+### 9.5 Cache and shipped tables
+
+- **Moments, not weights.** The engine caches moments $Z_m$ for $m < 20$. One set serves every $k \le 19$ and every stencil. A solve takes about $0.014$ s.
+- **Location.** Moments go into `.npy` files in `$OPENCONV_CACHE_DIR` if it is set, and otherwise in `platformdirs.user_cache_dir("openconv")`.
+- **Files.** Each file is keyed by a hash of the local problem in canonical form, including its rule and a format version, so that other rules (Section 19) and later formats get their own files. Files are written atomically (a temporary file, then a rename), so parallel processes can share the cache.
+- **Shipped tables.** Built-in kernels ship the moments of their universal weights and tables in $n$ for $\theta = 0$ and $\tfrac12$ as package data (Section 6.5). The engine generates them at release time.
+
+### 9.6 Validation
+
+The tests regenerate every stored table the rule reproduces (checks A to E).
+
+Two groups of tables are not matched yet:
+
+- The $\theta = \tfrac12$ tables: openAbel's `*_sing_small_half_shift` and openConv's `coeffs_smooth_halfShift`. They are not checked yet; M0 checks them.
+- openAbel's `coeffs_inv_sqrt_diff_sq_sing_small` and `coeffs_inv_sqrt_diff_sq_y2_over_r2_sing_small` for $n \le \lfloor k/2 \rfloor$. The notebook computed them by least squares in a different basis.
+
+Where a table is not matched, the tests compare accuracy against closed forms instead.
+
+## 10. Planner
+
+The planner runs in Python, once per `Conv`. It takes these steps:
+
+1. **Check** the inputs and declarations (Section 13).
+2. **Fold** the kernel if `parity` is set, and declare the mirrored points.
+3. **Apply the forms.** Data factors join every term, and the result factor divides every coefficient.
+4. **Map** every declared point of every output to $t$: $\tau = \varphi^{-1}(\sigma(y_i))$.
+5. **List the sites** of each output. A site is one of:
+   - a declared point within reach of the grid's real range, where a complex point counts by its distance from the axis;
+   - a support boundary;
+   - a grid end.
+
+   Sites within reach of each other merge into one local problem.
+6. **Correct each site.**
+   - Split the factors into $W$ and $u$. The coefficient, the far factors, the distortion and $\varphi'$ go into $u$.
+   - Take $\theta$ from the site's position relative to the nodes.
+   - Choose the stencil and get the weights from the engine.
+   - For each stencil node $t_j$, at offset $\ell$ from the site, add $h^{1 + p} d_\ell\, \tilde u_i(t_j)$ to $C_{ij}$. Here $\tilde u$ is $u$ without the data, and $d_\ell$ has the powers of $\log h$ summed in.
+7. **Nodes on sites.** For output $i$, $T$ leaves out every node that lies on one of its sites (within $10^{-12} h$): on a declared point, a support boundary or a grid end. $C$ carries the full weight there:
+   - at one-sided sites, the weights include the node's share, as the $\tfrac12$ of the trapezoidal end weight;
+   - at two-sided sites, $C$ adds $h$ times the terms without a factor at that point.
+8. **Build $T$** on the backend. The planner hands it points, not a grid:
+   - the targets $s_i$ and the sources $t_j$;
+   - the quadrature weights $\omega_j$: $h$, and $0$ at nodes that every output leaves out (grid ends, nodes on constant points);
+   - the kernel in $t$ (Section 11), from `value` or from the terms;
+   - the declared curves and support boundaries, which set admissibility and the pairs left out on sites;
+   - the layout, uniform in $t$ or not, which decides whether operators can be shared and whether the FFT applies.
+
+   The backend sums $\omega_j \tilde K(s_i, t_j) f_j$ over the remaining pairs, with the support applied.
+
+$C$ is a `scipy.sparse` CSR matrix with about $k$ entries per site and a few sites per output.
+
+A site is skipped only when its entries underflow. The per-output accuracy goal rules out dropping entries that are small but nonzero.
+
+If a local problem diverges, for example when the merged exponents at an output node add up to $-1$ or less, the planner raises (Section 13).
+
+## 11. Backends and accuracy
+
+**Accuracy goal.** The error of each output is about $\varepsilon \sum_j \lvert K_{ij} f_j \rvert$.
+
+- The dense sum and the corrections meet this by construction.
+- The FMM is built for it.
+- The FFT does not meet it, which is why it is only a comparison.
+
+| backend | used for | time per execute | memory |
+|---|---|---|---|
+| dense | `"auto"` up to $n = 2000$; the reference in tests | $N^2$ | $N^2$ |
+| FMM | `"auto"` above $n = 2000$ | $N p$ | shared operators: small; per pair: about $70\, N p$ bytes |
+| FFT | opt-in comparison for Toeplitz cases only | $N \log N$ | $N$ |
+
+**FMM.** It merges two existing codes:
+
+- openAbel's `fmm.pyx`, the Chebyshev interpolation FMM of Tausch (2012) and Fong and Darve (2009) in 1D, with per-pair operators for kernels that are not translation invariant;
+- the 2020 openConv `fmm.pyx`, with interactions on both sides, operators shared between boxes, and the exponential shift of `FMMEXP`.
+
+The merged FMM works as follows:
+
+- **Tree.** It is built on coordinates in $t$: the root interval is split into boxes of equal width, and points join boxes by coordinate. Source and target sets are separate, and a box may hold any number of points, including none. On a grid the leaf width is a whole number of steps, so the boxes share their pattern of points and can share operators. v1 builds trees of uniform depth.
+- **Expansions.** Chebyshev interpolation with $p$ nodes per box. The order $p$ comes from `eps`, as in openAbel. Targets are the points the planner gives, in v1 the $\theta$-shifted grid points.
+- **Exponential shift.** The far field interpolates $\tilde K(s, t)\, e^{\lambda (t - s)}$ with one rate $\lambda$ per side, where $\tilde K(s, t) = K(\varphi(s), \varphi(t))\, \varphi'(t)$ is the kernel in $t$. The separable factor $e^{-\lambda (t - s)}$ goes into the moments and local expansions. The rates are:
+  - exact for built-in kernels where they are known;
+  - for homogeneous kernels on a Log grid, taken from the kernel's asymptotic powers, which become exponentials in $t$;
+  - otherwise, estimated from kernel samples at plan time, as in 2020.
+- **Admissibility.** A box pair is far only if both of these hold:
+  - no declared curve $t = \tau(s)$, real or complex, and no support boundary comes within about a box size of it;
+  - the shifted kernel is resolved on the pair relative to its own size. This is checked on samples at plan time.
+
+  All other pairs are split down to the leaves and become near field. Kernel values that underflow are dropped, as in 2020.
+- **Far and near.** The far field and the near field apply separately, and each leaf lists its near zone as intervals in $t$. v1 uses their sum; v2 needs the far field first (Section 19).
+- **Sharing.** Some kernels share operators between boxes:
+  - difference kernels on Uniform grids;
+  - homogeneous kernels on Log grids, where $K(\varphi(s), \varphi(t))\, \varphi'(t)$ is a Toeplitz part in $t - s$ times the diagonal factor $r_0^{\,q + 1} e^{(q + 1) s}$;
+  - the mirrored part of a folded kernel, as a second kernel, after reflecting the source boxes.
+
+  Leaving out nodes on sites keeps these structures, because those nodes sit at fixed offsets (the kernel's own point, support boundaries) or at fixed nodes (grid ends, constant points). All other kernels store per-pair operators, about $140$ MB at $N = 10^5$ and $1.4$ GB at $N = 10^6$ with $p = 20$.
+- **Code.** Setup and apply are in Cython, built for free-threaded Python too.
+
+**FFT.** It applies only to Toeplitz cases: difference kernels on Uniform and homogeneous kernels on Log. It uses `scipy.fft` and is never chosen by `"auto"`. `summary()` states that its error scales with the largest output. The timing how-to uses it to plot the per-output error against the FMM.
+
+## 12. Execution
+
+`g = conv.execute(f)` computes $T f + C f$.
+
+- **Input.** `f` has shape `(n,)` or `(n, m)` and is real or complex. Other dtypes are converted to `float64` or `complex128`. Input that NumPy cannot read as a numeric array, such as a callable, raises `TypeError`, so that v2 can give it a meaning (Section 19).
+- **Output.** The result has the shape of `f`.
+- **Forms.** With a data form, `f` holds samples of $f/S$. With a result form, the result holds samples of $g/R$.
+- **Cost.** `execute` calls no kernel. It applies $T$ on the backend and $C$ with `scipy.sparse`.
+- **Threads.** A plan holds no state that `execute` changes, so one plan can run in several threads.
+
+## 13. Errors and diagnostics
+
+**Errors.** `Conv` raises at plan time (`ValueError`, or `NotImplementedError` for cases outside v1), with a message that says what to change. It checks:
+
+- **Inputs:**
+  - order $k$ from 0 to 19, with $n \ge k + 2$;
+  - `eps` between machine epsilon and $10^{-2}$;
+  - $0 \le \theta < 1$;
+  - the backend name, and `"fft"` only for Toeplitz cases.
+- **Declarations:**
+  - the `difference` and `homogeneous` flags, on sample points;
+  - terms against `value`, near each declared point;
+  - a non-finite `value` away from the declared points, with the message naming the $(y, r)$ where it happened;
+  - odd factors at complex points;
+  - parity on a grid that does not allow it;
+  - for `Sampled`, the length of `values` and $\theta$ against parity.
+- **Divergent outputs.** An example is the inverse Abel kernel at $y = 0$ with $\theta = 0$, where the message suggests `output_shift=0.5`.
+- **Unmappable points:** a declared point that the map cannot send to $t$.
+
+`execute` raises `ValueError` if the length of the data does not match the grid, and `TypeError` for input that is not a numeric array.
+
+**Warnings.** Built-in kernels with a length scale that the corrections do not handle warn when the grid does not resolve it: the Gaussian, the exponentials and the screened multipole. The Lorentzian and the soft Coulomb kernel warn only if math item 2 sets a bound on the distance of their points from the axis. The accuracy tests set the thresholds.
+
+**`conv.summary()`** returns a text report of:
+
+- the backend and its parameters: $p$, levels, shared or per-pair operators;
+- the memory of $T$ and $C$;
+- the sites in each weight class, and where each weight set came from (shipped, cached or computed);
+- plan timings;
+- the meeting points with their predicted leading exponents, and warnings about predicted families that the result form does not declare.
+
+**`conv.estimate_error(f)`** reruns the transform on every second and every fourth node and returns an error estimate and the observed order for each output the three grids share (every fourth output).
+
+- The coarse plans use output shifts $\theta/2$ and $\theta/4$, so their outputs coincide with the fine ones.
+- It needs $n - 1$ divisible by 4. Otherwise it uses the largest leading part that is, and says so.
+- A wrong or missing declaration shows up as an order below the expected one.
+- The coarse plans are built on the first call and kept.
+
+## 14. Testing
+
+**Tolerances and errors.** As in openAbel, tolerances are 5 times the measured error, rounded up to a power of ten. Errors are measured per output, relative to the output, or to $\sum_j \lvert K_{ij} f_j \rvert$ where the integrand changes sign. So the tails are tested too.
+
+**Layer tests:**
+
+- grids: maps, inverses including complex ones, outputs, mirrored nodes;
+- kernels: flags, terms against `value`, built-in formulas against the references, and one kernel object in plans on two grids, unchanged by planning;
+- forms;
+- weight engine:
+  - checks A to E as regression tests, with a sample in the default run and the full set in the slow job;
+  - check H as a cross-check of the routes;
+  - samples recomputed at 80 digits;
+  - mixed families;
+- planner: small cases against mpmath quadrature;
+- backends: FMM and FFT against dense, per output; the FMM also against dense on non-uniform source and target points with random quadrature weights, including targets outside the range of the sources;
+- execute: shapes, dtypes, complex data.
+
+**Accuracy matrix.** Every built-in runs on every grid it supports, for $k \in \{2, 6, 10\}$ and $\theta \in \{0, \tfrac12\}$, against its reference. The default run covers each kernel on its natural grid. The full matrix is marked slow.
+
+**openAbel cross-check.** When openAbel is installed, an optional test dependency, the Abel kernels are compared with its transforms, including mode $-2$.
+
+**Math first.** Each item of Section 18 is first a check in the notes, then a test. If a check fails, the last column of Section 18 says what changes. No case ships with lower accuracy than its check shows.
+
+**Examples.** A test runs every example with the Agg backend.
+
+**CI.** As in openAbel:
+
+- a lint job: `ruff check --no-fix`, `ruff format --check`, `ty check src tests`, `mkdocs build --strict`;
+- tests on Python 3.12, 3.13, 3.14 and 3.14t on Ubuntu, and 3.14 on macOS;
+- a separate workflow, started by hand, for the slow jobs.
+
+## 15. Examples and docs
+
+**Kernel examples, 20.** Each transforms its kernel's reference function on its natural grid, and plots the result against the reference and the error against $r$.
+
+**How-to examples, about 6:**
+
+- declaring your own kernel;
+- a `Fitted` kernel from a black-box function;
+- the mixed grids;
+- parity;
+- backends and timing, with the FFT comparison plotting the per-output error;
+- the error estimate.
+
+**Chain examples, 2:**
+
+- **2D radial convolution through projections.** The self-convolution of $e^{-r}$ in the plane, in four plans:
+  1. the Abel transform $P = 2yK_1(y)$;
+  2. the derivative $P' = -2yK_0(y)$, from $2y \int_y^\infty f'(r)/\sqrt{r^2 - y^2}\,\mathrm{d}r$ with $f'$ supplied;
+  3. the convolution $P' * P$, with $P$ as a `Sampled` kernel;
+  4. $-1/\pi$ times the inverse Abel kernel applied to the result.
+
+  Each step declares its forms, and the reference is $\pi r^2 K_2(r)/4$.
+- **openAbel's mode $-2$ for a screened hydrogen field.** It uses the forms of Section 8 and is checked against openAbel and mpmath.
+
+**Layout.** As in openAbel: `examples/exampleNNN_name.py`, and a docs page for each that embeds the script and its plot.
+
+**Docs.** mkdocs-material with mike, with these pages:
+
+- getting started;
+- the kernel catalogue: formula, singular points, structure, natural grid, reference and plot for each kernel;
+- grids;
+- declaring kernels;
+- forms and chains;
+- backends and accuracy;
+- the math, taken from the notes;
+- examples;
+- the API reference;
+- the changelog.
+
+`mkdocs.yml` excludes `superpowers/` with `exclude_docs`.
+
+## 16. Repository and tooling
+
+**The 2020 code.** The new core replaces the 2020 code on master: the package `openConv/` (its `.pyx` and `.pxd` modules, `coeffs.py` and `coeffsData/`), `setup.py`, `README.rst`, the Sphinx docs, and the 2020 example and tests.
+
+- They stay in the git history.
+- `add/` stays.
+- The 2020 coefficient tables, including the halfShift ones, move to `tests/data/` as references for the table tests (Section 9.6).
+- The openAbel tables that those tests use are copied to `tests/data/` too, so the table tests run without openAbel.
+
+**Package.** It is `openconv` in `src/`, imported as `import openconv as oc`. The PyPI name is checked at release. The license stays GPL version 3, declared as `GPL-3.0-or-later` as in openAbel 0.7.0.
+
+**Dependencies.**
+
+- runtime: NumPy ($\ge 2.0$), SciPy ($\ge 1.13$), mpmath and platformdirs;
+- build: setuptools ($\ge 77$), Cython ($\ge 3.1$) and SciPy ($\ge 1.13$), whose Cython BLAS the FMM uses, as openAbel's does;
+- dependency groups, as in openAbel:
+  - `dev`: cython, pre-commit, pytest, ruff, setuptools, ty;
+  - `docs`: mike, mkdocs, mkdocs-material;
+  - `examples`: matplotlib.
+
+  openAbel is an optional test dependency.
+
+**Tooling.** As in openAbel 0.7.0:
+
+- the src layout;
+- a `setup.py` that cythonizes every `.pyx`;
+- `pyproject.toml` for uv;
+- the workflows `ci`, `docs`, `publish` (cibuildwheel), `tag` and `dependabot-automerge`, plus the manual slow workflow.
+
+**Design documents.** `docs/superpowers/` holds this spec and the implementation plans.
+
+**Notes.** `notes/` stays local working material. Nothing in the package imports it, and its math becomes the docs' math page in M6.
+
+## 17. Milestones
+
+Each milestone gets its own implementation plan, written when it is next. M0 and M1 do not depend on each other and come first.
+
+| | milestone | contents | done when |
+|---|---|---|---|
+| M0 | Math checks | Items 1 to 6 and 8 to 10 of Section 18 as checks in `notes/checks.py`, with their numbers in the notes; the halfShift tables | every item has a verdict, and this spec is updated where the last column of Section 18 applies |
+| M1 | Skeleton and tooling | src layout, `pyproject.toml`, `setup.py`, CI workflows, mkdocs with `exclude_docs`, the 2020 modules removed, the 2020 tables moved to `tests/data/` | the lint job and a placeholder test pass on the CI matrix |
+| M2 | Core on the dense backend | grids and maps, `Kernel`, `Term` and factors, data and result factors, the weight engine (routes, classes, cache), the planner and the trapezoidal rule, the dense backend on points, `execute`, input checks, the built-ins 1, 5, 6, 8 and 12 to 15 | criterion 1; criteria 2 and 3 for kernels 1, 5, 6, 8 and 12 to 15 on their natural grids; the openAbel cross-check |
+| M3 | FMM | the merged `fmm.pyx`: the tree on coordinates, far and near fields apart, exponential shift, admissibility, shared and per-pair operators; math item 7 | criteria 4 and 5 |
+| M4 | Catalogue | the other built-ins, `Fitted`, parity, the remaining errors and warnings, `summary`, `estimate_error`, Chebyshev-in-a-parameter weights (if item 6 passes), the shipped tables, one example per kernel, the slow matrix job | criteria 2 and 3 for every built-in on every grid it supports |
+| M5 | Chains | extra families, `Sampled` kernels (with the FMM interpolation), limit rows, meeting-point prediction, result-form warnings, the chain examples | criterion 6 |
+| M6 | Docs and release | how-to examples, the FFT comparison backend and its example, the docs site, the changelog, wheels, the release | criterion 8, and the release published |
+
+## 18. Math to check
+
+| # | item | kernels and cases | check | if it fails |
+|---|---|---|---|---|
+| 1 | Two-sided points inside the interval: one local problem with both sides and a shared stencil | 4, 7, 9, 10, 17 to 20 | observed order and uniform accuracy against the references | that kernel leaves v1 |
+| 2 | Complex points near the axis | 2, 3 (Wu 2024) | weights against Wu's digamma coefficients; accuracy uniform as the distance from the axis goes to 0 | the kernel is limited to distances above a stated bound |
+| 3 | Points that meet a fixed end | 8, 11, 16, and data points | accuracy uniform in $n$ | that case leaves v1 |
+| 4 | Non-integer gaps on Atomic grids | kernels with a point at $-y$ (12 to 17, 20) on Atomic grids | accuracy, and cost of per-site weights | Atomic support for those kernels leaves v1 |
+| 5 | Reach | every table in $n$ | error of universal weights and of the large-$n$ series against distance, per $k$ | sets $R$, the table sizes and whether to interpolate in $1/n$ |
+| 6 | Chebyshev in a parameter | complex points on mapped grids (2, 3 on Log, Sinh, Atomic) | interpolated moments against direct ones | those kernel and grid pairs leave v1 |
+| 7 | Per-output error of the shifted FMM | Gaussian at long range; sign-changing kernels (Cormack, Hilbert); the `Sampled` far field | criterion 4 | smaller boxes; failing that, dense only for that kernel |
+| 8 | Limit rows where a result factor is zero or infinite | mode $-2$ at $y = 0$, where $H(0) = 2h(0)$ | against closed forms | such result factors leave v1, and the user keeps $\theta = \tfrac12$ |
+| 9 | Node count per order for extra families | Section 9.4 | square against minimum-norm weights under noise (check I) | sets the stencil width per family |
+| 10 | Meeting-exponent rule | `summary`, chain examples | predicted exponents and logs against the closed forms of notes Section 10 | `summary` shows the leading exponent only |
+
+## 19. After v1: quadrature on panels
+
+v1 integrates samples on grids. The planned next step, v2, integrates data given as a function: a callable $f(r)$, or Chebyshev panels such as the result of an earlier plan. This section sketches v2 and lists what v1 keeps open for it. v2 gets its own spec. The reasoning is in notes Section 11.
+
+**Why v1 stays on grids.** On samples, any rule integrates the kernel against an interpolant of the samples. Product integration on panels is then also a weighted sum of the samples, with weights fixed at plan time and an accuracy limited by the samples, as for the corrected trapezoidal rule. That rule has universal, cached weights, its error comes only from the sites, and each corrected site costs about $k$ multiply-adds per execute.
+
+**What v2 adds.**
+
+- **Panels.** Gauss-Legendre panels in $t$, on the maps of Section 7, adapted to the data and graded toward the points of its form. A chain can pass its results on as panels graded toward the meeting points (Section 8). This replaces the extra families on samples and their large weights.
+- **Far field.** The FMM of Section 11 on the panel nodes, rebuilt when the panels change. Graded panels need trees of varying depth.
+- **Near field.** Product integration near declared points: Gauss-Jacobi and log-weighted rules on panels that end at a point, and modified moments for points inside or near a panel (Helsing and Ojala 2008; Kolm and Rokhlin 2001). The weights are cached as in v1: one set per factor type and panel order at a panel end, and Chebyshev in a parameter (Section 9.3) for points inside or near a panel.
+- **Kernels without full declarations.** An adaptive rule with extrapolation, as in QUADPACK, integrates the near field of each output to a tolerance.
+- **Outputs** at arbitrary points.
+
+**Early stopping.** For any split of the range into parts $P$,
+
+$$
+\sum_P \Bigl\lvert \int_P K f \,\mathrm{d}r \Bigr\rvert \le \int \lvert K f \rvert \,\mathrm{d}r .
+$$
+
+So $\varepsilon$ times the sum of the magnitudes of the parts already computed, starting with the FMM far field, is a safe absolute tolerance for the rest of an output's near field. The bound is tight where $K f$ keeps its sign on each part. Where the sign changes, it is too strict, which costs work but not accuracy. The saving is largest in tails, where the far field carries most of $\int \lvert K f \rvert$. Adaptive plans need $f$ at execute time, so their `execute` calls the kernel.
+
+**What v1 keeps open.**
+
+1. **Kernels and forms hold no grid**, and planning does not change them (Sections 6 and 8). `Sampled` kernels are the exception.
+2. **Maps are objects.** A grid is a map plus a uniform layout, and `grid.map` serves other layouts (Section 7).
+3. **The rule is a module.** `plan.py` checks, folds, applies forms and maps points; `trapezoid.py` lists sites, builds $C$ and gives the points of $T$. v2 adds a panel rule beside it (Section 5).
+4. **Backends take points.** A backend gets targets, sources with quadrature weights, the kernel in $t$, the declared curves and the layout, never a grid (Sections 10 and 11).
+5. **The FMM tree is built on coordinates**, with separate source and target sets and boxes that may be empty. Its far field and near field apply separately (Section 11).
+6. **Cache keys name the rule** and a format version (Section 9.5).
+7. **`execute` takes arrays.** Other input raises `TypeError` (Section 12), so v2 can add functions and panels without changing what arrays mean.
+8. **The accuracy goal** stays per output: $\varepsilon \sum_j \lvert K_{ij} f_j \rvert$, or $\varepsilon \int \lvert K f \rvert$ for functions (Section 1).
+
+v2 adds arguments and input types, and no v1 argument changes its meaning. Tests guard items 1, 4 and 5: one kernel serves plans on two grids, and the FMM matches dense on non-uniform points (criterion 4, Section 14).
+
+**First step of v2.** A check in the notes compares graded panels with the grid path on the first chain example of Section 15: the error per output, weight sizes, plan and execute times, and what early stopping saves.
+
+## 20. References
+
+- I. Navot, *An extension of the Euler-Maclaurin summation formula to functions with a branch singularity*, J. Math. and Phys. 40 (1961) 271-276. [doi:10.1002/sapm1961401271](https://onlinelibrary.wiley.com/doi/abs/10.1002/sapm1961401271)
+- S. Kapur, V. Rokhlin, *High-order corrected trapezoidal quadrature rules for singular functions*, SIAM J. Numer. Anal. 34 (1997) 1331-1356. [doi:10.1137/S0036142995287847](https://dx.doi.org/10.1137/S0036142995287847)
+- B. Wu, P.-G. Martinsson, *Zeta correction: a new approach to constructing corrected trapezoidal quadrature rules for singular integral operators*, Adv. Comput. Math. (2021). [doi:10.1007/s10444-021-09872-9](https://doi.org/10.1007/s10444-021-09872-9)
+- B. Wu, *An extension of the Euler-Maclaurin summation formula to nearly singular functions*, [arXiv:2409.19192](https://arxiv.org/abs/2409.19192).
+- W. Fong, E. Darve, *The black-box fast multipole method*, J. Comput. Phys. 228 (2009) 8712-8725.
+- J. Tausch, *Fast Nyström methods for parabolic boundary integral equations*, in: Fast Boundary Element Methods in Engineering and Industrial Applications, Lecture Notes in Applied and Computational Mechanics 63, Springer (2012) 185-219. [doi:10.1007/978-3-642-25670-7_6](https://doi.org/10.1007/978-3-642-25670-7_6). The Chebyshev interpolation FMM that openAbel and the 2020 openConv adapted.
+- J. Helsing, R. Ojala, *On the evaluation of layer potentials close to their sources*, J. Comput. Phys. 227 (2008) 2899-2921. [doi:10.1016/j.jcp.2007.11.024](https://doi.org/10.1016/j.jcp.2007.11.024). Product integration on panels near singular points.
+- P. Kolm, V. Rokhlin, *Numerical quadratures for singular and hypersingular integrals*, Comput. Math. Appl. 41 (2001) 327-352. [doi:10.1016/S0898-1221(00)00277-7](https://doi.org/10.1016/S0898-1221%2800%2900277-7).
+- R. Piessens, E. de Doncker-Kapenga, C. W. Überhuber, D. K. Kahaner, *QUADPACK: a subroutine package for automatic integration*, Springer (1983). [doi:10.1007/978-3-642-61786-7](https://doi.org/10.1007/978-3-642-61786-7).
+- The 2020 openConv docs, `docs/convolutionMethods.rst` (in the git history after M1), on the FFT's loss of small values and the exponential shift.
