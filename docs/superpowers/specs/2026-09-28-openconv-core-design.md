@@ -151,7 +151,7 @@ Where a declared point lands decides the weight class. Take Abel's $r = -y$:
 
 - on Uniform and Sinh grids it lies at $t = -s$, so the weights form tables in $n$;
 - on a Log grid it lies at $t = s + \mathrm{i}\pi$, and universal weights serve every $y$ (check G);
-- on an Atomic grid it lies between nodes, so the weights are computed per site (math item 4).
+- on an Atomic grid it lies at $t = \ln(1 - y/r_0)$: between nodes for $y < r_0$, where the weights are computed per site, and $\pi/h$ steps off the axis for $y > r_0$, where universal weights serve (check N).
 
 ### 4.3 Singular data and singular results
 
@@ -405,7 +405,7 @@ The middle step of a chain convolves two computed functions, for example the Abe
 | 11 | `finite_hilbert()` | $\frac{1}{\pi (y - r)}$ on $[-1, 1]$ | principal value at $y$, meets the ends | difference | `Uniform` | log formula |
 | 12 | `abel()` | $\frac{2r}{\sqrt{r^2 - y^2}}$, $r > y$ | power at $y$, meets $-y$ | homogeneous, $q = 0$ | `Log` | Gaussian |
 | 13 | `abel_inverse_kernel()` | $\frac{1}{\sqrt{r^2 - y^2}}$, $r > y$ | as 12 | homogeneous, $q = -1$ | `Log` | $K_0$ |
-| 14 | `cormack(n)` | $\frac{2r\, T_n(y/r)}{\sqrt{r^2 - y^2}}$, $r > y$ | as 12 | homogeneous, $q = 0$ | `Log` | Hermite times Gaussian |
+| 14 | `cormack(n)` | $\frac{2r\, T_n(y/r)}{\sqrt{r^2 - y^2}}$, $r > y$ | as 12, and a pole of order $n - 1$ at $r = 0$ for $n \ge 2$ | homogeneous, $q = 0$ | `Log` | Hermite times Gaussian |
 | 15 | `erdelyi_kober(nu)` | $\frac{2r\, (r^2 - y^2)^{\nu - 1}}{\Gamma(\nu)}$, $r > y$ | power at $y$, meets $-y$ | homogeneous, $q = 2\nu - 1$ | `Log` | Gaussian |
 | 16 | `stieltjes()` | $\frac{1}{y + r}$ | pole at $-y$, meets the end $r = 0$ | homogeneous, $q = -1$ | `Log` | mpmath |
 | 17 | `kramers_kronig()` | $\frac{2}{\pi} \frac{r}{r^2 - y^2}$ | principal value at $y$, pole at $-y$ | homogeneous, $q = -1$ | `Log` | Dawson |
@@ -417,8 +417,8 @@ Conventions and notes:
 
 - **Special functions.** $r_< = \min(r, y)$ and $r_> = \max(r, y)$. The modified spherical Bessel functions are $i_l(x) = \sqrt{\pi/(2x)}\, I_{l + 1/2}(x)$ and $k_l(x) = \sqrt{2/(\pi x)}\, K_{l + 1/2}(x)$, so kernel 19 tends to kernel 18 as $\kappa \to 0$. In kernel 20, $K(m)$ is the complete elliptic integral of the first kind with parameter $m$, as in `scipy.special.ellipk`.
 - **References.** Every closed-form reference agrees with mpmath quadrature at $y = 0.3$ and $1.7$.
-- **Grids.** Each built-in lists the grids it supports, and the accuracy tests cover exactly those. The natural grid is the grid of its default test and its example.
-- **Declarations.** Check K (math item 1) fixed them. Kernel 4 is declared as a kink (rule 5): `value` gives the kernel, and the term $-\sinh(\kappa (r - y))/(r - y)$ times `power(1, at=y)` carries the kink, which gives order $k + 2$; as two pieces it would give $k + 1$. Kernels 18 and 19 are declared as two pieces with their own support. Kernels 7, 9, 10, 17 and 20 are declared by their factor at $y$; kernel 20 takes the coefficient of $\log \lvert r - y \rvert$ from $K(m)$ and the rest from `value`. On a Log grid the point $-y$ of kernels 17 and 20 lies at $t = s + \mathrm{i}\pi$, far from the axis.
+- **Grids.** Each built-in lists the grids it supports, and the accuracy tests cover exactly those. The natural grid is the grid of its default test and its example. Kernels 12 to 16 support Atomic grids (check N); kernels 17 and 20 do not in v1 (math item 4).
+- **Declarations.** Check K (math item 1) fixed them. Kernel 4 is declared as a kink (rule 5): `value` gives the kernel, and the term $-\sinh(\kappa (r - y))/(r - y)$ times `power(1, at=y)` carries the kink, which gives order $k + 2$; as two pieces it would give $k + 1$. Kernels 18 and 19 are declared as two pieces with their own support. Kernels 7, 9, 10, 17 and 20 are declared by their factor at $y$; kernel 20 takes the coefficient of $\log \lvert r - y \rvert$ from $K(m)$ and the rest from `value`. On a Log grid the point $-y$ of kernels 17 and 20 lies at $t = s + \mathrm{i}\pi$, far from the axis. Kernels 12 and 15 declare the zero of $2r$ at $r = 0$, as the hand-made Abel kernel of Section 5.3 does, and kernel 14 declares its pole there for $n \ge 2$. Left in $u$, the zero costs kernel 12 up to half an order near the axis of an Atomic grid, and the pole drops kernel 14's order there to about 1 (check N).
 - **Shipped tables.** Built-ins ship the moments of their universal weights and of their tables in $n$, for $\theta = 0$ and $\tfrac12$ (Section 9.5). Moments that depend on a parameter are computed at first use: those of the free exponents (7, 8, 15) and those of the complex points, whose distance from the axis is set by $a/h$ or $\varepsilon/h$ (2, 3).
 
 ## 7. Grids
@@ -456,7 +456,7 @@ oc.grids.Mapped(phi, dphi, inverse, h=0.01, n=1000, t0=0.0)
 | Uniform | $t = -s$ | table in $n = s/h$ |
 | Log | $t = s + \mathrm{i} \pi$, far from the axis | one set for every $y$ |
 | Sinh | $t = -s$ | the same table in $n$ |
-| Atomic | $t = \ln(1 - y/r_0)$, between nodes for $y < r_0$ | per site near $r = 0$ (math item 4) |
+| Atomic | $t = \ln(1 - y/r_0)$: between nodes for $y < r_0$, $\pi/h$ steps off the axis for $y > r_0$ | per site for $y < r_0$, one set for $y > r_0$ (check N) |
 
 ## 8. Forms: singular data and singular results
 
@@ -562,10 +562,10 @@ The large-$n$ zeta series stays a cross-check in the tests.
 |---|---|---|
 | universal | nothing else within reach | under $0.1$ s |
 | table in $n$ | gaps that change by whole steps from output to output (Uniform, Sinh) | up to about 4 min for $n \le 128$, per $\theta$ |
-| per site | non-integer gaps at a few sites (Atomic near $r = 0$) | about 2 s per site |
+| per site | non-integer gaps (Atomic, $y < r_0$) | about 2 s per site where the gap is below 22 steps, under 0.1 s beyond (check N) |
 | Chebyshev in a parameter | a gap that changes at many sites (complex points on mapped grids) | one table per factor structure (math item 6) |
 
-A first use of a few minutes is acceptable. Tables in $n$ for ordered sites (Section 9.1) cost, for $m < 20$ at 40 digits on one core, 0.1 to 0.3 s per $n$ at a grid end and 6 to 12 s per gap at a data point. That is about 20 min for $n \le 128$ per pair of $\theta$ at a data point, so the engine computes those gaps in parallel (check M).
+A first use of a few minutes is acceptable. Tables in $n$ for ordered sites (Section 9.1) cost, for $m < 20$ at 40 digits on one core, 0.1 to 0.3 s per $n$ at a grid end and 6 to 12 s per gap at a data point. That is about 20 min for $n \le 128$ per pair of $\theta$ at a data point, so the engine computes those gaps in parallel (check M). Per-site moments on Atomic grids are computed at first use. Abel-Plana is needed only where the gap $g$ from the output to $-y$ is below 22 steps, at no more than 11 outputs per grid and $\theta$. From $g = 22$ on the series in $1/g$ serves, and from $g = 64$ on the rows of kernel 13's table in $n$, interpolated in $2/g$, which do not depend on the grid. A free exponent (kernel 15) takes Abel-Plana at every site (check N).
 
 ### 9.4 Mixed weights for extra families
 
