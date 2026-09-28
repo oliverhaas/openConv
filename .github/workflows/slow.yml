@@ -1,0 +1,17 @@
+# The whole test suite, including the tests marked slow that the CI run skips. Started by hand.
+name: Slow tests
+
+on:
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      UV_PYTHON: "3.14"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.2.0
+      - run: uv python install 3.14
+      - run: uv sync --locked
+      - run: uv run pytest -m ""
