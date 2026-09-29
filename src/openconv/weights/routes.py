@@ -1,6 +1,7 @@
 """Routes to the regularized moments (spec Sections 4.1 and 9.2) in a private mpmath context of 40 digits."""
 
 import math
+import threading
 from collections.abc import Callable, Sequence
 from fractions import Fraction
 from typing import Any
@@ -14,6 +15,7 @@ type Mp = Any  # a number of CTX: mpmath has no type information
 DPS = 40
 CTX: Any = MPContext()
 CTX.dps = DPS
+LOCK = threading.RLock()  # held by whatever sets CTX's precision, which all threads share
 COUNT = 20  # moments m < 20 serve every k <= 19
 SERIES_GAP = 30  # the large-gap series serves when every other point is at least this many steps away
 SERIES_TERMS = 200

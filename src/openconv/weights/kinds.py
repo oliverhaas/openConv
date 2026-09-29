@@ -5,20 +5,23 @@ from fractions import Fraction
 from itertools import pairwise
 
 from openconv.weights.problem import Factor, Problem, merge
-from openconv.weights.routes import COUNT, CTX, Mp, extra_digits, first_node, num, side, value
+from openconv.weights.routes import COUNT, CTX, LOCK, Mp, extra_digits, first_node, num, side, value
 from openconv.weights.solve import solve
 
 
 def compute(problem: Problem) -> list[Mp]:
     """Z_m, m < COUNT, uncached, at the context's precision."""
-    if problem.kind == "boundary":
-        return boundary(problem)
-    if problem.kind == "later":
-        with CTX.extradps(extra_digits(max(abs(e.factor.at) for e in problem.earlier))):
-            z = later(problem)
-        return [+x for x in z]
-    parts = [side(Fraction(0), s, first_node(problem.theta, s), problem.factor, problem.outside) for s in problem.sides]
-    return [CTX.fsum(p[m] for p in parts) for m in range(COUNT)]
+    with LOCK:
+        if problem.kind == "boundary":
+            return boundary(problem)
+        if problem.kind == "later":
+            with CTX.extradps(extra_digits(max(abs(e.factor.at) for e in problem.earlier))):
+                z = later(problem)
+            return [+x for x in z]
+        parts = [
+            side(Fraction(0), s, first_node(problem.theta, s), problem.factor, problem.outside) for s in problem.sides
+        ]
+        return [CTX.fsum(p[m] for p in parts) for m in range(COUNT)]
 
 
 def boundary(problem: Problem) -> list[Mp]:

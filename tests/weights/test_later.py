@@ -1,11 +1,12 @@
 """Later sites (spec Section 9.1): a data point after a kernel point, and a grid end after a kernel point."""
 
 import math
+import threading
 from fractions import Fraction
 
 import pytest
 
-from openconv.weights import Earlier, Factor, Problem, compute, moments, prefetch, routes, solve
+from openconv.weights import Earlier, Factor, Problem, cache, compute, moments, prefetch, routes, solve
 from openconv.weights.routes import CTX
 
 HALF = Fraction(1, 2)
@@ -150,3 +151,27 @@ def test_an_earlier_node_on_an_infinite_factor_is_refused(name):
     earlier, outside, node = BAD_NODES[name]
     with pytest.raises(ValueError, match=f"{node} lies on the point 0, where a factor has no finite value"):
         Problem(Factor(-HALF), 0, (1, -1), earlier, outside)
+
+
+def test_moments_in_another_thread_leave_a_later_site_its_digits(tmp_path, monkeypatch):
+    """The later site raises the precision (spec 9.2); a thread computing moments meanwhile must not lower it."""
+    monkeypatch.setenv("OPENCONV_CACHE_DIR", str(tmp_path))
+    monkeypatch.setattr(cache, "_MEMO", {})
+    problem = data_point(HALF, 30)
+    alone = compute(problem)
+    stop = threading.Event()
+
+    def churn():
+        i = 0
+        while not stop.is_set():
+            i += 1
+            moments(Problem(Factor(-HALF), Fraction(i, 2**20)))
+
+    thread = threading.Thread(target=churn)
+    thread.start()
+    try:
+        together = compute(problem)
+    finally:
+        stop.set()
+        thread.join()
+    assert together == alone

@@ -14,7 +14,7 @@ import platformdirs
 
 from openconv.weights.kinds import compute
 from openconv.weights.problem import Problem
-from openconv.weights.routes import CTX, DPS, Mp
+from openconv.weights.routes import CTX, DPS, LOCK, Mp
 
 DIGITS = 50  # round-trips the 136 bits of 40 digits
 _MEMO: dict[str, list[Mp]] = {}
@@ -52,12 +52,12 @@ def load(key: str) -> bool:
 
 def work(problem: Problem) -> list[str]:
     """The moments as decimal strings, computed at 40 digits."""
-    with CTX.workdps(DPS):
+    with LOCK, CTX.workdps(DPS):
         return [CTX.nstr(z, DIGITS) for z in compute(problem)]
 
 
 def remember(key: str, strings: list[str]) -> None:
-    with CTX.workdps(DPS):
+    with LOCK, CTX.workdps(DPS):
         _MEMO[key] = [CTX.mpf(s) for s in strings]
 
 
