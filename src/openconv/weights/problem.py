@@ -60,6 +60,11 @@ class Factor:
     def trivial(self) -> bool:
         return self.alpha == 0 and self.logs == 0 and not self.odd
 
+    @property
+    def singular(self) -> bool:
+        """No finite value at its point: a negative exponent, or a jump."""
+        return self.alpha < 0 or (self.alpha == 0 and self.odd)
+
     def moved(self, shift: Fraction) -> "Factor":
         """The same factor with xi measured from shift."""
         return Factor(self.alpha, self.at - shift, self.logs, odd=self.odd)
@@ -148,6 +153,19 @@ class Problem:
         object.__setattr__(self, "outside", tuple(f for f in merged if f.at != 0))
         check_convergent(own, self.sides)
         self.check_positions()
+        if self.kind == "later":
+            self.check_nodes()
+
+    def check_nodes(self) -> None:
+        for i, e in enumerate(self.earlier):
+            p = e.factor.at
+            rest = (self.factor, *(x.factor for x in self.earlier[i + 1 :]))
+            for j in e.stencil:
+                x = p + j + (self.theta - p) % 1
+                if any(f.at == x and f.singular for f in rest):
+                    raise ValueError(
+                        f"node {j} of the earlier site at {p} lies on the point {x}, where a factor has no finite value",
+                    )
 
     def check_positions(self) -> None:
         points = [e.factor.at for e in self.earlier]

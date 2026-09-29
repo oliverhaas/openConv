@@ -50,7 +50,7 @@ def value(factors: Sequence[Factor], x: Mp) -> Mp:
     v = CTX.one
     for f in factors:
         d = x - num(f.at)
-        if d == 0 and (f.alpha < 0 or (f.alpha == 0 and f.odd)):
+        if d == 0 and f.singular:
             raise ValueError(f"a node at {x} lies on a point with exponent {f.alpha}, where the weight is infinite")
         v *= abs(d) ** num(f.alpha) * (CTX.sign(d) if f.odd else 1)
     return v

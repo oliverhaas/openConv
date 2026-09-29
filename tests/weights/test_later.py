@@ -124,13 +124,29 @@ def test_data_point_series_matches_abel_plana(gap, monkeypatch):
 
 
 def test_later_site_with_a_principal_value_is_not_implemented():
-    earlier = (Earlier(Factor(-HALF, -3), (1, -1), s_plus(K)),)
+    earlier = (Earlier(Factor(-HALF, -10), (1, -1), s_plus(K)),)
     with pytest.raises(NotImplementedError):
         compute(Problem(Factor(-1, odd=True), 0, (1, -1), earlier=earlier))
 
 
-def test_an_earlier_node_on_an_infinite_factor_is_refused():
-    """The kernel point's stencil reaches the data point |xi|^(-1/2) at 0: a weight there would be infinite."""
-    problem = Problem(Factor(-HALF), earlier=(Earlier(Factor(-HALF, -3), (1, -1), s_plus(6)),))
-    with pytest.raises(ValueError, match=r"node at 0\.0 lies on a point with exponent -1/2"):
-        compute(problem)
+BAD_NODES = {  # an earlier site's node on the data point |xi|^(-1/2) at 0, behind derived problems fast and slow
+    "universal": ((Earlier(Factor(-HALF, -3), (1, -1), s_plus(K)),), (), "node 3 of the earlier site at -3"),
+    "grid end with an outside point": (
+        (Earlier(Factor(0, -3), (1,), range(K)),),
+        (Factor(-HALF, -5),),
+        "node 3 of the earlier site at -3",
+    ),
+    "nested later site": (
+        (Earlier(Factor(-HALF, -6), (1, -1), s_plus(K)), Earlier(Factor(-HALF, -5 * HALF), (1, -1), s_plus(K))),
+        (),
+        "node 2 of the earlier site at -5/2",
+    ),
+}
+
+
+@pytest.mark.parametrize("name", BAD_NODES)
+def test_an_earlier_node_on_an_infinite_factor_is_refused(name):
+    """A weight there would be infinite: the problem is refused when it is made, before any route runs."""
+    earlier, outside, node = BAD_NODES[name]
+    with pytest.raises(ValueError, match=f"{node} lies on the point 0, where a factor has no finite value"):
+        Problem(Factor(-HALF), 0, (1, -1), earlier, outside)
