@@ -1,0 +1,195 @@
+"""Local problems of the weight engine (spec Section 9.1), in grid units and exact arithmetic."""
+
+import hashlib
+from collections.abc import Sequence
+from dataclasses import dataclass
+from fractions import Fraction
+from numbers import Complex, Rational, Real
+
+import numpy as np
+
+RULE = "trapezoid"
+FORMAT = 1
+SIDES = ((1,), (-1,), (1, -1))
+type Number = float | Fraction | np.integer | np.floating  # exact() takes each of them exactly
+
+
+def exact(x: object) -> Fraction:
+    """A real number as an exact fraction; floats convert exactly."""
+    if isinstance(x, bool):
+        raise TypeError("expected a real number, got bool")
+    if isinstance(x, Rational):
+        return Fraction(int(x.numerator), int(x.denominator))
+    if isinstance(x, Real):
+        return Fraction(float(x))
+    if isinstance(x, Complex):
+        raise NotImplementedError("complex points arrive in M4")
+    raise TypeError(f"expected a real number, got {type(x).__name__}")
+
+
+def sign(x: Fraction) -> int:
+    return (x > 0) - (x < 0)
+
+
+def canonical_sides(sides: Sequence[int]) -> tuple[int, ...]:
+    """Sides as one of (1,), (-1,) and (1, -1)."""
+    found = tuple(sorted(set(sides), reverse=True))
+    if found not in SIDES or len(found) != len(sides):
+        raise ValueError(f"sides must be (1,), (-1,) or (1, -1), got {tuple(sides)!r}")
+    return found
+
+
+@dataclass(frozen=True, init=False)
+class Factor:
+    """|xi - at|^alpha (log |xi - at|)^logs sign(xi - at)^odd, with xi in steps from the site."""
+
+    alpha: Fraction
+    at: Fraction
+    logs: int
+    odd: bool
+
+    def __init__(self, alpha: Number, at: Number = 0, logs: int = 0, *, odd: bool = False) -> None:
+        if not isinstance(logs, int) or isinstance(logs, bool) or logs < 0:
+            raise ValueError(f"logs must be an integer >= 0, got {logs!r}")
+        object.__setattr__(self, "alpha", exact(alpha))
+        object.__setattr__(self, "at", exact(at))
+        object.__setattr__(self, "logs", logs)
+        object.__setattr__(self, "odd", bool(odd))
+
+    @property
+    def trivial(self) -> bool:
+        return self.alpha == 0 and self.logs == 0 and not self.odd
+
+    def moved(self, shift: Fraction) -> "Factor":
+        """The same factor with xi measured from shift."""
+        return Factor(self.alpha, self.at - shift, self.logs, odd=self.odd)
+
+    def merged(self, other: "Factor") -> "Factor":
+        """The product with a factor at the same point."""
+        return Factor(self.alpha + other.alpha, self.at, self.logs + other.logs, odd=self.odd != other.odd)
+
+    def canon(self) -> tuple[str, str, int, bool]:
+        return (str(self.alpha), str(self.at), self.logs, self.odd)
+
+
+def check_convergent(factor: Factor, sides: tuple[int, ...]) -> None:
+    """The integral near the factor's point must exist, as a principal value for odd factors on both sides."""
+    if factor.alpha > -1 or (factor.alpha == -1 and factor.odd and len(sides) == 2):  # noqa: PLR2004
+        return
+    raise ValueError(f"the local problem diverges: exponent {factor.alpha} at {factor.at} on sides {sides}")
+
+
+@dataclass(frozen=True, init=False)
+class Earlier:
+    """An earlier site within reach: its factor (at its position), sides, stencil and order (0: the stencil size)."""
+
+    factor: Factor
+    sides: tuple[int, ...]
+    stencil: tuple[int, ...]
+    k: int
+
+    def __init__(self, factor: Factor, sides: Sequence[int], stencil: Sequence[int], k: int = 0) -> None:
+        stencil = tuple(int(j) for j in stencil)
+        k = k or len(stencil)
+        if not 1 <= k <= len(stencil) or len(set(stencil)) != len(stencil):
+            raise ValueError(f"an earlier site needs 1 <= k <= {len(stencil)} distinct stencil nodes, got k = {k}")
+        object.__setattr__(self, "factor", factor)
+        object.__setattr__(self, "sides", canonical_sides(sides))
+        object.__setattr__(self, "stencil", stencil)
+        object.__setattr__(self, "k", k)
+        check_convergent(factor, self.sides)
+
+    def moved(self, shift: Fraction) -> "Earlier":
+        return Earlier(self.factor.moved(shift), self.sides, self.stencil, self.k)
+
+
+def merge(factors: Sequence[Factor]) -> tuple[Factor, ...]:
+    """Factors at the same point multiplied, trivial ones dropped, sorted by position."""
+    at: dict[Fraction, Factor] = {}
+    for f in factors:
+        at[f.at] = at[f.at].merged(f) if f.at in at else f
+    return tuple(at[p] for p in sorted(at) if not at[p].trivial)
+
+
+@dataclass(frozen=True, init=False)
+class Problem:
+    """One site's problem (spec Section 9.1): its factor, node offset theta, sides, earlier sites and outside points.
+
+    Positions are in steps from the site, and the earlier sites are listed in the order they are corrected.
+    """
+
+    factor: Factor
+    theta: Fraction
+    sides: tuple[int, ...]
+    earlier: tuple[Earlier, ...]
+    outside: tuple[Factor, ...]
+
+    def __init__(
+        self,
+        factor: Factor | None = None,
+        theta: Number = 0,
+        sides: Sequence[int] = (1, -1),
+        earlier: Sequence[Earlier] = (),
+        outside: Sequence[Factor] = (),
+    ) -> None:
+        own = Factor(0) if factor is None else factor
+        if own.at != 0:
+            raise ValueError("the site's own factor must be at 0")
+        theta = exact(theta)
+        if not 0 <= theta < 1:
+            raise ValueError(f"theta must lie in [0, 1), got {theta}")
+        merged = merge(outside)
+        for f in (f for f in merged if f.at == 0):
+            own = own.merged(f)
+        object.__setattr__(self, "factor", own)
+        object.__setattr__(self, "theta", theta)
+        object.__setattr__(self, "sides", canonical_sides(sides))
+        object.__setattr__(self, "earlier", tuple(earlier))
+        object.__setattr__(self, "outside", tuple(f for f in merged if f.at != 0))
+        check_convergent(own, self.sides)
+        self.check_positions()
+
+    def check_positions(self) -> None:
+        points = [e.factor.at for e in self.earlier]
+        if 0 in points or len(set(points)) != len(points):
+            raise ValueError("earlier sites must be distinct from each other and from the site")
+        for e in self.earlier:
+            if -sign(e.factor.at) not in e.sides:
+                raise ValueError(f"the site lies outside the support of the earlier site at {e.factor.at}")
+        lo, hi = self.range
+        if any(not lo <= p <= hi for p in points):
+            raise ValueError("an earlier site lies outside the summed range")
+        if any(lo <= f.at <= hi for f in self.outside):
+            raise ValueError("an outside point lies in the summed range: it is a site of its own")
+
+    @property
+    def range(self) -> tuple[float | Fraction, float | Fraction]:
+        """The summed range: the site's sides, cut at the one-sided earlier sites."""
+        lo: float | Fraction = -float("inf") if -1 in self.sides else Fraction(0)
+        hi: float | Fraction = float("inf") if 1 in self.sides else Fraction(0)
+        for e in self.earlier:
+            if len(e.sides) == 1:
+                lo, hi = (max(lo, e.factor.at), hi) if e.factor.at < 0 else (lo, min(hi, e.factor.at))
+        return lo, hi
+
+    @property
+    def kind(self) -> str:
+        """universal, outside (outside points only), boundary (a grid end after earlier sites) or later."""
+        if not self.earlier:
+            return "outside" if self.outside else "universal"
+        if self.factor.trivial and len(self.sides) == 1 and not self.outside:
+            return "boundary"
+        return "later"
+
+    def canon(self) -> tuple[object, ...]:
+        """The parts the moments depend on. A grid end depends only on the product of the earlier factors."""
+        if self.kind == "boundary":
+            product = merge([e.factor for e in self.earlier])
+            return ("boundary", str(self.theta), self.sides, tuple(f.canon() for f in product))
+        earlier = tuple((e.factor.canon(), e.sides, e.stencil, e.k) for e in self.earlier)
+        outside = tuple(f.canon() for f in self.outside)
+        return (self.kind, self.factor.canon(), str(self.theta), self.sides, earlier, outside)
+
+    @property
+    def key(self) -> str:
+        return hashlib.sha256(repr((RULE, FORMAT, *self.canon())).encode()).hexdigest()

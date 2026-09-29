@@ -1,0 +1,94 @@
+"""Local problems (spec Section 9.1): exact inputs, validation, kinds and cache keys."""
+
+from fractions import Fraction
+
+import numpy as np
+import pytest
+
+from openconv.weights import Earlier, Factor, Problem
+
+HALF = Fraction(1, 2)
+EARLIER = (Earlier(Factor(-HALF, -3), (1, -1), [0]),)
+
+
+def test_floats_and_numpy_scalars_name_the_same_problem():
+    assert Factor(np.float64(0.25), np.int64(-3)) == Factor(Fraction(1, 4), -3)
+    assert Problem(Factor(-0.5), 0.5).key == Problem(Factor(-HALF), HALF).key
+
+
+def test_a_decimal_float_is_its_binary_value():
+    assert Factor(0.1).alpha == Fraction(0.1) != Fraction(1, 10)
+
+
+@pytest.mark.parametrize(("alpha", "error"), [(True, TypeError), ("1/2", TypeError), (1j, NotImplementedError)])
+def test_factor_takes_real_exponents_only(alpha, error):
+    with pytest.raises(error):
+        Factor(alpha)
+
+
+def test_factor_takes_whole_log_powers_only():
+    with pytest.raises(ValueError, match="logs"):
+        Factor(0, logs=-1)
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "message"),
+    [
+        ({"factor": Factor(-HALF, 1)}, "own factor must be at 0"),
+        ({"theta": 1}, "theta must lie in"),
+        ({"sides": (1, 1)}, "sides must be"),
+        ({"factor": Factor(-1)}, "diverges"),
+        ({"factor": Factor(-1, odd=True), "sides": (1,)}, "diverges"),
+        ({"outside": (Factor(-HALF, 3),)}, "outside point lies in the summed range"),
+        ({"earlier": (*EARLIER, Earlier(Factor(0, -3), (1, -1), [0]))}, "distinct"),
+        ({"sides": (1,), "earlier": EARLIER}, "outside the summed range"),
+        ({"earlier": (Earlier(Factor(-HALF, -3), (-1,), [0]),)}, "outside the support"),
+    ],
+)
+def test_problem_rejects(kwargs, message):
+    with pytest.raises(ValueError, match=message):
+        Problem(**kwargs)
+
+
+@pytest.mark.parametrize(("stencil", "k"), [([0, 0, 1], 0), ([0, 1], 3), ([0, 1], -1)])
+def test_earlier_site_needs_distinct_nodes_and_k_within_them(stencil, k):
+    with pytest.raises(ValueError, match="distinct stencil nodes"):
+        Earlier(Factor(-HALF, -3), (1, -1), stencil, k)
+
+
+def test_outside_factors_at_the_site_merge_into_its_own():
+    p = Problem(Factor(-HALF), 0, (1,), outside=(Factor(1), Factor(-HALF), Factor(-HALF, -4)))
+    assert p.factor == Factor(0)
+    assert p.outside == (Factor(-HALF, -4),)
+
+
+@pytest.mark.parametrize(
+    ("problem", "kind"),
+    [
+        (Problem(Factor(-HALF)), "universal"),
+        (Problem(Factor(-HALF), 0, (1,), outside=(Factor(-HALF, -2),)), "outside"),
+        (Problem(Factor(0), 0, (-1,), earlier=EARLIER), "boundary"),
+        (Problem(Factor(HALF), 0, (-1,), earlier=EARLIER), "later"),
+        (Problem(Factor(0), 0, (1, -1), earlier=EARLIER), "later"),
+        (Problem(Factor(0), 0, (-1,), earlier=EARLIER, outside=(Factor(-HALF, 2),)), "later"),
+    ],
+)
+def test_kinds(problem, kind):
+    assert problem.kind == kind
+
+
+def test_a_grid_end_key_depends_on_the_product_of_the_earlier_factors_only():
+    def end(*earlier):
+        return Problem(Factor(0), 0, (-1,), earlier=earlier).key
+
+    a, b = Earlier(Factor(-HALF, -3), (1, -1), [0, 1]), Earlier(Factor(HALF, -5), (1,), [-1, 0, 1])
+    assert end(a, b) == end(b, a) == end(Earlier(a.factor, a.sides, [2]), b)
+    assert end(a, b) != end(a)
+
+
+def test_a_later_site_key_holds_the_earlier_stencils():
+    def later(stencil):
+        return Problem(Factor(HALF), 0, (1, -1), earlier=(Earlier(Factor(-HALF, -3), (1, -1), stencil),)).key
+
+    assert later([0, 1]) != later([-1, 0])
+    assert later([0, 1]) == later((0, 1))
