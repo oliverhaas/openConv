@@ -4,5 +4,6 @@ from openconv.weights.cache import moments, prefetch
 from openconv.weights.kinds import compute
 from openconv.weights.problem import Earlier, Factor, Problem
 from openconv.weights.routes import COUNT
+from openconv.weights.solve import solve
 
-__all__ = ["COUNT", "Earlier", "Factor", "Problem", "compute", "moments", "prefetch"]
+__all__ = ["COUNT", "Earlier", "Factor", "Problem", "compute", "moments", "prefetch", "solve"]
