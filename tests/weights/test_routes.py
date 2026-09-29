@@ -59,12 +59,13 @@ SAMPLES = {
     "grid end, series": FAMILIES["end"](40, HALF),
     "Abel-Plana": FAMILIES["lin"](5, HALF),
     "grid end, Abel-Plana": FAMILIES["end"](5, 0),
+    "later site": Problem(Factor(HALF), 0, (1, -1), earlier=(Earlier(Factor(-HALF, -6), (1, -1), s_plus(6)),)),
 }
 
 
 @pytest.mark.parametrize(
     "name",
-    [pytest.param(n, marks=pytest.mark.slow) if "Abel" in n else n for n in SAMPLES],
+    [pytest.param(n, marks=pytest.mark.slow) if "Abel" in n or "later" in n else n for n in SAMPLES],
 )
 def test_moments_hold_at_80_digits(name):
     z = compute(SAMPLES[name])
