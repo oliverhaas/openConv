@@ -1,10 +1,11 @@
 """Moments cached in memory and in .npy files (spec Section 9.5)."""
 
+import contextlib
 import os
-import tempfile
+import secrets
 import warnings
 from collections.abc import Iterable
-from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures import ProcessPoolExecutor, as_completed
 from concurrent.futures.process import BrokenProcessPool
 from pathlib import Path
 
@@ -31,13 +32,22 @@ def cache_dir() -> Path:
 def moments(problem: Problem) -> list[Mp]:
     """Z_m, m < 20, at 40 digits: from memory, from the cache files, or computed and stored."""
     key = problem.key
-    if key not in _MEMO:
-        path = cache_dir() / f"{key}.npy"
-        if path.exists():
-            remember(key, [str(s) for s in np.load(path)])
-        else:
-            store(key, work(problem))
+    if key not in _MEMO and not load(key):
+        store(key, work(problem))
     return _MEMO[key]
+
+
+def load(key: str) -> bool:
+    """Reads the moments from their file into memory: False if there is none, or it cannot be read."""
+    path = cache_dir() / f"{key}.npy"
+    if not os.path.exists(path):  # noqa: PTH110  (Path.exists raises for a folder it may not enter before 3.14)
+        return False
+    try:
+        remember(key, [str(s) for s in np.load(path)])
+    except (OSError, ValueError, EOFError) as err:
+        warnings.warn(f"openconv recomputes the moments in {path}, which it could not read: {err}", stacklevel=2)
+        return False
+    return True
 
 
 def work(problem: Problem) -> list[str]:
@@ -55,31 +65,33 @@ def store(key: str, strings: list[str]) -> None:
     """Keeps the moments in memory and writes them atomically, a temporary file and then a rename (spec 9.5)."""
     remember(key, strings)
     folder = cache_dir()
-    temporary = None
+    temporary = folder / f"{key}.{secrets.token_hex(8)}.tmp"
     try:
         folder.mkdir(parents=True, exist_ok=True)
-        with tempfile.NamedTemporaryFile(dir=folder, suffix=".tmp", delete=False) as f:
-            temporary = Path(f.name)
+        with temporary.open("xb") as f:  # the umask sets its mode, where tempfile's would be 0o600
             np.save(f, np.array(strings))
         temporary.replace(folder / f"{key}.npy")
     except OSError as err:
-        if temporary:
-            temporary.unlink(missing_ok=True)
+        with contextlib.suppress(OSError):
+            temporary.unlink()
         warnings.warn(f"openconv keeps its moments in memory only, since {folder} is not writable: {err}", stacklevel=2)
 
 
 def prefetch(problems: Iterable[Problem], workers: int | None = None) -> None:
     """Computes the moments that are neither in memory nor in the cache files, in parallel processes.
 
-    The processes import the main module, so a script that calls this at top level needs if __name__ == "__main__".
+    Each result is stored as it arrives, and a failure cancels the problems not yet started. The processes import the
+    main module, so a script that calls this at top level needs if __name__ == "__main__".
     """
-    missing = {p.key: p for p in problems if p.key not in _MEMO and not (cache_dir() / f"{p.key}.npy").exists()}
+    missing = {p.key: p for p in problems if p.key not in _MEMO and not load(p.key)}
     if not missing:
         return
+    pool = ProcessPoolExecutor(workers)
     try:
-        with ProcessPoolExecutor(workers) as pool:
-            found = list(pool.map(work, missing.values()))
+        futures = {pool.submit(work, p): key for key, p in missing.items()}
+        for done in as_completed(futures):
+            store(futures[done], done.result())
     except (BrokenProcessPool, ConnectionError) as err:
         raise RuntimeError(GUARD) from err
-    for key, strings in zip(missing, found, strict=True):
-        store(key, strings)
+    finally:
+        pool.shutdown(cancel_futures=True)

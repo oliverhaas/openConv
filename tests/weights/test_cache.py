@@ -7,12 +7,15 @@ from concurrent.futures import ProcessPoolExecutor
 from fractions import Fraction
 from pathlib import Path
 
+import numpy as np
 import platformdirs
 import pytest
 
-from openconv.weights import Factor, Problem, cache, compute, moments, prefetch
+from openconv.weights import Earlier, Factor, Problem, cache, compute, moments, prefetch
+from openconv.weights.routes import COUNT
 
 PROBLEM = Problem(Factor(Fraction(-1, 2)), Fraction(1, 2))
+NOT_ROOT = pytest.mark.skipif(os.geteuid() == 0, reason="root reads and enters anything")
 
 
 @pytest.fixture
@@ -61,12 +64,66 @@ def test_processes_that_fill_the_same_key_at_once_leave_one_good_file(fresh):
     assert [p.name for p in fresh.iterdir()] == [f"{PROBLEM.key}.npy"]
 
 
-def test_an_unwritable_cache_keeps_the_moments_in_memory(tmp_path, monkeypatch):
-    (tmp_path / "file").write_text("")
-    monkeypatch.setenv("OPENCONV_CACHE_DIR", str(tmp_path / "file" / "cache"))
+@pytest.mark.parametrize(
+    "locked",
+    [False, pytest.param(True, marks=NOT_ROOT)],
+    ids=["under a file", "in a locked folder"],
+)
+def test_an_unwritable_cache_keeps_the_moments_in_memory(tmp_path, monkeypatch, locked):
+    parent = tmp_path / "parent"
+    if locked:
+        parent.mkdir(mode=0)
+    else:
+        parent.write_text("")
+    monkeypatch.setenv("OPENCONV_CACHE_DIR", str(parent / "cache"))
     monkeypatch.setattr(cache, "_MEMO", {})
-    with pytest.warns(UserWarning, match="in memory only"):
-        assert moments(PROBLEM) == compute(PROBLEM)
+    try:
+        with pytest.warns(UserWarning, match="in memory only"):
+            assert moments(PROBLEM) == compute(PROBLEM)
+    finally:
+        parent.chmod(0o700)
+
+
+def zeroed(path):
+    """The header kept and zeros for the data: a file whose data never reached the disk."""
+    n = np.load(path).nbytes
+    path.write_bytes(path.read_bytes()[:-n] + bytes(n))
+
+
+DAMAGE = [
+    pytest.param(lambda path: path.write_bytes(b""), id="empty"),
+    pytest.param(lambda path: path.write_bytes(path.read_bytes()[:-100]), id="truncated"),
+    pytest.param(zeroed, id="zeroed"),
+    pytest.param(lambda path: path.chmod(0), id="unreadable", marks=NOT_ROOT),
+]
+
+
+@pytest.mark.parametrize("damage", DAMAGE)
+def test_a_damaged_cache_file_is_computed_again(fresh, monkeypatch, damage):
+    first = moments(PROBLEM)
+    path = fresh / f"{PROBLEM.key}.npy"
+    damage(path)
+    monkeypatch.setattr(cache, "_MEMO", {})
+    with pytest.warns(UserWarning, match="could not read"):
+        assert moments(PROBLEM) == first
+    assert np.load(path).shape == (COUNT,)
+
+
+def test_cache_files_follow_the_umask(fresh):
+    old = os.umask(0o022)
+    try:
+        moments(PROBLEM)
+    finally:
+        os.umask(old)
+    assert (fresh / f"{PROBLEM.key}.npy").stat().st_mode & 0o777 == 0o644
+
+
+def test_prefetch_keeps_what_it_found_before_a_failure(fresh):
+    good = Problem(Factor(Fraction(-1, 3)), Fraction(1, 3))
+    bad = Problem(Factor(-1, odd=True), earlier=(Earlier(Factor(Fraction(-1, 2), -10), (1, -1), range(-2, 4)),))
+    with pytest.raises(NotImplementedError):  # a principal value next to another point arrives in M4
+        prefetch([good, bad], workers=1)
+    assert (fresh / f"{good.key}.npy").exists()
 
 
 def test_the_cache_defaults_to_the_user_cache_directory(monkeypatch):
