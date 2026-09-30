@@ -2,6 +2,7 @@
 
 import math
 import threading
+import time
 from fractions import Fraction
 
 import pytest
@@ -153,25 +154,34 @@ def test_an_earlier_node_on_an_infinite_factor_is_refused(name):
         Problem(Factor(-HALF), 0, (1, -1), earlier, outside)
 
 
-def test_moments_in_another_thread_leave_a_later_site_its_digits(tmp_path, monkeypatch):
-    """The later site raises the precision (spec 9.2); a thread computing moments meanwhile must not lower it."""
+@pytest.mark.parametrize("busy", ["moments", "solve"])
+def test_another_thread_leaves_a_later_site_its_digits(tmp_path, monkeypatch, busy):
+    """The later site raises the precision (spec 9.2); a thread computing moments or solving for weights meanwhile
+    must not lower it. Each computation starts after a pause, in the midst of the other thread's work."""
     monkeypatch.setenv("OPENCONV_CACHE_DIR", str(tmp_path))
     monkeypatch.setattr(cache, "_MEMO", {})
     problem = data_point(HALF, 30)
     alone = compute(problem)
+    near = moments(Problem(Factor(-HALF), HALF))
     stop = threading.Event()
 
     def churn():
         i = 0
         while not stop.is_set():
             i += 1
-            moments(Problem(Factor(-HALF), Fraction(i, 2**20)))
+            if busy == "moments":
+                moments(Problem(Factor(-HALF), Fraction(i, 2**20)))
+            else:
+                solve(near, range(-9, 10), HALF)  # wide, so that a solve is in flight when the site starts
 
     thread = threading.Thread(target=churn)
     thread.start()
+    together = []
     try:
-        together = compute(problem)
+        for _ in range(3):
+            time.sleep(0.02)
+            together.append(compute(problem))
     finally:
         stop.set()
         thread.join()
-    assert together == alone
+    assert together == [alone] * 3

@@ -3,7 +3,7 @@
 from collections.abc import Sequence
 
 from openconv.weights.problem import Number, exact
-from openconv.weights.routes import CTX, Mp, num
+from openconv.weights.routes import CTX, LOCK, Mp, num
 
 
 def solve(moments: Sequence[Mp], stencil: Sequence[int], theta: Number, k: int | None = None) -> list[Mp]:
@@ -14,8 +14,9 @@ def solve(moments: Sequence[Mp], stencil: Sequence[int], theta: Number, k: int |
     if not 1 <= k <= min(len(stencil), len(moments)):
         raise ValueError(f"k must lie in 1..{min(len(stencil), len(moments))} for this stencil, got {k}")
     theta = exact(theta)
-    a = CTX.matrix([[num(j + theta) ** m for j in stencil] for m in range(k)])
-    b = CTX.matrix([-z for z in moments[:k]])
-    if k == len(stencil):
-        return list(CTX.lu_solve(a, b))
-    return list(a.T * CTX.lu_solve(a * a.T, b))
+    with LOCK:  # lu_solve raises the precision while it runs
+        a = CTX.matrix([[num(j + theta) ** m for j in stencil] for m in range(k)])
+        b = CTX.matrix([-z for z in moments[:k]])
+        if k == len(stencil):
+            return list(CTX.lu_solve(a, b))
+        return list(a.T * CTX.lu_solve(a * a.T, b))
