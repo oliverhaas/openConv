@@ -3,6 +3,7 @@
 import math
 from collections.abc import Callable
 from dataclasses import Field, dataclass, field, replace
+from functools import cached_property
 from typing import Any, ClassVar, Self
 
 import numpy as np
@@ -35,6 +36,12 @@ class Map:
         with np.errstate(all="ignore"):
             q = (self.phi(t) - self.phi(tau)) / np.where(meet, 1.0, d)
         return np.where(meet, self.dphi(tau), q)
+
+
+def _frozen(x: np.ndarray) -> np.ndarray:
+    a = np.asarray(x)
+    a.flags.writeable = False
+    return a
 
 
 def _real(x: np.ndarray) -> np.ndarray:
@@ -105,13 +112,14 @@ class Grid:
     t0: float
     map: Map
 
-    @property
+    @cached_property
     def t(self) -> np.ndarray:
-        return self.t0 + self.h * np.arange(self.n)
+        """The nodes, computed once and read-only, so that planning maps each node a few times only."""
+        return _frozen(self.t0 + self.h * np.arange(self.n))
 
-    @property
+    @cached_property
     def r(self) -> np.ndarray:
-        return self.map.phi(self.t)
+        return _frozen(self.map.phi(self.t))
 
     def shifted(self, theta: float) -> Self:
         """The grid of the outputs, theta steps on in t."""

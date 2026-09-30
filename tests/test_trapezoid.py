@@ -262,3 +262,17 @@ def infinite_beyond(y):
 def test_planner_rejects(kernel, grid, kwargs, error, message):
     with pytest.raises(error, match=message):
         Sites(kernel, grid, **kwargs)
+
+
+def test_planning_maps_each_node_a_few_times_only():
+    """The grid keeps its nodes, so the rule costs O(n) evaluations of the map, not O(n) per site."""
+    mapped = [0]
+
+    def phi(t):
+        mapped[0] += np.size(t)
+        return np.sinh(t)
+
+    grid = grids.Mapped(phi, np.cosh, np.arcsinh, h=0.01, n=400)
+    mapped[0] = 0
+    Sites(Kernel(Term(1.0), support="r < y"), grid).rule()
+    assert mapped[0] < 20 * grid.n

@@ -117,3 +117,13 @@ def test_grid_rejects(make, kwargs, error, message):
 def test_a_grid_takes_up_to_10_to_the_11_nodes():
     """The nodes alone take 800 GB at the limit, so no grid comes near it by mistake."""
     assert grids.Uniform(n=10**11).n == grids.MAX_NODES == 10**11
+
+
+@pytest.mark.parametrize("grid", GRIDS, ids=IDS)
+def test_nodes_are_computed_once_and_read_only(grid):
+    assert grid.t is grid.t
+    assert grid.r is grid.r
+    with pytest.raises(ValueError, match="read-only"):
+        grid.t[0] = 1.0
+    with pytest.raises(ValueError, match="read-only"):
+        grid.r[0] = 1.0
