@@ -468,6 +468,7 @@ class Sites:
         pairs = np.array([(i, j) for i, left in enumerate(self.left) for j in sorted(left - everywhere)], int)
         pairs = pairs.reshape(-1, 2)
         curves = self.curves()
+        supports = {self.kernel.support_of(term) for term in self.kernel.terms}
         points = Points(
             self.targets,
             grid.t,
@@ -478,6 +479,7 @@ class Sites:
             curves=curves,
             layout=Layout(grid.t0, h, self.theta),
             toeplitz=self.toeplitz(weights, curves),
+            support=supports.pop() if len(supports) == 1 else "all",
         )
         return Rule(points, corrections.tocsr())
 

@@ -298,6 +298,20 @@ def test_points_split_the_forms_and_phi_prime_off_the_kernel():
 
 
 @pytest.mark.parametrize(
+    ("kernel", "support"),
+    [
+        (builtin.abel(), "r > y"),
+        (builtin.causal_exponential(0.1), "r < y"),
+        (builtin.gaussian(0.2), "all"),
+        (Kernel(Term(1.0, support="r > y"), Term(2.0, support="r < y")), "all"),
+    ],
+    ids=["abel", "causal", "gaussian", "two-pieces"],
+)
+def test_points_carry_the_support_that_all_terms_share(kernel, support):
+    assert Sites(kernel, grids.Sinh(r0=0.5, h=0.05, n=30), order=0).rule().points.support == support
+
+
+@pytest.mark.parametrize(
     ("kernel", "grid", "data"),
     [
         (builtin.gaussian(0.2), UNIFORM, DATA),

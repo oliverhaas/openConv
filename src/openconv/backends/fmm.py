@@ -8,6 +8,7 @@ import numpy as np
 from scipy import sparse
 
 from openconv.backends.dense import NotFiniteError
+from openconv.kernels.terms import inside
 
 if TYPE_CHECKING:
     from openconv.backends import Curve, Layout, Points, Toeplitz
@@ -234,9 +235,11 @@ class FMM:
         self.shared = z is not None and lay is not None
         self.kernel = Shared(z, self.tree) if z is not None and lay is not None else General(points, self.tree)
         left, right = rates(self.kernel, self.tree)
+        # a one-sided support leaves the kernel zero on the other side, which takes this side's rate
+        left, right = {"r > y": (right, right), "r < y": (left, left)}.get(points.support, (left, right))
         self.rates = tuple(sorted({left, right}))
         self.sides = (self.rates.index(left), self.rates.index(right))
-        self.far, self.near = self.traverse(points.left_out)
+        self.far, self.near = self.traverse(points)
         self.left = np.ones(len(points.targets)) if points.scale is None else np.asarray(points.scale, float)
         self.right = np.asarray(points.weights, float)
         self.close: Blocks | Sparse | Diagonals
@@ -298,10 +301,18 @@ class FMM:
                 group.add(loc, mu[level])
         return self.leaves.values(r, loc)
 
-    def traverse(self, left_out: Pairs) -> tuple[list[Far], Pairs]:
-        """The far pairs of each level, and the near pairs of leaves; pairs that hold a left-out pair split."""
+    def traverse(self, points: Points) -> tuple[list[Far], Pairs]:
+        """The far pairs of each level, and the near pairs of leaves; pairs that hold a left-out pair split.
+
+        Pairs outside the support drop: those where sign t <= sign s at all their points, sign 1 for r > y and -1 for r < y.
+        """
         tree = self.tree
-        rows, cols = (np.asarray(x, int) for x in left_out)
+        rows, cols = (np.asarray(x, int) for x in points.left_out)
+        sign = {"r > y": 1.0, "r < y": -1.0}.get(points.support)
+        least, most = np.full(2**tree.depth, np.inf), np.full(2**tree.depth, -np.inf)
+        if sign is not None:  # the least sign s of each target leaf and the largest sign t of each source leaf
+            np.minimum.at(least, tree.target_boxes, sign * np.asarray(points.targets, float))
+            np.maximum.at(most, tree.source_boxes, sign * np.asarray(points.sources, float))
         a, b = np.zeros(1, int), np.zeros(1, int)
         far = []
         for level in range(tree.depth + 1):
@@ -309,6 +320,8 @@ class FMM:
             targets = np.bincount(tree.target_boxes >> shift, minlength=2**level) > 0
             sources = np.bincount(tree.source_boxes >> shift, minlength=2**level) > 0
             keep = targets[a] & sources[b]
+            if sign is not None:
+                keep &= most.reshape(2**level, -1).max(1)[b] > least.reshape(2**level, -1).min(1)[a]
             a, b = a[keep], b[keep]
             held = _key(level, tree.target_boxes[rows] >> shift, tree.source_boxes[cols] >> shift)
             code, level_far = self.admit(level, a, b, np.isin(_key(level, a, b), held))
@@ -437,29 +450,37 @@ class Slots:
 
 
 class Scattered:
-    """The leaves off a layout: a sparse map per rate between the points and the nodes of their leaves."""
+    """The leaves off a layout: one sparse map each way between points and the nodes of their leaves, shifts apart."""
 
     def __init__(self, points: Points, tree: Tree, chebyshev: Chebyshev, rates: tuple[float, ...]) -> None:
         p, depth = chebyshev.p, tree.depth
         half = tree.w(depth) / 2
         dt = np.asarray(points.sources, float) - tree.centre(depth, tree.source_boxes)
         ds = np.asarray(points.targets, float) - tree.centre(depth, tree.target_boxes)
-        up, down = chebyshev.basis(dt / half), chebyshev.basis(ds / half)
-        nodes = (tree.source_boxes[:, None] * p + np.arange(p)).ravel(), np.repeat(np.arange(len(dt)), p)
-        shape = (2**depth * p, len(dt))
-        self.up = [sparse.csr_array(((up * np.exp(-lam * dt)[:, None]).ravel(), nodes), shape=shape) for lam in rates]
-        nodes = np.repeat(np.arange(len(ds)), p), (tree.target_boxes[:, None] * p + np.arange(p)).ravel()
-        shape = (len(ds), 2**depth * p)
-        self.down = [
-            sparse.csr_array(((down * np.exp(lam * ds)[:, None]).ravel(), nodes), shape=shape) for lam in rates
-        ]
+        self.up = _map(chebyshev.basis(dt / half), tree.source_boxes, p, depth).T
+        self.down = _map(chebyshev.basis(ds / half), tree.target_boxes, p, depth)
+        self.shift_up = [np.exp(-lam * dt)[:, None] for lam in rates]
+        self.shift_down = [np.exp(lam * ds)[:, None] for lam in rates]
         self.p, self.leaves = p, 2**depth
 
     def moments(self, r: int, g: np.ndarray) -> np.ndarray:
-        return (self.up[r] @ g).reshape(self.leaves, self.p, -1)
+        return (self.up @ (self.shift_up[r] * g)).reshape(self.leaves, self.p, -1)
 
     def values(self, r: int, loc: np.ndarray) -> np.ndarray:
-        return self.down[r] @ loc.reshape(self.leaves * self.p, -1)
+        return self.shift_down[r] * (self.down @ loc.reshape(self.leaves * self.p, -1))
+
+
+def _map(basis: np.ndarray, boxes: np.ndarray, p: int, depth: int) -> sparse.csr_array:
+    """Points by the nodes of all leaves: the p values of the basis of a point sit at the nodes of its leaf."""
+    n = len(boxes)
+    index = _index(n * p, 2**depth * p)
+    nodes = (boxes[:, None] * p + np.arange(p)).ravel().astype(index)
+    return sparse.csr_array((basis.ravel(), nodes, np.arange(0, n * p + 1, p, dtype=index)), shape=(n, 2**depth * p))
+
+
+def _index(*sizes: int) -> type[np.signedinteger]:
+    """32-bit sparse indices where every size fits, else 64-bit."""
+    return np.int32 if max(sizes) < 2**31 else np.int64
 
 
 def _pad(g: np.ndarray, leaves: int, size: int) -> np.ndarray:
@@ -576,7 +597,10 @@ class Sparse:
 
 
 def scattered(points: Points, tree: Tree, near: Pairs) -> tuple[Sparse, Pair | None]:
-    """Kernel values on the near pairs off a layout, leaving out zero weights and left-out pairs."""
+    """Kernel values on the near pairs off a layout, but at zero weights, left-out pairs and pairs outside the support.
+
+    A first pass counts the terms of each row, so that the second writes each value once, in place.
+    """
     s, t, w = (np.asarray(x, float) for x in (points.targets, points.sources, points.weights))
     by_target, by_source = np.argsort(tree.target_boxes, kind="stable"), np.argsort(tree.source_boxes, kind="stable")
     leaves = np.arange(2**tree.depth + 1)
@@ -584,22 +608,41 @@ def scattered(points: Points, tree: Tree, near: Pairs) -> tuple[Sparse, Pair | N
     first_source = np.searchsorted(tree.source_boxes[by_source], leaves)
     rows, cols = (np.asarray(x, int) for x in points.left_out)
     left_out = rows.astype(np.int64) * len(t) + cols
-    found: list[np.ndarray] = [np.zeros(0, int), np.zeros(0, int), np.zeros(0)]
-    for lo in range(0, len(near[0]), CHUNK):
+
+    def terms(lo: int) -> Pairs:
+        """The rows and columns of the terms the sum keeps on near pairs lo to lo + CHUNK, sorted by row."""
         a, b = near[0][lo : lo + CHUNK], near[1][lo : lo + CHUNK]
         nt, ns = first_target[a + 1] - first_target[a], first_source[b + 1] - first_source[b]
         pair = np.repeat(np.arange(len(a)), nt * ns)
         e = np.arange(len(pair)) - np.repeat(np.cumsum(nt * ns) - nt * ns, nt * ns)
         i = by_target[first_target[a[pair]] + e // ns[pair]]
         j = by_source[first_source[b[pair]] + e % ns[pair]]
-        keep = (w[j] != 0) & ~np.isin(i.astype(np.int64) * len(t) + j, left_out)
+        keep = (w[j] != 0) & ~np.isin(i.astype(np.int64) * len(t) + j, left_out) & inside(points.support, s[i], t[j])
         i, j = i[keep], j[keep]
+        order = np.argsort(i, kind="stable")
+        return i[order], j[order]
+
+    chunks = range(0, len(near[0]), CHUNK)
+    counts = np.zeros(len(s), np.int64)
+    for lo in chunks:
+        row, n = np.unique(terms(lo)[0], return_counts=True)
+        counts[row] += n
+    index = _index(int(counts.sum()), len(s), len(t))
+    indptr = np.zeros(len(s) + 1, index)
+    np.cumsum(counts, out=indptr[1:])
+    indices, values = np.empty(indptr[-1], index), np.empty(indptr[-1])
+    cursor, bad = indptr[:-1].astype(np.int64), []
+    for lo in chunks:
+        i, j = terms(lo)
         with np.errstate(all="ignore"):
             v = np.broadcast_to(np.asarray(points.kernel(s[i], t[j]), float), i.shape)
-        found = [np.concatenate(x) for x in zip(found, (i, j, v), strict=True)]
-    i, j, v = found
-    bad = ~np.isfinite(v)
-    return Sparse(sparse.csr_array((v, (i, j)), shape=(len(s), len(t)))), _first(i[bad], j[bad])
+        at = cursor[i] + np.arange(len(i)) - np.searchsorted(i, i)
+        indices[at], values[at] = j, v
+        row, n = np.unique(i, return_counts=True)
+        cursor[row] += n
+        bad.append(_first(i[~np.isfinite(v)], j[~np.isfinite(v)]))
+    matrix = sparse.csr_array((values, indices, indptr), shape=(len(s), len(t)))
+    return Sparse(matrix), min((x for x in bad if x is not None), default=None)
 
 
 def _first(rows: np.ndarray, cols: np.ndarray) -> Pair | None:

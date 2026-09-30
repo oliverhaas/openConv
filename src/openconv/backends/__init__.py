@@ -50,6 +50,7 @@ class Points:
     curves: tuple[Curve, ...] = ()  # tau(s): where the kernel is not smooth in t, at the targets s
     layout: Layout | None = None
     toeplitz: Toeplitz | None = None
+    support: str = "all"  # the kernel's: "all", "r > y" or "r < y"; the maps increase, so r > y where t > s
 
 
 def check(name: str) -> None:

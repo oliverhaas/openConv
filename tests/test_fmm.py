@@ -9,7 +9,7 @@ from scipy import sparse
 from openconv import grids
 from openconv.backends import Layout, Points, Toeplitz
 from openconv.backends.dense import Dense, NotFiniteError, terms
-from openconv.backends.fmm import FMM, order
+from openconv.backends.fmm import FMM, Blocks, Sparse, order
 from openconv.forms import Form
 from openconv.kernels import builtin, power
 from openconv.trapezoid import Sites
@@ -23,6 +23,14 @@ NONE = (np.array([], int), np.array([], int))
 def gauss(width):
     def kernel(s, t):
         return np.exp(-((t - s) ** 2) / (2 * width**2))
+
+    return kernel
+
+
+def causal(width):
+    def kernel(s, t):
+        with np.errstate(over="ignore"):
+            return np.where(t < s, np.exp((t - s) / width), 0.0)
 
     return kernel
 
@@ -76,13 +84,16 @@ def test_pairs_that_hold_a_left_out_pair_stay_near():
 def test_pairs_where_the_kernel_is_zero_drop_out():
     """A causal kernel is zero for t > s: no far pair lies above the diagonal, and near pairs touch it."""
     n, h = 4000, 1 / 4000
-
-    def causal(s, t):
-        with np.errstate(over="ignore"):
-            return np.where(t < s, np.exp((t - s) / 0.01), 0.0)
-
     i = np.arange(n)
-    pts = Points(i * h, i * h, np.full(n, h), causal, NONE, curves=(lambda s: s + 0j,), layout=Layout(0.0, h, 0.0))
+    pts = Points(
+        i * h,
+        i * h,
+        np.full(n, h),
+        causal(0.01),
+        NONE,
+        curves=(lambda s: s + 0j,),
+        layout=Layout(0.0, h, 0.0),
+    )
     fmm = FMM(pts, EPS)
     assert all(np.all(far.b < far.a) for far in fmm.far)
     a, b = fmm.near
@@ -398,6 +409,28 @@ def test_every_output_meets_criterion_4_on_the_built_ins(kernel, grid, theta):
         reference.check(FMM(points, eps).apply(f), eps)
 
 
+def test_pairs_outside_the_support_drop_out():
+    """Abel is zero for t <= s, where the curves t = s and t = 0 (r = 0) keep pairs from being far: none stays near."""
+    close = FMM(rule(builtin.abel(), SINH, 0.25), EPS).close
+    assert isinstance(close, Blocks)
+    assert not np.any(np.all(close.values == 0, axis=(1, 2)))
+    points = random_points(causal(0.02), curves=(lambda s: s + 0j,), support="r < y")
+    fmm = FMM(points, EPS)
+    assert isinstance(fmm.close, Sparse)
+    assert np.all(fmm.close.matrix.data != 0)
+    assert_close(points, fmm, data(3000))
+
+
+@pytest.mark.parametrize(
+    ("kernel", "grid"),
+    [(builtin.abel(), SINH), (builtin.abel(), LOG), (builtin.causal_exponential(0.01), UNIFORM)],
+    ids=["abel-sinh", "abel-log", "causal-exponential"],
+)
+def test_a_one_sided_support_takes_the_rate_of_its_side_only(kernel, grid):
+    """The kernel is zero on the other side, where a rate of its own would only add a second far field."""
+    assert len(FMM(rule(kernel, grid, 0.25), EPS).rates) == 1
+
+
 LARGE = 100_000
 AT_LARGE = {
     "abel-log": lambda: rule(builtin.abel(), grids.Log(r0=1e-4, h=12 / LARGE, n=LARGE), 0.25),
@@ -467,6 +500,23 @@ def test_time_and_memory_grow_linearly(make):
     assert large[0] < 3 * 100 * small[0]
     assert large[1] < 2 * 100 * small[1]
     assert max(small[2], large[2]) <= 2
+
+
+def test_the_leaves_off_a_layout_keep_one_map_each_way_whatever_the_rates():
+    """The kernel decays on both sides, so two rates: an entry of a map is a value and a 32-bit index, 12 bytes."""
+    points = random_points(exponential, curves=(lambda s: s + 0j,))
+    fmm = FMM(points, EPS)
+    assert len(fmm.rates) == 2
+    assert nbytes(fmm.leaves, set()) < 14 * (len(points.sources) + len(points.targets)) * fmm.p
+
+
+def test_the_near_field_off_a_layout_keeps_12_bytes_per_term():
+    """A value and a 32-bit column index per term, and a 32-bit start per row."""
+    points = random_points(exponential, curves=(lambda s: s + 0j,))
+    close = FMM(points, EPS).close
+    assert isinstance(close, Sparse)
+    matrix = close.matrix
+    assert nbytes(matrix, set()) == 12 * matrix.nnz + 4 * (len(points.targets) + 1)
 
 
 @pytest.mark.slow
