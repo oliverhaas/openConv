@@ -72,8 +72,11 @@ openAbel stays a separate, closed package. openConv does not depend on it; its A
    openAbel's tables are named as in 0.7.0. That release dropped `coeffs_inv_sqrt_sing` as unused; it remains in openAbel's history.
 2. **Order.** For every built-in kernel on every grid it supports, with smooth reference data, the observed order between $h$ and $h/2$, at the outputs a fixed distance from every meeting point (Section 8), is at most $0.3$ below the order the rule predicts for the least regular site ($k + 1 + \alpha$, with the error divided by $\lvert \log h \rvert^{p}$ at sites with $p$ log factors), until the data resolution or rounding limits it. It can be higher: for kernel 8 with $\nu = \tfrac12$, $\theta = 0$ and $k = 10$ it is $11.55$ at the distance $0.5$ from the grid start, where the rule predicts $k + \tfrac12$ (check M). Near meeting points criterion 3 applies, and its exception for the Lorentzian holds here too.
 3. **Uniform accuracy.** Near merging points, grid ends and declared points the accuracy is uniform in the number of steps $n$ to the meeting: the largest error over the outputs within a fixed distance of it has an observed order of at least $k - 0.3$ between $h$ and $h/2$ (check M), until the data resolution or rounding limits it. It can exceed the error far away, where the order is higher, by a factor that grows as $h \to 0$: for kernel 8 with $\nu = \tfrac12$, $\theta = 0$, $k = 10$ and $h = 1/64$ it is $4 \times 10^{-21}$ at $n = 1$ and $8 \times 10^{-24}$ at $n = 64$. For the Abel kernel with $k = 6$ and $h = 1/64$ it is $10^{-13}$ at every $n$ (check F). The Lorentzian is the exception: with the output on a node and a fixed $a < h$, its error is proportional to $a/h$, so its observed order is $k - 1$ (checks L and P). At $k = 10$ on Log grids the errors near the ends approach their order so slowly that rounding sets in first, so there they are held to tolerances (Section 14).
-4. **Per-output FMM accuracy.** Every FMM output is within $10\, \varepsilon \sum_j \lvert K_{ij} f_j \rvert$ of the dense result, including the tails of exponentially decaying kernels. This holds on non-uniform source and target points too (Section 19).
-5. **Scaling.** FMM execute time and memory grow linearly in $N$ from $10^4$ to $10^6$. Per-pair operators take at most twice $70\, N p$ bytes.
+4. **Per-output FMM accuracy.** Every FMM output is within $10\, \varepsilon \sum_j \lvert K_{ij} f_j \rvert + 10\, u \sum_j \kappa_{ij} \lvert K_{ij} f_j \rvert$ of the exact sum of the float64 terms that the backend keeps, including the tails of exponentially decaying kernels. This holds on non-uniform source and target points too (Section 19).
+   - $u$ is the machine epsilon, and $\kappa_{ij} \lvert K_{ij} \rvert = \lvert K_{ij} \rvert + \lvert s\, \partial_s K \rvert + \lvert t\, \partial_t K \rvert$ at $(s_i, t_j)$: rounding the points changes each term by that much, so no backend beats the second term.
+   - Where the bound underflows, the error is below the smallest normal float.
+   - The dense result is no reference at $\varepsilon = u$, since its own error reaches $10.9\, u \sum_j \lvert K_{ij} f_j \rvert$ (check T).
+5. **Scaling.** FMM execute time and memory grow linearly in $N$ from $10^4$ to $10^6$: at $10^6$ they are at most $300$ and $200$ times what they are at $10^4$, where the caches still hold the near field. Per-pair operators take at most twice $70\, N p$ bytes. Kernels that decay faster than any exponential, such as the Gaussian, meet this criterion only where they share operators (Section 11).
 6. **Chains.** The chain examples (Section 15) reach the accuracy of their single plans when the forms are declared. When a declared family is removed, `estimate_error` shows the lower order.
 7. **Cross-check.** The Abel built-ins agree with openAbel within the tolerances of both.
 8. **Engineering.** CI passes on the matrix of Section 14, `mkdocs build --strict` passes, and a test runs every example.
@@ -211,7 +214,7 @@ Each unit has one job, a small interface and few dependencies:
 | `weights` | pure function from a local problem in grid units to weights; moment cache | mpmath, NumPy |
 | `trapezoid` | the v1 rule: lists sites, builds $C$, gives the points and quadrature weights of $T$ | `grids`, `kernels`, `forms`, `weights` |
 | `plan` | `Conv`: checks, folds, applies forms, maps points to $t$, calls the rule and the backend | all of the above |
-| `backends` | apply $T$ from kernel values in $t$ at given points with quadrature weights: dense, FMM (Cython), FFT (comparison) | NumPy, SciPy, Cython |
+| `backends` | apply $T$ from kernel values in $t$ at given points with quadrature weights: dense, FMM, FFT (comparison) | NumPy, SciPy |
 | `diagnostics` | `summary`, `estimate_error` | `plan` |
 
 The weight engine knows nothing of grids, kernels or data. The backends know nothing of grids or correction weights: they take points and quadrature weights. Both can be tested alone.
@@ -229,11 +232,11 @@ src/openconv/
   trapezoid.py     the v1 rule: sites, stencils, C, the points of T
   plan.py          Conv: checks, folding, forms, points in t
   diagnostics.py
-  backends/        dense.py, fmm.pyx, fft.py (comparison only)
+  backends/        dense.py, fmm.py, fft.py (comparison only)
 tests/  examples/  docs/
 ```
 
-Planning is Python. Kernels are vectorized callables evaluated on whole arrays, and only at plan time, so a NumPy kernel stays within a small factor of a Cython one. The FMM is Cython. Built-in kernels move to Cython only where a plan-time benchmark shows it matters, most likely in the FMM setup.
+Planning is Python. Kernels are vectorized callables evaluated on whole arrays, and only at plan time, so a NumPy kernel stays within a small factor of a Cython one. The FMM is NumPy too (Section 11). Built-in kernels and the FMM move to Cython only where a benchmark shows it matters, most likely in the FMM setup.
 
 ### 5.3 Public API
 
@@ -640,12 +643,18 @@ The planner runs in Python, once per `Conv`. It takes these steps:
    - at complex sites, the moments leave out the site's node, so $d_0$ carries its kernel value. With that node in $T$, the float64 rounding grows like $1/\lambda$, to $3 \times 10^{-12}$ at $\lambda = 10^{-4}$ steps from the axis (check L).
 8. **Build $T$** on the backend. The planner hands it points, not a grid:
    - the targets $s_i$ and the sources $t_j$;
-   - the quadrature weights $\omega_j$: $h$, and $0$ at nodes that every output leaves out (grid ends, nodes on constant points);
-   - the kernel in $t$ (Section 11), from `value` or from the terms;
-   - the declared curves and support boundaries, which set admissibility and the pairs left out on sites;
-   - the layout, uniform in $t$ or not, which decides whether operators can be shared and whether the FFT applies.
+   - the quadrature weights $\omega_j = h\, \varphi'(t_j)\, S(r_j)$, and $0$ at nodes that every output leaves out (grid ends, nodes on constant points);
+   - the scale $1/R(y_i)$ of each target;
+   - the kernel at the points, $\tilde K(s, t) = K(\varphi(s), \varphi(t))$, from `value` or from the terms;
+   - the pairs left out on sites;
+   - the support that all the terms share, if they share one;
+   - the declared curves $t = \tau(s)$ where the kernel is not smooth, which set admissibility: the point of each factor that is no polynomial, and $t = s$ where a support ends;
+   - the layout: targets at $t_0 + (i + \theta) h$ and sources at $t_0 + j h$;
+   - the Toeplitz form, where the terms are a function of $t - s$ (Section 11), which decides whether operators can be shared and whether the FFT applies.
 
-   The backend sums $\omega_j \tilde K(s_i, t_j) f_j$ over the remaining pairs, with the support applied.
+   The backend sums $\omega_j \tilde K(s_i, t_j) f_j / R(y_i)$ over the remaining pairs, with the support applied.
+
+**Plan time.** Planning takes $0.2$ to $1$ ms per output in M3: $50$ s at $n = 10^5$ for Abel's kernel on a Log grid and $100$ s on a Sinh grid, against $13$ and $15$ ms per execute. For Abel's kernel most of it goes to the rows in $1/n$ (Section 9.3), which the engine interpolates at 40 digits once per output. M4 interpolates them for all sites at once.
 
 $C$ is a `scipy.sparse` CSR matrix with about $k$ entries per site and a few sites per output.
 
@@ -655,7 +664,7 @@ If a local problem diverges, for example when the exponents of points that coinc
 
 ## 11. Backends and accuracy
 
-**Accuracy goal.** The error of each output is about $\varepsilon \sum_j \lvert K_{ij} f_j \rvert$.
+**Accuracy goal.** The error of each output is about $\varepsilon \sum_j \lvert K_{ij} f_j \rvert$, plus the rounding of the points in the kernel (criterion 4).
 
 - The dense sum and the corrections meet this by construction.
 - The FMM is built for it.
@@ -664,7 +673,7 @@ If a local problem diverges, for example when the exponents of points that coinc
 | backend | used for | time per execute | memory |
 |---|---|---|---|
 | dense | `"auto"` up to $n = 2000$; the reference in tests | $N^2$ | $N^2$ |
-| FMM | `"auto"` above $n = 2000$ | $N p$ | shared operators: small; per pair: about $70\, N p$ bytes |
+| FMM | `"auto"` above $n = 2000$ | $N p$ | shared operators: small; per pair: $15$ to $30\, N p$ bytes, and $0.5$ to $2$ kB per point for the near field and the leaves |
 | FFT | opt-in comparison for Toeplitz cases only | $N \log N$ | $N$ |
 
 **FMM.** It merges two existing codes:
@@ -674,25 +683,29 @@ If a local problem diverges, for example when the exponents of points that coinc
 
 The merged FMM works as follows:
 
-- **Tree.** It is built on coordinates in $t$: the root interval is split into boxes of equal width, and points join boxes by coordinate. Source and target sets are separate, and a box may hold any number of points, including none. On a grid the leaf width is a whole number of steps, so the boxes share their pattern of points and can share operators. v1 builds trees of uniform depth.
-- **Expansions.** Chebyshev interpolation with $p$ nodes per box. The order $p$ comes from `eps`, as in openAbel. Targets are the points the planner gives, in v1 the $\theta$-shifted grid points.
-- **Exponential shift.** The far field interpolates $\tilde K(s, t)\, e^{\lambda (t - s)}$ with one rate $\lambda$ per side, where $\tilde K(s, t) = K(\varphi(s), \varphi(t))\, \varphi'(t)$ is the kernel in $t$. The separable factor $e^{-\lambda (t - s)}$ goes into the moments and local expansions. The rates are:
-  - exact for built-in kernels where they are known;
-  - for homogeneous kernels on a Log grid, taken from the kernel's asymptotic powers, which become exponentials in $t$;
-  - otherwise, estimated from kernel samples at plan time, as in 2020.
-- **Admissibility.** A box pair is far only if both of these hold:
-  - no declared curve $t = \tau(s)$, real or complex, and no support boundary comes within about a box size of it;
-  - the shifted kernel is resolved on the pair relative to its own size. This is checked on samples at plan time.
+- **Tree.** It is built on coordinates in $t$: the root interval is split into boxes of equal width, and points join boxes by coordinate. Source and target sets are separate, and a box may hold any number of points, including none. v1 builds trees of uniform depth $\lfloor \log_2 (N/p) \rfloor$.
+  - On a layout (Section 10, step 8) every leaf holds the same whole number of steps, and the last leaves are padded beyond the grid. So the leaves share their pattern of points, and one interpolation matrix per rate serves them all.
+  - Off a layout the root spans the targets and the sources, in leaves of equal width.
+- **Expansions.** Chebyshev interpolation with $p$ nodes per box. The order $p$ comes from `eps`, as in openAbel: $p = \max(4, \lfloor 1 - 0.55 \ln(2 \varepsilon) \rfloor)$, $19$ at the default `eps`. Targets are the points the planner gives, in v1 the $\theta$-shifted grid points.
+- **Exponential shift.** The far field interpolates $\tilde K(s, t)\, e^{\lambda (t - s)}$ with one rate $\lambda$ per side, where $\tilde K$ is the kernel at the points (Section 10, step 8). The separable factor $e^{-\lambda (t - s)}$ goes into the moments and local expansions. For every kernel the rates are estimated from kernel samples at plan time, as in 2020: a line fit of $\log \lvert \tilde K \rvert$ over the far half of each side, where the line fits within $1$, and $0$ elsewhere. They are clipped to $40$ over the leaf width. The Gaussian gets the rate $0$. A support that all the terms share takes the rate of its own side on both sides, since the kernel is zero on the other: such kernels have one far field.
+- **Admissibility.** A pair of boxes $a$ (targets) and $b$ (sources) of width $w$ is far only if all of these hold. They are checked on samples at plan time:
+  - every declared curve $t = \tau(s)$, real or complex, for $s$ over box $a$ widened by $w/2$, keeps outside the Bernstein ellipse of parameter $3.7$ around box $b$;
+  - the pair holds no pair of points left out on a site;
+  - the shift stays within float64: $\lvert \lambda \rvert w / 2 \le 20$, and the pair is not a box with itself where the two sides have different rates;
+  - the shifted kernel at the $p \times p$ nodes is finite and resolved relative to each target: its last two Chebyshev coefficients in each variable are at most the floor times its smallest row, where a row of one sign counts its least entry.
 
-  All other pairs are split down to the leaves and become near field. Kernel values that underflow are dropped, as in 2020.
-- **Far and near.** The far field and the near field apply separately, and each leaf lists its near zone as intervals in $t$. v1 uses their sum; v2 needs the far field first (Section 19).
-- **Sharing.** Some kernels share operators between boxes:
-  - difference kernels on Uniform grids;
-  - homogeneous kernels on Log grids, where $K(\varphi(s), \varphi(t))\, \varphi'(t)$ is a Toeplitz part in $t - s$ times the diagonal factor $r_0^{\,q + 1} e^{(q + 1) s}$;
-  - the mirrored part of a folded kernel, as a second kernel, after reflecting the source boxes.
+  The floor is the largest of $\varepsilon$, $4u$ and the float64 noise of the samples. Samples of one sign whose logarithms spread over $S$ carry the noise $(c S + 1)\, u$, where $c$ is the size of the coordinates in box widths: $(\lvert b - a \rvert + 1)/2$ on a Toeplitz form, and the largest box centre plus $w$, over $w$, otherwise. Below that floor no split helps (check T).
 
-  Leaving out nodes on sites keeps these structures, because those nodes sit at fixed offsets (the kernel's own point, support boundaries) or at fixed nodes (grid ends, constant points). All other kernels store per-pair operators, about $140$ MB at $N = 10^5$ and $1.4$ GB at $N = 10^6$ with $p = 20$.
-- **Code.** Setup and apply are in Cython. A build for free-threaded Python (3.14t) can follow later.
+  All other pairs are split down to the leaves and become near field. A pair whose kernel is zero at the nodes and on a $3 \times 3$ grid over the pair, edges included, drops out. That is how kernel values that underflow drop out, as in 2020, before the limit on the shift splits them. So does a pair whose points all lie outside a support that all the terms share: the maps increase, so $r > y$ where $t > s$, and the least target and the largest source of the pair decide.
+- **Far and near.** The far field and the near field apply separately, and each leaf lists its near zone as intervals in $t$. v1 uses their sum; v2 needs the far field first (Section 19). The near field is a block per offset of leaves on a Toeplitz form, less a sparse matrix of the terms at left-out pairs; a dense block per pair of leaves on a layout otherwise; and a sparse matrix off a layout.
+- **Sharing.** Operators are shared on a Toeplitz form: the terms are $\ell_i\, c(t_j - s_i)\, \rho_j$ with $\rho_j = h\, S(r_j)$, and $0$ where the weight is $0$. Then one operator serves every far pair of a level with the same rate and offset $b - a$. There are two such forms:
+  - difference kernels on Uniform grids, with $c(v) = K(0, v)$ and $\ell_i = 1/R(y_i)$;
+  - homogeneous kernels of degree $q$ on Log grids, where $K(\varphi(s), \varphi(t))\, \varphi'(t)$ is $c(t - s) = e^{t - s} K(1, e^{t - s})$ times $y^{\,q + 1}$, so $\ell_i = y_i^{\,q + 1}/R(y_i)$. Each factor $e^v - \sigma$ comes from `expm1` so that $c$ keeps its digits where $t - s$ is small. Without it $e^v - 1$ cancelled, and on Log grids the FMM kept more pairs near as $N$ grew: 23 offsets of leaves at $N = 10^6$ instead of 4.
+
+  A form also needs every curve at the same offset $\tau(s) - s$ at every target, and $\ell_i$ finite and nonzero. Leaving out nodes on sites keeps these structures, because those nodes sit at fixed offsets (the kernel's own point, support boundaries) or at fixed nodes (grid ends, constant points). The mirrored part of a folded kernel shares operators as a second kernel, after reflecting the source boxes; it arrives with parity in M4.
+
+  All other kernels store an operator per far pair. At $N = 10^5$ with $p = 20$ they take $39$ to $61$ MB, $0.28$ to $0.43$ times $70\, N p$ bytes, and at $10^6$ $0.3$ to $0.5$ GB. A kernel that decays faster than any exponential takes more. The Gaussian gets the rate $0$, so far out its values spread over many orders across a box, and its pairs split down to boxes of about $\sigma^2$ over their distance. With $\sigma = 0.05$ on a Sinh grid its operators take $2.3$ times $70\, N p$ bytes at $N = 2 \times 10^4$ and $23$ times at $10^5$ (criterion 5). Rates that grow with the distance would fix this; they are part of M4.
+- **Code.** Setup and apply are NumPy. The apply is batched matrix products over the pairs of each level: at $N = 10^6$ with $p = 20$ it takes $50$ to $220$ ns per point. The setup takes under $1$ s at $10^6$ with shared operators and up to $15$ s with an operator per pair. Cython can follow where a benchmark shows it matters, and so can a build for free-threaded Python (3.14t).
 
 **FFT.** It applies only to Toeplitz cases: difference kernels on Uniform and homogeneous kernels on Log. It uses `scipy.fft` and is never chosen by `"auto"`. `summary()` states that its error scales with the largest output. The timing how-to uses it to plot the per-output error against the FMM.
 
@@ -766,7 +779,7 @@ Grids and kernels check their own parameters when they are made, and every count
   - samples recomputed at 80 digits;
   - mixed families;
 - planner: small cases against mpmath quadrature, including a complex site $10^{-4}$ steps from the axis, whose float64 rounding stays near machine precision (check L);
-- backends: FMM and FFT against dense, per output; the FMM also against dense on non-uniform source and target points with random quadrature weights, including targets outside the range of the sources;
+- backends: the FMM against the exact sum of the terms it keeps (criterion 4) and the FFT against dense, per output; the FMM also on non-uniform source and target points with random quadrature weights, including targets outside the range of the sources, and its growth from $N = 10^4$ to $10^6$ (criterion 5, slow);
 - execute: shapes, dtypes, complex data.
 
 **Accuracy matrix.** Every built-in runs on every grid it supports, for $k \in \{2, 6, 10\}$ and $\theta \in \{0, \tfrac12\}$, against its reference. The default run covers each kernel on its natural grid. The full matrix is marked slow. Uniform accuracy (criterion 3) is tested as the largest error over the outputs within a fixed distance of each meeting point, at two step sizes. At $k = 10$ on Log grids, where rounding comes first, the largest errors near and far are held to tolerances at one step size instead. Complex points are tested from $10^{-4}$ to $10$ steps from the axis. With the output on a node, the Lorentzian's error is proportional to $\lambda = a/h$ for $\lambda < 1$, so at a fixed $a$ below $h$ its order is $k - 1$ (check L).
@@ -838,7 +851,7 @@ Grids and kernels check their own parameters when they are made, and every count
 **Dependencies.**
 
 - runtime: NumPy ($\ge 2.0$), SciPy ($\ge 1.13$), mpmath and platformdirs;
-- build: setuptools ($\ge 77$), Cython ($\ge 3.1$) and SciPy ($\ge 1.13$), whose Cython BLAS the FMM uses, as openAbel's does;
+- build: setuptools ($\ge 77$) and Cython ($\ge 3.1$), for modules that a benchmark moves to Cython (Section 5.2). v1 has none so far, so M6 settles the build requirements and whether the wheels need cibuildwheel;
 - dependency groups, as in openAbel:
   - `dev`: cython, pre-commit, pytest, ruff, setuptools, ty;
   - `docs`: mike, mkdocs, mkdocs-material;
@@ -866,8 +879,8 @@ Each milestone gets its own implementation plan, written when it is next. M1 com
 | M0 | Math checks | Items 1 to 6 and 8 to 10 of Section 18 as checks in `notes/checks.py`, with their numbers in the notes; the halfShift tables | every item has a verdict, and this spec is updated where the last column of Section 18 applies |
 | M1 | Skeleton and tooling | src layout, `pyproject.toml`, `setup.py`, CI workflows, mkdocs with `exclude_docs`, the 2020 modules removed, the 2020 tables moved to `tests/data/` | the lint job and a placeholder test pass on the CI matrix |
 | M2 | Core on the dense backend | grids and maps, `Kernel`, `Term` and factors, data and result factors, the weight engine (routes, classes, cache), the planner and the trapezoidal rule, the dense backend on points, `execute`, input checks, the built-ins 1, 5, 6, 8 and 12 to 15 | criterion 1; criteria 2 and 3 for kernels 1, 5, 6, 8 and 12 to 15 on their natural grids; the openAbel cross-check |
-| M3 | FMM | the merged `fmm.pyx`: the tree on coordinates, far and near fields apart, exponential shift, admissibility, shared and per-pair operators; math item 7 | criteria 4 and 5 |
-| M4 | Catalogue | the other built-ins, `Fitted`, parity, the remaining errors and warnings, `summary`, `estimate_error`, per-site moments at complex points (the shifted digamma forms for kernel 2, the Legendre series for kernel 3), the shipped tables, one example per kernel, the slow matrix job | criteria 2 and 3 for every built-in on every grid it supports |
+| M3 | FMM | the merged FMM in NumPy: the tree on coordinates, far and near fields apart, exponential shift, admissibility, shared and per-pair operators; math item 7 | criteria 4 and 5 |
+| M4 | Catalogue | the other built-ins, `Fitted`, parity, the remaining errors and warnings, `summary`, `estimate_error`, per-site moments at complex points (the shifted digamma forms for kernel 2, the Legendre series for kernel 3), the shipped tables, FMM rates that grow with the distance for kernels that decay faster than any exponential, the rows in $1/n$ for all sites at once, one example per kernel, the slow matrix job | criteria 2 and 3 for every built-in on every grid it supports |
 | M5 | Chains | extra families, `Sampled` kernels (with the FMM interpolation), limit rows, meeting-point prediction, result-form warnings, the chain examples | criterion 6 |
 | M6 | Docs and release | how-to examples, the FFT comparison backend and its example, the docs site, the changelog, wheels, the release | criterion 8, and the release published |
 
@@ -886,7 +899,7 @@ Each milestone gets its own implementation plan, written when it is next. M1 com
 | 9 | Node count per order for extra families | Section 9.4 | square against minimum-norm weights under noise (check I) | sets the stencil width per family |
 | 10 | Meeting-exponent rule | `summary`, chain examples | predicted exponents and logs against the closed forms of notes Section 10 | `summary` shows the leading exponent only |
 
-**Verdicts.** M0 checked every item except 7, which belongs to M3 (notes Section 12, checks K to S):
+**Verdicts.** M0 checked every item except 7, and M3 checked item 7 (notes Section 12, checks K to T):
 
 - **Item 1** passes for the order: every kernel reaches its predicted order for $k$ up to 10 at $y = 0.3$ and $1.7$, with the declarations of Section 6.5 (check K). Its uniform accuracy near grid ends was not run (below).
 - **Item 2** passes for kernels 2 and 3, with no bound on the distance from the axis. The weights agree with Wu's coefficients, and the node on a complex site goes into $C$ (Section 10, step 7; check L).
@@ -894,6 +907,7 @@ Each milestone gets its own implementation plan, written when it is next. M1 com
 - **Item 4** passes for kernels 12 to 16, with per-site weights for $y < r_0$ and universal weights beyond. Kernels 17 and 20 were not run, so they do not support Atomic grids in v1 (check N).
 - **Item 5** sets the reach (Section 9.1) and the tables: tables in $n$ below 32, and 35 rows in $1/n$ beyond (Section 9.3; check O).
 - **Item 6** passes, but v1 needs no table: per-site closed forms give the moments at complex points on mapped grids as fast as a lookup, with nothing to build or ship (Sections 9.2 and 9.3; check P).
+- **Item 7** passes with criterion 4 as M3 amended it (Section 3). Every output is within $0.56$ of its bound at $\varepsilon = u$ and within $0.002$ at $10^{-8}$, the tails included: the Gaussian on Uniform and Sinh grids and on random points, `cormack(3)` on a Log grid, and $1/(t - s)$ on a Uniform grid and on random points (check T). Smaller boxes are not needed as a fallback, since admissibility splits a pair until each target is resolved or below the float64 noise (Section 11). The `Sampled` far field is M5's.
 - **Item 8** passes: the limit row returns $H(0) = 2 h(0)$ exactly, and M5 builds limit rows (Section 8; check Q).
 - **Item 9** sets the stencil widths (Sections 4.3 and 9.4; check R).
 - **Item 10** passes, with $\gamma$ read as the lowest exponent that can occur. A complex point counts $\alpha/2$, and factors in $y$ go into $R$ (Sections 4.3 and 8; check S).
@@ -944,7 +958,7 @@ So $\varepsilon$ times the sum of the magnitudes of the parts already computed, 
 7. **`execute` takes arrays.** Other input raises `TypeError` (Section 12), so v2 can add functions and panels without changing what arrays mean.
 8. **The accuracy goal** stays per output: $\varepsilon \sum_j \lvert K_{ij} f_j \rvert$, or $\varepsilon \int \lvert K f \rvert$ for functions (Section 1).
 
-v2 adds arguments and input types, and no v1 argument changes its meaning. Tests guard items 1, 4 and 5: one kernel serves plans on two grids, and the FMM matches dense on non-uniform points (criterion 4, Section 14).
+v2 adds arguments and input types, and no v1 argument changes its meaning. Tests guard items 1, 4 and 5: one kernel serves plans on two grids, and the FMM meets criterion 4 on non-uniform points (Section 14).
 
 **First step of v2.** A check in the notes compares graded panels with the grid path on the first chain example of Section 15: the error per output, weight sizes, plan and execute times, and what early stopping saves.
 
