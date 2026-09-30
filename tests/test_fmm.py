@@ -4,6 +4,7 @@ import numpy as np
 import pytest
 
 from openconv.backends import Layout, Points
+from openconv.backends.dense import Dense, NotFiniteError, terms
 from openconv.backends.fmm import FMM, order
 
 MACHINE = float(np.finfo(float).eps)
@@ -81,10 +82,9 @@ def test_pairs_where_the_kernel_is_zero_drop_out():
     assert len(a) <= 3 * 2**fmm.tree.depth
 
 
-def test_pairs_where_the_kernel_underflows_drop_out_before_the_shift_limit():
-    """A rate of 1e4 is too steep to shift above the leaves, but pairs far apart underflow and need no split."""
-    n, h = 4000, 1 / 4000
-    calls = []
+def evaluations(n):
+    """Kernel values the FMM takes for a rate of 1e4 on n steps: too steep to shift above the leaves."""
+    h, calls = 1 / n, []
 
     def steep(s, t):
         calls.append(np.broadcast(s, t).size)
@@ -93,7 +93,12 @@ def test_pairs_where_the_kernel_underflows_drop_out_before_the_shift_limit():
 
     i = np.arange(n)
     FMM(Points(i * h, i * h, np.full(n, h), steep, NONE, curves=(lambda s: s + 0j,), layout=Layout(0.0, h, 0.0)), EPS)
-    assert sum(calls) < 20 * n * order(EPS)
+    return sum(calls)
+
+
+def test_pairs_where_the_kernel_underflows_drop_out_before_the_shift_limit():
+    """Pairs far apart underflow and need no split, so the work grows like n, not n^2."""
+    assert evaluations(8000) < 2.5 * evaluations(4000)
 
 
 def test_far_pairs_keep_clear_of_the_curves():
@@ -105,3 +110,140 @@ def test_far_pairs_keep_clear_of_the_curves():
         ca, cb = tree.centre(level, far.a), tree.centre(level, far.b)
         assert np.all((ca + w + 0.3 < cb - w / 2) | (ca - w + 0.3 > cb + w / 2))
     assert sum(len(far.a) for far in fmm.far) > 0
+
+
+def allowed(points, f, eps):
+    """Criterion 4 per output: 10 eps sum |K f| + 10 u sum kappa |K f|, kappa = 1 + |x d log K / dx| by differences."""
+    keep = np.ones((len(points.targets), len(points.sources)), bool)
+    keep[:, np.asarray(points.weights) == 0] = False
+    keep[points.left_out] = False
+    delta = 1e-6
+    with np.errstate(all="ignore"):
+        k = np.abs(terms(points))
+        z, lay = points.toeplitz, points.layout
+        if z is not None and lay is not None:
+            i = np.arange(len(z.left))
+            u = (i[None, :] - i[:, None] - lay.theta) * lay.h
+            d = np.abs(z.core(u * (1 + delta)) - z.core(u * (1 - delta)))
+            outer = np.abs(z.left)[:, None] * np.abs(z.right)
+        else:
+            s, t = points.targets[:, None], points.sources[None, :]
+            d = np.abs(points.kernel(s * (1 + delta), t) - points.kernel(s * (1 - delta), t))
+            d += np.abs(points.kernel(s, t * (1 + delta)) - points.kernel(s, t * (1 - delta)))
+            scale = np.ones(len(points.targets)) if points.scale is None else np.abs(points.scale)
+            outer = scale[:, None] * np.abs(points.weights)
+        kappa = k + outer * d / (2 * delta)
+    k, kappa = np.where(keep, k, 0.0), np.where(keep & np.isfinite(kappa), kappa, 0.0)
+    return 10 * eps * (k @ np.abs(f)) + 10 * MACHINE * (kappa @ np.abs(f))
+
+
+def assert_close(points, fmm, f, eps=EPS):
+    error = np.abs(fmm.apply(f) - Dense(points).apply(f))
+    assert np.all(error <= allowed(points, f, eps))
+
+
+def data(n, seed=0):
+    """Random data of both signs, a block and a spike, as columns."""
+    rng = np.random.default_rng(seed)
+    j = np.arange(n)
+    return np.stack([rng.standard_normal(n), (j > n // 2).astype(float), (j == n // 3).astype(float)], axis=1)
+
+
+def power(s, t):
+    with np.errstate(divide="ignore"):
+        return np.abs(t - s - 0.3) ** -0.5
+
+
+def exponential(s, t):
+    return np.exp(-np.abs(t - s) / 0.02)
+
+
+@pytest.mark.parametrize(
+    ("kernel", "curves"),
+    [
+        (gauss(0.3), ()),
+        (gauss(0.01), ()),
+        (power, (lambda s: s + 0.3 + 0j,)),
+        (exponential, (lambda s: s + 0j,)),
+    ],
+    ids=["wide", "narrow", "singular", "exponential"],
+)
+def test_fmm_matches_dense_per_output_on_random_points(kernel, curves):
+    rng = np.random.default_rng(2)
+    left_out = (rng.integers(0, 3007, 50), rng.integers(0, 3000, 50))
+    points = random_points(kernel, left_out=left_out, curves=curves)
+    assert_close(points, FMM(points, EPS), data(3000))
+
+
+def test_fmm_matches_dense_per_output_on_a_layout():
+    n, h = 3000, 1 / 3000
+    i = np.arange(n)
+    rng = np.random.default_rng(3)
+    weights = np.where(rng.random(n) < 0.1, 0.0, h)
+    scale = rng.uniform(1, 2, n)
+    points = Points((i + 0.25) * h, i * h, weights, exponential, NONE, scale, (lambda s: s + 0j,), Layout(0.0, h, 0.25))
+    assert_close(points, FMM(points, EPS), data(n))
+
+
+def test_left_out_pairs_and_zero_weights_can_hold_infinite_terms():
+    """1 / (t - s) is infinite on the diagonal: left out there, but at node 5, whose weight is zero."""
+    n, h = 3000, 1 / 3000
+    i = np.arange(n)
+
+    def pole(s, t):
+        with np.errstate(divide="ignore"):
+            return 1 / (t - s)
+
+    weights = np.full(n, h)
+    weights[5] = 0.0
+    diagonal = np.delete(i, 5)
+    points = Points(
+        i * h,
+        i * h,
+        weights,
+        pole,
+        (diagonal, diagonal),
+        curves=(lambda s: s + 0j,),
+        layout=Layout(0.0, h, 0.0),
+    )
+    assert_close(points, FMM(points, EPS), data(n))
+
+
+def test_complex_data_and_columns_give_the_dense_result():
+    points = random_points(gauss(0.3))
+    fmm = FMM(points, EPS)
+    f = data(3000) + 1j * data(3000, seed=1)
+    got = fmm.apply(f)
+    assert got.shape == (3007, 3)
+    assert fmm.apply(f[:, 0]).shape == (3007,)
+    for part, value in ((f.real, got.real), (f.imag, got.imag)):
+        assert np.all(np.abs(value - Dense(points).apply(part)) <= allowed(points, part, EPS))
+
+
+def shifted_pole(s, t):
+    with np.errstate(divide="ignore"):
+        return 1 / (t - s - 0.5)
+
+
+def bad(case):
+    """Points where the terms are not finite at a pair the sum keeps, on steps of 2^-12 so that t - s - 0.5 is exact."""
+    n, h = 3000, 2.0**-12
+    i = np.arange(n)
+    weights, scale, left_out = np.full(n, h), np.ones(n), NONE
+    if case == "weight":
+        weights[7] = np.inf
+        left_out = (np.array([0]), np.array([7]))
+    if case == "scale":
+        weights[0], scale[2] = 0.0, np.inf
+        left_out = (np.array([2]), np.array([1]))
+    kernel = shifted_pole if case == "kernel" else gauss(0.3)
+    return Points(i * h, i * h, weights, kernel, left_out, scale, layout=Layout(0.0, h, 0.0))
+
+
+@pytest.mark.parametrize("case", ["kernel", "weight", "scale"])
+def test_terms_that_are_not_finite_raise_at_the_same_pair_as_dense(case):
+    with pytest.raises(NotFiniteError) as dense:
+        Dense(bad(case))
+    with pytest.raises(NotFiniteError) as fmm:
+        FMM(bad(case), EPS)
+    assert (fmm.value.target, fmm.value.source) == (dense.value.target, dense.value.source)

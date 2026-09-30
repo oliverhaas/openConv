@@ -5,9 +5,12 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 import numpy as np
+from scipy import sparse
+
+from openconv.backends.dense import NotFiniteError
 
 if TYPE_CHECKING:
-    from openconv.backends import Curve, Points
+    from openconv.backends import Curve, Layout, Points
 
 MACHINE = float(np.finfo(float).eps)
 RHO = 3.7  # a curve keeps outside the Bernstein ellipse of this parameter around a far source box
@@ -17,6 +20,7 @@ CHUNK = 4096  # pairs of boxes per batch, to bound the memory of the samples
 SPLIT, FAR, DROP = 0, 1, 2
 
 type Pairs = tuple[np.ndarray, np.ndarray]  # target and source boxes, or rows and columns
+type Pair = tuple[int, int]
 
 
 def order(eps: float) -> int:
@@ -178,7 +182,7 @@ def resolved(chebyshev: Chebyshev, m: np.ndarray, floor: np.ndarray) -> np.ndarr
 
 @dataclass(frozen=True)
 class Far:
-    """The far pairs of one level: target box a, source box b, and the index of the rate and operator of each."""
+    """The far pairs of one level, sorted by rate, target box a and source box b, with the operator index of each."""
 
     a: np.ndarray
     b: np.ndarray
@@ -200,6 +204,62 @@ class FMM:
         self.rates = tuple(sorted({left, right}))
         self.sides = (self.rates.index(left), self.rates.index(right))
         self.far, self.near = self.traverse(points.left_out)
+        self.left = np.ones(len(points.targets)) if points.scale is None else np.asarray(points.scale, float)
+        self.right = np.asarray(points.weights, float)
+        self.close: Blocks | Sparse
+        self.leaves: Slots | Scattered
+        if points.layout is None:
+            self.close, bad = scattered(points, self.tree, self.near)
+            self.leaves = Scattered(points, self.tree, self.chebyshev, self.rates)
+        else:
+            self.close, bad = blocks(points, self.tree, self.near)
+            self.leaves = Slots(points.layout, self.tree, self.chebyshev, self.rates)
+        found = [x for x in (bad, _outer(self.left, self.right, points)) if x is not None]
+        if found:
+            raise NotFiniteError(*min(found))
+        self.groups = [[_group(far, r) for r in range(len(self.rates))] for far in self.far]
+        used = [[level for level, far in enumerate(self.far) if np.any(far.rate == r)] for r in range(len(self.rates))]
+        self.top = [min(levels, default=self.tree.depth + 1) for levels in used]  # the coarsest level with far pairs
+
+    def apply(self, f: np.ndarray) -> np.ndarray:
+        """T f for f of shape (n,) or (n, m), real or complex."""
+        f = np.asarray(f)
+        x = f.reshape(len(f), -1)
+        if np.iscomplexobj(x):
+            x = np.concatenate([x.real, x.imag], axis=1)
+        g = self.right[:, None] * x
+        out = self.close.apply(g)
+        for r, lam in enumerate(self.rates):
+            if self.top[r] <= self.tree.depth:
+                out += self.far_field(r, lam, g)
+        out *= self.left[:, None]
+        if np.iscomplexobj(f):
+            out = out[:, : x.shape[1] // 2] + 1j * out[:, x.shape[1] // 2 :]
+        return out.reshape((len(out), *f.shape[1:]))
+
+    def far_field(self, r: int, lam: float, g: np.ndarray) -> np.ndarray:
+        """The far field of one rate: moments up the tree, far pairs across, local expansions down to the targets."""
+        depth, top, p = self.tree.depth, self.top[r], self.p
+        left, right = self.chebyshev.children
+        mu = {depth: self.leaves.moments(r, g)}
+        for level in range(depth - 1, top - 1, -1):
+            e = math.exp(lam * self.tree.w(level) / 4)  # the children's centres lie w / 4 left and right
+            child = mu[level + 1].reshape(2**level, 2, p, -1)
+            mu[level] = (
+                e * np.einsum("lk,akm->alm", left, child[:, 0]) + np.einsum("lk,akm->alm", right, child[:, 1]) / e
+            )
+        loc = np.zeros((2**top, p, g.shape[1]))
+        for level in range(top, depth + 1):
+            if level > top:
+                e = math.exp(lam * self.tree.w(level - 1) / 4)
+                loc = np.stack(
+                    [np.einsum("lk,alm->akm", left, loc) / e, e * np.einsum("lk,alm->akm", right, loc)],
+                    axis=1,
+                )
+                loc = loc.reshape(2**level, p, -1)
+            for group in self.groups[level][r]:
+                group.add(loc, mu[level])
+        return self.leaves.values(r, loc)
 
     def traverse(self, left_out: Pairs) -> tuple[list[Far], Pairs]:
         """The far pairs of each level, and the near pairs of leaves; pairs that hold a left-out pair split."""
@@ -234,8 +294,10 @@ class FMM:
             j = todo[lo : lo + CHUNK]
             code[j], m = self.batch(level, (a[j], b[j]), lam[j], usable[j])
             ops.append(m)
-        f = code == FAR
-        return code, Far(a[f], b[f], rate[f], np.arange(f.sum()), np.concatenate(ops))
+        f = np.flatnonzero(code == FAR)
+        order = np.lexsort((b[f], a[f], rate[f]))
+        f = f[order]
+        return code, Far(a[f], b[f], rate[f], np.arange(len(f)), np.concatenate(ops)[order])
 
     def batch(self, level: int, pairs: Pairs, lam: np.ndarray, usable: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         """Codes of a batch of pairs, and the operators of the far ones in order."""
@@ -263,3 +325,184 @@ class FMM:
 
 def _key(level: int, a: np.ndarray, b: np.ndarray) -> np.ndarray:
     return a.astype(np.int64) * 2**level + b
+
+
+@dataclass(frozen=True)
+class Group:
+    """Far pairs of one level and rate, sorted by target box: each adds ops times the moments of its source box."""
+
+    boxes: np.ndarray  # the target boxes, each once
+    starts: np.ndarray  # where the pairs of each target box start
+    b: np.ndarray
+    ops: np.ndarray
+
+    def add(self, loc: np.ndarray, mu: np.ndarray) -> None:
+        loc[self.boxes] += np.add.reduceat(np.matmul(self.ops, mu[self.b]), self.starts, axis=0)
+
+
+def _group(far: Far, r: int) -> list[Group]:
+    lo, hi = np.searchsorted(far.rate, [r, r + 1])
+    if lo == hi:
+        return []
+    boxes, starts = np.unique(far.a[lo:hi], return_index=True)
+    return [Group(boxes, starts, far.b[lo:hi], far.ops[far.op[lo:hi]])]
+
+
+class Slots:
+    """The leaves on a layout: point k sits at place k % size of leaf k // size, at the same offset in every leaf."""
+
+    def __init__(self, layout: Layout, tree: Tree, chebyshev: Chebyshev, rates: tuple[float, ...]) -> None:
+        size = tree.size or 1
+        k = np.arange(size)
+        dt = (k + (1 - layout.theta) / 2 - size / 2) * layout.h  # from the leaf's centre, exact to one rounding
+        ds = (k + (1 + layout.theta) / 2 - size / 2) * layout.h
+        half = tree.w(tree.depth) / 2
+        up, down = chebyshev.basis(dt / half), chebyshev.basis(ds / half)
+        self.up = [up * np.exp(-lam * dt)[:, None] for lam in rates]
+        self.down = [down * np.exp(lam * ds)[:, None] for lam in rates]
+        self.n, self.size, self.leaves = len(tree.source_boxes), size, 2**tree.depth
+
+    def moments(self, r: int, g: np.ndarray) -> np.ndarray:
+        return np.einsum("kl,bkm->blm", self.up[r], _pad(g, self.leaves, self.size))
+
+    def values(self, r: int, loc: np.ndarray) -> np.ndarray:
+        return np.einsum("kl,blm->bkm", self.down[r], loc).reshape(self.leaves * self.size, -1)[: self.n]
+
+
+class Scattered:
+    """The leaves off a layout: a sparse map per rate between the points and the nodes of their leaves."""
+
+    def __init__(self, points: Points, tree: Tree, chebyshev: Chebyshev, rates: tuple[float, ...]) -> None:
+        p, depth = chebyshev.p, tree.depth
+        half = tree.w(depth) / 2
+        dt = np.asarray(points.sources, float) - tree.centre(depth, tree.source_boxes)
+        ds = np.asarray(points.targets, float) - tree.centre(depth, tree.target_boxes)
+        up, down = chebyshev.basis(dt / half), chebyshev.basis(ds / half)
+        nodes = (tree.source_boxes[:, None] * p + np.arange(p)).ravel(), np.repeat(np.arange(len(dt)), p)
+        shape = (2**depth * p, len(dt))
+        self.up = [sparse.csr_array(((up * np.exp(-lam * dt)[:, None]).ravel(), nodes), shape=shape) for lam in rates]
+        nodes = np.repeat(np.arange(len(ds)), p), (tree.target_boxes[:, None] * p + np.arange(p)).ravel()
+        shape = (len(ds), 2**depth * p)
+        self.down = [
+            sparse.csr_array(((down * np.exp(lam * ds)[:, None]).ravel(), nodes), shape=shape) for lam in rates
+        ]
+        self.p, self.leaves = p, 2**depth
+
+    def moments(self, r: int, g: np.ndarray) -> np.ndarray:
+        return (self.up[r] @ g).reshape(self.leaves, self.p, -1)
+
+    def values(self, r: int, loc: np.ndarray) -> np.ndarray:
+        return self.down[r] @ loc.reshape(self.leaves * self.p, -1)
+
+
+def _pad(g: np.ndarray, leaves: int, size: int) -> np.ndarray:
+    out = np.zeros((leaves * size, g.shape[1]))
+    out[: len(g)] = g
+    return out.reshape(leaves, size, -1)
+
+
+@dataclass(frozen=True)
+class Blocks:
+    """The near field on a layout: a dense block per near pair of leaves, sorted by target leaf."""
+
+    boxes: np.ndarray  # the target leaves, each once
+    starts: np.ndarray
+    b: np.ndarray
+    values: np.ndarray  # (pairs, size, size)
+    leaves: int
+
+    def apply(self, g: np.ndarray) -> np.ndarray:
+        size = self.values.shape[1]
+        out = np.zeros((self.leaves, size, g.shape[1]))
+        if len(self.b):
+            y = np.matmul(self.values, _pad(g, self.leaves, size)[self.b])
+            out[self.boxes] = np.add.reduceat(y, self.starts, axis=0)
+        return out.reshape(self.leaves * size, -1)[: len(g)]
+
+
+def blocks(points: Points, tree: Tree, near: Pairs) -> tuple[Blocks, Pair | None]:
+    """Kernel values on the near pairs of a layout, zero at padding, at zero weights and at left-out pairs."""
+    order = np.lexsort(near[::-1])
+    a, b = near[0][order], near[1][order]
+    size, n = tree.size or 1, len(points.sources)
+    s, t, w = (np.asarray(x, float) for x in (points.targets, points.sources, points.weights))
+    k = np.arange(size)
+    values = np.empty((len(a), size, size))
+    for lo in range(0, len(a), CHUNK):
+        i, j = a[lo : lo + CHUNK, None] * size + k, b[lo : lo + CHUNK, None] * size + k
+        keep = (i < n)[:, :, None] & ((j < n) & (w[np.minimum(j, n - 1)] != 0))[:, None, :]
+        i, j = np.minimum(i, n - 1), np.minimum(j, n - 1)
+        with np.errstate(all="ignore"):
+            v = points.kernel(s[i][:, :, None], t[j][:, None, :])
+        values[lo : lo + CHUNK] = np.where(keep, v, 0.0)
+    rows, cols = (np.asarray(x, int) for x in points.left_out)
+    at = np.searchsorted(_key(tree.depth, a, b), _key(tree.depth, rows // size, cols // size))
+    values[at, rows % size, cols % size] = 0.0
+    pair, ii, jj = np.nonzero(~np.isfinite(values))
+    boxes, starts = np.unique(a, return_index=True)
+    return Blocks(boxes, starts, b, values, 2**tree.depth), _first(a[pair] * size + ii, b[pair] * size + jj)
+
+
+@dataclass(frozen=True)
+class Sparse:
+    """The near field off a layout, as a sparse matrix."""
+
+    matrix: sparse.csr_array
+
+    def apply(self, g: np.ndarray) -> np.ndarray:
+        return self.matrix @ g
+
+
+def scattered(points: Points, tree: Tree, near: Pairs) -> tuple[Sparse, Pair | None]:
+    """Kernel values on the near pairs off a layout, leaving out zero weights and left-out pairs."""
+    s, t, w = (np.asarray(x, float) for x in (points.targets, points.sources, points.weights))
+    by_target, by_source = np.argsort(tree.target_boxes, kind="stable"), np.argsort(tree.source_boxes, kind="stable")
+    leaves = np.arange(2**tree.depth + 1)
+    first_target = np.searchsorted(tree.target_boxes[by_target], leaves)
+    first_source = np.searchsorted(tree.source_boxes[by_source], leaves)
+    rows, cols = (np.asarray(x, int) for x in points.left_out)
+    left_out = rows.astype(np.int64) * len(t) + cols
+    found: list[np.ndarray] = [np.zeros(0, int), np.zeros(0, int), np.zeros(0)]
+    for lo in range(0, len(near[0]), CHUNK):
+        a, b = near[0][lo : lo + CHUNK], near[1][lo : lo + CHUNK]
+        nt, ns = first_target[a + 1] - first_target[a], first_source[b + 1] - first_source[b]
+        pair = np.repeat(np.arange(len(a)), nt * ns)
+        e = np.arange(len(pair)) - np.repeat(np.cumsum(nt * ns) - nt * ns, nt * ns)
+        i = by_target[first_target[a[pair]] + e // ns[pair]]
+        j = by_source[first_source[b[pair]] + e % ns[pair]]
+        keep = (w[j] != 0) & ~np.isin(i.astype(np.int64) * len(t) + j, left_out)
+        i, j = i[keep], j[keep]
+        with np.errstate(all="ignore"):
+            v = np.broadcast_to(np.asarray(points.kernel(s[i], t[j]), float), i.shape)
+        found = [np.concatenate(x) for x in zip(found, (i, j, v), strict=True)]
+    i, j, v = found
+    bad = ~np.isfinite(v)
+    return Sparse(sparse.csr_array((v, (i, j)), shape=(len(s), len(t)))), _first(i[bad], j[bad])
+
+
+def _first(rows: np.ndarray, cols: np.ndarray) -> Pair | None:
+    """The first pair in the order of rows, then columns."""
+    if not len(rows):
+        return None
+    k = np.lexsort((cols, rows))[0]
+    return int(rows[k]), int(cols[k])
+
+
+def _outer(left: np.ndarray, right: np.ndarray, points: Points) -> Pair | None:
+    """The first pair the sum keeps where the factor of its target or of its source is not finite."""
+    rows, cols = (np.asarray(x, int) for x in points.left_out)
+    kept = np.flatnonzero(np.asarray(points.weights) != 0)
+    found = []
+    for i in np.flatnonzero(~np.isfinite(left)):
+        free = np.setdiff1d(kept[: np.count_nonzero(rows == i) + 1], cols[rows == i])
+        if len(free):
+            found.append((int(i), int(free[0])))
+            break
+    for j in np.flatnonzero(~np.isfinite(right) & (np.asarray(points.weights) != 0)):
+        taken = rows[cols == j]
+        free = np.setdiff1d(np.arange(min(len(left), len(taken) + 1)), taken)
+        if len(free):
+            found.append((int(free[0]), int(j)))
+            if free[0] == 0:
+                break
+    return min(found, default=None)
