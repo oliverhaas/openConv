@@ -63,6 +63,14 @@ def interpolated(problem: Problem, stencil: tuple[int, ...], k: int, gap: Fracti
     return [scale * CTX.fsum(c * r[j] for c, r in zip(basis, rows, strict=True)) for j in range(len(stencil))]
 
 
+def needed(problem: Problem) -> list[Problem]:
+    """The problems whose moments weights() loads: the rows beyond 31 steps, else one per power of log h."""
+    far = far_points(problem)
+    if min((abs(f.at) for f in far), default=Fraction(0)) >= FIRST_ROW_GAP:
+        return [row(problem, Fraction(i, REFERENCE)) for i in range(ROWS)]
+    return [replace(problem, factor=replace(problem.factor, logs=j)) for j in range(problem.factor.logs + 1)]
+
+
 def weights(problem: Problem, stencil: Sequence[int], k: int | None = None) -> list[np.ndarray]:
     """The weights rounded to double, one set per power of log h: sum_p (log h)^p set[p] (spec Section 9.1)."""
     stencil = tuple(int(j) for j in stencil)

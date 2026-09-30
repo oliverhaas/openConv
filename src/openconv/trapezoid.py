@@ -1,0 +1,372 @@
+"""The v1 rule (spec Section 10): the sites of each output, their weights in C, and the points of T."""
+
+import math
+from dataclasses import dataclass
+from fractions import Fraction
+
+import numpy as np
+from scipy import sparse
+
+from openconv.backends import Points
+from openconv.forms import Form
+from openconv.grids import Grid
+from openconv.kernels.terms import Kernel, Power, Term
+from openconv.weights import tables
+from openconv.weights.problem import Earlier, Factor, Problem, check_convergent
+
+EPS = 10 * np.finfo(float).eps
+SNAP = 1e-12  # in steps: points and nodes closer than this coincide (spec 10, step 7)
+DENOMINATOR = 1000  # an output shift within SNAP of a fraction with this denominator or less is that fraction
+KERNEL, DATA, END = 0, 1, 2  # the ranks of sites: kernel points, data points, then range ends (spec 9.1)
+
+type Declared = tuple[Power, bool]  # a factor, and whether the kernel declares it (else the data form)
+
+
+@dataclass(frozen=True)
+class Rule:
+    """T as points for a backend and C as a sparse matrix: the result is T f + C f (spec Section 10)."""
+
+    points: Points
+    corrections: sparse.csr_array
+
+
+@dataclass(frozen=True)
+class Place:
+    """Declared points of a term that coincide at an output, or a range end: x in steps, tau in t, sigma in r."""
+
+    x: Fraction
+    tau: float
+    sigma: float
+    factor: Factor  # the product of the factors there, at x
+    rank: int
+
+    def power(self) -> Power:
+        """The product of the factors as one power, to evaluate in u."""
+        f = self.factor
+        return Power(float(f.alpha), self.sigma, f.odd, f.logs)
+
+
+@dataclass(frozen=True)
+class Site:
+    """A site of one output and term: its problem, its stencil and how it splits the factors (spec 10, step 6)."""
+
+    output: int
+    term: int
+    problem: Problem
+    base: int  # the node at or right of the site, from which the offsets count
+    offsets: tuple[int, ...]
+    held: tuple[Place, ...]  # in W: the site, the earlier sites and the outside points it holds
+    loose: tuple[Power, ...]  # in u: the later sites, the other outside points and the far points
+
+
+class Sites:
+    """The sites of every output and term, with their problems and stencils (spec Section 10, steps 1 to 7)."""
+
+    def __init__(  # noqa: PLR0913
+        self,
+        kernel: Kernel,
+        grid: Grid,
+        *,
+        order: int = 6,
+        theta: float = 0.0,
+        eps: float = EPS,
+        data: Form | None = None,
+        result: Form | None = None,
+    ) -> None:
+        self.data = Form() if data is None else data
+        self.result = Form() if result is None else result
+        if self.data.extra:
+            raise NotImplementedError("extra families of the data arrive in M5")
+        self.kernel, self.grid, self.order = kernel, grid, order
+        self.shift, self.lattice = exact_shift(theta)
+        self.targets = grid.t0 + (np.arange(grid.n) + theta) * grid.h
+        self.y = grid.map.phi(self.targets)
+        with np.errstate(divide="ignore", invalid="ignore"):
+            self.scale = 1 / self.result(self.y)
+        limit = ~np.isfinite(self.scale) | (self.scale == 0)
+        if limit.any():
+            raise NotImplementedError(
+                f"the result form is zero or infinite at y = {self.y[limit][0]:.6g}: limit rows arrive in M5,"
+                " and an output_shift such as output_shift=0.5 moves the outputs off its points",
+            )
+        self.reach = math.log(2 / eps) / (2 * math.pi) * grid.h  # in t: complex points nearer than this need M4
+        data_factors = [(p, False) for p in self.data.factors]
+        self.declared = [[(p, True) for p in term.factors] + data_factors for term in kernel.terms]
+        self.located = {p: self.locate(p) for p in dict.fromkeys(p for d in self.declared for p, _ in d)}
+        self.sites: list[Site] = []
+        self.nodes: list[tuple[int, int, int, float]] = []  # output, node, term and share where C adds the plain rule
+        self.left = [self.output(i) for i in range(grid.n)]
+
+    def locate(self, power: Power) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """The point in r and in t at every output, and where it is far: off the real axis or at infinite t."""
+        y = self.y
+        sigma = power.point(y)
+        bad = ~np.isfinite(sigma)
+        if bad.any():
+            raise ValueError(
+                f"the point of a factor with exponent {power.alpha:g} is not finite at y = {y[bad][0]:.6g}",
+            )
+        pair = np.imag(sigma) != 0
+        if power.odd and pair.any():
+            raise ValueError(f"the odd version needs a real point, got {sigma[pair][0]:.6g} at y = {y[pair][0]:.6g}")
+        with np.errstate(all="ignore"):
+            tau = np.asarray(self.grid.map.inverse(sigma))
+        lost = np.isnan(tau)
+        if lost.any():
+            raise ValueError(
+                f"the grid's map cannot send the point r = {sigma[lost][0]:.6g} to t, at y = {y[lost][0]:.6g}",
+            )
+        lifted = np.imag(tau) != 0
+        near = lifted & (np.abs(np.imag(tau)) < self.reach)
+        if near.any():
+            raise NotImplementedError(
+                f"complex points within reach arrive in M4: r = {sigma[near][0]:.6g} at y = {y[near][0]:.6g}",
+            )
+        return sigma, tau, lifted | np.isinf(tau)
+
+    def positions(self, i: int) -> dict[Power, Fraction | None]:
+        """The exact positions in steps of the points at output i, and None for far ones (spec 10, step 5)."""
+        h, t0 = self.grid.h, self.grid.t0
+        known = [i + self.shift]
+        out: dict[Power, Fraction | None] = {}
+        for power, (_, tau, far) in self.located.items():
+            if far[i]:
+                out[power] = None
+                continue
+            t = float(np.real(tau[i]))
+            x = (t - t0) / h
+            tol = SNAP * max(1.0, (abs(t) + abs(t0)) / h)
+            on = Fraction(round(x * self.lattice), self.lattice)
+            at = on if abs(x - on) <= tol else next((p for p in known if abs(x - p) <= tol), Fraction(x))
+            if at not in known:
+                known.append(at)
+            out[power] = at
+        return out
+
+    def output(self, i: int) -> set[int]:
+        """Finds the sites of output i, and returns the nodes that T leaves out for it (spec 10, steps 5 and 7)."""
+        n, x_y = self.grid.n, i + self.shift
+        at = self.positions(i)
+        left = {0, n - 1} | {int(x) for x in at.values() if x is not None and x.denominator == 1 and 0 <= x < n}
+        if x_y.denominator == 1 and x_y < n and any(self.kernel.support_of(t) != "all" for t in self.kernel.terms):
+            left.add(int(x_y))
+        for index, declared in enumerate(self.declared):
+            self.term(i, index, declared, at, left)
+        return left
+
+    def span(self, term: Term, x_y: Fraction) -> tuple[Fraction, Fraction]:
+        """The summed range of a term in steps: the grid, cut at the output by the term's support."""
+        end = Fraction(self.grid.n - 1)
+        support = self.kernel.support_of(term)
+        if support == "r > y":
+            return max(Fraction(0), x_y), end
+        if support == "r < y":
+            return Fraction(0), min(end, x_y)
+        return Fraction(0), end
+
+    def place(self, i: int, x: Fraction, group: list[Declared]) -> Place:
+        """The place of the factors in group at x, or a range end if group is empty."""
+        if group:
+            sigma, tau, _ = self.located[group[0][0]]
+            where, r = float(np.real(tau[i])), float(np.real(sigma[i]))
+        else:
+            where = self.grid.t0 + float(x) * self.grid.h
+            r = float(self.grid.map.phi(np.array(where)))
+        alpha = sum((Fraction(p.alpha) for p, _ in group), Fraction(0))
+        odd = sum(p.odd for p, _ in group) % 2 == 1
+        factor = Factor(alpha, x, sum(p.logs for p, _ in group), odd=odd)
+        rank = END if factor.trivial else KERNEL if any(kernel for _, kernel in group) else DATA
+        return Place(x, where, r, factor, rank)
+
+    def term(
+        self,
+        i: int,
+        index: int,
+        declared: list[Declared],
+        at: dict[Power, Fraction | None],
+        left: set[int],
+    ) -> None:
+        """The sites of one term at output i, and the left-out nodes where C adds the plain rule (spec 10, step 7)."""
+        lo, hi = self.span(self.kernel.terms[index], i + self.shift)
+        if lo >= hi:
+            return
+        groups: dict[Fraction, list[Declared]] = {}
+        far: list[Power] = []
+        for d in declared:
+            x = at[d[0]]
+            if x is None:
+                far.append(d[0])
+            else:
+                groups.setdefault(x, []).append(d)
+        places = {x: self.place(i, x, group) for x, group in groups.items()}
+        for j in sorted(left):
+            if j in places or not lo <= j <= hi:
+                continue
+            if self.order == 0:
+                self.nodes.append((i, j, index, 0.5 if j in (lo, hi) else 1.0))
+            elif lo < j < hi:
+                self.nodes.append((i, j, index, 1.0))
+        if self.order:
+            self.correct(i, index, (lo, hi), places, tuple(far))
+
+    def correct(
+        self,
+        i: int,
+        index: int,
+        span: tuple[Fraction, Fraction],
+        places: dict[Fraction, Place],
+        far: tuple[Power, ...],
+    ) -> None:
+        """The sites of one term in the order of spec 9.1, each with its problem, stencil and split of the factors."""
+        lo, hi = span
+        inner = [p for x, p in places.items() if lo <= x <= hi]
+        inner += [self.place(i, x, []) for x in span if x not in places]
+        outer = [p for x, p in places.items() if not lo <= x <= hi]
+        ordered = sorted(inner, key=lambda p: (p.rank, p.x))
+        done: list[tuple[Place, tuple[int, ...], tuple[int, ...]]] = []  # place, sides and stencil offsets
+        for number, place in enumerate(ordered):
+            sides = (1,) if place.x == lo else (-1,) if place.x == hi else (1, -1)
+            own = place.factor.moved(place.x)
+            self.converges(i, place, own, sides)
+            earlier = [d for d in done if not d[0].factor.trivial]
+            before = [Earlier(q.factor.moved(place.x), s, o) for q, s, o in earlier]
+            theta = (-place.x) % 1
+            held = self.held(i, Problem(own, theta, sides, before), place, outer, after=bool(earlier))
+            if any(q.factor.logs for q in (place, *held)):
+                raise NotImplementedError("log factors at sites arrive in M4")
+            problem = Problem(own, theta, sides, before, [q.factor.moved(place.x) for q in held])
+            loose = [q for q in outer if q not in held] + [q for q in ordered[number + 1 :] if not q.factor.trivial]
+            bad = {int(q.x) for q in loose if q.x.denominator == 1 and q.factor.singular}
+            base, offsets = self.stencil(i, place, bad)
+            done.append((place, sides, offsets))
+            mine = (place, *(q for q, _, _ in earlier), *held)
+            self.sites.append(Site(i, index, problem, base, offsets, mine, (*(q.power() for q in loose), *far)))
+
+    def converges(self, i: int, place: Place, own: Factor, sides: tuple[int, ...]) -> None:
+        try:
+            check_convergent(own, sides)
+        except ValueError as err:
+            hint = ""
+            if place.x == i + self.shift:
+                hint = ": an output_shift such as output_shift=0.5 moves the outputs off the points"
+            raise ValueError(
+                f"the integral diverges at y = {self.y[i]:.6g}: the exponents at r = {place.sigma:.6g}"
+                f" add up to {float(own.alpha):g}{hint}",
+            ) from err
+
+    def held(self, i: int, problem: Problem, place: Place, outer: list[Place], *, after: bool) -> list[Place]:
+        """The outside points a site holds (spec 9.1): all of them at a declared point, none at an end after sites."""
+        lo, hi = problem.range
+        beyond = [q for q in outer if not lo <= q.x - place.x <= hi]
+        if place.rank == END:
+            return [] if after else beyond
+        if len(beyond) < len(outer):
+            q = next(q for q in outer if q not in beyond)
+            raise NotImplementedError(
+                f"the point r = {q.sigma:.6g} lies outside the range of the integral but on a side that the site"
+                f" at r = {place.sigma:.6g} sums over (y = {self.y[i]:.6g}): such points arrive in M4",
+            )
+        return outer
+
+    def stencil(self, i: int, place: Place, bad: set[int]) -> tuple[int, tuple[int, ...]]:
+        """The node at or right of the site, and k nodes around it inside the grid as offsets from it (spec 9.1).
+
+        A node on a point in u whose factor is infinite gives way to the next free node past the other end.
+        """
+        k, n = self.order, self.grid.n
+        base = math.ceil(place.x)
+        first = min(max(base - (k - 1) // 2, 0), n - k)
+        nodes = list(range(first, first + k))
+        for j in [j for j in nodes if j in bad]:
+            nodes.remove(j)
+            below = range(min(nodes, default=j) - 1, -1, -1)
+            above = range(max(nodes, default=j) + 1, n)
+            spare = next((c for c in ((*below, *above) if j > place.x else (*above, *below)) if c not in bad), None)
+            if spare is None:
+                raise ValueError(
+                    f"the stencil of the site at r = {place.sigma:.6g} (y = {self.y[i]:.6g}) finds no node"
+                    " off the points where a factor is infinite: lower the order",
+                )
+            nodes.append(spare)
+        return base, tuple(sorted(j - base for j in nodes))
+
+    def needed(self) -> list[Problem]:
+        """The problems whose moments rule() loads, for prefetch (spec 9.5)."""
+        problems = {s.problem.key: s.problem for s in self.sites}
+        return list({q.key: q for p in problems.values() for q in tables.needed(p)}.values())
+
+    def smooth(self, site: Site, nodes: np.ndarray) -> np.ndarray:
+        """u without the data at the stencil nodes: coefficient, distortion, loose factors, phi' and 1/R (spec 10)."""
+        grid, i = self.grid, site.output
+        t, r, y = grid.t[nodes], grid.r[nodes], self.y[i]
+        u = self.kernel.terms[site.term].coefficient_at(y, r) * grid.map.dphi(t) * self.scale[i]
+        with np.errstate(divide="ignore", invalid="ignore"):
+            for q in site.held:
+                if q.factor.alpha:
+                    u = u * grid.map.ratio(t, np.array(q.tau)) ** float(q.factor.alpha)
+            for power in site.loose:
+                u = u * power(y, r)
+        bad = ~np.isfinite(u)
+        if bad.any():
+            raise ValueError(
+                f"the kernel is not finite at y = {y:.6g}, r = {r[bad][0]:.6g}, away from its declared points:"
+                " declare the point with power or log",
+            )
+        return u
+
+    def kernel_in_t(self, s: np.ndarray, t: np.ndarray) -> np.ndarray:
+        """The kernel in t, with the data form, phi' and 1/R (spec 10, step 8)."""
+        phi = self.grid.map.phi
+        y, r = phi(s), phi(t)
+        return self.kernel(y, r) * self.data(r) * self.grid.map.dphi(t) / self.result(y)
+
+    def rule(self) -> Rule:
+        """C from the weights of every site and the plain rule at left-out nodes, and T as points (spec 10)."""
+        grid, h, n = self.grid, self.grid.h, self.grid.n
+        rows, cols, vals = [np.zeros(0, int)], [np.zeros(0, int)], [np.zeros(0)]
+        solved: dict[tuple[str, tuple[int, ...]], np.ndarray] = {}
+        for site in self.sites:
+            key = (site.problem.key, site.offsets)
+            if key not in solved:
+                (solved[key],) = tables.weights(site.problem, site.offsets, self.order)
+            nodes = site.base + np.array(site.offsets)
+            p = sum(float(q.factor.alpha) for q in site.held)
+            rows.append(np.full(len(nodes), site.output))
+            cols.append(nodes)
+            vals.append(h ** (1 + p) * solved[key] * self.smooth(site, nodes))
+        for index, term in enumerate(self.kernel.terms):
+            mine = [(i, j, share) for i, j, k, share in self.nodes if k == index]
+            if not mine:
+                continue
+            i, j, share = (np.array(v) for v in zip(*mine, strict=True))
+            y, r = self.y[i], grid.r[j]
+            with np.errstate(divide="ignore", invalid="ignore"):
+                v = term(y, r) * self.data(r) * grid.map.dphi(grid.t[j]) * self.scale[i]
+            bad = ~np.isfinite(v)
+            if bad.any():
+                raise ValueError(
+                    f"the kernel is not finite at y = {y[bad][0]:.6g}, r = {r[bad][0]:.6g}, away from its declared"
+                    " points: declare the point with power or log",
+                )
+            rows.append(i)
+            cols.append(j)
+            vals.append(h * share * v)
+        corrections = sparse.coo_array(
+            (np.concatenate(vals), (np.concatenate(rows), np.concatenate(cols))),
+            shape=(n, n),
+        )
+        everywhere = set(range(n)).intersection(*self.left)
+        weights = np.full(n, h)
+        weights[sorted(everywhere)] = 0.0
+        pairs = np.array([(i, j) for i, left in enumerate(self.left) for j in sorted(left - everywhere)], int)
+        pairs = pairs.reshape(-1, 2)
+        points = Points(self.targets, grid.t, weights, self.kernel_in_t, (pairs[:, 0], pairs[:, 1]))
+        return Rule(points, corrections.tocsr())
+
+
+def exact_shift(theta: float) -> tuple[Fraction, int]:
+    """theta as an exact fraction, and q such that points on multiples of 1/q snap there (spec 10, step 5)."""
+    exact = Fraction(theta).limit_denominator(DENOMINATOR)
+    if abs(exact - theta) > SNAP:
+        return Fraction(theta), 2
+    return exact, math.lcm(2, exact.denominator)

@@ -4,9 +4,9 @@ from fractions import Fraction
 
 import pytest
 
-from openconv.weights import Earlier, Factor, Problem, moments, prefetch, solve
+from openconv.weights import Earlier, Factor, Problem, cache, moments, prefetch, solve, tables, weights
 from openconv.weights.routes import CTX, value
-from openconv.weights.tables import REFERENCE, ROWS, far_points, interpolated, row
+from openconv.weights.tables import REFERENCE, ROWS, far_points, interpolated, needed, row
 
 HALF = Fraction(1, 2)
 
@@ -67,3 +67,21 @@ def test_rows_match_the_solved_weights(family, theta):
 @pytest.mark.parametrize("family", FAMILIES)
 def test_rows_match_the_solved_weights_everywhere(family, theta):
     assert interpolation_error(family, theta, *FULL) < FAMILIES[family][2]
+
+
+@pytest.mark.parametrize(
+    "problem",
+    [FAMILIES["lin"][0](40, HALF), Problem(Factor(-HALF, logs=1), HALF), FAMILIES["end"][0](3, 0)],
+    ids=["rows", "logs", "solved"],
+)
+def test_needed_lists_the_moments_weights_loads(problem, tmp_path, monkeypatch):
+    monkeypatch.setenv("OPENCONV_CACHE_DIR", str(tmp_path))
+    monkeypatch.setattr(cache, "_MEMO", {})
+    monkeypatch.setattr(tables, "_ROWS", {})
+    prefetch(needed(problem))
+
+    def fail(p):
+        raise AssertionError(f"not prefetched: {p}")
+
+    monkeypatch.setattr(cache, "work", fail)
+    weights(problem, s_plus(6))

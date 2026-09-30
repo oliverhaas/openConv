@@ -1,0 +1,217 @@
+"""The corrected trapezoidal rule (spec Section 10): sites, stencils and C, applied with the dense backend."""
+
+import math
+
+import mpmath as mp
+import numpy as np
+import pytest
+
+from openconv import grids
+from openconv.backends.dense import Dense
+from openconv.forms import Form
+from openconv.kernels import Kernel, Term, log, power
+from openconv.trapezoid import Sites
+from openconv.weights import cache, prefetch, tables
+
+K = 6
+GRID = grids.Uniform(h=0.05, n=21)
+POLY = (0.3, -1.2, 0.8, 2.0, -0.7, 0.4)  # degree 5, below K
+ABEL = Kernel(
+    Term(2.0, power(1, at=0), power(-0.5, at=lambda y: y), power(-0.5, at=lambda y: -y)),
+    support="r > y",
+)
+
+
+def planned(kernel, grid, **options):
+    options.setdefault("order", K)
+    sites = Sites(kernel, grid, **options)
+    prefetch(sites.needed())
+    return sites.rule()
+
+
+def apply(plan, f):
+    return Dense(plan.points).apply(f) + plan.corrections @ f
+
+
+def poly(r, c=POLY):
+    return sum(a * r**m for m, a in enumerate(c))
+
+
+def quad(integrand, *breaks):
+    with mp.workdps(30):
+        return float(mp.quad(integrand, breaks))
+
+
+@pytest.mark.parametrize("theta", [0.0, 0.5])
+def test_running_integral_is_exact_for_polynomials(theta):
+    kernel = Kernel(Term(1.0), support="r < y")
+    top = np.minimum(GRID.shifted(theta).r, GRID.r[-1])  # the grid ends the integral
+    exact = [sum(a * v ** (m + 1) / (m + 1) for m, a in enumerate(POLY)) for v in top]
+    assert np.max(np.abs(apply(planned(kernel, GRID, theta=theta), poly(GRID.r)) - exact)) < 1e-14
+
+
+@pytest.mark.parametrize("theta", [0.0, 0.5])
+def test_riemann_liouville_is_exact_for_polynomials(theta):
+    kernel = Kernel(Term(1 / math.gamma(0.5), power(-0.5, at=lambda y: y)), support="r < y")
+    y = GRID.shifted(theta).r
+    got = apply(planned(kernel, GRID, theta=theta), poly(GRID.r))
+    gammas = [math.gamma(m + 1) / math.gamma(m + 1.5) for m in range(len(POLY))]
+    exact = [sum(a * v ** (m + 0.5) * g for m, (a, g) in enumerate(zip(POLY, gammas, strict=True))) for v in y]
+    inside = y <= GRID.r[-1]
+    assert np.max(np.abs(got - exact)[inside]) < 1e-14
+
+
+def test_output_past_the_grid_end_holds_its_point_at_the_end():
+    """At theta = 1/2 the last output lies half a step past the grid, and the end n - 1 holds its point."""
+    kernel = Kernel(Term(1 / math.gamma(0.5), power(-0.5, at=lambda y: y)), support="r < y")
+    y = GRID.shifted(0.5).r[-1]
+    got = apply(planned(kernel, GRID, theta=0.5), poly(GRID.r))[-1]
+    exact = quad(lambda r: (y - r) ** -0.5 * poly(r), 0, 1) / math.gamma(0.5)
+    assert abs(got - exact) < 1e-7  # end 0 takes the point 20.5 steps away as smooth: 3.7e-9
+
+
+@pytest.mark.parametrize("theta", [0.0, 0.5])
+def test_two_sided_point_is_exact_for_polynomials(theta):
+    kernel = Kernel(Term(1.0, power(-0.5, at=lambda y: y)))
+    y = GRID.shifted(theta).r
+    got = apply(planned(kernel, GRID, theta=theta), poly(GRID.r))
+    for i in np.flatnonzero(y <= GRID.r[-1]):
+        exact = quad(lambda r, v=y[i]: abs(r - v) ** -0.5 * poly(r), 0, y[i], 1)
+        assert abs(got[i] - exact) < 1e-14
+
+
+def test_data_point_is_a_site_of_every_output():
+    kernel = Kernel(Term(lambda y, r: 1 + (y - r) ** 2))
+    got = apply(planned(kernel, GRID, data=Form(power(0.5, at=0.4))), poly(GRID.r, POLY[:3]))
+    for i, v in enumerate(GRID.r):
+        exact = quad(lambda r, v=v: (1 + (v - r) ** 2) * abs(r - 0.4) ** 0.5 * poly(r, POLY[:3]), 0, 0.4, 1)
+        assert abs(got[i] - exact) < 1e-16
+
+
+@pytest.mark.parametrize("start", [0.0, 0.05])
+def test_abel_points_beyond_the_range_join_the_site_at_y(start):
+    """0 and -y lie left of the summed range: the site at y holds them, and the far end leaves them in u (spec 9.1)."""
+    grid = grids.Uniform(h=0.1, n=13, start=start)
+    got = apply(planned(ABEL, grid), np.exp(-(grid.r**2)))
+    top = grid.r[-1]
+    exact = [math.sqrt(math.pi) * math.exp(-(v**2)) * math.erf(math.sqrt(top**2 - v**2)) for v in grid.r]
+    assert np.max(np.abs(got - exact)) < 1e-5
+
+
+def test_result_form_scales_the_rows():
+    kernel = Kernel(Term(1.0), support="r < y")
+    grid = grids.Uniform(h=0.05, n=21, start=0.025)
+    plain = apply(planned(kernel, grid), poly(grid.r))
+    scaled = apply(planned(kernel, grid, result=Form(power(-2, at=0))), poly(grid.r))
+    assert np.allclose(scaled, grid.r**2 * plain, rtol=1e-14, atol=0)
+
+
+def test_order_0_is_the_plain_trapezoidal_sum():
+    smooth = Kernel(Term(lambda y, r: np.exp(-((y - r) ** 2))))
+    f = poly(GRID.r)
+    expected = [np.trapezoid(np.exp(-((v - GRID.r) ** 2)) * f, GRID.r) for v in GRID.r]
+    assert np.allclose(apply(Sites(smooth, GRID, order=0).rule(), f), expected, rtol=1e-14, atol=0)
+    below = Kernel(Term(1.0), support="r < y")
+    expected = [np.trapezoid(f[: i + 1], GRID.r[: i + 1]) for i in range(GRID.n)]
+    assert np.max(np.abs(apply(Sites(below, GRID, order=0).rule(), f) - expected)) < 1e-15
+
+
+def test_needed_lists_every_moment_rule_loads(monkeypatch, tmp_path):
+    """With the memory, the files and the rows emptied, rule() computes nothing after prefetch(needed())."""
+    kernel = Kernel(Term(1 / math.gamma(0.5), power(-0.5, at=lambda y: y)), support="r < y")
+    grid = grids.Uniform(h=0.025, n=41)  # the end 0 lies up to 39.5 steps from y: rows from 32 steps on
+    monkeypatch.setenv("OPENCONV_CACHE_DIR", str(tmp_path))
+    monkeypatch.setattr(cache, "_MEMO", {})
+    monkeypatch.setattr(tables, "_ROWS", {})
+    sites = Sites(kernel, grid, theta=0.5)
+    problems = sites.needed()
+    assert {p.kind for p in problems} == {"universal", "boundary", "outside"}
+    prefetch(problems)
+
+    def fail(problem):
+        raise AssertionError(f"not prefetched: {problem}")
+
+    monkeypatch.setattr(cache, "work", fail)
+    sites.rule()
+
+
+def test_divergent_output_suggests_an_output_shift():
+    """Kernel 13 at y = 0: the points y and -y meet on the grid end, with exponents adding up to -1 (spec 13)."""
+    kernel = Kernel(Term(1.0, power(-0.5, at=lambda y: y), power(-0.5, at=lambda y: -y)), support="r > y")
+    with pytest.raises(ValueError, match=r"diverges at y = 0.*output_shift=0\.5"):
+        Sites(kernel, grids.Uniform(h=0.1, n=12))
+
+
+def test_earlier_stencil_gives_way_to_a_later_point():
+    """Nodes of the site at 0.3 on the later site at 0.35 give way to the node past its other end (spec 9.1)."""
+    kernel = Kernel(Term(1.0, power(-0.5, at=0.3), power(-0.5, at=0.35)))
+    (later,) = [p for p in Sites(kernel, grids.Uniform(h=0.01, n=61), order=10).needed() if p.kind == "later"]
+    assert later.earlier[0].factor.at == -5
+    assert later.earlier[0].stencil == tuple(range(-5, 5))
+
+
+@pytest.mark.slow
+def test_two_points_five_steps_apart_are_corrected_in_order():
+    """The site at 0.35 is a later site: its problem holds the factor and stencil of the site at 0.3 (spec 9.1)."""
+    kernel = Kernel(Term(1.0, power(-0.5, at=0.3), power(-0.5, at=0.35)))
+    grid = grids.Uniform(h=0.01, n=61)
+    got = apply(planned(kernel, grid, order=10), np.exp(grid.r))
+    exact = quad(lambda r: abs(r - 0.3) ** -0.5 * abs(r - 0.35) ** -0.5 * mp.exp(r), 0, 0.3, 0.35, 0.6)
+    assert np.max(np.abs(got - exact)) < 1e-14
+
+
+def unmappable():
+    return grids.Mapped(np.sinh, np.cosh, lambda r: np.where(np.abs(r) > 5, np.nan, np.arcsinh(r)), h=0.1, n=12)
+
+
+def infinite_beyond(y):
+    return np.where(y > 0.5, np.inf, y)
+
+
+@pytest.mark.parametrize(
+    ("kernel", "grid", "kwargs", "error", "message"),
+    [
+        (Kernel(Term(1.0, log(at=lambda y: y))), GRID, {}, NotImplementedError, "log factors at sites arrive in M4"),
+        (Kernel(Term(1.0, power(-0.5, at=10.0))), unmappable(), {}, ValueError, "cannot send the point r = 10"),
+        (Kernel(Term(1.0, power(-0.5, at=infinite_beyond))), GRID, {}, ValueError, "not finite at y = 0.55"),
+        (
+            Kernel(Term(1.0, power(-1, at=lambda y: y + 0.01j))),
+            GRID,
+            {},
+            NotImplementedError,
+            "complex points within reach arrive in M4",
+        ),
+        (
+            Kernel(Term(1.0, power(-1, at=lambda y: y + 1j, odd=True))),
+            GRID,
+            {},
+            ValueError,
+            "the odd version needs a real point",
+        ),
+        (
+            Kernel(Term(1.0)),
+            GRID,
+            {"data": Form(power(0.5, at=0.0), extra=[power(1.5, at=0.0)])},
+            NotImplementedError,
+            "extra families of the data arrive in M5",
+        ),
+        (
+            Kernel(Term(1.0)),
+            GRID,
+            {"result": Form(power(2, at=0.0))},
+            NotImplementedError,
+            r"result form is zero or infinite at y = 0.*output_shift=0\.5",
+        ),
+        (
+            Kernel(Term(1.0, power(-0.5, at=lambda y: y), power(-0.5, at=lambda y: -y))),
+            GRID,
+            {"theta": 0.5},
+            NotImplementedError,
+            "outside the range of the integral but on a side that the site at r = 0.025 sums over.*arrive in M4",
+        ),
+    ],
+    ids=["log", "unmappable", "not-finite", "complex", "odd-complex", "data-extra", "limit-row", "two-sided-outside"],
+)
+def test_planner_rejects(kernel, grid, kwargs, error, message):
+    with pytest.raises(error, match=message):
+        Sites(kernel, grid, **kwargs)
