@@ -1,0 +1,69 @@
+"""The dense backend (spec Sections 10, step 8, and 11): points in, the sum of w_j K(s_i, t_j) f_j out."""
+
+import numpy as np
+import pytest
+
+from openconv.backends import DENSE_LIMIT, Points, choose
+from openconv.backends.dense import Dense, NotFiniteError
+
+S = np.array([0.05, 0.35, 0.65])
+T = np.linspace(0.0, 1.0, 5)
+W = np.array([0.0, 0.25, 0.25, 0.25, 0.0])
+NONE = (np.array([], int), np.array([], int))
+
+
+def kernel(s, t):
+    with np.errstate(divide="ignore"):
+        return np.abs(s - t) ** -0.5
+
+
+def points(targets=S, sources=T, weights=W, left_out=NONE):
+    return Points(targets, sources, weights, kernel, left_out)
+
+
+def test_matrix_holds_weighted_kernel_values():
+    expected = kernel(S[:, None], T[None, :]) * W
+    assert np.array_equal(Dense(points()).matrix, expected)
+
+
+def test_left_out_pairs_and_weightless_columns_hold_zero_even_where_the_kernel_is_infinite():
+    s = np.array([0.0, 0.5])  # on the sources 0 and 2
+    dense = Dense(points(targets=s, left_out=(np.array([1]), np.array([2]))))
+    assert np.all(np.isfinite(dense.matrix))
+    assert dense.matrix[1, 2] == 0.0
+    assert np.all(dense.matrix[:, [0, 4]] == 0.0)
+
+
+def test_non_finite_value_at_a_kept_pair_names_it():
+    with pytest.raises(NotFiniteError, match=r"target 1 and source 2") as err:
+        Dense(points(targets=np.array([0.0, 0.5])))
+    assert (err.value.target, err.value.source) == (1, 2)
+
+
+def test_apply_takes_real_complex_and_column_data():
+    dense = Dense(points())
+    f = np.array([1.0, 2.0, -1.0, 0.5, 3.0])
+    assert np.allclose(dense.apply(f), dense.matrix @ f, rtol=1e-15, atol=0)
+    assert np.allclose(dense.apply(1j * f + f), (1 + 1j) * dense.apply(f), rtol=1e-15, atol=0)
+    columns = np.stack([f, 2 * f], axis=1)
+    assert np.allclose(dense.apply(columns), np.stack([dense.apply(f), 2 * dense.apply(f)], axis=1), rtol=1e-15, atol=0)
+
+
+def test_auto_takes_dense_up_to_the_limit():
+    assert isinstance(choose("auto", points()), Dense)
+    assert isinstance(choose("dense", points()), Dense)
+
+
+@pytest.mark.parametrize(
+    ("name", "n", "error", "message"),
+    [
+        ("auto", DENSE_LIMIT + 1, NotImplementedError, 'backend="dense"'),
+        ("fmm", 5, NotImplementedError, "the FMM backend arrives in M3"),
+        ("fft", 5, NotImplementedError, "the FFT backend arrives in M6"),
+        ("direct", 5, ValueError, "backend must be one of 'auto', 'dense', 'fmm', 'fft'"),
+    ],
+)
+def test_choose_rejects(name, n, error, message):
+    big = points(sources=np.linspace(0, 1, n), weights=np.ones(n))
+    with pytest.raises(error, match=message):
+        choose(name, big)
