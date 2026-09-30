@@ -1,14 +1,13 @@
 """The plan (spec Sections 5.3, 12 and 13): Conv checks its inputs and builds T and C once, and execute applies them."""
 
 import numbers
-import operator
 from typing import TYPE_CHECKING
 
 import numpy as np
 
 from openconv.backends import check, choose
 from openconv.backends.dense import NotFiniteError
-from openconv.checks import as_float, real
+from openconv.checks import as_float, count, real
 from openconv.forms import Form
 from openconv.grids import Grid
 from openconv.kernels.terms import Kernel
@@ -73,12 +72,7 @@ class Conv:
 
 
 def _order(order: int, n: int) -> int:
-    try:
-        k = operator.index(order)
-    except TypeError:
-        k = -1
-    if isinstance(order, bool) or not 0 <= k <= MAX_ORDER:
-        raise ValueError(f"order must be an integer from 0 to {MAX_ORDER}, got {order!r}")
+    k = count("order", order, 0, MAX_ORDER)
     if n < k + 2:
         raise ValueError(f"order {k} needs n >= {k + 2} nodes, but the grid has n = {n}: lower the order or add nodes")
     return k

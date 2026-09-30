@@ -13,6 +13,7 @@ from openconv.checks import count, finite, positive
 type Function = Callable[..., np.ndarray]
 
 MIN_NODES = 2
+MAX_NODES = 10**11  # 800 GB for the nodes alone
 
 
 @dataclass(frozen=True)
@@ -118,7 +119,7 @@ class Grid:
 
     def _check(self) -> None:
         object.__setattr__(self, "h", positive("h", self.h))
-        object.__setattr__(self, "n", count("n", self.n, MIN_NODES))
+        object.__setattr__(self, "n", count("n", self.n, MIN_NODES, MAX_NODES))
 
 
 @dataclass(frozen=True)

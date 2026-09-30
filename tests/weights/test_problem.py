@@ -26,9 +26,10 @@ def test_factor_takes_real_exponents_only(alpha, error):
         Factor(alpha)
 
 
-def test_factor_takes_whole_log_powers_only():
-    with pytest.raises(ValueError, match="logs"):
-        Factor(0, logs=-1)
+@pytest.mark.parametrize("logs", [-1, 1.5, True, 11, pytest.param(10**400, id="10**400")])
+def test_factor_takes_log_powers_from_0_to_10(logs):
+    with pytest.raises(ValueError, match="logs must be an integer from 0 to 10"):
+        Factor(0, logs=logs)
 
 
 @pytest.mark.parametrize(

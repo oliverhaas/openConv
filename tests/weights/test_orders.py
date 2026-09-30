@@ -6,6 +6,7 @@ from fractions import Fraction
 import pytest
 
 from openconv.weights import Factor, Problem, prefetch, weights
+from openconv.weights.problem import MAX_LOGS
 from openconv.weights.routes import CTX, num
 
 HALF = Fraction(1, 2)
@@ -49,10 +50,18 @@ def end_error(alpha, theta, logs, steps):
 
 @pytest.mark.parametrize(
     ("alpha", "theta", "logs"),
-    [(-HALF, 0, 0), (-HALF, HALF, 0), (Fraction(-1, 3), 0, 0), (HALF, Fraction(1, 3), 0), (0, 0, 1), (-HALF, 0, 1)],
+    [
+        (-HALF, 0, 0),
+        (-HALF, HALF, 0),
+        (Fraction(-1, 3), 0, 0),
+        (HALF, Fraction(1, 3), 0),
+        (0, 0, 1),
+        (-HALF, 0, 1),
+        (-HALF, 0, MAX_LOGS),
+    ],
 )
 def test_order_at_an_end_with_logs(alpha, theta, logs):
-    """Criterion 2 at a site with p log factors: the order of the error over |log h|^p."""
+    """Criterion 2 at a site with p log factors, up to the most a factor takes: the order of the error over |log h|^p."""
     errors = [end_error(alpha, theta, logs, steps) / math.log(steps) ** logs for steps in (16, 32)]
     assert order(*errors) >= K + 1 + alpha - 0.3
 

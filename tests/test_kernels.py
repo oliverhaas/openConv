@@ -4,6 +4,7 @@ import numpy as np
 import pytest
 
 from openconv.kernels import Kernel, Power, Term, log, power
+from openconv.weights.problem import MAX_LOGS
 
 Y = np.array([[0.3], [1.1], [2.0]])
 R = np.array([[0.1, 0.7, 1.1, 1.6, 2.4]])
@@ -100,8 +101,10 @@ def test_false_flags_are_named(kernel, message):
         (power, (1,), {"at": -(10**400)}, ValueError, "at lies beyond the range of float64"),
         (power, (-1,), {"at": 1j, "odd": True}, ValueError, "the odd version needs a real point"),
         (power, (1,), {"at": 0, "odd": "no"}, TypeError, "odd must be True or False, got 'no'"),
-        (power, (1,), {"at": 0, "logs": -1}, ValueError, "logs must be an integer >= 0"),
-        (power, (1,), {"at": 0, "logs": 1.5}, ValueError, "logs must be an integer >= 0"),
+        (power, (1,), {"at": 0, "logs": -1}, ValueError, "logs must be an integer from 0 to 10, got -1"),
+        (power, (1,), {"at": 0, "logs": 1.5}, ValueError, "logs must be an integer from 0 to 10, got 1.5"),
+        (power, (1,), {"at": 0, "logs": 11}, ValueError, "logs must be an integer from 0 to 10, got 11"),
+        (power, (1,), {"at": 0, "logs": 10**400}, ValueError, "logs must be an integer from 0 to 10"),
         (Term, (1.0, "r"), {}, TypeError, "factors of a term must come from power"),
         (Term, (1j,), {}, ValueError, "coefficient must be a real number or a callable"),
         (Term, (True,), {}, ValueError, "coefficient must be a real number or a callable of \\(y, r\\), got True"),
@@ -119,6 +122,10 @@ def test_false_flags_are_named(kernel, message):
 def test_declarations_reject(make, args, kwargs, error, message):
     with pytest.raises(error, match=message):
         make(*args, **kwargs)
+
+
+def test_power_takes_up_to_10_log_factors():
+    assert power(-0.5, at=0, logs=MAX_LOGS).logs == MAX_LOGS == 10
 
 
 def test_flags_take_numpy_booleans():

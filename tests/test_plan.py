@@ -171,6 +171,12 @@ def nan_below_half(_y, r):
         ((RL, GRID), {"data": oc.power(0.5, at=0)}, TypeError, "data must be a Form or None"),
         ((RL, GRID), {"result": 2.0}, TypeError, "result must be a Form or None"),
         (
+            (oc.Kernel(oc.Term(1.0, oc.power(0, at=0.525, logs=6), oc.power(0, at=0.525, logs=6))), GRID),
+            {},
+            ValueError,
+            r"the log factors at r = 0\.525 \(y = 0\) add up to 12, but a point takes at most 10$",
+        ),
+        (
             (oc.Kernel(oc.Term(1.0), value=lambda y, r: y + r), GRID),
             {},
             NotImplementedError,
@@ -227,6 +233,7 @@ def nan_below_half(_y, r):
         "auto-large",
         "data",
         "result",
+        "logs",
         "value",
         "flags",
         "not-finite",

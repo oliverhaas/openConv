@@ -169,9 +169,11 @@ def test_cormack_converges_at_y_0(n):
 @pytest.mark.parametrize(
     ("make", "value", "message"),
     [
-        (oc.kernels.cormack, -1, "n must be an integer >= 0, got -1"),
-        (oc.kernels.cormack, 1.5, "n must be an integer >= 0, got 1.5"),
-        (oc.kernels.cormack, True, "n must be an integer >= 0, got True"),
+        (oc.kernels.cormack, -1, "n must be an integer from 0 to 1,000, got -1"),
+        (oc.kernels.cormack, 1.5, "n must be an integer from 0 to 1,000, got 1.5"),
+        (oc.kernels.cormack, True, "n must be an integer from 0 to 1,000, got True"),
+        (oc.kernels.cormack, 1001, "n must be an integer from 0 to 1,000, got 1001"),
+        pytest.param(oc.kernels.cormack, 10**400, "n must be an integer from 0 to 1,000", id="cormack-10**400"),
         (oc.kernels.erdelyi_kober, 0.0, "nu must be a positive finite number, got 0.0"),
         (oc.kernels.erdelyi_kober, np.inf, "nu must be a positive finite number, got inf"),
     ],
@@ -179,6 +181,11 @@ def test_cormack_converges_at_y_0(n):
 def test_builtins_reject(make, value, message):
     with pytest.raises(ValueError, match=message):
         make(value)
+
+
+def test_cormack_takes_n_up_to_1000():
+    """Past about 1000, r^n or r^(1 - n) overflows on every grid that spans a factor of 4 in r."""
+    assert [f for f in oc.kernels.cormack(1000).terms[0].factors if f.at == 0] == [oc.power(-999, at=0)]
 
 
 @pytest.mark.parametrize("y", [0.3, 1.7])

@@ -12,7 +12,7 @@ from openconv.backends import Points
 from openconv.forms import Form
 from openconv.kernels.terms import Kernel, Power, Term, inside
 from openconv.weights import tables
-from openconv.weights.problem import Earlier, Factor, Problem, check_convergent
+from openconv.weights.problem import MAX_LOGS, Earlier, Factor, Problem, check_convergent
 
 if TYPE_CHECKING:
     from openconv.grids import Grid
@@ -178,7 +178,13 @@ class Sites:
             r = float(self.grid.map.phi(np.array(where)))
         alpha = sum((Fraction(p.alpha) for p, _ in group), Fraction(0))
         odd = sum(p.odd for p, _ in group) % 2 == 1
-        factor = Factor(alpha, x, sum(p.logs for p, _ in group), odd=odd)
+        logs = sum(p.logs for p, _ in group)
+        if logs > MAX_LOGS:
+            raise ValueError(
+                f"the log factors at r = {r:.6g} (y = {self.y[i]:.6g}) add up to {logs}, but a point takes at most"
+                f" {MAX_LOGS}",
+            )
+        factor = Factor(alpha, x, logs, odd=odd)
         rank = END if factor.trivial else KERNEL if any(kernel for _, kernel in group) else DATA
         return Place(x, where, r, factor, rank)
 

@@ -6,6 +6,8 @@ from scipy.special import rgamma
 from openconv.checks import count, positive
 from openconv.kernels.terms import Kernel, Term, power
 
+MAX_CORMACK = 1000  # past about 1000, r^n or r^(1 - n) overflows on every grid that spans a factor of 4 in r
+
 
 def gaussian(sigma: float) -> Kernel:
     """Kernel 1: exp(-(y - r)^2 / (2 sigma^2)), with no singular points."""
@@ -55,7 +57,7 @@ def cormack(n: int) -> Kernel:
     The factor r^(1 - n) is declared at 0: the zero of 2r for n = 0, and a pole of order n - 1 for n >= 2. For even
     n >= 2 the term 2 T_n(0) r / sqrt(r^2 - y^2) splits off, so that the rest vanishes at y = 0 as for odd n.
     """
-    m = count("n", n, 0)
+    m = count("n", n, 0, MAX_CORMACK)
 
     def chebyshev(y: np.ndarray, r: np.ndarray) -> np.ndarray:
         before, now = np.ones_like(y), y  # P_0 and P_1, with P_j = r^j T_j(y / r) = 2y P_(j-1) - r^2 P_(j-2)

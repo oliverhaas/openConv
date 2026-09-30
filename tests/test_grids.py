@@ -91,8 +91,11 @@ def test_log_output_grid_is_a_fixed_ratio():
         (grids.Uniform, {"h": True}, ValueError, "h must be a positive finite number, got True"),
         (grids.Uniform, {"h": "0.1"}, ValueError, "h must be a positive finite number, got '0.1'"),
         (grids.Uniform, {"h": 10**400}, ValueError, "h lies beyond the range of float64"),
-        (grids.Uniform, {"n": 1}, ValueError, "n must be an integer >= 2"),
-        (grids.Uniform, {"n": 2.5}, ValueError, "n must be an integer >= 2"),
+        (grids.Uniform, {"n": 1}, ValueError, "n must be an integer from 2 to 100,000,000,000, got 1"),
+        (grids.Uniform, {"n": 2.5}, ValueError, "n must be an integer from 2 to 100,000,000,000, got 2.5"),
+        (grids.Uniform, {"n": 10**11 + 1}, ValueError, "from 2 to 100,000,000,000, got 100000000001"),
+        (grids.Uniform, {"n": 2**63}, ValueError, "n must be an integer from 2 to 100,000,000,000"),
+        (grids.Log, {"n": 10**400}, ValueError, "n must be an integer from 2 to 100,000,000,000"),
         (grids.Uniform, {"start": np.nan}, ValueError, "start must be a finite real number"),
         (grids.Uniform, {"start": 1j}, ValueError, r"start must be a finite real number, got 1j"),
         (grids.Uniform, {"start": -(10**400)}, ValueError, "start lies beyond the range of float64"),
@@ -109,3 +112,8 @@ def test_log_output_grid_is_a_fixed_ratio():
 def test_grid_rejects(make, kwargs, error, message):
     with pytest.raises(error, match=message):
         make(**kwargs)
+
+
+def test_a_grid_takes_up_to_10_to_the_11_nodes():
+    """The nodes alone take 800 GB at the limit, so no grid comes near it by mistake."""
+    assert grids.Uniform(n=10**11).n == grids.MAX_NODES == 10**11

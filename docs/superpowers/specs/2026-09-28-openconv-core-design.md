@@ -728,6 +728,12 @@ The merged FMM works as follows:
 
 `execute` raises `ValueError` if the length of the data does not match the grid, and `TypeError` for input that is not a numeric array.
 
+Grids and kernels check their own parameters when they are made, and every count has an upper limit:
+
+- at most $10^{11}$ grid nodes, 800 GB for the nodes alone;
+- at most 10 log factors at one point, also where the factors of several declarations meet. Kernels need 1 or 2, and the order test at an end holds up to 12;
+- $n \le 1000$ for `cormack`. Past about 1000, $r^n$ or $r^{1 - n}$ overflows on every grid that spans a factor of 4 in $r$.
+
 **Warnings.** Built-in kernels with a length scale that the corrections do not handle warn when the grid does not resolve it: the Gaussian, the exponentials and the screened multipole. The Lorentzian and the soft Coulomb kernel do not warn: math item 2 sets no bound on the distance of their points from the axis (check L). The accuracy tests set the thresholds.
 
 **`conv.summary()`** returns a text report of:

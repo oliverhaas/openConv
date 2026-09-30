@@ -35,14 +35,14 @@ def positive(name: str, x: float) -> float:
     return v
 
 
-def count(name: str, n: int, least: int) -> int:
-    """n as an int: an integer other than a bool, and at least least."""
+def count(name: str, n: int, least: int, most: int) -> int:
+    """n as an int: an integer other than a bool, from least to most."""
     try:
         k = operator.index(n)
     except TypeError:
         k = least - 1
-    if isinstance(n, bool) or k < least:
-        raise ValueError(f"{name} must be an integer >= {least}, got {n!r}")
+    if isinstance(n, bool) or not least <= k <= most:
+        raise ValueError(f"{name} must be an integer from {least} to {most:,}, got {n!r}")
     return k
 
 

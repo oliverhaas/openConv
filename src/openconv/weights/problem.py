@@ -8,12 +8,15 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
+from openconv.checks import count
+
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
 RULE = "trapezoid"
 FORMAT = 1
 SIDES = ((1,), (-1,), (1, -1))
+MAX_LOGS = 10  # log factors at one point: kernels need 1 or 2, and the order test at an end holds up to 12
 type Number = float | Fraction | np.integer | np.floating  # exact() takes each of them exactly
 
 
@@ -52,11 +55,9 @@ class Factor:
     odd: bool
 
     def __init__(self, alpha: Number, at: Number = 0, logs: int = 0, *, odd: bool = False) -> None:
-        if not isinstance(logs, int) or isinstance(logs, bool) or logs < 0:
-            raise ValueError(f"logs must be an integer >= 0, got {logs!r}")
         object.__setattr__(self, "alpha", exact(alpha))
         object.__setattr__(self, "at", exact(at))
-        object.__setattr__(self, "logs", logs)
+        object.__setattr__(self, "logs", count("logs", logs, 0, MAX_LOGS))
         object.__setattr__(self, "odd", bool(odd))
 
     @property

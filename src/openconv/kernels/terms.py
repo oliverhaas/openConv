@@ -9,6 +9,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from openconv.checks import as_float, count, finite, flag, real
+from openconv.weights.problem import MAX_LOGS
 
 type Point = float | complex | Callable[[np.ndarray], np.ndarray]
 type Coefficient = float | Callable[[np.ndarray, np.ndarray], np.ndarray | float]
@@ -49,7 +50,7 @@ def power(alpha: float, at: Point, *, odd: bool | np.bool_ = False, logs: int = 
     a = finite("alpha", alpha)
     if isinstance(at, bool) or not (callable(at) or isinstance(at, numbers.Number)):
         raise TypeError(f"at must be a number or a callable of y, got {at!r}")
-    odd, logs = flag("odd", odd), count("logs", logs, 0)
+    odd, logs = flag("odd", odd), count("logs", logs, 0, MAX_LOGS)
     point = at
     if not callable(at):
         z = complex(as_float("at", at)) if real(at) else complex(at)
