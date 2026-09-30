@@ -79,6 +79,7 @@ class Sites:
             raise NotImplementedError("extra families of the data arrive in M5")
         self.kernel, self.grid, self.order = kernel, grid, order
         self.shift, self.lattice = exact_shift(theta)
+        self.other = "0" if self.shift == Fraction(1, 2) else "0.5"  # the output shift that hints suggest
         self.targets = grid.t0 + (np.arange(grid.n) + theta) * grid.h
         self.y = grid.map.phi(self.targets)
         with np.errstate(divide="ignore", invalid="ignore"):
@@ -87,7 +88,7 @@ class Sites:
         if limit.any():
             raise NotImplementedError(
                 f"the result form is zero or infinite at y = {self.y[limit][0]:.6g}: limit rows arrive in M5,"
-                " and an output_shift such as output_shift=0.5 moves the outputs off its points",
+                f" and an output_shift such as output_shift={self.other} moves the outputs off its points",
             )
         self.reach = math.log(2 / eps) / (2 * math.pi) * grid.h  # in t: complex points nearer than this need M4
         data_factors = [(p, False) for p in self.data.factors]
@@ -199,6 +200,7 @@ class Sites:
             else:
                 groups.setdefault(x, []).append(d)
         places = {x: self.place(i, x, group) for x, group in groups.items()}
+        self.check(i, groups, places, (lo, hi))
         for j in sorted(left):
             if j in places or not lo <= j <= hi:
                 continue
@@ -225,34 +227,43 @@ class Sites:
         ordered = sorted(inner, key=lambda p: (p.rank, p.x))
         done: list[tuple[Place, tuple[int, ...], tuple[int, ...]]] = []  # place, sides and stencil offsets
         for number, place in enumerate(ordered):
-            sides = (1,) if place.x == lo else (-1,) if place.x == hi else (1, -1)
+            on = sides(place.x, lo, hi)
             own = place.factor.moved(place.x)
-            self.converges(i, place, own, sides)
             earlier = [d for d in done if not d[0].factor.trivial]
             before = [Earlier(q.factor.moved(place.x), s, o) for q, s, o in earlier]
             theta = (-place.x) % 1
-            held = self.held(i, Problem(own, theta, sides, before), place, outer, after=bool(earlier))
+            held = self.held(i, Problem(own, theta, on, before), place, outer, after=bool(earlier))
             if any(q.factor.logs for q in (place, *held)):
                 raise NotImplementedError("log factors at sites arrive in M4")
-            problem = Problem(own, theta, sides, before, [q.factor.moved(place.x) for q in held])
+            problem = Problem(own, theta, on, before, [q.factor.moved(place.x) for q in held])
             loose = [q for q in outer if q not in held] + [q for q in ordered[number + 1 :] if not q.factor.trivial]
             bad = {int(q.x) for q in loose if q.x.denominator == 1 and q.factor.singular}
             base, offsets = self.stencil(i, place, bad)
-            done.append((place, sides, offsets))
+            done.append((place, on, offsets))
             mine = (place, *(q for q, _, _ in earlier), *held)
             self.sites.append(Site(i, index, problem, base, offsets, mine, (*(q.power() for q in loose), *far)))
 
-    def converges(self, i: int, place: Place, own: Factor, sides: tuple[int, ...]) -> None:
-        try:
-            check_convergent(own, sides)
-        except ValueError as err:
+    def check(
+        self,
+        i: int,
+        groups: dict[Fraction, list[Declared]],
+        places: dict[Fraction, Place],
+        span: tuple[Fraction, Fraction],
+    ) -> None:
+        """Raises where the integral of a term diverges at output i, with a shift where one helps (spec 13)."""
+        lo, hi = span
+        for x, place in places.items():
+            on = sides(x, lo, hi)
+            if not lo <= x <= hi or converges(place.factor, on):
+                continue
             hint = ""
-            if place.x == i + self.shift:
-                hint = ": an output_shift such as output_shift=0.5 moves the outputs off the points"
+            alone = all(converges(Factor(p.alpha, odd=p.odd), on) for p, _ in groups[x])
+            if x == i + self.shift and len(groups[x]) > 1 and alone:  # the points meet only at the output
+                hint = f": an output_shift such as output_shift={self.other} moves the outputs off the points"
             raise ValueError(
                 f"the integral diverges at y = {self.y[i]:.6g}: the exponents at r = {place.sigma:.6g}"
-                f" add up to {float(own.alpha):g}{hint}",
-            ) from err
+                f" add up to {float(place.factor.alpha):g}{hint}",
+            )
 
     def held(self, i: int, problem: Problem, place: Place, outer: list[Place], *, after: bool) -> list[Place]:
         """The outside points a site holds (spec 9.1): all of them at a declared point, none at an end after sites."""
@@ -262,9 +273,10 @@ class Sites:
             return [] if after else beyond
         if len(beyond) < len(outer):
             q = next(q for q in outer if q not in beyond)
+            hint = ", and output_shift=0 keeps the outputs on the grid" if q.x == i + self.shift else ""
             raise NotImplementedError(
                 f"the point r = {q.sigma:.6g} lies outside the range of the integral but on a side that the site"
-                f" at r = {place.sigma:.6g} sums over (y = {self.y[i]:.6g}): such points arrive in M4",
+                f" at r = {place.sigma:.6g} sums over (y = {self.y[i]:.6g}): such points arrive in M4{hint}",
             )
         return outer
 
@@ -362,6 +374,19 @@ class Sites:
         pairs = pairs.reshape(-1, 2)
         points = Points(self.targets, grid.t, weights, self.kernel_in_t, (pairs[:, 0], pairs[:, 1]))
         return Rule(points, corrections.tocsr())
+
+
+def sides(x: Fraction, lo: Fraction, hi: Fraction) -> tuple[int, ...]:
+    """The sides of a place at x that the range from lo to hi sums over."""
+    return (1,) if x == lo else (-1,) if x == hi else (1, -1)
+
+
+def converges(factor: Factor, on: tuple[int, ...]) -> bool:
+    try:
+        check_convergent(factor, on)
+    except ValueError:
+        return False
+    return True
 
 
 def exact_shift(theta: float) -> tuple[Fraction, int]:

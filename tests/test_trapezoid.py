@@ -135,11 +135,33 @@ def test_needed_lists_every_moment_rule_loads(monkeypatch, tmp_path):
     sites.rule()
 
 
-def test_divergent_output_suggests_an_output_shift():
-    """Kernel 13 at y = 0: the points y and -y meet on the grid end, with exponents adding up to -1 (spec 13)."""
-    kernel = Kernel(Term(1.0, power(-0.5, at=lambda y: y), power(-0.5, at=lambda y: -y)), support="r > y")
-    with pytest.raises(ValueError, match=r"diverges at y = 0.*output_shift=0\.5"):
-        Sites(kernel, grids.Uniform(h=0.1, n=12))
+@pytest.mark.parametrize("order", [0, K])
+@pytest.mark.parametrize(
+    ("kernel", "options", "message"),
+    [
+        (
+            Kernel(Term(1.0, power(-0.5, at=lambda y: y), power(-0.5, at=lambda y: -y)), support="r > y"),
+            {},
+            r"diverges at y = 0: the exponents at r = 0 add up to -1: an output_shift such as output_shift=0\.5 moves",
+        ),
+        (
+            Kernel(Term(1.0, power(-0.6, at=lambda y: y))),
+            {"theta": 0.5, "data": Form(power(-0.6, at=0.525))},
+            r"diverges at y = 0\.525: the exponents at r = 0\.525 add up to -1\.2: .* output_shift=0 moves",
+        ),
+        (
+            Kernel(Term(1.0, power(-1.5, at=lambda y: y))),
+            {"theta": 0.5},
+            r"diverges at y = 0\.025: .* add up to -1\.5$",
+        ),
+        (Kernel(Term(1.0, power(-1, at=0.5))), {}, r"diverges at y = 0: the exponents at r = 0\.5 add up to -1$"),
+    ],
+    ids=["meet-at-the-end", "meet-at-a-data-point", "alone", "constant-point"],
+)
+def test_divergent_output_suggests_a_shift_where_one_helps(kernel, options, message, order):
+    """A shift helps where the points that meet converge alone: kernel 13 at y = 0 as in spec 13, not a lone -3/2."""
+    with pytest.raises(ValueError, match=message):
+        Sites(kernel, GRID, order=order, **options)
 
 
 def test_earlier_stencil_gives_way_to_a_later_point():
@@ -203,14 +225,39 @@ def infinite_beyond(y):
             r"result form is zero or infinite at y = 0.*output_shift=0\.5",
         ),
         (
+            Kernel(Term(1.0)),
+            grids.Uniform(h=0.25, n=9),
+            {"theta": 0.5, "result": Form(power(2, at=0.375))},
+            NotImplementedError,
+            r"result form is zero or infinite at y = 0\.375.*output_shift=0 moves",
+        ),
+        (
             Kernel(Term(1.0, power(-0.5, at=lambda y: y), power(-0.5, at=lambda y: -y))),
             GRID,
             {"theta": 0.5},
             NotImplementedError,
-            "outside the range of the integral but on a side that the site at r = 0.025 sums over.*arrive in M4",
+            "outside the range of the integral but on a side that the site at r = 0.025 sums over.*arrive in M4$",
+        ),
+        (
+            Kernel(Term(1.0, power(-0.5, at=lambda y: y)), support="r < y"),
+            GRID,
+            {"theta": 0.5, "data": Form(power(0.5, at=0.4))},
+            NotImplementedError,
+            "the point r = 1.025 lies outside .* arrive in M4, and output_shift=0 keeps the outputs on the grid$",
         ),
     ],
-    ids=["log", "unmappable", "not-finite", "complex", "odd-complex", "data-extra", "limit-row", "two-sided-outside"],
+    ids=[
+        "log",
+        "unmappable",
+        "not-finite",
+        "complex",
+        "odd-complex",
+        "data-extra",
+        "limit-row",
+        "limit-row-shifted",
+        "two-sided-outside",
+        "past-the-end-outside",
+    ],
 )
 def test_planner_rejects(kernel, grid, kwargs, error, message):
     with pytest.raises(error, match=message):

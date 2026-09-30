@@ -651,7 +651,7 @@ $C$ is a `scipy.sparse` CSR matrix with about $k$ entries per site and a few sit
 
 A site is skipped only when its entries underflow. The per-output accuracy goal rules out dropping entries that are small but nonzero.
 
-If a local problem diverges, for example when the exponents of points that coincide at an output add up to $-1$ or less, the planner raises (Section 13).
+If a local problem diverges, for example when the exponents of points that coincide at an output add up to $-1$ or less, the planner raises (Section 13). It checks at every order, order 0 included.
 
 ## 11. Backends and accuracy
 
@@ -722,7 +722,7 @@ The merged FMM works as follows:
   - odd factors at complex points;
   - parity on a grid that does not allow it;
   - for `Sampled`, the length of `values` and $\theta$ against parity.
-- **Divergent outputs.** An example is the inverse Abel kernel at $y = 0$ with $\theta = 0$, where the message suggests `output_shift=0.5`.
+- **Divergent outputs.** An example is the inverse Abel kernel at $y = 0$ with $\theta = 0$, where the message suggests `output_shift=0.5`. The message suggests another shift only where a shift helps: where points that converge alone meet at the output.
 - **Unmappable points:** a declared point that the map cannot send to $t$.
 
 `execute` raises `ValueError` if the length of the data does not match the grid, and `TypeError` for input that is not a numeric array.
