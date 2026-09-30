@@ -1,8 +1,10 @@
 """Moments cached in memory and in .npy files (spec Section 9.5)."""
 
 import contextlib
+import multiprocessing
 import os
 import secrets
+import sys
 import warnings
 from collections.abc import Iterable
 from concurrent.futures import ProcessPoolExecutor, as_completed
@@ -22,6 +24,8 @@ GUARD = (
     "prefetch could not run its worker processes. They import the main module, so a script that calls prefetch"
     ' at top level needs if __name__ == "__main__":'
 )
+# not fork: a forked worker holds every lock that another thread held, and waits for it forever
+START = multiprocessing.get_context("spawn" if sys.platform in ("darwin", "win32") else "forkserver")
 
 
 def cache_dir() -> Path:
@@ -86,7 +90,7 @@ def prefetch(problems: Iterable[Problem], workers: int | None = None) -> None:
     missing = {p.key: p for p in problems if p.key not in _MEMO and not load(p.key)}
     if not missing:
         return
-    pool = ProcessPoolExecutor(workers)
+    pool = ProcessPoolExecutor(workers, mp_context=START)
     try:
         futures = {pool.submit(work, p): key for key, p in missing.items()}
         for done in as_completed(futures):

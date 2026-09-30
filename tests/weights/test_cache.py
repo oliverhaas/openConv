@@ -131,16 +131,12 @@ def test_the_cache_defaults_to_the_user_cache_directory(monkeypatch):
     assert cache.cache_dir() == Path(platformdirs.user_cache_dir("openconv"))
 
 
-def test_prefetch_from_a_script_without_a_main_guard_names_the_fix(tmp_path):
-    script = tmp_path / "script.py"
-    script.write_text(
-        "import multiprocessing\n"
-        "from openconv.weights import Factor, Problem, prefetch\n"
-        'multiprocessing.set_start_method("spawn", force=True)\n'
-        "prefetch([Problem(Factor(-0.5), 0.25)], workers=1)\n",
-    )
-    env = {**os.environ, "OPENCONV_CACHE_DIR": str(tmp_path / "cache")}
-    run = subprocess.run(  # noqa: S603
+def run_script(folder, text):
+    """Runs the text as a script in a fresh interpreter, with its cache in the folder."""
+    script = folder / "script.py"
+    script.write_text(text)
+    env = {**os.environ, "OPENCONV_CACHE_DIR": str(folder / "cache")}
+    return subprocess.run(  # noqa: S603
         [sys.executable, str(script)],
         capture_output=True,
         text=True,
@@ -148,5 +144,38 @@ def test_prefetch_from_a_script_without_a_main_guard_names_the_fix(tmp_path):
         env=env,
         check=False,
     )
+
+
+def test_prefetch_from_a_script_without_a_main_guard_names_the_fix(tmp_path):
+    run = run_script(
+        tmp_path,
+        "from openconv.weights import Factor, Problem, prefetch\nprefetch([Problem(Factor(-0.5), 0.25)], workers=1)\n",
+    )
     assert run.returncode != 0
     assert 'if __name__ == "__main__":' in run.stderr.splitlines()[-1]
+
+
+def test_prefetch_runs_while_another_thread_holds_the_lock(tmp_path):
+    """prefetch does not fork, even with fork as the start method: a forked worker would start with the lock held
+    by a thread it does not have, and wait for it forever."""
+    run = run_script(
+        tmp_path,
+        "import multiprocessing\n"
+        "import threading\n"
+        "import time\n"
+        "from openconv.weights import Factor, Problem, prefetch\n"
+        "from openconv.weights.routes import LOCK\n"
+        "\n"
+        "def hold(held):\n"
+        "    with LOCK:\n"
+        "        held.set()\n"
+        "        time.sleep(3)\n"
+        "\n"
+        'if __name__ == "__main__":\n'
+        '    multiprocessing.set_start_method("fork", force=True)\n'
+        "    held = threading.Event()\n"
+        "    threading.Thread(target=hold, args=(held,)).start()\n"
+        "    held.wait()\n"
+        "    prefetch([Problem(Factor(-0.5), 0.25)], workers=1)\n",
+    )
+    assert run.returncode == 0, run.stderr
