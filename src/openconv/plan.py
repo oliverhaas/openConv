@@ -115,6 +115,8 @@ def _samples(f: object) -> np.ndarray:
         a = np.asarray(f)
         if a.dtype.kind == "O":
             a = _numbers(a)
+    except OverflowError as err:
+        raise ValueError(f"f holds numbers beyond the range of float64, got {type(f).__name__}") from err
     except (TypeError, ValueError) as err:
         raise TypeError(f"f must be a numeric array, got {type(f).__name__}") from err
     if a.dtype.kind not in "biufc":
@@ -124,6 +126,8 @@ def _samples(f: object) -> np.ndarray:
 
 def _numbers(a: np.ndarray) -> np.ndarray:
     """An object array of numbers as a real array, or a complex one if they are complex."""
+    if not all(isinstance(x, (numbers.Number, np.bool_)) for x in a.flat):
+        raise TypeError("f holds objects that are not numbers")  # NumPy would read None as NaN and "1" as 1
     # NumPy's complex scalars convert to float with a warning and lose their imaginary parts.
     if any(isinstance(x, numbers.Complex) and not isinstance(x, numbers.Real) for x in a.flat):
         return a.astype(complex)

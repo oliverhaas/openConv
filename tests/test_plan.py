@@ -96,11 +96,14 @@ def test_execute_takes_complex_data_and_columns(conv):
         (["a"] * 21, TypeError, "f must be a numeric array, got list of dtype <U1"),
         ([[1.0], [1.0, 2.0]], TypeError, "f must be a numeric array, got list"),
         ([np.exp] * 21, TypeError, "f must be a numeric array, got list"),
+        ([0.5] * 20 + [None], TypeError, "f must be a numeric array, got list"),
+        (np.array(["1"] * 21, dtype=object), TypeError, "f must be a numeric array, got ndarray"),
+        ([10**400] * 21, ValueError, "f holds numbers beyond the range of float64"),
         (np.ones(20), ValueError, r"f must have shape \(n,\) or \(n, m\) with n = 21, got shape \(20,\)"),
         (np.ones((21, 2, 2)), ValueError, r"got shape \(21, 2, 2\)"),
         (1.0, ValueError, r"got shape \(\)"),
     ],
-    ids=["callable", "strings", "ragged", "callables", "length", "three-d", "scalar"],
+    ids=["callable", "strings", "ragged", "callables", "none", "object-strings", "huge", "length", "three-d", "scalar"],
 )
 def test_execute_rejects(conv, f, error, message):
     with pytest.raises(error, match=message):
