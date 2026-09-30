@@ -111,7 +111,9 @@ def test_execute_rejects(conv, f, error, message):
 
 
 def test_one_plan_runs_in_several_threads(conv):
-    inputs = [np.exp(c * GRID.r) for c in np.linspace(-2, 2, 16)]
+    real = [np.exp(c * GRID.r) for c in np.linspace(-2, 2, 16)]
+    columns = np.stack(real, axis=1)
+    inputs = [*real, *(f + 1j * f[::-1] for f in real), columns, (1 - 2j) * columns]
     serial = [conv.execute(f) for f in inputs]
     with ThreadPoolExecutor(4) as pool:
         threaded = list(pool.map(conv.execute, inputs))
@@ -121,8 +123,10 @@ def test_one_plan_runs_in_several_threads(conv):
 def test_one_kernel_serves_plans_on_two_grids_unchanged():
     """Planning keeps its own state: the kernel is unchanged, and a plan on another grid changes no other plan."""
     before = dict(vars(RL))
-    first = oc.Conv(RL, GRID).execute(np.exp(GRID.r))
+    plan = oc.Conv(RL, GRID)
+    first = plan.execute(np.exp(GRID.r))
     other = oc.Conv(RL, LOG).execute(np.exp(LOG.r))
+    assert np.array_equal(plan.execute(np.exp(GRID.r)), first)
     assert np.array_equal(oc.Conv(RL, GRID).execute(np.exp(GRID.r)), first)
     assert vars(RL) == before
     exact = [math.exp(y) * math.erf(math.sqrt(y - LOG.r0)) for y in LOG.r]  # the integral from r0 to y
