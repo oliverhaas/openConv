@@ -42,6 +42,8 @@ Issues = "https://github.com/oliverhaas/openConv/issues"
 Repository = "https://github.com/oliverhaas/openConv"
 
 [dependency-groups]
+# The openAbel cross-check, which skips without it (tests/test_openabel.py).
+crosscheck = ["openabel==0.7.0"]
 dev = [
   "cython==3.3.0",
   "pre-commit==4.6.2",
@@ -55,7 +57,7 @@ docs = ["mike==2.2.0", "mkdocs==1.6.1", "mkdocs-material==9.7.7"]
 examples = ["matplotlib==3.11.2"]
 
 [tool.uv]
-default-groups = ["dev", "docs"]
+default-groups = ["crosscheck", "dev", "docs"]
 
 [tool.setuptools]
 include-package-data = false

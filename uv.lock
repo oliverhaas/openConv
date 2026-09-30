@@ -870,6 +870,30 @@ wheels = [
 ]
 
 [[package]]
+name = "openabel"
+version = "0.7.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "numpy" },
+    { name = "scipy" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/fb/97/762ea08f4aff5fdc92c17382686e9cad5034f6f2825a6d4eb92ece8fe341/openabel-0.7.0.tar.gz", hash = "sha256:5de00a716345b397c165ad0a19b6f69d4b06e7aaf9d23b5319a24f1bfd19cdae", size = 2606635, upload-time = "2026-09-14T18:50:32.204Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/0f/7c/03da6de480d03236605802220f3480105db8c03e5889dfa2841b3388dccb/openabel-0.7.0-cp312-cp312-macosx_11_0_arm64.whl", hash = "sha256:a601e88d01c2ef799be0ded6eda24bd7ea9599472ddee78c8193db42d05db5e0", size = 2855841, upload-time = "2026-09-14T18:50:11.868Z" },
+    { url = "https://files.pythonhosted.org/packages/7b/60/511a54740e50be74d3db89acc2b226e5ad1861bea4d7eab2a1f714b3ea9e/openabel-0.7.0-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:faa088b0b0a4ee72f29156f0513cb0f142a8ea85444e99932a4b66b782283263", size = 3930254, upload-time = "2026-09-14T18:50:13.841Z" },
+    { url = "https://files.pythonhosted.org/packages/99/2d/51b20919a94f1b35fbf5be005155f5f0be0920ab475cc0fbf3a04476aa85/openabel-0.7.0-cp312-cp312-musllinux_1_2_x86_64.whl", hash = "sha256:b44a7c8b2ed7be9f8c531637bffefabc5a25578cf8b538f8de8f91d7970180c3", size = 3927450, upload-time = "2026-09-14T18:50:15.462Z" },
+    { url = "https://files.pythonhosted.org/packages/40/ad/3acb7577d8574cc91b4cb1db38437ebfdbe6d862bd74b94cb158fc2774ea/openabel-0.7.0-cp313-cp313-macosx_11_0_arm64.whl", hash = "sha256:9203d9d3a2143f797ab8ba0eafdc0aec7db7c22c419f954b5d6322eb854c026a", size = 2855459, upload-time = "2026-09-14T18:50:17.25Z" },
+    { url = "https://files.pythonhosted.org/packages/57/01/846238419c1670d0c8f6d620d3458763b116d4788e0342447bc03d4e3134/openabel-0.7.0-cp313-cp313-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:6e18c64b5724b71125dc6082e2cb2de8c4c831ba91a5db8bbab07f94c71bd1d4", size = 3915201, upload-time = "2026-09-14T18:50:18.922Z" },
+    { url = "https://files.pythonhosted.org/packages/37/66/22bda3a10faea85bc345dc23d382ae144fb89b1a43bdb449b3dd915179d6/openabel-0.7.0-cp313-cp313-musllinux_1_2_x86_64.whl", hash = "sha256:73f0c2cdb9cb4907e1010c09de581c288b6003caf795cb944e0870f7346effdc", size = 3915207, upload-time = "2026-09-14T18:50:20.777Z" },
+    { url = "https://files.pythonhosted.org/packages/71/a4/9343d40b76abbd42c8d468380884522ce060cc600acdb6530640eb8d8289/openabel-0.7.0-cp314-cp314-macosx_11_0_arm64.whl", hash = "sha256:72eb86ec31febc462a07a943c4dd446ef257d46e3c8dd06dd5665551778fc96c", size = 2856440, upload-time = "2026-09-14T18:50:22.468Z" },
+    { url = "https://files.pythonhosted.org/packages/a8/2f/8d185477a7b1b7c8148c15e1c4988d9d5481be2ae5029301c7abd8952a37/openabel-0.7.0-cp314-cp314-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:cfa67c600f81f78f6993e95eb033c07c1674c6b945b2ddd604b50141a0e6a53e", size = 3904517, upload-time = "2026-09-14T18:50:23.979Z" },
+    { url = "https://files.pythonhosted.org/packages/87/2b/b15a54d5701e9a24a61a6f5f6e1b21bb3d3af6fa278d9e0e95319b72f217/openabel-0.7.0-cp314-cp314-musllinux_1_2_x86_64.whl", hash = "sha256:de077ffb47a051e5c171b52d5ad30c9503c7d21e30f1e9a48ea552e0e6caa664", size = 3904739, upload-time = "2026-09-14T18:50:25.624Z" },
+    { url = "https://files.pythonhosted.org/packages/7b/f4/e2b3128998e4c1ec816b0d75716d9b1b598dc5f17154a6bb2b230b25ac7c/openabel-0.7.0-cp314-cp314t-macosx_11_0_arm64.whl", hash = "sha256:c2ed71f5eb7f8db322826660c69cd8d7d10ee7126e35f84ce03b52473cb5af19", size = 2871298, upload-time = "2026-09-14T18:50:27.375Z" },
+    { url = "https://files.pythonhosted.org/packages/0a/b7/891e89713118e703c525de5ef49658eea69a5cae11c6a44826536d068645/openabel-0.7.0-cp314-cp314t-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:4acb730346787443796578ff8e7781c2f155982a92487b64c20f14e9872073c0", size = 3944719, upload-time = "2026-09-14T18:50:29.111Z" },
+    { url = "https://files.pythonhosted.org/packages/4f/f2/10cc7b92f88afd35873f09ad8471f36689c6c07ae4d983a7cf2d3b4dd19d/openabel-0.7.0-cp314-cp314t-musllinux_1_2_x86_64.whl", hash = "sha256:bd0a460c32f52b38fdcd2ae412bd9ce6b4c15dbe30b57ed42c117525e4ce19b8", size = 3939114, upload-time = "2026-09-14T18:50:30.632Z" },
+]
+
+[[package]]
 name = "openconv"
 version = "0.1.0.dev0"
 source = { editable = "." }
@@ -881,6 +905,9 @@ dependencies = [
 ]
 
 [package.dev-dependencies]
+crosscheck = [
+    { name = "openabel" },
+]
 dev = [
     { name = "cython" },
     { name = "pre-commit" },
@@ -907,6 +934,7 @@ requires-dist = [
 ]
 
 [package.metadata.requires-dev]
+crosscheck = [{ name = "openabel", specifier = "==0.7.0" }]
 dev = [
     { name = "cython", specifier = "==3.3.0" },
     { name = "pre-commit", specifier = "==4.6.2" },
