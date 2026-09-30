@@ -14,6 +14,7 @@ from openconv.weights import prefetch
 GRID = oc.grids.Uniform(h=0.05, n=21)
 LOG = oc.grids.Log(r0=0.05, h=0.1, n=21)
 POLY = (0.3, -1.2, 0.8, 2.0, -0.7, 0.4)  # degree 5, below the default order 6
+BIG = oc.grids.Uniform(h=1 / 4000, n=3001)
 RL = oc.Kernel(oc.Term(1 / math.gamma(0.5), oc.power(-0.5, at=lambda y: y)), support="r < y")
 
 
@@ -21,13 +22,23 @@ RL = oc.Kernel(oc.Term(1 / math.gamma(0.5), oc.power(-0.5, at=lambda y: y)), sup
 def _moments():
     """The moments of RL's sites, computed in parallel: Conv computes what is missing one by one."""
     prefetch(
-        [p for grid, theta in ((GRID, 0.0), (GRID, 0.5), (LOG, 0.0)) for p in Sites(RL, grid, theta=theta).needed()],
+        [
+            p
+            for grid, theta in ((GRID, 0.0), (GRID, 0.5), (LOG, 0.0), (BIG, 0.0))
+            for p in Sites(RL, grid, theta=theta).needed()
+        ],
     )
 
 
 @pytest.fixture(scope="module")
 def conv():
     return oc.Conv(RL, GRID)
+
+
+@pytest.fixture(scope="module")
+def fmm_conv():
+    """A plan above the dense limit of 2000 nodes, where "auto" takes the FMM."""
+    return oc.Conv(RL, BIG)
 
 
 def poly(r):
@@ -110,8 +121,33 @@ def test_execute_rejects(conv, f, error, message):
         conv.execute(f)
 
 
-def test_one_plan_runs_in_several_threads(conv):
-    real = [np.exp(c * GRID.r) for c in np.linspace(-2, 2, 16)]
+def test_auto_takes_the_fmm_above_the_dense_limit(fmm_conv):
+    """The FMM result, which matches dense to rounding: criterion 4 itself is tested on T in test_fmm."""
+    f = np.exp(-BIG.r) * np.cos(40 * BIG.r)
+    got = fmm_conv.execute(f)
+    assert np.array_equal(got, oc.Conv(RL, BIG, backend="fmm").execute(f))
+    dense = oc.Conv(RL, BIG, backend="dense").execute(f)
+    assert not np.array_equal(got, dense)
+    assert np.max(np.abs(got - dense)) < 1e-13 * np.max(np.abs(dense))
+
+
+def test_an_fmm_plan_takes_complex_data_and_columns(fmm_conv):
+    a, b = np.exp(BIG.r), np.cos(30 * BIG.r)
+    z = fmm_conv.execute(a + 1j * b)
+    assert z.dtype == np.complex128
+    assert z.shape == (BIG.n,)
+    tolerance = 1e-14 * np.max(np.abs(z))
+    assert np.max(np.abs(z - (fmm_conv.execute(a) + 1j * fmm_conv.execute(b)))) < tolerance
+    columns = fmm_conv.execute(np.stack([a, b, a - b], axis=1))
+    assert columns.shape == (BIG.n, 3)
+    assert np.max(np.abs(columns[:, 2] - fmm_conv.execute(a - b))) < tolerance
+
+
+@pytest.mark.parametrize("plan", ["conv", "fmm_conv"])
+def test_one_plan_runs_in_several_threads(plan, request):
+    conv = request.getfixturevalue(plan)
+    x = np.linspace(0, 1, len(conv.y))
+    real = [np.exp(c * x) for c in np.linspace(-2, 2, 16)]
     columns = np.stack(real, axis=1)
     inputs = [*real, *(f + 1j * f[::-1] for f in real), columns, (1 - 2j) * columns]
     serial = [conv.execute(f) for f in inputs]
@@ -166,8 +202,6 @@ def nan_below_half(_y, r):
         ((RL, GRID), {"parity": "even"}, NotImplementedError, "parity arrives in M4"),
         ((RL, GRID), {"parity": "both"}, ValueError, "parity must be None, 'even' or 'odd'"),
         ((RL, GRID), {"backend": "direct"}, ValueError, "backend must be one of"),
-        ((RL, GRID), {"backend": "fmm"}, NotImplementedError, "the FMM backend arrives in M3"),
-        ((RL, oc.grids.Uniform(h=1e-3, n=2001)), {}, NotImplementedError, 'pass backend="dense"'),
         ((RL, GRID), {"data": oc.power(0.5, at=0)}, TypeError, "data must be a Form or None"),
         ((RL, GRID), {"result": 2.0}, TypeError, "result must be a Form or None"),
         (
@@ -235,8 +269,6 @@ def nan_below_half(_y, r):
         "parity",
         "parity-name",
         "backend",
-        "fmm",
-        "auto-large",
         "data",
         "result",
         "logs",
@@ -252,3 +284,17 @@ def nan_below_half(_y, r):
 def test_conv_rejects(args, kwargs, error, message):
     with pytest.raises(error, match=message):
         oc.Conv(*args, **kwargs)
+
+
+@pytest.mark.parametrize(
+    ("coefficient", "message"),
+    [
+        (infinite_at_half, r"not finite at y = 0, r = 0\.5, away from its declared points"),
+        (nan_below_half, r"the kernel is NaN at y = 0, r = 0: "),
+    ],
+    ids=["infinite", "nan"],
+)
+@pytest.mark.parametrize("backend", ["auto", "dense"])
+def test_an_fmm_plan_names_the_same_bad_value_as_dense(coefficient, message, backend):
+    with pytest.raises(ValueError, match=message):
+        oc.Conv(oc.Kernel(oc.Term(coefficient)), BIG, backend=backend)

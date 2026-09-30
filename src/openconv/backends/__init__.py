@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from openconv.backends.dense import Dense
+from openconv.backends.fmm import FMM
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -11,7 +12,7 @@ if TYPE_CHECKING:
     import numpy as np
 
 NAMES = ("auto", "dense", "fmm", "fft")
-DENSE_LIMIT = 2000  # "auto" takes the dense backend up to n = 2000
+DENSE_LIMIT = 2000  # "auto" takes the dense backend up to n = 2000, and the FMM above
 
 
 type Curve = Callable[[np.ndarray], np.ndarray]
@@ -51,21 +52,17 @@ class Points:
     toeplitz: Toeplitz | None = None
 
 
-def check(name: str, n: int) -> None:
-    """Raises unless this version has a backend of that name for n sources, before any planning."""
+def check(name: str) -> None:
+    """Raises unless this version has a backend of that name, before any planning."""
     if name not in NAMES:
         raise ValueError(f"backend must be one of {', '.join(map(repr, NAMES))}, got {name!r}")
-    if name == "fmm":
-        raise NotImplementedError("the FMM backend arrives in M3")
     if name == "fft":
         raise NotImplementedError("the FFT backend arrives in M6")
-    if name == "auto" and n > DENSE_LIMIT:
-        raise NotImplementedError(
-            f'"auto" takes the FMM above n = {DENSE_LIMIT}, which arrives in M3; pass backend="dense" meanwhile',
-        )
 
 
-def choose(name: str, points: Points) -> Dense:
-    """The backend of that name on the points; "auto" takes the dense one up to DENSE_LIMIT sources."""
-    check(name, len(points.sources))
+def choose(name: str, points: Points, eps: float) -> Dense | FMM:
+    """The backend of that name on the points; "auto" takes the dense one up to DENSE_LIMIT sources, else the FMM."""
+    check(name)
+    if name == "fmm" or (name == "auto" and len(points.sources) > DENSE_LIMIT):
+        return FMM(points, eps)
     return Dense(points)

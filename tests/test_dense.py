@@ -5,11 +5,13 @@ import pytest
 
 from openconv.backends import DENSE_LIMIT, Layout, Points, Toeplitz, choose
 from openconv.backends.dense import Dense, NotFiniteError
+from openconv.backends.fmm import FMM
 
 S = np.array([0.05, 0.35, 0.65])
 T = np.linspace(0.0, 1.0, 5)
 W = np.array([0.0, 0.25, 0.25, 0.25, 0.0])
 NONE = (np.array([], int), np.array([], int))
+EPS = 10 * np.finfo(float).eps
 
 
 def kernel(s, t):
@@ -71,15 +73,27 @@ def test_apply_takes_real_complex_and_column_data():
 
 
 def test_auto_takes_dense_up_to_the_limit():
-    assert isinstance(choose("auto", points()), Dense)
-    assert isinstance(choose("dense", points()), Dense)
+    assert isinstance(choose("auto", points(), EPS), Dense)
+    assert isinstance(choose("dense", points(), EPS), Dense)
+
+
+def test_auto_takes_the_fmm_above_the_limit():
+    n = DENSE_LIMIT + 1
+    big = points(sources=(np.arange(n) + 0.5) / n, weights=np.full(n, 1 / n))
+    assert isinstance(choose("auto", big, EPS), FMM)
+    assert isinstance(choose("dense", big, EPS), Dense)
+
+
+def test_fmm_on_a_few_points_gives_the_dense_sum():
+    f = np.array([1.0, -2.0, 0.5, 3.0, 1.0])
+    fmm = choose("fmm", points(), EPS)
+    assert isinstance(fmm, FMM)
+    assert np.allclose(fmm.apply(f), Dense(points()).apply(f), rtol=1e-14, atol=0)
 
 
 @pytest.mark.parametrize(
     ("name", "n", "error", "message"),
     [
-        ("auto", DENSE_LIMIT + 1, NotImplementedError, 'backend="dense"'),
-        ("fmm", 5, NotImplementedError, "the FMM backend arrives in M3"),
         ("fft", 5, NotImplementedError, "the FFT backend arrives in M6"),
         ("direct", 5, ValueError, "backend must be one of 'auto', 'dense', 'fmm', 'fft'"),
     ],
@@ -87,4 +101,4 @@ def test_auto_takes_dense_up_to_the_limit():
 def test_choose_rejects(name, n, error, message):
     big = points(sources=np.linspace(0, 1, n), weights=np.ones(n))
     with pytest.raises(error, match=message):
-        choose(name, big)
+        choose(name, big, EPS)

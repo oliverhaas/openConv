@@ -48,7 +48,7 @@ class Conv:
                 raise TypeError(f"{name} must be a Form or None, got {form!r}")
         order, theta, eps = _order(order, grid.n), _shift(output_shift), _eps(eps)
         _parity(parity)
-        check(backend, grid.n)
+        check(backend)
         if kernel.value is not None:
             raise NotImplementedError("kernels with value arrive in M4: declare the kernel by its terms meanwhile")
         self.output_grid = grid.shifted(theta)
@@ -56,7 +56,7 @@ class Conv:
         sites = Sites(kernel, grid, order=order, theta=theta, eps=eps, data=data, result=result)
         rule = sites.rule()
         try:
-            self._backend = choose(backend, rule.points)
+            self._backend = choose(backend, rule.points, eps)
         except NotFiniteError as err:
             raise sites.not_finite(err.target, err.source) from err
         self._corrections = rule.corrections
