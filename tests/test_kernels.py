@@ -1,0 +1,118 @@
+"""Kernel declarations (spec Section 6.1): factors, terms, supports and the flags checked on samples."""
+
+import numpy as np
+import pytest
+
+from openconv.kernels import Kernel, Power, Term, log, power
+
+Y = np.array([[0.3], [1.1], [2.0]])
+R = np.array([[0.1, 0.7, 1.1, 1.6, 2.4]])
+
+
+def test_power_is_a_factor_at_a_point():
+    f = power(-0.5, at=1.0)
+    assert f == Power(-0.5, 1.0, odd=False, logs=0)
+    assert np.allclose(f(Y, R), np.abs(R - 1.0) ** -0.5, rtol=1e-15, atol=0)
+
+
+def test_log_is_power_zero_with_one_log():
+    assert log(at=0.5) == power(0, at=0.5, logs=1)
+    assert np.allclose(log(at=0.5)(Y, R), np.log(np.abs(R - 0.5)), rtol=1e-15, atol=0)
+
+
+def test_odd_factor_carries_the_sign():
+    f = power(0.5, at=1.1, odd=True)
+    assert np.allclose(f(Y, R), np.sign(R - 1.1) * np.abs(R - 1.1) ** 0.5, rtol=1e-15, atol=0)
+
+
+def test_factor_at_a_moving_point():
+    f = power(-0.5, at=lambda y: -y, logs=2)
+    expected = np.abs(R + Y) ** -0.5 * np.log(np.abs(R + Y)) ** 2
+    assert np.allclose(f(Y, R), expected, rtol=1e-14, atol=0)
+    assert np.array_equal(f.point(Y), -Y)
+    assert np.array_equal(power(1, at=2.0).point(Y), np.full(Y.shape, 2.0))
+
+
+def test_complex_point_stands_for_the_conjugate_pair():
+    s = 0.4 + 0.3j
+    pair = ((R - s) * (R - np.conj(s))).real
+    assert np.allclose(power(-2, at=s)(Y, R), pair**-1, rtol=1e-14, atol=0)
+    assert np.allclose(log(at=s)(Y, R), 0.5 * np.log(pair), rtol=1e-14, atol=0)
+
+
+def test_term_is_the_coefficient_times_its_factors():
+    term = Term(lambda _y, _r: 2.0, power(1, at=0), power(-0.5, at=lambda y: y))
+    with np.errstate(divide="ignore"):
+        expected = 2 * np.abs(R) * np.abs(R - Y) ** -0.5
+    assert term(Y, R).shape == (3, 5)
+    assert np.allclose(term(Y, R), expected, rtol=1e-15, atol=0)
+    assert np.allclose(Term(3.0)(Y, R), 3.0, rtol=0, atol=0)
+    assert np.allclose(Term(lambda y, r: y * r)(Y, R), Y * R, rtol=0, atol=0)
+
+
+def test_kernel_sums_its_terms_within_their_supports():
+    kernel = Kernel(
+        Term(1.0, power(-0.5, at=lambda y: y)),
+        Term(lambda _, r: r, support="all"),
+        support="r > y",
+    )
+    with np.errstate(divide="ignore"):
+        expected = np.where(R > Y, np.abs(R - Y) ** -0.5, 0.0) + R
+    assert np.allclose(kernel(Y, R), expected, rtol=1e-15, atol=0)
+    assert np.all(np.isfinite(kernel(Y, R)))  # the pole at r = y lies outside the support "r > y"
+    below = Kernel(Term(1.0), support="r < y")
+    assert np.array_equal(below(Y, R), np.where(R < Y, 1.0, 0.0))
+
+
+def test_true_flags_pass_on_samples():
+    y, r = np.linspace(0.05, 2.0, 9), np.linspace(0.02, 2.5, 11)
+    Kernel(Term(lambda y, r: np.exp(-((y - r) ** 2))), difference=True).check_flags(y, r)
+    abel = Kernel(
+        Term(2.0, power(1, at=0), power(-0.5, at=lambda y: y), power(-0.5, at=lambda y: -y)),
+        support="r > y",
+        homogeneous=0,
+    )
+    abel.check_flags(y, r)
+
+
+@pytest.mark.parametrize(
+    ("kernel", "message"),
+    [
+        (Kernel(Term(lambda y, r: np.exp(-(y**2) - r**2)), difference=True), "difference=True does not hold"),
+        (Kernel(Term(1.0, power(-0.5, at=lambda y: y)), homogeneous=0), "homogeneous=0 does not hold"),
+    ],
+)
+def test_false_flags_are_named(kernel, message):
+    with pytest.raises(ValueError, match=message):
+        kernel.check_flags(np.linspace(0.05, 2.0, 9), np.linspace(0.02, 2.5, 11))
+
+
+@pytest.mark.parametrize(
+    ("make", "args", "kwargs", "error", "message"),
+    [
+        (power, (np.nan,), {"at": 0}, ValueError, "alpha must be a finite real number"),
+        (power, (1j,), {"at": 0}, ValueError, "alpha must be a finite real number"),
+        (power, (1,), {"at": "y"}, TypeError, "at must be a number or a callable"),
+        (power, (1,), {"at": np.inf}, ValueError, "at must be finite"),
+        (power, (-1,), {"at": 1j, "odd": True}, ValueError, "the odd version needs a real point"),
+        (power, (1,), {"at": 0, "logs": -1}, ValueError, "logs must be an integer >= 0"),
+        (power, (1,), {"at": 0, "logs": 1.5}, ValueError, "logs must be an integer >= 0"),
+        (Term, (1.0, "r"), {}, TypeError, "factors of a term must come from power"),
+        (Term, (1j,), {}, ValueError, "coefficient must be a real number or a callable"),
+        (Term, (1.0,), {"support": "r >= y"}, ValueError, "support must be"),
+        (Kernel, (), {}, ValueError, "a kernel needs at least one term"),
+        (Kernel, (lambda _y, _r: 1.0,), {}, TypeError, "the terms of a kernel must come from Term"),
+        (Kernel, (Term(1.0),), {"value": 1.0}, TypeError, "value must be a callable"),
+        (Kernel, (Term(1.0),), {"support": "left"}, ValueError, "support must be"),
+        (Kernel, (Term(1.0),), {"difference": 1}, TypeError, "difference must be True or False"),
+        (Kernel, (Term(1.0),), {"homogeneous": np.inf}, ValueError, "homogeneous must be None or a finite real"),
+    ],
+)
+def test_declarations_reject(make, args, kwargs, error, message):
+    with pytest.raises(error, match=message):
+        make(*args, **kwargs)
+
+
+def test_coefficient_must_return_real_values():
+    with pytest.raises(ValueError, match="kernels are real"):
+        Term(lambda y, _r: 1j * y)(Y, R)
