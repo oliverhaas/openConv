@@ -526,9 +526,9 @@
 <ul>
 <li>New package <code>openconv</code> in a <code>src/</code> layout. It replaces the 2020 code, which stays in the git history at commit
   0d44c57. The public API is empty until milestone M2 of the design spec.</li>
-<li>Python &gt;= 3.12; <code>pyproject.toml</code> for uv; <code>setup.py</code> compiles every <code>.pyx</code> under <code>src/openconv</code>.</li>
-<li>pytest (tests marked <code>slow</code> are skipped by default), ruff, ty and pre-commit; GitHub Actions CI on Linux (3.12 to
-  3.14t) and macOS (3.14), and a workflow started by hand for the slow tests.</li>
+<li>Python 3.14; <code>pyproject.toml</code> for uv; <code>setup.py</code> compiles every <code>.pyx</code> under <code>src/openconv</code>.</li>
+<li>pytest (tests marked <code>slow</code> are skipped by default), ruff, ty and pre-commit; GitHub Actions CI on Linux and macOS,
+  and a workflow started by hand for the slow tests.</li>
 <li>Documentation with mkdocs-material. The design documents in <code>docs/superpowers/</code> are not part of the site.</li>
 <li>The 2020 coefficient tables and the openAbel tables that the table tests use are in <code>tests/data/</code>.</li>
 </ul>
