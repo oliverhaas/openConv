@@ -200,7 +200,8 @@ class Sites:
             else:
                 groups.setdefault(x, []).append(d)
         places = {x: self.place(i, x, group) for x, group in groups.items()}
-        self.check(i, groups, places, (lo, hi))
+        if self.skips(i, index, groups, places, (lo, hi)):
+            return
         for j in sorted(left):
             if j in places or not lo <= j <= hi:
                 continue
@@ -243,19 +244,25 @@ class Sites:
             mine = (place, *(q for q, _, _ in earlier), *held)
             self.sites.append(Site(i, index, problem, base, offsets, mine, (*(q.power() for q in loose), *far)))
 
-    def check(
+    def skips(
         self,
         i: int,
+        index: int,
         groups: dict[Fraction, list[Declared]],
         places: dict[Fraction, Place],
         span: tuple[Fraction, Fraction],
-    ) -> None:
-        """Raises where the integral of a term diverges at output i, with a shift where one helps (spec 13)."""
+    ) -> bool:
+        """Whether a term that diverges at output i adds nothing there, its coefficient being zero (spec 10).
+
+        Where it diverges and adds something, it raises, with a shift where one helps (spec 13).
+        """
         lo, hi = span
         for x, place in places.items():
             on = sides(x, lo, hi)
             if not lo <= x <= hi or converges(place.factor, on):
                 continue
+            if self.vanishes(i, index, span):
+                return True
             hint = ""
             alone = all(converges(Factor(p.alpha, odd=p.odd), on) for p, _ in groups[x])
             if x == i + self.shift and len(groups[x]) > 1 and alone:  # the points meet only at the output
@@ -264,6 +271,15 @@ class Sites:
                 f"the integral diverges at y = {self.y[i]:.6g}: the exponents at r = {place.sigma:.6g}"
                 f" add up to {float(place.factor.alpha):g}{hint}",
             )
+        return False
+
+    def vanishes(self, i: int, index: int, span: tuple[Fraction, Fraction]) -> bool:
+        """Whether the coefficient of a term is zero at output i on the ends, nodes and midpoints of its range."""
+        lo, hi = span
+        x = np.union1d([float(lo), float(hi)], np.arange(math.ceil(2 * lo), math.floor(2 * hi) + 1) / 2)
+        r = self.grid.map.phi(self.grid.t0 + x * self.grid.h)
+        with np.errstate(all="ignore"):
+            return bool(np.all(self.kernel.terms[index].coefficient_at(self.y[i], r) == 0))
 
     def held(self, i: int, problem: Problem, place: Place, outer: list[Place], *, after: bool) -> list[Place]:
         """The outside points a site holds (spec 9.1): all of them at a declared point, none at an end after sites."""

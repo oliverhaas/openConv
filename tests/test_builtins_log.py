@@ -18,6 +18,7 @@ NU, N = 0.25, 3
 TOP, SPAN, D = 0.8, 8.0, 1.0  # the grid ends at r = TOP and spans SPAN in t, and near means within D in t of an end
 THETAS = (0.0, 0.5)
 STEP_10 = 1 / 32  # at order 10 the errors reach rounding before they settle to their order: they are held to tolerances
+ORIGIN = oc.grids.Uniform(h=0.1, n=13)  # a grid from r = 0, where cormack's pole and the points +-y meet at y = 0
 
 
 @dataclass(frozen=True)
@@ -101,7 +102,8 @@ def _moments():
             for k, step in [*case.steps.items(), (10, STEP_10)]
             for theta in THETAS
             for p in Sites(case.kernel, log_grid(step), order=k, theta=theta).needed()
-        ],
+        ]
+        + [p for n in range(5) for p in Sites(oc.kernels.cormack(n), ORIGIN).needed()],
     )
 
 
@@ -116,11 +118,23 @@ def order(coarse, fine):
         (oc.kernels.abel_inverse_kernel(), lambda y, r: 1 / np.sqrt(r**2 - y**2), -1),
         (oc.kernels.cormack(0), lambda y, r: 2 * r / np.sqrt(r**2 - y**2), 0),
         (oc.kernels.cormack(1), lambda y, r: 2 * y / np.sqrt(r**2 - y**2), 0),
+        (oc.kernels.cormack(2), lambda y, r: 2 * r * np.cos(2 * np.arccos(y / r)) / np.sqrt(r**2 - y**2), 0),
         (oc.kernels.cormack(3), lambda y, r: 2 * r * np.cos(3 * np.arccos(y / r)) / np.sqrt(r**2 - y**2), 0),
+        (oc.kernels.cormack(4), lambda y, r: 2 * r * np.cos(4 * np.arccos(y / r)) / np.sqrt(r**2 - y**2), 0),
         (oc.kernels.erdelyi_kober(0.25), lambda y, r: 2 * r * (r**2 - y**2) ** -0.75 / math.gamma(0.25), -0.5),
         (oc.kernels.erdelyi_kober(2.5), lambda y, r: 2 * r * (r**2 - y**2) ** 1.5 / (0.75 * math.sqrt(math.pi)), 4),
     ],
-    ids=["abel", "abel_inverse_kernel", "cormack-0", "cormack-1", "cormack-3", "erdelyi_kober", "erdelyi_kober-2.5"],
+    ids=[
+        "abel",
+        "abel_inverse_kernel",
+        "cormack-0",
+        "cormack-1",
+        "cormack-2",
+        "cormack-3",
+        "cormack-4",
+        "erdelyi_kober",
+        "erdelyi_kober-2.5",
+    ],
 )
 def test_builtins_are_their_formulas(kernel, formula, q):
     with np.errstate(divide="ignore", invalid="ignore"):
@@ -137,6 +151,16 @@ def test_builtins_are_their_formulas(kernel, formula, q):
 def test_cormack_declares_its_zero_or_pole_at_0(n, declared):
     """The zero of 2r for n = 0, as in abel, nothing for n = 1, and the pole of order n - 1 for n >= 2 (spec 6.5)."""
     assert [f for f in oc.kernels.cormack(n).terms[0].factors if f.at == 0] == declared
+
+
+@pytest.mark.parametrize("n", [1, 2, 3, 4])
+def test_cormack_converges_at_y_0(n):
+    """At y = 0 the kernel is 2 T_n(0), though its exponents at r = 0 add up to -n: the rule there is abel's (n = 0)."""
+    f = np.exp(-(ORIGIN.r**2))
+    got = oc.Conv(oc.kernels.cormack(n), ORIGIN).execute(f)[0]
+    t_n = 0 if n % 2 else (-1) ** (n // 2)
+    assert got == t_n * oc.Conv(oc.kernels.cormack(0), ORIGIN).execute(f)[0]
+    assert abs(got - t_n * math.sqrt(math.pi) * math.erf(ORIGIN.r[-1])) < 1e-7  # 2.7e-8 for even n
 
 
 @pytest.mark.parametrize(
