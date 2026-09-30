@@ -191,7 +191,7 @@ def test_reference_agrees_with_quadrature(name, y):
 
 
 def errors(case, h, k, theta):
-    """The largest errors near the grid ends and away from them, relative to the output or to the sum of |K f| (spec 14)."""
+    """The largest errors near the grid start, near its end and away from both, relative to the output or to sum |K f|."""
     grid = log_grid(h)
     conv = oc.Conv(case.kernel, grid, order=k, output_shift=theta)
     inside = conv.y < grid.r[-1]
@@ -202,18 +202,21 @@ def errors(case, h, k, theta):
     size = np.abs(case.kernel(y[:, None], grid.r[None, :]) * f) @ (grid.h * grid.r)
     error = np.abs(conv.execute(f)[inside] - exact) / np.maximum(np.abs(exact), size)
     t = np.log(y / grid.r0)
-    near = (t <= D) | (t >= SPAN - D)
-    return error[near].max(), error[~near].max()
+    start, end = t <= D, t >= SPAN - D
+    return error[start].max(), error[end].max(), error[~(start | end)].max()
 
 
 @pytest.mark.parametrize("theta", THETAS)
 @pytest.mark.parametrize("k", [2, 6])
 @pytest.mark.parametrize("name", CASES)
 def test_orders_on_the_natural_grid(name, k, theta):
-    """Criterion 3 within D of the grid ends and criterion 2 away from them, between the steps h and h/2."""
+    """Criterion 3 within D of each grid end and criterion 2 away from them, between the steps h and h/2."""
     case = CASES[name]
-    (near, far), (near_fine, far_fine) = (errors(case, h, k, theta) for h in (case.steps[k], case.steps[k] / 2))
-    assert order(near, near_fine) >= k - 0.3
+    (start, end, far), (start_fine, end_fine, far_fine) = (
+        errors(case, h, k, theta) for h in (case.steps[k], case.steps[k] / 2)
+    )
+    assert order(start, start_fine) >= k - 0.3
+    assert order(end, end_fine) >= k - 0.3
     assert order(far, far_fine) >= k + 1 + case.alpha - 0.3
 
 
@@ -221,6 +224,7 @@ def test_orders_on_the_natural_grid(name, k, theta):
 @pytest.mark.parametrize("name", CASES)
 def test_order_10_is_held_to_tolerances(name, theta):
     """At order 10 on Log the errors approach their order so slowly that rounding sets in first (criterion 3)."""
-    near, far = errors(CASES[name], STEP_10, 10, theta)
-    assert near < CASES[name].tolerances[0]
+    start, end, far = errors(CASES[name], STEP_10, 10, theta)
+    assert start < CASES[name].tolerances[0]
+    assert end < CASES[name].tolerances[0]
     assert far < CASES[name].tolerances[1]

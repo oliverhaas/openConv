@@ -154,7 +154,7 @@ def test_reference_agrees_with_quadrature(name, y):
 
 
 def errors(case, h, k, theta):
-    """The largest errors relative to the outputs, near the grid ends and away from them."""
+    """The largest errors relative to the outputs near the grid start, near its end, and away from both."""
     grid = uniform(h)
     conv = oc.Conv(case.kernel, grid, order=k, output_shift=theta)
     inside = (conv.y > 0) & (conv.y <= L)
@@ -162,16 +162,19 @@ def errors(case, h, k, theta):
     with mp.workdps(30):
         exact = np.array([float(case.reference(mp.mpf(v))) for v in y])
     error = np.abs(conv.execute(case.data(grid.r))[inside] / exact - 1)
-    near = (y <= D) | (y >= L - D)
-    return error[near].max(), error[~near].max()
+    start, end = y <= D, y >= L - D
+    return error[start].max(), error[end].max(), error[~(start | end)].max()
 
 
 @pytest.mark.parametrize("theta", THETAS)
 @pytest.mark.parametrize("k", [2, 6, 10])
 @pytest.mark.parametrize("name", CASES)
 def test_orders_on_the_natural_grid(name, k, theta):
-    """Criterion 3 within D of the grid ends and criterion 2 away from them, between the steps h and h/2."""
+    """Criterion 3 within D of each grid end and criterion 2 away from them, between the steps h and h/2."""
     case = CASES[name]
-    (near, far), (near_fine, far_fine) = (errors(case, h, k, theta) for h in (case.steps[k], case.steps[k] / 2))
-    assert order(near, near_fine) >= k - 0.3
+    (start, end, far), (start_fine, end_fine, far_fine) = (
+        errors(case, h, k, theta) for h in (case.steps[k], case.steps[k] / 2)
+    )
+    assert order(start, start_fine) >= k - 0.3
+    assert order(end, end_fine) >= k - 0.3
     assert order(far, far_fine) >= k + 1 + case.alpha - 0.3
