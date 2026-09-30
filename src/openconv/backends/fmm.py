@@ -10,7 +10,7 @@ from scipy import sparse
 from openconv.backends.dense import NotFiniteError
 
 if TYPE_CHECKING:
-    from openconv.backends import Curve, Layout, Points
+    from openconv.backends import Curve, Layout, Points, Toeplitz
 
 MACHINE = float(np.finfo(float).eps)
 RHO = 3.7  # a curve keeps outside the Bernstein ellipse of this parameter around a far source box
@@ -134,12 +134,43 @@ class General:
         return (np.maximum(np.abs(self.tree.centre(level, a)), np.abs(self.tree.centre(level, b))) + w) / w
 
 
+class Shared:
+    """The kernel on pairs of boxes from its Toeplitz form, a function of t - s: the same on pairs at the same b - a."""
+
+    def __init__(self, toeplitz: Toeplitz, tree: Tree) -> None:
+        self.core = toeplitz.core
+        self.offsets = toeplitz.offsets
+        self.tree = tree
+
+    def at(self, level: int, pairs: Pairs, x: np.ndarray, y: np.ndarray) -> np.ndarray:
+        """The kernel at t - s = (b - a) w + y - x, over the pairs (a, b) on the first axis."""
+        a, b = pairs
+        u = (b - a)[:, None, None] * self.tree.w(level) + (y - x[:, None])
+        return np.broadcast_to(np.asarray(self.core(u), float), u.shape)
+
+    def line(self, _side: int, u: np.ndarray) -> np.ndarray:
+        return np.broadcast_to(np.asarray(self.core(u), float), u.shape)
+
+    def clear(self, level: int, a: np.ndarray, b: np.ndarray) -> np.ndarray:
+        """Whether every curve t = s + u keeps outside the ellipse RHO around box b, for s over box a widened by w / 2."""
+        w = self.tree.w(level)
+        s = np.linspace(-1, 1, SAMPLES) * w - ((b - a) * w)[:, None]  # s - centre(a) - (centre(b) - centre(a))
+        ok = np.ones(len(a), bool)
+        for u in self.offsets:
+            ok &= bernstein((s + u) / (w / 2)).min(1) >= RHO
+        return ok
+
+    def condition(self, _level: int, a: np.ndarray, b: np.ndarray) -> np.ndarray:
+        """The size of t - s, in box widths: the kernel's condition number is this times its log spread."""
+        return (np.abs(b - a) + 1) / 2
+
+
 def bernstein(z: np.ndarray) -> np.ndarray:
     """The parameter of the Bernstein ellipse around [-1, 1] through z."""
     return np.abs(z + np.sqrt(z - 1) * np.sqrt(z + 1))
 
 
-def rates(kernel: General, tree: Tree) -> tuple[float, float]:
+def rates(kernel: General | Shared, tree: Tree) -> tuple[float, float]:
     """The rate of decay in t on each side, left (t < s) first, from a line fit of log |K| far out."""
     out = []
     bound = 2 * LIMIT / tree.w(tree.depth)
@@ -199,25 +230,31 @@ class FMM:
         self.eps = eps
         self.chebyshev = Chebyshev(self.p)
         self.tree = tree(points, self.p)
-        self.kernel = General(points, self.tree)
+        z, lay = points.toeplitz, points.layout
+        self.shared = z is not None and lay is not None
+        self.kernel = Shared(z, self.tree) if z is not None and lay is not None else General(points, self.tree)
         left, right = rates(self.kernel, self.tree)
         self.rates = tuple(sorted({left, right}))
         self.sides = (self.rates.index(left), self.rates.index(right))
         self.far, self.near = self.traverse(points.left_out)
         self.left = np.ones(len(points.targets)) if points.scale is None else np.asarray(points.scale, float)
         self.right = np.asarray(points.weights, float)
-        self.close: Blocks | Sparse
+        self.close: Blocks | Sparse | Diagonals
         self.leaves: Slots | Scattered
-        if points.layout is None:
+        if lay is None:
             self.close, bad = scattered(points, self.tree, self.near)
             self.leaves = Scattered(points, self.tree, self.chebyshev, self.rates)
-        else:
+        elif z is None:
             self.close, bad = blocks(points, self.tree, self.near)
-            self.leaves = Slots(points.layout, self.tree, self.chebyshev, self.rates)
+            self.leaves = Slots(lay, self.tree, self.chebyshev, self.rates)
+        else:
+            self.left, self.right = np.asarray(z.left, float), np.asarray(z.right, float)
+            self.close, bad = diagonals(points, self.tree, self.near)
+            self.leaves = Slots(lay, self.tree, self.chebyshev, self.rates)
         found = [x for x in (bad, _outer(self.left, self.right, points)) if x is not None]
         if found:
             raise NotFiniteError(*min(found))
-        self.groups = [[_group(far, r) for r in range(len(self.rates))] for far in self.far]
+        self.groups = [[_group(far, r, shared=self.shared) for r in range(len(self.rates))] for far in self.far]
         used = [[level for level, far in enumerate(self.far) if np.any(far.rate == r)] for r in range(len(self.rates))]
         self.top = [min(levels, default=self.tree.depth + 1) for levels in used]  # the coarsest level with far pairs
 
@@ -287,17 +324,30 @@ class FMM:
         rate = np.where(b >= a, self.sides[1], self.sides[0])
         lam = np.asarray(self.rates)[rate]
         usable = ~((a == b) & (self.sides[0] != self.sides[1])) & (np.abs(lam) * self.tree.w(level) / 2 <= LIMIT)
-        code = np.full(len(a), SPLIT)
-        ops = [np.zeros((0, self.p, self.p))]
+        code, op = np.full(len(a), SPLIT), np.zeros(len(a), int)
         todo = np.flatnonzero(~held)
-        for lo in range(0, len(todo), CHUNK):
-            j = todo[lo : lo + CHUNK]
-            code[j], m = self.batch(level, (a[j], b[j]), lam[j], usable[j])
-            ops.append(m)
+        if self.shared:  # one operator per b - a and rate
+            _, first, inverse = np.unique((b - a)[todo] * 2 + rate[todo], return_index=True, return_inverse=True)
+            j = todo[first]
+            found, ops = self.batches(level, (a[j], b[j]), lam[j], usable[j])
+            code[todo], op[todo] = found[inverse], (np.cumsum(found == FAR) - 1)[inverse]
+        else:
+            code[todo], ops = self.batches(level, (a[todo], b[todo]), lam[todo], usable[todo])
+            op[code == FAR] = np.arange(len(ops))
         f = np.flatnonzero(code == FAR)
-        order = np.lexsort((b[f], a[f], rate[f]))
-        f = f[order]
-        return code, Far(a[f], b[f], rate[f], np.arange(len(f)), np.concatenate(ops)[order])
+        f = f[np.lexsort((b[f], a[f], rate[f]))]
+        if not self.shared:  # the operators in the order of the pairs
+            ops, op[f] = ops[op[f]], np.arange(len(f))
+        return code, Far(a[f], b[f], rate[f], op[f], ops)
+
+    def batches(self, level: int, pairs: Pairs, lam: np.ndarray, usable: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """Codes of the pairs, and the operators of the far ones in order, CHUNK pairs at a time."""
+        code, ops = np.full(len(lam), SPLIT), [np.zeros((0, self.p, self.p))]
+        for lo in range(0, len(lam), CHUNK):
+            j = slice(lo, lo + CHUNK)
+            code[j], m = self.batch(level, (pairs[0][j], pairs[1][j]), lam[j], usable[j])
+            ops.append(m)
+        return code, np.concatenate(ops)
 
     def batch(self, level: int, pairs: Pairs, lam: np.ndarray, usable: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         """Codes of a batch of pairs, and the operators of the far ones in order."""
@@ -340,12 +390,29 @@ class Group:
         loc[self.boxes] += np.add.reduceat(np.matmul(self.ops, mu[self.b]), self.starts, axis=0)
 
 
-def _group(far: Far, r: int) -> list[Group]:
+@dataclass(frozen=True)
+class Diagonal:
+    """Far pairs of one level and rate at the same b - a: one operator adds the moments of box a + d to box a."""
+
+    d: int
+    a: np.ndarray  # each target box once
+    op: np.ndarray
+
+    def add(self, loc: np.ndarray, mu: np.ndarray) -> None:
+        loc[self.a] += np.matmul(self.op, mu[self.a + self.d])
+
+
+def _group(far: Far, r: int, *, shared: bool) -> list[Group] | list[Diagonal]:
     lo, hi = np.searchsorted(far.rate, [r, r + 1])
     if lo == hi:
         return []
+    if shared:
+        order = lo + np.argsort(far.op[lo:hi], kind="stable")
+        ops, starts = np.unique(far.op[order], return_index=True)
+        split = np.split(order, starts[1:])
+        return [Diagonal(int(far.b[j[0]] - far.a[j[0]]), far.a[j], far.ops[k]) for k, j in zip(ops, split, strict=True)]
     boxes, starts = np.unique(far.a[lo:hi], return_index=True)
-    return [Group(boxes, starts, far.b[lo:hi], far.ops[far.op[lo:hi]])]
+    return [Group(boxes, starts, far.b[lo:hi], far.ops[lo:hi])]
 
 
 class Slots:
@@ -441,6 +508,61 @@ def blocks(points: Points, tree: Tree, near: Pairs) -> tuple[Blocks, Pair | None
     pair, ii, jj = np.nonzero(~np.isfinite(values))
     boxes, starts = np.unique(a, return_index=True)
     return Blocks(boxes, starts, b, values, 2**tree.depth), _first(a[pair] * size + ii, b[pair] * size + jj)
+
+
+@dataclass(frozen=True)
+class Diagonals:
+    """The near field of a Toeplitz form: a block per b - a of the near pairs of leaves, less the left-out pairs."""
+
+    d: tuple[int, ...]
+    a: tuple[np.ndarray, ...]  # the target leaves at each d, each once
+    values: tuple[np.ndarray, ...]  # (size, size) at each d
+    left_out: sparse.csr_array  # minus the terms at the left-out pairs
+    leaves: int
+    size: int
+
+    def apply(self, g: np.ndarray) -> np.ndarray:
+        padded = _pad(g, self.leaves, self.size)
+        out = np.zeros_like(padded)
+        for d, a, v in zip(self.d, self.a, self.values, strict=True):
+            out[a] += np.matmul(v, padded[a + d])
+        return out.reshape(self.leaves * self.size, -1)[: len(g)] + self.left_out @ g
+
+
+def diagonals(points: Points, tree: Tree, near: Pairs) -> tuple[Diagonals, Pair | None]:
+    """Blocks of the Toeplitz form; a term that is not finite is zero, which needs every pair that has it left out."""
+    z, lay = points.toeplitz, points.layout
+    if z is None or lay is None:
+        raise ValueError("diagonals needs a Toeplitz form and a layout")
+    size, n = tree.size or 1, len(points.sources)
+    w = np.asarray(points.weights, float)
+    left_out = np.unique(np.asarray(points.left_out[0], np.int64) * n + points.left_out[1])  # a pair listed twice once
+    rows, cols = left_out // n, left_out % n
+    k = np.arange(size)
+    a, d = near[0], near[1] - near[0]
+    found, values, targets = [], [], []
+    for e in np.unique(d):
+        at = np.sort(a[d == e])
+        with np.errstate(all="ignore"):
+            v = np.array(
+                np.broadcast_to(z.core((e * size + k[None, :] - k[:, None] - lay.theta) * lay.h), (size, size)),
+                float,
+            )
+        for i0, j0 in np.argwhere(~np.isfinite(v)):
+            i, j = at * size + i0, (at + e) * size + j0
+            i, j = i[(i < n) & (j < n)], j[(i < n) & (j < n)]
+            kept = (w[j] != 0) & ~np.isin(i.astype(np.int64) * n + j, left_out)
+            found += [(int(i[kept][0]), int(j[kept][0]))] if kept.any() else []
+            v[i0, j0] = 0.0
+        values.append(v)
+        targets.append(at)
+    keep = w[cols] != 0
+    with np.errstate(all="ignore"):
+        u = np.asarray(z.core((cols[keep] - rows[keep] - lay.theta) * lay.h), float)
+    fin = np.isfinite(u)
+    minus = sparse.csr_array((-u[fin], (rows[keep][fin], cols[keep][fin])), shape=(n, n))
+    field = Diagonals(tuple(int(e) for e in np.unique(d)), tuple(targets), tuple(values), minus, 2**tree.depth, size)
+    return field, min(found, default=None)
 
 
 @dataclass(frozen=True)

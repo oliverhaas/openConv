@@ -3,9 +3,13 @@
 import numpy as np
 import pytest
 
-from openconv.backends import Layout, Points
+from openconv import grids
+from openconv.backends import Layout, Points, Toeplitz
 from openconv.backends.dense import Dense, NotFiniteError, terms
 from openconv.backends.fmm import FMM, order
+from openconv.forms import Form
+from openconv.kernels import builtin, power
+from openconv.trapezoid import Sites
 
 MACHINE = float(np.finfo(float).eps)
 EPS = 10 * MACHINE
@@ -101,9 +105,22 @@ def test_pairs_where_the_kernel_underflows_drop_out_before_the_shift_limit():
     assert evaluations(8000) < 2.5 * evaluations(4000)
 
 
-def test_far_pairs_keep_clear_of_the_curves():
+def smooth_toeplitz(n=3000):
+    """gauss(0.3) as a Toeplitz form on a layout, with the curve t = s + 0.3 declared."""
+    h, i = 1 / n, np.arange(n)
+    z = Toeplitz(lambda u: np.exp(-(u**2) / 0.18), np.ones(n), np.full(n, h), (0.3 + 0j,))
+    curves = (lambda s: s + 0.3 + 0j,)
+    return Points(i * h, i * h, np.full(n, h), gauss(0.3), NONE, curves=curves, layout=Layout(0.0, h, 0.0), toeplitz=z)
+
+
+@pytest.mark.parametrize(
+    "points",
+    [random_points(gauss(0.3), curves=(lambda s: s + 0.3 + 0j,)), smooth_toeplitz()],
+    ids=["points", "toeplitz"],
+)
+def test_far_pairs_keep_clear_of_the_curves(points):
     """The declared curve t = s + 0.3 decides, even on a smooth kernel: widened by w / 2, far boxes miss it."""
-    fmm = FMM(random_points(gauss(0.3), curves=(lambda s: s + 0.3 + 0j,)), EPS)
+    fmm = FMM(points, EPS)
     tree = fmm.tree
     for level, far in enumerate(fmm.far):
         w = tree.w(level)
@@ -149,7 +166,7 @@ def data(n, seed=0):
     return np.stack([rng.standard_normal(n), (j > n // 2).astype(float), (j == n // 3).astype(float)], axis=1)
 
 
-def power(s, t):
+def singular(s, t):
     with np.errstate(divide="ignore"):
         return np.abs(t - s - 0.3) ** -0.5
 
@@ -163,7 +180,7 @@ def exponential(s, t):
     [
         (gauss(0.3), ()),
         (gauss(0.01), ()),
-        (power, (lambda s: s + 0.3 + 0j,)),
+        (singular, (lambda s: s + 0.3 + 0j,)),
         (exponential, (lambda s: s + 0j,)),
     ],
     ids=["wide", "narrow", "singular", "exponential"],
@@ -185,15 +202,15 @@ def test_fmm_matches_dense_per_output_on_a_layout():
     assert_close(points, FMM(points, EPS), data(n))
 
 
+def pole(s, t):
+    with np.errstate(divide="ignore"):
+        return 1 / (t - s)
+
+
 def test_left_out_pairs_and_zero_weights_can_hold_infinite_terms():
     """1 / (t - s) is infinite on the diagonal: left out there, but at node 5, whose weight is zero."""
     n, h = 3000, 1 / 3000
     i = np.arange(n)
-
-    def pole(s, t):
-        with np.errstate(divide="ignore"):
-            return 1 / (t - s)
-
     weights = np.full(n, h)
     weights[5] = 0.0
     diagonal = np.delete(i, 5)
@@ -206,6 +223,25 @@ def test_left_out_pairs_and_zero_weights_can_hold_infinite_terms():
         curves=(lambda s: s + 0j,),
         layout=Layout(0.0, h, 0.0),
     )
+    assert_close(points, FMM(points, EPS), data(n))
+
+
+def reciprocal(u):
+    with np.errstate(divide="ignore"):
+        return 1 / u
+
+
+def test_a_toeplitz_form_leaves_out_pairs_like_dense():
+    """1 / u is infinite on the diagonal, left out there but at node 5 of weight zero; finite at 25 pairs listed twice."""
+    n, h = 3000, 1 / 3000
+    i = np.arange(n)
+    weights = np.full(n, h)
+    weights[5] = 0.0
+    diagonal = np.delete(i, 5)
+    rows, cols = np.random.default_rng(4).integers(0, n, (2, 25))
+    left_out = (np.concatenate([diagonal, rows, rows]), np.concatenate([diagonal, cols, cols]))
+    z = Toeplitz(reciprocal, np.ones(n), weights, (0j,))
+    points = Points(i * h, i * h, weights, pole, left_out, layout=Layout(0.0, h, 0.0), toeplitz=z)
     assert_close(points, FMM(points, EPS), data(n))
 
 
@@ -236,14 +272,54 @@ def bad(case):
     if case == "scale":
         weights[0], scale[2] = 0.0, np.inf
         left_out = (np.array([2]), np.array([1]))
+    if case == "toeplitz":  # 1/(t - s) on the diagonal, left out at node 0 only
+        left_out = (np.array([0]), np.array([0]))
+        z = Toeplitz(reciprocal, scale, weights, ())
+        return Points(i * h, i * h, weights, pole, left_out, layout=Layout(0.0, h, 0.0), toeplitz=z)
     kernel = shifted_pole if case == "kernel" else gauss(0.3)
     return Points(i * h, i * h, weights, kernel, left_out, scale, layout=Layout(0.0, h, 0.0))
 
 
-@pytest.mark.parametrize("case", ["kernel", "weight", "scale"])
+@pytest.mark.parametrize("case", ["kernel", "weight", "scale", "toeplitz"])
 def test_terms_that_are_not_finite_raise_at_the_same_pair_as_dense(case):
     with pytest.raises(NotFiniteError) as dense:
         Dense(bad(case))
     with pytest.raises(NotFiniteError) as fmm:
         FMM(bad(case), EPS)
     assert (fmm.value.target, fmm.value.source) == (dense.value.target, dense.value.source)
+
+
+N = 3000
+UNIFORM = grids.Uniform(h=1 / N, n=N)
+RESULT = Form(power(1.0, at=-4.0))  # a result form, so that the targets carry a factor
+
+
+def rule(kernel, grid, theta):
+    """The points of the planner at order 0, with theta = 0 leaving out the diagonal."""
+    return Sites(kernel, grid, order=0, theta=theta, result=RESULT).rule().points
+
+
+SHARED = [
+    (builtin.gaussian(0.05), UNIFORM, 0.25),
+    (builtin.causal_exponential(0.01), UNIFORM, 0.0),
+    (builtin.riemann_liouville(0.5), UNIFORM, 0.0),
+    (builtin.abel(), grids.Log(r0=1e-4, h=12 / N, n=N), 0.25),
+]
+IDS = ["gaussian", "causal", "riemann-liouville", "abel"]
+
+
+@pytest.mark.parametrize(("kernel", "grid", "theta"), SHARED, ids=IDS)
+def test_shared_operators_give_the_dense_sum(kernel, grid, theta):
+    """Data columns include a spike, on the diagonal node left out for one target when theta is 0."""
+    points = rule(kernel, grid, theta)
+    fmm = FMM(points, EPS)
+    assert fmm.shared
+    assert_close(points, fmm, data(N))
+
+
+@pytest.mark.parametrize(("kernel", "grid", "theta"), SHARED, ids=IDS)
+def test_far_pairs_at_the_same_offset_share_one_operator(kernel, grid, theta):
+    """At each level, operators and pairs of (b - a, rate) match one to one, however many pairs there are."""
+    for far in FMM(rule(kernel, grid, theta), EPS).far:
+        keys = set(zip((far.b - far.a).tolist(), far.rate.tolist(), far.op.tolist(), strict=True))
+        assert len(far.ops) == len(keys) == len({key[:2] for key in keys}) == len({key[2] for key in keys})
