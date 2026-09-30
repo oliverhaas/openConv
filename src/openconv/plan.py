@@ -123,6 +123,9 @@ def _samples(f: object) -> np.ndarray:
 
 def _numbers(a: np.ndarray) -> np.ndarray:
     """An object array of numbers as a real array, or a complex one if they are complex."""
+    # NumPy's complex scalars convert to float with a warning and lose their imaginary parts.
+    if any(isinstance(x, numbers.Complex) and not isinstance(x, numbers.Real) for x in a.flat):
+        return a.astype(complex)
     try:
         return a.astype(float)
     except TypeError:

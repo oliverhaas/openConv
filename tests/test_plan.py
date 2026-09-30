@@ -63,6 +63,21 @@ def test_execute_reads_numeric_input_as_float64(conv, f):
     assert np.array_equal(got, conv.execute(np.asarray(f, float)))
 
 
+@pytest.mark.parametrize(
+    "f",
+    [
+        np.array([complex(j, 1) for j in range(21)], dtype=object),
+        np.array([np.complex128(j + 1j) for j in range(21)], dtype=object),
+        [Fraction(j, 7) for j in range(20)] + [np.complex64(1 + 1j)],
+    ],
+    ids=["complex", "numpy-complex", "fractions-and-numpy-complex"],
+)
+def test_execute_reads_object_arrays_of_complex_numbers_as_complex128(conv, f):
+    got = conv.execute(f)
+    assert got.dtype == np.complex128
+    assert np.array_equal(got, conv.execute(np.asarray(f, complex)))
+
+
 def test_execute_takes_complex_data_and_columns(conv):
     a, b = np.exp(GRID.r), np.cos(3 * GRID.r)
     z = conv.execute(a + 1j * b)
