@@ -315,6 +315,14 @@ def test_toeplitz_form_holds_the_same_sum(kernel, grid, data):
     assert np.allclose(Dense(pts).matrix, general, rtol=1e-12, atol=0)
 
 
+def test_homogeneous_core_keeps_its_digits_where_t_minus_s_is_small():
+    """The Abel core e^u K(1, e^u) = 2 e^(2u) / sqrt(e^(2u) - 1), where e^u - 1 would cancel."""
+    toeplitz = Sites(builtin.abel(), LOG, order=0).rule().points.toeplitz
+    assert toeplitz is not None
+    u = np.geomspace(1e-9, 1.0, 50)
+    assert np.allclose(toeplitz.core(u), 2 * np.exp(2 * u) / np.sqrt(np.expm1(2 * u)), rtol=1e-14, atol=0)
+
+
 @pytest.mark.parametrize(
     ("kernel", "grid"),
     [

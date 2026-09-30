@@ -34,7 +34,10 @@ class Power:
         return np.broadcast_to(np.asarray(self.at(y) if callable(self.at) else self.at), y.shape)
 
     def __call__(self, y: np.ndarray, r: np.ndarray) -> np.ndarray:
-        d = np.asarray(r, float) - self.point(y)
+        return self.of(np.asarray(r, float) - self.point(y))
+
+    def of(self, d: np.ndarray) -> np.ndarray:
+        """The factor at r - sigma(y) = d."""
         with np.errstate(divide="ignore", over="ignore", invalid="ignore"):  # the plan checks every value it uses
             size = np.abs(d)
             out = size**self.alpha

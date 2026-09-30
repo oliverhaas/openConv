@@ -504,9 +504,29 @@ def difference_core(kernel: Kernel, u: np.ndarray) -> np.ndarray:
 
 
 def homogeneous_core(kernel: Kernel, u: np.ndarray) -> np.ndarray:
-    """e^u K(1, e^u): a homogeneous kernel times phi'(t) / y^(q + 1) at t - s = u on a log grid."""
-    e = np.exp(np.asarray(u, float))
-    return e * kernel(np.ones(np.shape(u)), e)
+    """e^u K(1, e^u): a homogeneous kernel times phi'(t) / y^(q + 1) at t - s = u on a log grid.
+
+    Each factor takes e^u - sigma(1) from expm1, so that the kernel keeps its digits where t - s is small.
+    """
+    u = np.asarray(u, float)
+    e, one = np.exp(u), np.ones(u.shape)
+    out = np.zeros(u.shape)
+    for term in kernel.terms:
+        value = term.coefficient_at(one, e)
+        with np.errstate(divide="ignore", over="ignore", invalid="ignore"):
+            for factor in term.factors:
+                value = value * factor.of(distance(factor.point(one), u, e))
+        out += np.where(inside(kernel.support_of(term), np.zeros(u.shape), u), value, 0.0)
+    return e * out
+
+
+def distance(sigma: np.ndarray, u: np.ndarray, e: np.ndarray) -> np.ndarray:
+    """e^u - sigma, as sigma (e^(u - log sigma) - 1) where sigma is real and positive."""
+    if np.iscomplexobj(sigma) and np.any(sigma.imag != 0):
+        return e - sigma
+    sigma = sigma.real
+    with np.errstate(divide="ignore", invalid="ignore"):
+        return np.where(sigma > 0, sigma * np.expm1(u - np.log(sigma)), e - sigma)
 
 
 def sides(x: Fraction, lo: Fraction, hi: Fraction) -> tuple[int, ...]:
