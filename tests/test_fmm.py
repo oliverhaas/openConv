@@ -12,6 +12,7 @@ from openconv.kernels import builtin, power
 from openconv.trapezoid import Sites
 
 MACHINE = float(np.finfo(float).eps)
+TINY = float(np.finfo(float).tiny)
 EPS = 10 * MACHINE
 NONE = (np.array([], int), np.array([], int))
 
@@ -129,41 +130,81 @@ def test_far_pairs_keep_clear_of_the_curves(points):
     assert sum(len(far.a) for far in fmm.far) > 0
 
 
-def allowed(points, f, eps):
-    """Criterion 4 per output: 10 eps sum |K f| + 10 u sum kappa |K f|, kappa = 1 + |x d log K / dx| by differences."""
-    keep = np.ones((len(points.targets), len(points.sources)), bool)
+def kept(points, rows):
+    """The terms the sum keeps at the sorted rows, zero elsewhere, and kappa |K| with kappa = 1 + |x d log K / dx|."""
+    keep = np.ones((len(rows), len(points.sources)), bool)
     keep[:, np.asarray(points.weights) == 0] = False
-    keep[points.left_out] = False
-    delta = 1e-6
+    at = np.isin(points.left_out[0], rows)
+    keep[np.searchsorted(rows, points.left_out[0][at]), points.left_out[1][at]] = False
+    delta = 1e-6  # kappa by central differences in the log of each argument
     with np.errstate(all="ignore"):
-        k = np.abs(terms(points))
+        k = terms(points, rows)
         z, lay = points.toeplitz, points.layout
         if z is not None and lay is not None:
-            i = np.arange(len(z.left))
-            u = (i[None, :] - i[:, None] - lay.theta) * lay.h
+            u = (np.arange(len(z.right))[None, :] - rows[:, None] - lay.theta) * lay.h
             d = np.abs(z.core(u * (1 + delta)) - z.core(u * (1 - delta)))
-            outer = np.abs(z.left)[:, None] * np.abs(z.right)
+            outer = np.abs(z.left[rows])[:, None] * np.abs(z.right)
         else:
-            s, t = points.targets[:, None], points.sources[None, :]
+            s, t = points.targets[rows][:, None], points.sources[None, :]
             d = np.abs(points.kernel(s * (1 + delta), t) - points.kernel(s * (1 - delta), t))
             d += np.abs(points.kernel(s, t * (1 + delta)) - points.kernel(s, t * (1 - delta)))
             scale = np.ones(len(points.targets)) if points.scale is None else np.abs(points.scale)
-            outer = scale[:, None] * np.abs(points.weights)
-        kappa = k + outer * d / (2 * delta)
-    k, kappa = np.where(keep, k, 0.0), np.where(keep & np.isfinite(kappa), kappa, 0.0)
-    return 10 * eps * (k @ np.abs(f)) + 10 * MACHINE * (kappa @ np.abs(f))
+            outer = scale[rows][:, None] * np.abs(points.weights)
+        kappa = np.abs(k) + outer * d / (2 * delta)
+    return np.where(keep, k, 0.0), np.where(keep & np.isfinite(kappa), kappa, 0.0)
+
+
+def compensated(k, f):
+    """The sum over j of k[:, j] f[j] for f in columns, with a carry for each rounding (TwoSum): the exact sum of the products."""
+    total = np.zeros((len(k), f.shape[1]))
+    carry = np.zeros_like(total)
+    for column, fj in zip(np.ascontiguousarray(k.T), f, strict=True):
+        x = np.multiply.outer(column, fj)
+        t = total + x
+        b = t - total
+        carry += (total - (t - b)) + (x - b)
+        total = t
+    return total + carry
+
+
+class Reference:
+    """The exact sums of the points at the sorted rows, and their criterion 4 bounds, for results at several eps."""
+
+    def __init__(self, points, f, rows=None):
+        self.rows = np.arange(len(points.targets)) if rows is None else rows
+        k, kappa = kept(points, self.rows)
+        self.exact = compensated(k, f)
+        self.plain, self.conditioned = np.abs(k) @ np.abs(f), kappa @ np.abs(f)
+
+    def check(self, got, eps=EPS):
+        """Within 10 eps sum |K f| + 10 u sum kappa |K f| of the exact sum, or within the smallest normal float."""
+        bound = 10 * eps * self.plain + 10 * MACHINE * self.conditioned
+        assert np.all(np.abs(got[self.rows] - self.exact) <= np.maximum(bound, TINY))
 
 
 def assert_close(points, fmm, f, eps=EPS):
-    error = np.abs(fmm.apply(f) - Dense(points).apply(f))
-    assert np.all(error <= allowed(points, f, eps))
+    Reference(points, f).check(fmm.apply(f), eps)
 
 
 def data(n, seed=0):
-    """Random data of both signs, a block and a spike, as columns."""
+    """Data of one sign and of both, blocks at both ends and in the middle, spikes, a cosine and a narrow bump."""
     rng = np.random.default_rng(seed)
     j = np.arange(n)
-    return np.stack([rng.standard_normal(n), (j > n // 2).astype(float), (j == n // 3).astype(float)], axis=1)
+    x = j / (n - 1)
+    return np.stack(
+        [
+            rng.random(n),
+            rng.standard_normal(n),
+            (j < n // 10) * 1.0,
+            (j >= n - n // 10) * 1.0,
+            (np.abs(j - n // 2) < n // 20) * 1.0,
+            (j == n // 3) * 1.0,
+            (j == 7) * 1.0 - (j == n - 8),
+            np.cos(3 * np.pi * x),
+            np.exp(-(((x - 0.6) / 0.01) ** 2)),
+        ],
+        axis=1,
+    )
 
 
 def singular(s, t):
@@ -189,7 +230,10 @@ def test_fmm_matches_dense_per_output_on_random_points(kernel, curves):
     rng = np.random.default_rng(2)
     left_out = (rng.integers(0, 3007, 50), rng.integers(0, 3000, 50))
     points = random_points(kernel, left_out=left_out, curves=curves)
-    assert_close(points, FMM(points, EPS), data(3000))
+    f = data(3000)
+    reference = Reference(points, f)
+    for eps in (MACHINE, 1e-8):
+        reference.check(FMM(points, eps).apply(f), eps)
 
 
 def test_fmm_matches_dense_per_output_on_a_layout():
@@ -250,10 +294,10 @@ def test_complex_data_and_columns_give_the_dense_result():
     fmm = FMM(points, EPS)
     f = data(3000) + 1j * data(3000, seed=1)
     got = fmm.apply(f)
-    assert got.shape == (3007, 3)
+    assert got.shape == (3007, 9)
     assert fmm.apply(f[:, 0]).shape == (3007,)
     for part, value in ((f.real, got.real), (f.imag, got.imag)):
-        assert np.all(np.abs(value - Dense(points).apply(part)) <= allowed(points, part, EPS))
+        Reference(points, part).check(value)
 
 
 def shifted_pole(s, t):
@@ -323,3 +367,50 @@ def test_far_pairs_at_the_same_offset_share_one_operator(kernel, grid, theta):
     for far in FMM(rule(kernel, grid, theta), EPS).far:
         keys = set(zip((far.b - far.a).tolist(), far.rate.tolist(), far.op.tolist(), strict=True))
         assert len(far.ops) == len(keys) == len({key[:2] for key in keys}) == len({key[2] for key in keys})
+
+
+LOG = grids.Log(r0=1e-4, h=12 / N, n=N)
+SINH = grids.Sinh(r0=0.01, h=8 / N, n=N)
+BUILT_INS = {
+    "gaussian": (builtin.gaussian(0.05), UNIFORM, 0.25),
+    "causal-exponential": (builtin.causal_exponential(0.01), UNIFORM, 0.0),
+    "running-integral": (builtin.running_integral(), UNIFORM, 0.5),
+    "riemann-liouville": (builtin.riemann_liouville(0.25), UNIFORM, 0.0),
+    "abel": (builtin.abel(), LOG, 0.25),
+    "abel-inverse": (builtin.abel_inverse_kernel(), LOG, 0.5),
+    "cormack": (builtin.cormack(3), LOG, 0.25),
+    "erdelyi-kober": (builtin.erdelyi_kober(0.25), LOG, 0.0),
+    "abel-sinh": (builtin.abel(), SINH, 0.25),  # no Toeplitz form: an operator per pair
+    "gaussian-sinh": (builtin.gaussian(0.05), SINH, 0.25),
+}
+
+
+@pytest.mark.parametrize(("kernel", "grid", "theta"), BUILT_INS.values(), ids=BUILT_INS.keys())
+def test_every_output_meets_criterion_4_on_the_built_ins(kernel, grid, theta):
+    """At eps = u and 1e-8, also on outputs whose sum is tiny: the tails of causal kernels and data far away."""
+    points = rule(kernel, grid, theta)
+    f = data(N)
+    reference = Reference(points, f)
+    for eps in (MACHINE, 1e-8):
+        reference.check(FMM(points, eps).apply(f), eps)
+
+
+LARGE = 100_000
+AT_LARGE = {
+    "abel-log": lambda: rule(builtin.abel(), grids.Log(r0=1e-4, h=12 / LARGE, n=LARGE), 0.25),
+    "abel-sinh": lambda: rule(builtin.abel(), grids.Sinh(r0=0.01, h=8 / LARGE, n=LARGE), 0.25),
+    "causal-exponential": lambda: rule(builtin.causal_exponential(0.01), grids.Uniform(h=1 / LARGE, n=LARGE), 0.0),
+    "running-integral": lambda: rule(builtin.running_integral(), grids.Uniform(h=1 / LARGE, n=LARGE), 0.5),
+    "random-exponential": lambda: random_points(exponential, n=LARGE, curves=(lambda s: s + 0j,)),
+}
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("make", AT_LARGE.values(), ids=AT_LARGE.keys())
+def test_every_output_meets_criterion_4_at_large_n(make):
+    """At n = 10^5, on 50 rows spread over the outputs, with trees of depth 12 and 13."""
+    points = make()
+    f = data(LARGE)
+    reference = Reference(points, f, np.unique(np.linspace(0, LARGE - 1, 50).astype(int)))
+    for eps in (MACHINE, 1e-8):
+        reference.check(FMM(points, eps).apply(f), eps)

@@ -38,12 +38,13 @@ class Dense:
         return self.matrix @ f
 
 
-def terms(points: Points) -> np.ndarray:
-    """Every term of the sum, by index difference on a Toeplitz form as the FMM computes them."""
+def terms(points: Points, rows: np.ndarray | None = None) -> np.ndarray:
+    """Every term of the sum, or those of some rows, by index difference on a Toeplitz form as the FMM computes them."""
+    i = np.arange(len(points.targets)) if rows is None else np.asarray(rows, int)
     z, lay = points.toeplitz, points.layout
     if z is not None and lay is not None:
-        i = np.arange(len(z.left))
-        return z.left[:, None] * np.asarray(z.core((i[None, :] - i[:, None] - lay.theta) * lay.h), float) * z.right
-    s, t = np.asarray(points.targets, float), np.asarray(points.sources, float)
-    scale = np.ones(s.size) if points.scale is None else np.asarray(points.scale, float)
+        j = np.arange(len(z.right))
+        return z.left[i, None] * np.asarray(z.core((j[None, :] - i[:, None] - lay.theta) * lay.h), float) * z.right
+    s, t = np.asarray(points.targets, float)[i], np.asarray(points.sources, float)
+    scale = np.ones(s.size) if points.scale is None else np.asarray(points.scale, float)[i]
     return scale[:, None] * np.asarray(points.kernel(s[:, None], t[None, :]), float) * np.asarray(points.weights, float)

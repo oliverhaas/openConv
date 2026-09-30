@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 
 from openconv.backends import DENSE_LIMIT, Layout, Points, Toeplitz, choose
-from openconv.backends.dense import Dense, NotFiniteError
+from openconv.backends.dense import Dense, NotFiniteError, terms
 from openconv.backends.fmm import FMM
 
 S = np.array([0.05, 0.35, 0.65])
@@ -61,6 +61,27 @@ def test_toeplitz_form_gives_the_values_by_index_difference():
     pts = Points((i + theta) * h, i * h, right, unused, NONE, layout=Layout(0.0, h, theta), toeplitz=toeplitz)
     expected = left[:, None] * np.cos((i[None, :] - i[:, None] - theta) * h) * right
     assert np.array_equal(Dense(pts).matrix, expected)
+
+
+def test_terms_of_some_rows_are_those_rows_of_the_terms():
+    """On points with a scale and on a Toeplitz form, in the order the rows come."""
+    n, h, theta = 6, 0.1, 0.25
+    i = np.arange(n)
+    left, right = np.linspace(1.0, 2.0, n), np.linspace(0.5, 1.5, n)
+    form = Points(
+        (i + theta) * h,
+        i * h,
+        right,
+        kernel,
+        NONE,
+        layout=Layout(0.0, h, theta),
+        toeplitz=Toeplitz(np.cos, left, right, ()),
+    )
+    scaled = Points(S, T, W, kernel, NONE, scale=np.array([1.0, -2.0, 0.5]))
+    rows = np.array([2, 0])
+    with np.errstate(divide="ignore"):
+        for pts in (scaled, form):
+            assert np.array_equal(terms(pts, rows), terms(pts)[rows])
 
 
 def test_apply_takes_real_complex_and_column_data():
