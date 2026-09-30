@@ -22,16 +22,21 @@ class Points:
     left_out: tuple[np.ndarray, np.ndarray]  # rows and columns of the pairs left out on sites
 
 
-def choose(name: str, points: Points) -> Dense:
-    """The backend of that name on the points; "auto" takes the dense one up to DENSE_LIMIT sources."""
+def check(name: str, n: int) -> None:
+    """Raises unless this version has a backend of that name for n sources, before any planning."""
     if name not in NAMES:
         raise ValueError(f"backend must be one of {', '.join(map(repr, NAMES))}, got {name!r}")
     if name == "fmm":
         raise NotImplementedError("the FMM backend arrives in M3")
     if name == "fft":
         raise NotImplementedError("the FFT backend arrives in M6")
-    if name == "auto" and len(points.sources) > DENSE_LIMIT:
+    if name == "auto" and n > DENSE_LIMIT:
         raise NotImplementedError(
             f'"auto" takes the FMM above n = {DENSE_LIMIT}, which arrives in M3; pass backend="dense" meanwhile',
         )
+
+
+def choose(name: str, points: Points) -> Dense:
+    """The backend of that name on the points; "auto" takes the dense one up to DENSE_LIMIT sources."""
+    check(name, len(points.sources))
     return Dense(points)

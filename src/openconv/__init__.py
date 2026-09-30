@@ -2,5 +2,10 @@
 
 from importlib.metadata import version
 
-__all__: list[str] = []
+from openconv import grids, kernels
+from openconv.forms import Form
+from openconv.kernels import Kernel, Term, log, power
+from openconv.plan import Conv
+
+__all__ = ["Conv", "Form", "Kernel", "Term", "grids", "kernels", "log", "power"]
 __version__ = version("openconv")

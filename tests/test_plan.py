@@ -1,0 +1,183 @@
+"""The plan (spec Sections 5.3, 12 and 13): Conv checks its inputs and builds T and C, and execute applies them."""
+
+import math
+from concurrent.futures import ThreadPoolExecutor
+from fractions import Fraction
+
+import numpy as np
+import pytest
+
+import openconv as oc
+from openconv.trapezoid import Sites
+from openconv.weights import prefetch
+
+GRID = oc.grids.Uniform(h=0.05, n=21)
+LOG = oc.grids.Log(r0=0.05, h=0.1, n=21)
+POLY = (0.3, -1.2, 0.8, 2.0, -0.7, 0.4)  # degree 5, below the default order 6
+RL = oc.Kernel(oc.Term(1 / math.gamma(0.5), oc.power(-0.5, at=lambda y: y)), support="r < y")
+
+
+@pytest.fixture(autouse=True, scope="module")
+def _moments():
+    """The moments of RL's sites, computed in parallel: Conv computes what is missing one by one."""
+    prefetch(
+        [p for grid, theta in ((GRID, 0.0), (GRID, 0.5), (LOG, 0.0)) for p in Sites(RL, grid, theta=theta).needed()],
+    )
+
+
+@pytest.fixture(scope="module")
+def conv():
+    return oc.Conv(RL, GRID)
+
+
+def poly(r):
+    return sum(a * r**m for m, a in enumerate(POLY))
+
+
+@pytest.mark.parametrize("shift", [0.0, 0.5])
+def test_execute_is_exact_for_polynomials(shift):
+    conv = oc.Conv(RL, GRID, output_shift=shift)
+    gammas = [math.gamma(m + 1) / math.gamma(m + 1.5) for m in range(len(POLY))]
+    exact = [sum(a * v ** (m + 0.5) * g for m, (a, g) in enumerate(zip(POLY, gammas, strict=True))) for v in conv.y]
+    inside = conv.y <= GRID.r[-1]  # past the grid end, the integral stops at the end
+    assert np.max(np.abs(conv.execute(poly(GRID.r)) - exact)[inside]) < 1e-14
+    assert conv.output_grid == GRID.shifted(shift)
+    assert np.allclose(conv.y, conv.output_grid.r, rtol=1e-14, atol=0)
+
+
+@pytest.mark.parametrize(
+    "f",
+    [
+        list(np.linspace(-1, 1, 21)),
+        np.arange(21),
+        np.arange(21, dtype=np.float32) / 7,
+        np.arange(21) % 3 == 0,
+        np.array([Fraction(j, 7) for j in range(21)], dtype=object),
+    ],
+    ids=["list", "int", "float32", "bool", "fractions"],
+)
+def test_execute_reads_numeric_input_as_float64(conv, f):
+    got = conv.execute(f)
+    assert got.dtype == np.float64
+    assert got.shape == (21,)
+    assert np.array_equal(got, conv.execute(np.asarray(f, float)))
+
+
+def test_execute_takes_complex_data_and_columns(conv):
+    a, b = np.exp(GRID.r), np.cos(3 * GRID.r)
+    z = conv.execute(a + 1j * b)
+    assert z.dtype == np.complex128
+    assert np.allclose(z, conv.execute(a) + 1j * conv.execute(b), rtol=1e-15, atol=0)
+    columns = conv.execute(np.stack([a, b, a - b], axis=1))
+    assert columns.shape == (21, 3)
+    assert np.allclose(columns[:, 2], conv.execute(a - b), rtol=1e-14, atol=0)
+    assert conv.execute(np.stack([a, b], axis=1).astype(np.complex64)).dtype == np.complex128
+
+
+@pytest.mark.parametrize(
+    ("f", "error", "message"),
+    [
+        (lambda r: np.exp(-(r**2)), TypeError, "f must be a numeric array, got function"),
+        (["a"] * 21, TypeError, "f must be a numeric array, got list of dtype <U1"),
+        ([[1.0], [1.0, 2.0]], TypeError, "f must be a numeric array, got list"),
+        ([np.exp] * 21, TypeError, "f must be a numeric array, got list"),
+        (np.ones(20), ValueError, r"f must have shape \(n,\) or \(n, m\) with n = 21, got shape \(20,\)"),
+        (np.ones((21, 2, 2)), ValueError, r"got shape \(21, 2, 2\)"),
+        (1.0, ValueError, r"got shape \(\)"),
+    ],
+    ids=["callable", "strings", "ragged", "callables", "length", "three-d", "scalar"],
+)
+def test_execute_rejects(conv, f, error, message):
+    with pytest.raises(error, match=message):
+        conv.execute(f)
+
+
+def test_one_plan_runs_in_several_threads(conv):
+    inputs = [np.exp(c * GRID.r) for c in np.linspace(-2, 2, 16)]
+    serial = [conv.execute(f) for f in inputs]
+    with ThreadPoolExecutor(4) as pool:
+        threaded = list(pool.map(conv.execute, inputs))
+    assert all(np.array_equal(a, b) for a, b in zip(serial, threaded, strict=True))
+
+
+def test_one_kernel_serves_plans_on_two_grids_unchanged():
+    """Planning keeps its own state: the kernel is unchanged, and a plan on another grid changes no other plan."""
+    before = dict(vars(RL))
+    first = oc.Conv(RL, GRID).execute(np.exp(GRID.r))
+    other = oc.Conv(RL, LOG).execute(np.exp(LOG.r))
+    assert np.array_equal(oc.Conv(RL, GRID).execute(np.exp(GRID.r)), first)
+    assert vars(RL) == before
+    exact = [math.exp(y) * math.erf(math.sqrt(y - LOG.r0)) for y in LOG.r]  # the integral from r0 to y
+    assert np.max(np.abs(other - exact)) < 1e-6  # 8.9e-8 at the last output
+
+
+def infinite_at_half(_y, r):
+    with np.errstate(divide="ignore"):
+        return 1 / (r - 0.5)
+
+
+@pytest.mark.parametrize(
+    ("args", "kwargs", "error", "message"),
+    [
+        ((lambda _y, _r: 1.0, GRID), {}, TypeError, "kernel must be a Kernel"),
+        ((RL, np.linspace(0, 1, 21)), {}, TypeError, "grid must be a grid from openconv.grids"),
+        ((RL, GRID), {"order": 20}, ValueError, "order must be an integer from 0 to 19, got 20"),
+        ((RL, GRID), {"order": 2.0}, ValueError, "order must be an integer from 0 to 19, got 2.0"),
+        ((RL, GRID), {"order": True}, ValueError, "order must be an integer from 0 to 19, got True"),
+        ((RL, oc.grids.Uniform(h=0.1, n=11)), {"order": 10}, ValueError, "order 10 needs n >= 12 nodes"),
+        ((RL, GRID), {"eps": 1e-17}, ValueError, "eps must be between machine epsilon"),
+        ((RL, GRID), {"eps": 0.1}, ValueError, "eps must be between machine epsilon"),
+        ((RL, GRID), {"output_shift": 1.0}, ValueError, "output_shift must be a number from 0 to below 1"),
+        ((RL, GRID), {"output_shift": -0.25}, ValueError, "output_shift must be a number from 0 to below 1"),
+        ((RL, GRID), {"parity": "even"}, NotImplementedError, "parity arrives in M4"),
+        ((RL, GRID), {"parity": "both"}, ValueError, "parity must be None, 'even' or 'odd'"),
+        ((RL, GRID), {"backend": "direct"}, ValueError, "backend must be one of"),
+        ((RL, GRID), {"backend": "fmm"}, NotImplementedError, "the FMM backend arrives in M3"),
+        ((RL, oc.grids.Uniform(h=1e-3, n=2001)), {}, NotImplementedError, 'pass backend="dense"'),
+        ((RL, GRID), {"data": oc.power(0.5, at=0)}, TypeError, "data must be a Form or None"),
+        ((RL, GRID), {"result": 2.0}, TypeError, "result must be a Form or None"),
+        (
+            (oc.Kernel(oc.Term(1.0), value=lambda y, r: y + r), GRID),
+            {},
+            NotImplementedError,
+            "kernels with value arrive in M4",
+        ),
+        (
+            (oc.Kernel(oc.Term(lambda y, r: np.exp(-(y**2) - r**2)), difference=True), GRID),
+            {},
+            ValueError,
+            "difference=True does not hold",
+        ),
+        (
+            (oc.Kernel(oc.Term(infinite_at_half)), GRID),
+            {},
+            ValueError,
+            r"not finite at y = 0, r = 0\.5, away from its declared points",
+        ),
+    ],
+    ids=[
+        "kernel",
+        "grid",
+        "order-high",
+        "order-float",
+        "order-bool",
+        "order-nodes",
+        "eps-small",
+        "eps-large",
+        "shift-one",
+        "shift-negative",
+        "parity",
+        "parity-name",
+        "backend",
+        "fmm",
+        "auto-large",
+        "data",
+        "result",
+        "value",
+        "flags",
+        "not-finite",
+    ],
+)
+def test_conv_rejects(args, kwargs, error, message):
+    with pytest.raises(error, match=message):
+        oc.Conv(*args, **kwargs)
