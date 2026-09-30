@@ -35,7 +35,7 @@ class Power:
 
     def __call__(self, y: np.ndarray, r: np.ndarray) -> np.ndarray:
         d = np.asarray(r, float) - self.point(y)
-        with np.errstate(divide="ignore", invalid="ignore"):
+        with np.errstate(divide="ignore", over="ignore", invalid="ignore"):  # the plan checks every value it uses
             size = np.abs(d)
             out = size**self.alpha
             if self.odd:
@@ -112,7 +112,7 @@ class Term:
     def __call__(self, y: np.ndarray, r: np.ndarray) -> np.ndarray:
         y, r = np.asarray(y, float), np.asarray(r, float)
         out = self.coefficient_at(y, r)
-        with np.errstate(divide="ignore", invalid="ignore"):
+        with np.errstate(divide="ignore", over="ignore", invalid="ignore"):
             for factor in self.factors:
                 out = out * factor(y, r)
         return out

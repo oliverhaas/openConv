@@ -201,6 +201,12 @@ def nan_below_half(_y, r):
             r"the kernel overflows at y = 0, r = 0\.9: scale it into the range of float64$",
         ),
         (
+            (oc.kernels.cormack(128), oc.grids.Log(r0=1e-3, h=0.05, n=150)),
+            {},
+            ValueError,
+            r"the factor with exponent -127 at r = 0 overflows at y = 0\.001, r = 0\.001: start the grid farther",
+        ),
+        (
             (oc.Kernel(oc.Term(nan_below_half)), GRID),
             {},
             ValueError,
@@ -238,6 +244,7 @@ def nan_below_half(_y, r):
         "flags",
         "not-finite",
         "overflow",
+        "factor-overflow",
         "nan",
         "past-the-support",
     ],

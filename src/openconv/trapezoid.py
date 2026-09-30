@@ -361,6 +361,16 @@ class Sites:
                 f"the coefficient of a term is not finite at {where}, past the support of the term: stencils reach"
                 " a few nodes past its boundary, so the coefficient must be finite and smooth there too",
             )
+        terms = (
+            [term] if term is not None else [s for s in self.kernel.terms if inside(self.kernel.support_of(s), y, r)]
+        )
+        with np.errstate(all="ignore"):  # away from its point, a factor is not finite only where it overflows
+            big = next((p for s in terms for p in s.factors if p.point(y) != r and not np.isfinite(p(y, r))), None)
+        if big is not None:
+            return ValueError(
+                f"the factor with exponent {big.alpha:g} at r = {big.point(y)[()]:.6g} overflows at {where}: start the"
+                " grid farther from that point, or lower the exponent",
+            )
         if np.isnan(here):
             return ValueError(f"the kernel is NaN at {where}: its coefficient must have a finite value there")
         if np.isinf(here) and not np.isfinite(near).all():

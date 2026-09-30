@@ -719,7 +719,7 @@ The merged FMM works as follows:
   - the `difference` and `homogeneous` flags, on sample points;
   - terms against `value`, near each declared point;
   - a non-finite `value` away from the declared points, with the message naming the $(y, r)$ where it happened;
-  - a kernel that is not finite where the rule evaluates it, with the message naming the $(y, r)$ and the cause: an undeclared point, an overflow, a NaN, or a coefficient past its support where stencils reach (rule 4 of Section 6.2);
+  - a kernel that is not finite where the rule evaluates it, with the message naming the $(y, r)$ and the cause: an undeclared point, an overflow of the coefficient or of a declared factor, a NaN, or a coefficient past its support where stencils reach (rule 4 of Section 6.2);
   - odd factors at complex points;
   - parity on a grid that does not allow it;
   - for `Sampled`, the length of `values` and $\theta$ against parity.
