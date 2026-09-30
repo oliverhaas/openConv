@@ -3,7 +3,7 @@
 import numpy as np
 import pytest
 
-from openconv.backends import DENSE_LIMIT, Points, choose
+from openconv.backends import DENSE_LIMIT, Layout, Points, Toeplitz, choose
 from openconv.backends.dense import Dense, NotFiniteError
 
 S = np.array([0.05, 0.35, 0.65])
@@ -38,6 +38,27 @@ def test_non_finite_value_at_a_kept_pair_names_it():
     with pytest.raises(NotFiniteError, match=r"target 1 and source 2") as err:
         Dense(points(targets=np.array([0.0, 0.5])))
     assert (err.value.target, err.value.source) == (1, 2)
+
+
+def test_scale_multiplies_each_target_row():
+    scale = np.array([1.0, -2.0, 0.5])
+    expected = scale[:, None] * kernel(S[:, None], T[None, :]) * W
+    assert np.array_equal(Dense(Points(S, T, W, kernel, NONE, scale=scale)).matrix, expected)
+
+
+def test_toeplitz_form_gives_the_values_by_index_difference():
+    """With a Toeplitz form the terms are left[i] core((j - i - theta) h) right[j], as the FMM computes them."""
+
+    def unused(_s, _t):
+        raise AssertionError("the dense backend evaluates the Toeplitz form")
+
+    n, h, theta = 6, 0.1, 0.25
+    i = np.arange(n)
+    left, right = np.linspace(1.0, 2.0, n), np.linspace(0.5, 1.5, n)
+    toeplitz = Toeplitz(np.cos, left, right, ())
+    pts = Points((i + theta) * h, i * h, right, unused, NONE, layout=Layout(0.0, h, theta), toeplitz=toeplitz)
+    expected = left[:, None] * np.cos((i[None, :] - i[:, None] - theta) * h) * right
+    assert np.array_equal(Dense(pts).matrix, expected)
 
 
 def test_apply_takes_real_complex_and_column_data():

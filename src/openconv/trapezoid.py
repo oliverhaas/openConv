@@ -3,21 +3,24 @@
 import math
 from dataclasses import dataclass
 from fractions import Fraction
+from functools import partial
 from typing import TYPE_CHECKING
 
 import numpy as np
 from scipy import sparse
 
-from openconv.backends import Points
+from openconv.backends import Curve, Layout, Points, Toeplitz
 from openconv.forms import Form
+from openconv.grids import Log, Uniform
 from openconv.kernels.terms import Kernel, Power, Term, inside
 from openconv.weights import tables
 from openconv.weights.problem import MAX_LOGS, Earlier, Factor, Problem, check_convergent
 
 if TYPE_CHECKING:
-    from openconv.grids import Grid
+    from openconv.grids import Grid, Map
 
 EPS = 10 * np.finfo(float).eps
+MAX_EXP = math.log(np.finfo(float).max)  # e^u is finite below this
 SNAP = 1e-12  # in steps: points and nodes closer than this coincide (spec 10, step 7)
 DENOMINATOR = 1000  # an output shift within SNAP of a fraction with this denominator or less is that fraction
 KERNEL, DATA, END = 0, 1, 2  # the ranks of sites: kernel points, data points, then range ends (spec 9.1)
@@ -81,6 +84,7 @@ class Sites:
         if self.data.extra:
             raise NotImplementedError("extra families of the data arrive in M5")
         self.kernel, self.grid, self.order = kernel, grid, order
+        self.theta = theta
         self.shift, self.lattice = exact_shift(theta)
         self.other = "0" if self.shift == Fraction(1, 2) else "0.5"  # the output shift that hints suggest
         self.targets = grid.t0 + (np.arange(grid.n) + theta) * grid.h
@@ -380,10 +384,50 @@ class Sites:
         )
 
     def kernel_in_t(self, s: np.ndarray, t: np.ndarray) -> np.ndarray:
-        """The kernel in t, with the data form, phi' and 1/R (spec 10, step 8)."""
+        """The kernel at the points of s and t (spec 10, step 8); h, phi' and the forms are in the weights and scale."""
         phi = self.grid.map.phi
-        y, r = phi(s), phi(t)
-        return self.kernel(y, r) * self.data(r) * self.grid.map.dphi(t) / self.result(y)
+        return self.kernel(phi(s), phi(t))
+
+    def curves(self) -> tuple[Curve, ...]:
+        """tau(s) of each factor of the kernel that is no polynomial, and s itself where a support ends at y."""
+        m = self.grid.map
+        powers = dict.fromkeys(p for term in self.kernel.terms for p in term.factors if not polynomial(p))
+        out: list[Curve] = [partial(curve, m, p) for p in powers]
+        if any(self.kernel.support_of(term) != "all" for term in self.kernel.terms):
+            out.append(diagonal)
+        return tuple(out)
+
+    def toeplitz(self, weights: np.ndarray, curves: tuple[Curve, ...]) -> Toeplitz | None:
+        """The terms as a function of t - s: difference kernels on a uniform grid, homogeneous ones on a log grid."""
+        grid, kernel, q = self.grid, self.kernel, self.kernel.homogeneous
+        if isinstance(grid, Uniform) and kernel.difference:
+            left, core = self.scale, partial(difference_core, kernel)
+        elif isinstance(grid, Log) and q is not None and (grid.n + 1) * grid.h < MAX_EXP:
+            with np.errstate(all="ignore"):
+                left = self.y ** (q + 1) * self.scale
+            core = partial(homogeneous_core, kernel)
+        else:
+            return None
+        offsets = self.offsets(curves)
+        if offsets is None or not np.all(np.isfinite(left) & (left != 0)):
+            return None
+        right = np.where(weights == 0, 0.0, grid.h * self.data(grid.r))
+        return Toeplitz(core, left, right, offsets)
+
+    def offsets(self, curves: tuple[Curve, ...]) -> tuple[complex, ...] | None:
+        """tau(s) - s of each curve if it is one number at every output, else None; curves at infinity drop out."""
+        s = self.targets
+        tolerance = 1e-9 * max(self.grid.h, float(np.abs(s).max()))
+        out = []
+        for tau in curves:
+            u = tau(s) - s
+            finite = np.isfinite(u)
+            if not finite.any():
+                continue
+            if not finite.all() or np.abs(u - u[0]).max() > tolerance:
+                return None
+            out.append(complex(u[0]))
+        return tuple(out)
 
     def rule(self) -> Rule:
         """C from the weights of every site and the plain rule at left-out nodes, and T as points (spec 10)."""
@@ -418,12 +462,51 @@ class Sites:
             shape=(n, n),
         )
         everywhere = set(range(n)).intersection(*self.left)
-        weights = np.full(n, h)
+        with np.errstate(all="ignore"):
+            weights = h * grid.map.dphi(grid.t) * self.data(grid.r)
         weights[sorted(everywhere)] = 0.0
         pairs = np.array([(i, j) for i, left in enumerate(self.left) for j in sorted(left - everywhere)], int)
         pairs = pairs.reshape(-1, 2)
-        points = Points(self.targets, grid.t, weights, self.kernel_in_t, (pairs[:, 0], pairs[:, 1]))
+        curves = self.curves()
+        points = Points(
+            self.targets,
+            grid.t,
+            weights,
+            self.kernel_in_t,
+            (pairs[:, 0], pairs[:, 1]),
+            scale=self.scale,
+            curves=curves,
+            layout=Layout(grid.t0, h, self.theta),
+            toeplitz=self.toeplitz(weights, curves),
+        )
         return Rule(points, corrections.tocsr())
+
+
+def polynomial(p: Power) -> bool:
+    """Whether a factor is a polynomial in r, smooth everywhere: no logs, an integer power, odd with odd powers."""
+    return p.logs == 0 and p.alpha >= 0 and float(p.alpha).is_integer() and (int(p.alpha) % 2 == 1) == p.odd
+
+
+def curve(m: Map, p: Power, s: np.ndarray) -> np.ndarray:
+    """tau(s): the point of the factor p in t, at the targets s."""
+    with np.errstate(all="ignore"):
+        return np.asarray(m.inverse(p.point(m.phi(np.real(s)))), complex)
+
+
+def diagonal(s: np.ndarray) -> np.ndarray:
+    """tau(s) = s, where a support ends."""
+    return np.asarray(s, complex)
+
+
+def difference_core(kernel: Kernel, u: np.ndarray) -> np.ndarray:
+    """K(0, u): a difference kernel at t - s = u on a uniform grid."""
+    return kernel(np.zeros(np.shape(u)), np.asarray(u, float))
+
+
+def homogeneous_core(kernel: Kernel, u: np.ndarray) -> np.ndarray:
+    """e^u K(1, e^u): a homogeneous kernel times phi'(t) / y^(q + 1) at t - s = u on a log grid."""
+    e = np.exp(np.asarray(u, float))
+    return e * kernel(np.ones(np.shape(u)), e)
 
 
 def sides(x: Fraction, lo: Fraction, hi: Fraction) -> tuple[int, ...]:

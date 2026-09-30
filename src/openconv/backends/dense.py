@@ -27,7 +27,7 @@ class Dense:
         keep[:, w == 0] = False
         keep[points.left_out] = False
         with np.errstate(all="ignore"):
-            k = np.asarray(points.kernel(s[:, None], t[None, :]), float) * w
+            k = terms(points)
         bad = np.argwhere(keep & ~np.isfinite(k))
         if len(bad):
             raise NotFiniteError(int(bad[0][0]), int(bad[0][1]))
@@ -36,3 +36,14 @@ class Dense:
     def apply(self, f: np.ndarray) -> np.ndarray:
         """T f for f of shape (n,) or (n, m), real or complex."""
         return self.matrix @ f
+
+
+def terms(points: Points) -> np.ndarray:
+    """Every term of the sum, by index difference on a Toeplitz form as the FMM computes them."""
+    z, lay = points.toeplitz, points.layout
+    if z is not None and lay is not None:
+        i = np.arange(len(z.left))
+        return z.left[:, None] * np.asarray(z.core((i[None, :] - i[:, None] - lay.theta) * lay.h), float) * z.right
+    s, t = np.asarray(points.targets, float), np.asarray(points.sources, float)
+    scale = np.ones(s.size) if points.scale is None else np.asarray(points.scale, float)
+    return scale[:, None] * np.asarray(points.kernel(s[:, None], t[None, :]), float) * np.asarray(points.weights, float)

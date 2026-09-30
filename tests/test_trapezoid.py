@@ -1,15 +1,17 @@
 """The corrected trapezoidal rule (spec Section 10): sites, stencils and C, applied with the dense backend."""
 
 import math
+from dataclasses import replace
 
 import mpmath as mp
 import numpy as np
 import pytest
 
 from openconv import grids
+from openconv.backends import Layout
 from openconv.backends.dense import Dense
 from openconv.forms import Form
-from openconv.kernels import Kernel, Term, log, power
+from openconv.kernels import Kernel, Term, builtin, log, power
 from openconv.trapezoid import Sites
 from openconv.weights import cache, prefetch, tables
 
@@ -276,3 +278,83 @@ def test_planning_maps_each_node_a_few_times_only():
     mapped[0] = 0
     Sites(Kernel(Term(1.0), support="r < y"), grid).rule()
     assert mapped[0] < 20 * grid.n
+
+
+UNIFORM = grids.Uniform(h=0.05, n=40, start=-1.0)
+LOG = grids.Log(r0=1e-3, h=0.1, n=40)
+DATA, RESULT = Form(power(0.5, at=-3.0)), Form(power(1.0, at=-4.0))
+
+
+def test_points_split_the_forms_and_phi_prime_off_the_kernel():
+    """T holds scale[i] K(y, r) weights[j]: 1/R(y) in scale, h phi'(t) S(r) in the weights, as one sum as before."""
+    kernel, grid = builtin.gaussian(0.3), grids.Sinh(r0=0.5, h=0.05, n=30, t0=-0.7)
+    pts = Sites(kernel, grid, order=0, theta=0.25, data=DATA, result=RESULT).rule().points
+    y, r = grid.map.phi(pts.targets), grid.r
+    whole = kernel(y[:, None], r[None, :]) * DATA(r) * grid.map.dphi(grid.t) * grid.h / RESULT(y)[:, None]
+    whole[:, pts.weights == 0] = 0.0
+    assert pts.scale is not None
+    assert np.allclose(pts.scale[:, None] * pts.kernel(pts.targets[:, None], grid.t[None, :]) * pts.weights, whole)
+    assert pts.layout == Layout(grid.t0, grid.h, 0.25)
+
+
+@pytest.mark.parametrize(
+    ("kernel", "grid", "data"),
+    [
+        (builtin.gaussian(0.2), UNIFORM, DATA),
+        (builtin.causal_exponential(0.1), UNIFORM, DATA),
+        (builtin.riemann_liouville(0.5), UNIFORM, None),  # a data point left of a one-sided power arrives in M4
+        (builtin.abel(), LOG, DATA),
+        (builtin.erdelyi_kober(0.7), LOG, DATA),
+    ],
+    ids=["gaussian", "causal", "riemann-liouville", "abel", "erdelyi-kober"],
+)
+def test_toeplitz_form_holds_the_same_sum(kernel, grid, data):
+    pts = Sites(kernel, grid, order=0, theta=0.25, data=data, result=RESULT).rule().points
+    assert pts.toeplitz is not None
+    general = Dense(replace(pts, toeplitz=None)).matrix
+    assert np.allclose(Dense(pts).matrix, general, rtol=1e-12, atol=0)
+
+
+@pytest.mark.parametrize(
+    ("kernel", "grid"),
+    [
+        (builtin.abel(), grids.Sinh(r0=0.5, h=0.05, n=30)),
+        (builtin.gaussian(0.2), LOG),
+        (builtin.abel(), grids.Uniform(h=0.05, n=40)),
+        (Kernel(Term(lambda _, r: r**300.0), homogeneous=300), grids.Log(r0=1e-6, h=0.02, n=50)),
+        (Kernel(Term(1.0, power(-0.5, at=0.5)), difference=True), UNIFORM),
+    ],
+    ids=["sinh-grid", "not-homogeneous", "not-difference", "left-underflows", "point-not-moving-with-y"],
+)
+def test_no_toeplitz_form_where_the_terms_are_no_function_of_t_minus_s(kernel, grid):
+    assert Sites(kernel, grid, order=0).rule().points.toeplitz is None
+
+
+@pytest.mark.parametrize(
+    ("kernel", "grid", "offsets"),
+    [
+        (builtin.gaussian(0.2), UNIFORM, ()),
+        (builtin.causal_exponential(0.1), UNIFORM, (0,)),
+        (builtin.riemann_liouville(0.5), UNIFORM, (0, 0)),
+        (builtin.abel(), LOG, (0, 1j * math.pi, 0)),
+    ],
+    ids=["gaussian", "causal", "riemann-liouville", "abel"],
+)
+def test_toeplitz_offsets_are_where_the_kernel_is_not_smooth(kernel, grid, offsets):
+    """The point at 0 of the Abel kernel lies at t = -inf on a log grid, so it is no curve."""
+    toeplitz = Sites(kernel, grid, order=0).rule().points.toeplitz
+    assert toeplitz is not None
+    assert len(toeplitz.offsets) == len(offsets)
+    assert np.allclose(toeplitz.offsets, offsets, rtol=0, atol=1e-12)
+
+
+def test_curves_are_the_points_in_t_of_the_factors_that_are_not_polynomials():
+    kernel = Kernel(
+        Term(2.0, power(1, at=0), power(-0.5, at=lambda y: y), power(-0.5, at=lambda y: -y)),
+        Term(1.0, power(2, at=lambda y: y), power(3, at=0.5, odd=True)),
+        support="r > y",
+    )
+    grid = grids.Sinh(r0=0.5, h=0.05, n=30)
+    pts = Sites(kernel, grid, order=0).rule().points
+    s = pts.targets
+    assert np.allclose(np.array([c(s) for c in pts.curves]), np.array([0 * s, s, -s, s]), rtol=0, atol=1e-12)

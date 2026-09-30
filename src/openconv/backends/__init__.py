@@ -14,15 +14,41 @@ NAMES = ("auto", "dense", "fmm", "fft")
 DENSE_LIMIT = 2000  # "auto" takes the dense backend up to n = 2000
 
 
+type Curve = Callable[[np.ndarray], np.ndarray]
+
+
+@dataclass(frozen=True)
+class Layout:
+    """Targets at t0 + (i + theta) h and sources at t0 + j h, for i and j below n: the boxes share one basis."""
+
+    t0: float
+    h: float
+    theta: float
+
+
+@dataclass(frozen=True)
+class Toeplitz:
+    """The same sum as left[i] core((j - i - theta) h) right[j]: shared operators, needs a layout (spec 11)."""
+
+    core: Curve
+    left: np.ndarray
+    right: np.ndarray  # zero where the weights are zero
+    offsets: tuple[complex, ...]  # tau(s) - s of each curve, the same at every target
+
+
 @dataclass(frozen=True)
 class Points:
-    """The sum of weights[j] kernel(targets[i], sources[j]) f[j] over all pairs but the left-out ones (spec 10)."""
+    """The sum of scale[i] kernel(targets[i], sources[j]) weights[j] f[j] over all pairs but the left-out ones."""
 
     targets: np.ndarray
     sources: np.ndarray
     weights: np.ndarray
     kernel: Callable[[np.ndarray, np.ndarray], np.ndarray]
     left_out: tuple[np.ndarray, np.ndarray]  # rows and columns of the pairs left out on sites
+    scale: np.ndarray | None = None  # None for 1
+    curves: tuple[Curve, ...] = ()  # tau(s): where the kernel is not smooth in t, at the targets s
+    layout: Layout | None = None
+    toeplitz: Toeplitz | None = None
 
 
 def check(name: str, n: int) -> None:
