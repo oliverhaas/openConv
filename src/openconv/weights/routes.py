@@ -2,13 +2,15 @@
 
 import math
 import threading
-from collections.abc import Callable, Sequence
 from fractions import Fraction
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from mpmath.ctx_mp import MPContext
 
-from openconv.weights.problem import Factor
+if TYPE_CHECKING:
+    from collections.abc import Callable, Sequence
+
+    from openconv.weights.problem import Factor
 
 type Mp = Any  # a number of CTX: mpmath has no type information
 

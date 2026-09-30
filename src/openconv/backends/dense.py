@@ -20,7 +20,7 @@ class NotFiniteError(ValueError):
 class Dense:
     """T as a dense matrix, built once; apply changes no state."""
 
-    def __init__(self, points: "Points") -> None:
+    def __init__(self, points: Points) -> None:
         s, t = np.asarray(points.targets, float), np.asarray(points.sources, float)
         w = np.asarray(points.weights, float)
         keep = np.ones((s.size, t.size), bool)

@@ -1,12 +1,15 @@
 """Local problems of the weight engine (spec Section 9.1), in grid units and exact arithmetic."""
 
 import hashlib
-from collections.abc import Sequence
 from dataclasses import dataclass
 from fractions import Fraction
 from numbers import Complex, Rational, Real
+from typing import TYPE_CHECKING
 
 import numpy as np
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
 
 RULE = "trapezoid"
 FORMAT = 1
@@ -65,11 +68,11 @@ class Factor:
         """No finite value at its point: a negative exponent, or a jump."""
         return self.alpha < 0 or (self.alpha == 0 and self.odd)
 
-    def moved(self, shift: Fraction) -> "Factor":
+    def moved(self, shift: Fraction) -> Factor:
         """The same factor with xi measured from shift."""
         return Factor(self.alpha, self.at - shift, self.logs, odd=self.odd)
 
-    def merged(self, other: "Factor") -> "Factor":
+    def merged(self, other: Factor) -> Factor:
         """The product with a factor at the same point."""
         return Factor(self.alpha + other.alpha, self.at, self.logs + other.logs, odd=self.odd != other.odd)
 
@@ -104,7 +107,7 @@ class Earlier:
         object.__setattr__(self, "k", k)
         check_convergent(factor, self.sides)
 
-    def moved(self, shift: Fraction) -> "Earlier":
+    def moved(self, shift: Fraction) -> Earlier:
         return Earlier(self.factor.moved(shift), self.sides, self.stencil, self.k)
 
 

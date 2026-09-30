@@ -6,17 +6,21 @@ import os
 import secrets
 import sys
 import warnings
-from collections.abc import Iterable
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from concurrent.futures.process import BrokenProcessPool
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import numpy as np
 import platformdirs
 
 from openconv.weights.kinds import compute
-from openconv.weights.problem import Problem
 from openconv.weights.routes import CTX, DPS, LOCK, Mp
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable
+
+    from openconv.weights.problem import Problem
 
 DIGITS = 50  # round-trips the 136 bits of 40 digits
 _MEMO: dict[str, list[Mp]] = {}
@@ -44,7 +48,7 @@ def moments(problem: Problem) -> list[Mp]:
 def load(key: str) -> bool:
     """Reads the moments from their file into memory: False if there is none, or it cannot be read."""
     path = cache_dir() / f"{key}.npy"
-    if not os.path.exists(path):  # noqa: PTH110  (Path.exists raises for a folder it may not enter before 3.14)
+    if not path.exists():
         return False
     try:
         remember(key, [str(s) for s in np.load(path)])

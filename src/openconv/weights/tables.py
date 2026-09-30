@@ -1,9 +1,9 @@
 """Weights of a local problem (spec Section 9.3): solved from its moments, or from rows in 1/n beyond 31 steps."""
 
 import math
-from collections.abc import Sequence
 from dataclasses import replace
 from fractions import Fraction
+from typing import TYPE_CHECKING
 
 import numpy as np
 
@@ -11,6 +11,9 @@ from openconv.weights.cache import moments
 from openconv.weights.problem import Earlier, Factor, Problem
 from openconv.weights.routes import CTX, Mp, num, value
 from openconv.weights.solve import solve
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
 
 ROWS = 35  # rows at x = 1/n = i/1024, i = 0, ..., 34
 REFERENCE = 1024

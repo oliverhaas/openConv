@@ -2,9 +2,9 @@
 
 import numbers
 import operator
+from typing import TYPE_CHECKING
 
 import numpy as np
-from numpy.typing import ArrayLike
 
 from openconv.backends import check, choose
 from openconv.backends.dense import NotFiniteError
@@ -13,6 +13,9 @@ from openconv.forms import Form
 from openconv.grids import Grid
 from openconv.kernels.terms import Kernel
 from openconv.trapezoid import EPS, Sites
+
+if TYPE_CHECKING:
+    from numpy.typing import ArrayLike
 
 MAX_ORDER = 19
 MACHINE = float(np.finfo(float).eps)

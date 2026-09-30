@@ -1,11 +1,14 @@
 """Data and result forms (spec Section 8): power and log factors at constant points, and extra families."""
 
-from collections.abc import Iterable
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 import numpy as np
 
 from openconv.kernels.terms import Power
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable
 
 
 def _constant(factors: Iterable[Power]) -> tuple[Power, ...]:

@@ -30,16 +30,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest]
-        python-version: ["3.12", "3.13", "3.14", "3.14t"]
-        include:
-          - os: macos-latest
-            python-version: "3.14"
+        os: [ubuntu-latest, macos-latest]
     env:
-      UV_PYTHON: ${{ matrix.python-version }}
+      UV_PYTHON: "3.14"
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v10.2.0
-      - run: uv python install ${{ matrix.python-version }}
+      - run: uv python install 3.14
       - run: uv sync --locked
       - run: uv run pytest

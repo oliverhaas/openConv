@@ -692,7 +692,7 @@ The merged FMM works as follows:
   - the mirrored part of a folded kernel, as a second kernel, after reflecting the source boxes.
 
   Leaving out nodes on sites keeps these structures, because those nodes sit at fixed offsets (the kernel's own point, support boundaries) or at fixed nodes (grid ends, constant points). All other kernels store per-pair operators, about $140$ MB at $N = 10^5$ and $1.4$ GB at $N = 10^6$ with $p = 20$.
-- **Code.** Setup and apply are in Cython, built for free-threaded Python too.
+- **Code.** Setup and apply are in Cython. A build for free-threaded Python (3.14t) can follow later.
 
 **FFT.** It applies only to Toeplitz cases: difference kernels on Uniform and homogeneous kernels on Log. It uses `scipy.fft` and is never chosen by `"auto"`. `summary()` states that its error scales with the largest output. The timing how-to uses it to plot the per-output error against the FMM.
 
@@ -774,7 +774,7 @@ The merged FMM works as follows:
 **CI.** As in openAbel:
 
 - a lint job: `ruff check --no-fix`, `ruff format --check`, `ty check src tests`, `mkdocs build --strict`;
-- tests on Python 3.12, 3.13, 3.14 and 3.14t on Ubuntu, and 3.14 on macOS;
+- tests on Python 3.14, the only version supported, on Ubuntu and macOS;
 - a separate workflow, started by hand, for the slow jobs.
 
 ## 15. Examples and docs

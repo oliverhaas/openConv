@@ -3,16 +3,19 @@
 import math
 from dataclasses import dataclass
 from fractions import Fraction
+from typing import TYPE_CHECKING
 
 import numpy as np
 from scipy import sparse
 
 from openconv.backends import Points
 from openconv.forms import Form
-from openconv.grids import Grid
 from openconv.kernels.terms import Kernel, Power, Term, inside
 from openconv.weights import tables
 from openconv.weights.problem import Earlier, Factor, Problem, check_convergent
+
+if TYPE_CHECKING:
+    from openconv.grids import Grid
 
 EPS = 10 * np.finfo(float).eps
 SNAP = 1e-12  # in steps: points and nodes closer than this coincide (spec 10, step 7)

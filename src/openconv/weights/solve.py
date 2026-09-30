@@ -1,9 +1,12 @@
 """Linear solves (spec Section 4.1): the weights d_j with sum_j d_j (j + theta)^m = -Z_m for m < k."""
 
-from collections.abc import Sequence
+from typing import TYPE_CHECKING
 
 from openconv.weights.problem import Number, exact
 from openconv.weights.routes import CTX, LOCK, Mp, num
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
 
 
 def solve(moments: Sequence[Mp], stencil: Sequence[int], theta: Number, k: int | None = None) -> list[Mp]:

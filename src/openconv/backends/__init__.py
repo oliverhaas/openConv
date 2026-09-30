@@ -1,11 +1,14 @@
 """Backends (spec Section 11): they take targets, sources with quadrature weights and the kernel in t, never a grid."""
 
-from collections.abc import Callable
 from dataclasses import dataclass
-
-import numpy as np
+from typing import TYPE_CHECKING
 
 from openconv.backends.dense import Dense
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    import numpy as np
 
 NAMES = ("auto", "dense", "fmm", "fft")
 DENSE_LIMIT = 2000  # "auto" takes the dense backend up to n = 2000

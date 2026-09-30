@@ -1,8 +1,8 @@
 """The built-in kernels 1, 5, 6 and 8 (spec Sections 3, 6.5 and 14): formulas, references and orders on Uniform."""
 
 import math
-from collections.abc import Callable
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 import mpmath as mp
 import numpy as np
@@ -11,6 +11,9 @@ import pytest
 import openconv as oc
 from openconv.trapezoid import Sites
 from openconv.weights import prefetch
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 Y = np.array([[0.3], [1.1], [2.0]])
 R = np.array([[0.1, 0.7, 1.1, 1.6, 2.4]])
