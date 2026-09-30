@@ -8,6 +8,8 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from openconv.checks import count, finite, flag, real
+
 type Point = float | complex | Callable[[np.ndarray], np.ndarray]
 type Coefficient = float | Callable[[np.ndarray, np.ndarray], np.ndarray | float]
 
@@ -42,14 +44,12 @@ class Power:
         return out
 
 
-def power(alpha: float, at: Point, *, odd: bool = False, logs: int = 0) -> Power:
+def power(alpha: float, at: Point, *, odd: bool | np.bool_ = False, logs: int = 0) -> Power:
     """The factor |r - at|^alpha; at is a number or a callable of y, and a complex point stands for a pair."""
-    if not (isinstance(alpha, numbers.Real) and math.isfinite(alpha)):
-        raise ValueError(f"alpha must be a finite real number, got {alpha!r}")
-    if not (callable(at) or isinstance(at, numbers.Number)):
+    a = finite("alpha", alpha)
+    if isinstance(at, bool) or not (callable(at) or isinstance(at, numbers.Number)):
         raise TypeError(f"at must be a number or a callable of y, got {at!r}")
-    if isinstance(logs, bool) or not isinstance(logs, numbers.Integral) or logs < 0:
-        raise ValueError(f"logs must be an integer >= 0, got {logs!r}")
+    odd, logs = flag("odd", odd), count("logs", logs, 0)
     point = at
     if not callable(at):
         z = complex(at)
@@ -58,7 +58,7 @@ def power(alpha: float, at: Point, *, odd: bool = False, logs: int = 0) -> Power
         if odd and z.imag != 0:
             raise ValueError(f"the odd version needs a real point, got {at!r}")
         point = z.real if z.imag == 0 else z
-    return Power(float(alpha), point, bool(odd), int(logs))
+    return Power(a, point, odd, logs)
 
 
 def log(at: Point) -> Power:
@@ -90,7 +90,7 @@ class Term:
     support: str | None
 
     def __init__(self, coefficient: Coefficient, *factors: Power, support: str | None = None) -> None:
-        if not (callable(coefficient) or (isinstance(coefficient, numbers.Real) and math.isfinite(coefficient))):
+        if not (callable(coefficient) or (real(coefficient) and math.isfinite(coefficient))):
             raise ValueError(f"the coefficient must be a real number or a callable of (y, r), got {coefficient!r}")
         for factor in factors:
             if not isinstance(factor, Power):
@@ -130,7 +130,7 @@ class Kernel:
         *terms: Term,
         value: Callable[[np.ndarray, np.ndarray], np.ndarray] | None = None,
         support: str = "all",
-        difference: bool = False,
+        difference: bool | np.bool_ = False,
         homogeneous: float | None = None,
     ) -> None:
         if not terms:
@@ -140,16 +140,12 @@ class Kernel:
                 raise TypeError(f"the terms of a kernel must come from Term, got {term!r}")
         if value is not None and not callable(value):
             raise TypeError(f"value must be a callable of (y, r) or None, got {value!r}")
-        if not isinstance(difference, bool):
-            raise TypeError(f"difference must be True or False, got {difference!r}")
-        if homogeneous is not None and (
-            isinstance(homogeneous, bool) or not isinstance(homogeneous, numbers.Real) or not math.isfinite(homogeneous)
-        ):
+        if homogeneous is not None and not (real(homogeneous) and math.isfinite(homogeneous)):
             raise ValueError(f"homogeneous must be None or a finite real number, got {homogeneous!r}")
         object.__setattr__(self, "terms", terms)
         object.__setattr__(self, "value", value)
         object.__setattr__(self, "support", _support(support))
-        object.__setattr__(self, "difference", difference)
+        object.__setattr__(self, "difference", flag("difference", difference))
         object.__setattr__(self, "homogeneous", None if homogeneous is None else float(homogeneous))
 
     def support_of(self, term: Term) -> str:

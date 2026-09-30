@@ -8,6 +8,7 @@ from numpy.typing import ArrayLike
 
 from openconv.backends import check, choose
 from openconv.backends.dense import NotFiniteError
+from openconv.checks import real
 from openconv.forms import Form
 from openconv.grids import Grid
 from openconv.kernels.terms import Kernel
@@ -84,13 +85,13 @@ def _order(order: int, n: int) -> int:
 
 
 def _shift(theta: float) -> float:
-    if isinstance(theta, bool) or not isinstance(theta, numbers.Real) or not 0 <= theta < 1:
+    if not (real(theta) and 0 <= float(theta) < 1):
         raise ValueError(f"output_shift must be a number from 0 to below 1, got {theta!r}")
     return float(theta)
 
 
 def _eps(eps: float) -> float:
-    if isinstance(eps, bool) or not isinstance(eps, numbers.Real) or not MACHINE <= eps <= MAX_EPS:
+    if not (real(eps) and MACHINE <= float(eps) <= MAX_EPS):
         raise ValueError(f"eps must be between machine epsilon ({MACHINE:.3g}) and {MAX_EPS:g}, got {eps!r}")
     return float(eps)
 

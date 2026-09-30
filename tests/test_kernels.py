@@ -92,13 +92,17 @@ def test_false_flags_are_named(kernel, message):
     [
         (power, (np.nan,), {"at": 0}, ValueError, "alpha must be a finite real number"),
         (power, (1j,), {"at": 0}, ValueError, "alpha must be a finite real number"),
+        (power, (True,), {"at": 0}, ValueError, "alpha must be a finite real number, got True"),
         (power, (1,), {"at": "y"}, TypeError, "at must be a number or a callable"),
+        (power, (1,), {"at": True}, TypeError, "at must be a number or a callable of y, got True"),
         (power, (1,), {"at": np.inf}, ValueError, "at must be finite"),
         (power, (-1,), {"at": 1j, "odd": True}, ValueError, "the odd version needs a real point"),
+        (power, (1,), {"at": 0, "odd": "no"}, TypeError, "odd must be True or False, got 'no'"),
         (power, (1,), {"at": 0, "logs": -1}, ValueError, "logs must be an integer >= 0"),
         (power, (1,), {"at": 0, "logs": 1.5}, ValueError, "logs must be an integer >= 0"),
         (Term, (1.0, "r"), {}, TypeError, "factors of a term must come from power"),
         (Term, (1j,), {}, ValueError, "coefficient must be a real number or a callable"),
+        (Term, (True,), {}, ValueError, "coefficient must be a real number or a callable of \\(y, r\\), got True"),
         (Term, (1.0,), {"support": "r >= y"}, ValueError, "support must be"),
         (Kernel, (), {}, ValueError, "a kernel needs at least one term"),
         (Kernel, (lambda _y, _r: 1.0,), {}, TypeError, "the terms of a kernel must come from Term"),
@@ -111,6 +115,11 @@ def test_false_flags_are_named(kernel, message):
 def test_declarations_reject(make, args, kwargs, error, message):
     with pytest.raises(error, match=message):
         make(*args, **kwargs)
+
+
+def test_flags_take_numpy_booleans():
+    assert power(-1, at=0, odd=np.True_).odd is True
+    assert Kernel(Term(1.0), difference=np.True_).difference is True
 
 
 def test_coefficient_must_return_real_values():

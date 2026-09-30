@@ -1,13 +1,14 @@
 """Grids (spec Section 7): nodes t_j = t0 + j h, uniform in t, and points r_j = phi(t_j) under a map."""
 
 import math
-import operator
 from collections.abc import Callable
 from dataclasses import Field, dataclass, field, replace
 from typing import Any, ClassVar, Self
 
 import numpy as np
 from scipy.special import exprel
+
+from openconv.checks import count, finite, positive
 
 type Function = Callable[..., np.ndarray]
 
@@ -94,28 +95,6 @@ def shifted_exponential(r0: float) -> Map:
     )
 
 
-def _positive(name: str, x: float) -> float:
-    if not (math.isfinite(x) and x > 0):
-        raise ValueError(f"{name} must be a positive finite number, got {x!r}")
-    return float(x)
-
-
-def _finite(name: str, x: float) -> float:
-    if not math.isfinite(x):
-        raise ValueError(f"{name} must be a finite number, got {x!r}")
-    return float(x)
-
-
-def _count(n: int) -> int:
-    try:
-        count = operator.index(n)
-    except TypeError:
-        count = 0
-    if isinstance(n, bool) or count < MIN_NODES:
-        raise ValueError(f"n must be an integer >= {MIN_NODES}, got {n!r}")
-    return count
-
-
 class Grid:
     """n nodes t_j = t0 + j h and their points r_j = phi(t_j) (spec Section 7)."""
 
@@ -138,8 +117,8 @@ class Grid:
         return replace(self, t0=self.t0 + theta * self.h)
 
     def _check(self) -> None:
-        object.__setattr__(self, "h", _positive("h", self.h))
-        object.__setattr__(self, "n", _count(self.n))
+        object.__setattr__(self, "h", positive("h", self.h))
+        object.__setattr__(self, "n", count("n", self.n, MIN_NODES))
 
 
 @dataclass(frozen=True)
@@ -154,7 +133,7 @@ class Uniform(Grid):
 
     def __post_init__(self) -> None:
         self._check()
-        object.__setattr__(self, "start", _finite("start", self.start))
+        object.__setattr__(self, "start", finite("start", self.start))
         object.__setattr__(self, "t0", self.start)
         object.__setattr__(self, "map", linear())
 
@@ -174,7 +153,7 @@ class Log(Grid):
 
     def __post_init__(self) -> None:
         self._check()
-        object.__setattr__(self, "r0", _positive("r0", self.r0))
+        object.__setattr__(self, "r0", positive("r0", self.r0))
         object.__setattr__(self, "t0", 0.0)
         object.__setattr__(self, "map", exponential(self.r0))
 
@@ -194,8 +173,8 @@ class Sinh(Grid):
 
     def __post_init__(self) -> None:
         self._check()
-        object.__setattr__(self, "r0", _positive("r0", self.r0))
-        object.__setattr__(self, "t0", _finite("t0", self.t0))
+        object.__setattr__(self, "r0", positive("r0", self.r0))
+        object.__setattr__(self, "t0", finite("t0", self.t0))
         object.__setattr__(self, "map", hyperbolic(self.r0))
 
 
@@ -211,8 +190,8 @@ class Atomic(Grid):
 
     def __post_init__(self) -> None:
         self._check()
-        object.__setattr__(self, "r0", _positive("r0", self.r0))
-        object.__setattr__(self, "t0", _finite("t0", self.t0))
+        object.__setattr__(self, "r0", positive("r0", self.r0))
+        object.__setattr__(self, "t0", finite("t0", self.t0))
         object.__setattr__(self, "map", shifted_exponential(self.r0))
 
 
@@ -232,7 +211,7 @@ class Mapped(Grid):
         if not all(callable(f) for f in (self.phi, self.dphi, self.inverse)):
             raise TypeError("phi, dphi and inverse must be callables")
         self._check()
-        object.__setattr__(self, "t0", _finite("t0", self.t0))
+        object.__setattr__(self, "t0", finite("t0", self.t0))
         object.__setattr__(self, "map", Map(self.phi, self.dphi, self.inverse))
         r = self.r
         if not (np.all(np.isfinite(r)) and np.all(np.diff(r) > 0)):

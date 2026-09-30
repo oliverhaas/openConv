@@ -221,6 +221,7 @@ The weight engine knows nothing of grids, kernels or data. The backends know not
 ```
 src/openconv/
   __init__.py      Conv, Kernel, Term, power, log, Form, grids, kernels
+  checks.py        input checks shared by grids, kernels and plans
   grids.py         maps and grids
   kernels/         Kernel, Term and factors; built-in catalogue; Fitted; Sampled
   forms.py

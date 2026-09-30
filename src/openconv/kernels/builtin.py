@@ -1,35 +1,21 @@
 """The built-in kernels (spec Section 6.5), declared by terms and factors as a user would declare them."""
 
-import math
-import numbers
-
 import numpy as np
 from scipy.special import rgamma
 
+from openconv.checks import count, positive
 from openconv.kernels.terms import Kernel, Term, power
-
-
-def _positive(name: str, x: float) -> float:
-    if isinstance(x, bool) or not isinstance(x, numbers.Real) or not (math.isfinite(x) and x > 0):
-        raise ValueError(f"{name} must be a positive finite number, got {x!r}")
-    return float(x)
-
-
-def _count(name: str, n: int) -> int:
-    if isinstance(n, bool) or not isinstance(n, numbers.Integral) or n < 0:
-        raise ValueError(f"{name} must be an integer >= 0, got {n!r}")
-    return int(n)
 
 
 def gaussian(sigma: float) -> Kernel:
     """Kernel 1: exp(-(y - r)^2 / (2 sigma^2)), with no singular points."""
-    s = _positive("sigma", sigma)
+    s = positive("sigma", sigma)
     return Kernel(Term(lambda y, r: np.exp(-((y - r) ** 2) / (2 * s**2))), difference=True)
 
 
 def causal_exponential(tau: float) -> Kernel:
     """Kernel 5: exp(-(y - r) / tau) for r < y, a jump at y."""
-    t = _positive("tau", tau)
+    t = positive("tau", tau)
 
     def coefficient(y: np.ndarray, r: np.ndarray) -> np.ndarray:
         with np.errstate(over="ignore"):  # far past y, outside the support
@@ -45,7 +31,7 @@ def running_integral() -> Kernel:
 
 def riemann_liouville(nu: float) -> Kernel:
     """Kernel 8: (y - r)^(nu - 1) / Gamma(nu) for r < y, a one-sided power at y that meets the grid start."""
-    v = _positive("nu", nu)
+    v = positive("nu", nu)
     return Kernel(Term(float(rgamma(v)), power(v - 1, at=lambda y: y)), support="r < y", difference=True)
 
 
@@ -68,7 +54,7 @@ def cormack(n: int) -> Kernel:
 
     The factor r^(1 - n) is declared at 0: the zero of 2r for n = 0, and a pole of order n - 1 for n >= 2.
     """
-    m = _count("n", n)
+    m = count("n", n, 0)
 
     def coefficient(y: np.ndarray, r: np.ndarray) -> np.ndarray:
         before, now = np.ones_like(y), y  # P_0 and P_1, with P_j = r^j T_j(y / r) = 2y P_(j-1) - r^2 P_(j-2)
@@ -86,7 +72,7 @@ def cormack(n: int) -> Kernel:
 
 def erdelyi_kober(nu: float) -> Kernel:
     """Kernel 15: 2r (r^2 - y^2)^(nu - 1) / Gamma(nu) for r > y, powers at y and -y, with the zero of 2r at 0 declared."""
-    v = _positive("nu", nu)
+    v = positive("nu", nu)
     return Kernel(
         Term(2 * float(rgamma(v)), power(1, at=0), power(v - 1, at=lambda y: y), power(v - 1, at=lambda y: -y)),
         support="r > y",
