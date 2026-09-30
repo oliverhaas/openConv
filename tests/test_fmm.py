@@ -1,6 +1,8 @@
 """The FMM backend (spec Section 11): far and near pairs of boxes, and the sum against the dense backend."""
 
+import gc
 import time
+import weakref
 
 import numpy as np
 import pytest
@@ -527,6 +529,17 @@ def test_the_near_field_off_a_layout_keeps_12_bytes_per_term():
     assert isinstance(close, Sparse)
     matrix = close.matrix
     assert nbytes(matrix, set()) == 12 * matrix.nnz + 4 * (len(points.targets) + 1)
+
+
+def test_an_fmm_keeps_no_reference_to_the_planner():
+    """The kernel serves the setup only; the planner it is a method of holds about 5 kB per output."""
+    sites = Sites(builtin.abel(), SINH, order=0, theta=0.25, result=RESULT)
+    fmm = FMM(sites.rule().points, EPS)
+    planner = weakref.ref(sites)
+    del sites
+    gc.collect()
+    assert planner() is None
+    assert np.isfinite(fmm.apply(data(N))).all()
 
 
 @pytest.mark.slow

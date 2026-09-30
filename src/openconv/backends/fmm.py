@@ -240,6 +240,7 @@ class FMM:
         self.rates = tuple(sorted({left, right}))
         self.sides = (self.rates.index(left), self.rates.index(right))
         self.far, self.near = self.traverse(points)
+        del self.kernel  # it serves the setup only, and a method of the planner would keep the planner alive
         self.left = np.ones(len(points.targets)) if points.scale is None else np.asarray(points.scale, float)
         self.right = np.asarray(points.weights, float)
         self.close: Blocks | Sparse | Diagonals
