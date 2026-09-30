@@ -134,6 +134,16 @@ def infinite_at_half(_y, r):
         return 1 / (r - 0.5)
 
 
+def overflowing(_y, r):
+    with np.errstate(over="ignore"):
+        return np.exp(800 * r)
+
+
+def nan_below_half(_y, r):
+    with np.errstate(invalid="ignore"):
+        return np.sqrt(r - 0.5)
+
+
 @pytest.mark.parametrize(
     ("args", "kwargs", "error", "message"),
     [
@@ -170,7 +180,25 @@ def infinite_at_half(_y, r):
             (oc.Kernel(oc.Term(infinite_at_half)), GRID),
             {},
             ValueError,
-            r"not finite at y = 0, r = 0\.5, away from its declared points",
+            r"not finite at y = 0, r = 0\.5, away from its declared points: declare the point with power or log$",
+        ),
+        (
+            (oc.Kernel(oc.Term(overflowing)), GRID),
+            {},
+            ValueError,
+            r"the kernel overflows at y = 0, r = 0\.9: scale it into the range of float64$",
+        ),
+        (
+            (oc.Kernel(oc.Term(nan_below_half)), GRID),
+            {},
+            ValueError,
+            r"the kernel is NaN at y = 0, r = 0: its coefficient must have a finite value there$",
+        ),
+        (
+            (oc.Kernel(oc.Term(infinite_at_half), support="r < y"), GRID),
+            {},
+            ValueError,
+            r"coefficient of a term is not finite at y = 0\.35, r = 0\.5, past the support of the term: stencils reach",
         ),
     ],
     ids=[
@@ -194,6 +222,9 @@ def infinite_at_half(_y, r):
         "value",
         "flags",
         "not-finite",
+        "overflow",
+        "nan",
+        "past-the-support",
     ],
 )
 def test_conv_rejects(args, kwargs, error, message):

@@ -10,7 +10,7 @@ from scipy import sparse
 from openconv.backends import Points
 from openconv.forms import Form
 from openconv.grids import Grid
-from openconv.kernels.terms import Kernel, Power, Term
+from openconv.kernels.terms import Kernel, Power, Term, inside
 from openconv.weights import tables
 from openconv.weights.problem import Earlier, Factor, Problem, check_convergent
 
@@ -320,11 +320,29 @@ class Sites:
                 u = u * power(y, r)
         bad = ~np.isfinite(u)
         if bad.any():
-            raise ValueError(
-                f"the kernel is not finite at y = {y:.6g}, r = {r[bad][0]:.6g}, away from its declared points:"
-                " declare the point with power or log",
-            )
+            raise self.not_finite(i, int(nodes[bad][0]), self.kernel.terms[site.term])
         return u
+
+    def not_finite(self, i: int, j: int, term: Term | None = None) -> ValueError:
+        """The error for a value at output i and node j that is not finite, by its cause (spec Section 13)."""
+        y, t, r = self.y[i], self.grid.t[j], self.grid.r[j]
+        value = self.kernel if term is None else term.coefficient_at
+        with np.errstate(all="ignore"):
+            here, *near = value(y, np.array([r, *self.grid.map.phi(t + np.array([-0.25, 0.25]) * self.grid.h)]))
+        where = f"y = {y:.6g}, r = {r:.6g}"
+        support = "all" if term is None else self.kernel.support_of(term)
+        if not np.isfinite(here) and r != y and not inside(support, y, r):
+            return ValueError(
+                f"the coefficient of a term is not finite at {where}, past the support of the term: stencils reach"
+                " a few nodes past its boundary, so the coefficient must be finite and smooth there too",
+            )
+        if np.isnan(here):
+            return ValueError(f"the kernel is NaN at {where}: its coefficient must have a finite value there")
+        if np.isinf(here) and not np.isfinite(near).all():
+            return ValueError(f"the kernel overflows at {where}: scale it into the range of float64")
+        return ValueError(
+            f"the kernel is not finite at {where}, away from its declared points: declare the point with power or log",
+        )
 
     def kernel_in_t(self, s: np.ndarray, t: np.ndarray) -> np.ndarray:
         """The kernel in t, with the data form, phi' and 1/R (spec 10, step 8)."""
@@ -356,10 +374,7 @@ class Sites:
                 v = term(y, r) * self.data(r) * grid.map.dphi(grid.t[j]) * self.scale[i]
             bad = ~np.isfinite(v)
             if bad.any():
-                raise ValueError(
-                    f"the kernel is not finite at y = {y[bad][0]:.6g}, r = {r[bad][0]:.6g}, away from its declared"
-                    " points: declare the point with power or log",
-                )
+                raise self.not_finite(int(i[bad][0]), int(j[bad][0]), term)
             rows.append(i)
             cols.append(j)
             vals.append(h * share * v)

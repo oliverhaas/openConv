@@ -56,10 +56,7 @@ class Conv:
         try:
             self._backend = choose(backend, rule.points)
         except NotFiniteError as err:
-            raise ValueError(
-                f"the kernel is not finite at y = {sites.y[err.target]:.6g}, r = {grid.r[err.source]:.6g},"
-                " away from its declared points: declare the point with power or log",
-            ) from err
+            raise sites.not_finite(err.target, err.source) from err
         self._corrections = rule.corrections
         self._n = grid.n
         self.y = sites.y
