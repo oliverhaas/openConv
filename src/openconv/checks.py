@@ -13,16 +13,26 @@ def real(x: object) -> TypeGuard[numbers.Real]:
     return isinstance(x, numbers.Real) and not isinstance(x, bool)
 
 
+def as_float(name: str, x: numbers.Real) -> float:
+    """x as a float, with a ValueError rather than an OverflowError for a number beyond the range of float64."""
+    try:
+        return float(x)
+    except OverflowError:
+        raise ValueError(f"{name} lies beyond the range of float64") from None
+
+
 def finite(name: str, x: float) -> float:
-    if not (real(x) and math.isfinite(x)):
+    v = as_float(name, x) if real(x) else math.nan
+    if not math.isfinite(v):
         raise ValueError(f"{name} must be a finite real number, got {x!r}")
-    return float(x)
+    return v
 
 
 def positive(name: str, x: float) -> float:
-    if not (real(x) and math.isfinite(x) and float(x) > 0):
+    v = as_float(name, x) if real(x) else math.nan
+    if not (math.isfinite(v) and v > 0):
         raise ValueError(f"{name} must be a positive finite number, got {x!r}")
-    return float(x)
+    return v
 
 
 def count(name: str, n: int, least: int) -> int:

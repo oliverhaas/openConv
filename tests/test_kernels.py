@@ -93,9 +93,11 @@ def test_false_flags_are_named(kernel, message):
         (power, (np.nan,), {"at": 0}, ValueError, "alpha must be a finite real number"),
         (power, (1j,), {"at": 0}, ValueError, "alpha must be a finite real number"),
         (power, (True,), {"at": 0}, ValueError, "alpha must be a finite real number, got True"),
+        (power, (10**400,), {"at": 0}, ValueError, "alpha lies beyond the range of float64"),
         (power, (1,), {"at": "y"}, TypeError, "at must be a number or a callable"),
         (power, (1,), {"at": True}, TypeError, "at must be a number or a callable of y, got True"),
         (power, (1,), {"at": np.inf}, ValueError, "at must be finite"),
+        (power, (1,), {"at": -(10**400)}, ValueError, "at lies beyond the range of float64"),
         (power, (-1,), {"at": 1j, "odd": True}, ValueError, "the odd version needs a real point"),
         (power, (1,), {"at": 0, "odd": "no"}, TypeError, "odd must be True or False, got 'no'"),
         (power, (1,), {"at": 0, "logs": -1}, ValueError, "logs must be an integer >= 0"),
@@ -103,6 +105,7 @@ def test_false_flags_are_named(kernel, message):
         (Term, (1.0, "r"), {}, TypeError, "factors of a term must come from power"),
         (Term, (1j,), {}, ValueError, "coefficient must be a real number or a callable"),
         (Term, (True,), {}, ValueError, "coefficient must be a real number or a callable of \\(y, r\\), got True"),
+        (Term, (10**400,), {}, ValueError, "the coefficient lies beyond the range of float64"),
         (Term, (1.0,), {"support": "r >= y"}, ValueError, "support must be"),
         (Kernel, (), {}, ValueError, "a kernel needs at least one term"),
         (Kernel, (lambda _y, _r: 1.0,), {}, TypeError, "the terms of a kernel must come from Term"),
@@ -110,6 +113,7 @@ def test_false_flags_are_named(kernel, message):
         (Kernel, (Term(1.0),), {"support": "left"}, ValueError, "support must be"),
         (Kernel, (Term(1.0),), {"difference": 1}, TypeError, "difference must be True or False"),
         (Kernel, (Term(1.0),), {"homogeneous": np.inf}, ValueError, "homogeneous must be None or a finite real"),
+        (Kernel, (Term(1.0),), {"homogeneous": 10**400}, ValueError, "homogeneous lies beyond the range of float64"),
     ],
 )
 def test_declarations_reject(make, args, kwargs, error, message):

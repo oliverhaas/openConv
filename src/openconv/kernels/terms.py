@@ -8,7 +8,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from openconv.checks import count, finite, flag, real
+from openconv.checks import as_float, count, finite, flag, real
 
 type Point = float | complex | Callable[[np.ndarray], np.ndarray]
 type Coefficient = float | Callable[[np.ndarray, np.ndarray], np.ndarray | float]
@@ -52,7 +52,7 @@ def power(alpha: float, at: Point, *, odd: bool | np.bool_ = False, logs: int = 
     odd, logs = flag("odd", odd), count("logs", logs, 0)
     point = at
     if not callable(at):
-        z = complex(at)
+        z = complex(as_float("at", at)) if real(at) else complex(at)
         if not cmath.isfinite(z):
             raise ValueError(f"at must be finite, got {at!r}")
         if odd and z.imag != 0:
@@ -90,7 +90,9 @@ class Term:
     support: str | None
 
     def __init__(self, coefficient: Coefficient, *factors: Power, support: str | None = None) -> None:
-        if not (callable(coefficient) or (real(coefficient) and math.isfinite(coefficient))):
+        if not (
+            callable(coefficient) or (real(coefficient) and math.isfinite(as_float("the coefficient", coefficient)))
+        ):
             raise ValueError(f"the coefficient must be a real number or a callable of (y, r), got {coefficient!r}")
         for factor in factors:
             if not isinstance(factor, Power):
@@ -140,7 +142,7 @@ class Kernel:
                 raise TypeError(f"the terms of a kernel must come from Term, got {term!r}")
         if value is not None and not callable(value):
             raise TypeError(f"value must be a callable of (y, r) or None, got {value!r}")
-        if homogeneous is not None and not (real(homogeneous) and math.isfinite(homogeneous)):
+        if homogeneous is not None and not (real(homogeneous) and math.isfinite(as_float("homogeneous", homogeneous))):
             raise ValueError(f"homogeneous must be None or a finite real number, got {homogeneous!r}")
         object.__setattr__(self, "terms", terms)
         object.__setattr__(self, "value", value)

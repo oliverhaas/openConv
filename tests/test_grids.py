@@ -1,5 +1,7 @@
 """Grids and maps (spec Section 7): nodes, maps, complex inverses, difference quotients and output grids."""
 
+from fractions import Fraction
+
 import numpy as np
 import pytest
 
@@ -88,12 +90,15 @@ def test_log_output_grid_is_a_fixed_ratio():
         (grids.Uniform, {"h": np.inf}, ValueError, "h must be a positive finite number"),
         (grids.Uniform, {"h": True}, ValueError, "h must be a positive finite number, got True"),
         (grids.Uniform, {"h": "0.1"}, ValueError, "h must be a positive finite number, got '0.1'"),
+        (grids.Uniform, {"h": 10**400}, ValueError, "h lies beyond the range of float64"),
         (grids.Uniform, {"n": 1}, ValueError, "n must be an integer >= 2"),
         (grids.Uniform, {"n": 2.5}, ValueError, "n must be an integer >= 2"),
         (grids.Uniform, {"start": np.nan}, ValueError, "start must be a finite real number"),
         (grids.Uniform, {"start": 1j}, ValueError, r"start must be a finite real number, got 1j"),
+        (grids.Uniform, {"start": -(10**400)}, ValueError, "start lies beyond the range of float64"),
         (grids.Log, {"r0": 0.0}, ValueError, "r0 must be a positive finite number"),
         (grids.Log, {"r0": None}, ValueError, "r0 must be a positive finite number, got None"),
+        (grids.Log, {"r0": Fraction(10**400, 3)}, ValueError, "r0 lies beyond the range of float64"),
         (grids.Sinh, {"r0": -1.0}, ValueError, "r0 must be a positive finite number"),
         (grids.Sinh, {"t0": False}, ValueError, "t0 must be a finite real number, got False"),
         (grids.Atomic, {"t0": np.inf}, ValueError, "t0 must be a finite real number"),
