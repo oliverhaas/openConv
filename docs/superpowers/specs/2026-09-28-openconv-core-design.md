@@ -654,7 +654,7 @@ The planner runs in Python, once per `Conv`. It takes these steps:
 
    The backend sums $\omega_j \tilde K(s_i, t_j) f_j / R(y_i)$ over the remaining pairs, with the support applied.
 
-**Plan time.** Planning takes $0.2$ to $1$ ms per output in M3: $50$ s at $n = 10^5$ for Abel's kernel on a Log grid and $100$ s on a Sinh grid, against $13$ and $15$ ms per execute. For Abel's kernel most of it goes to the rows in $1/n$ (Section 9.3), which the engine interpolates at 40 digits once per output. M4 interpolates them for all sites at once.
+**Plan time.** Planning takes $0.2$ to $1$ ms per output in M3: $50$ s at $n = 10^5$ for Abel's kernel on a Log grid and $100$ s on a Sinh grid, against $13$ and $15$ ms per execute. For Abel's kernel most of it goes to the rows in $1/n$ (Section 9.3), which the engine interpolates at 40 digits once per output. M4 interpolates them for all sites at once. The planner also holds Python objects per output while it plans: for Abel's kernel on a Sinh grid at $n = 10^6$ planning takes $13$ min and peaks at $7.9$ GB, and the plan keeps $1.3$ GB after it, $1.3$ kB per output. Sites held in arrays would lower that peak; M4 takes it up with the rows in $1/n$.
 
 $C$ is a `scipy.sparse` CSR matrix with about $k$ entries per site and a few sites per output.
 
@@ -696,7 +696,7 @@ The merged FMM works as follows:
 
   The floor is the largest of $\varepsilon$, $4u$ and the float64 noise of the samples. Samples of one sign whose logarithms spread over $S$ carry the noise $(c S + 1)\, u$, where $c$ is the size of the coordinates in box widths: $(\lvert b - a \rvert + 1)/2$ on a Toeplitz form, and the largest box centre plus $w$, over $w$, otherwise. Below that floor no split helps (check T).
 
-  All other pairs are split down to the leaves and become near field. A pair whose kernel is zero at the nodes and on a $3 \times 3$ grid over the pair, edges included, drops out. That is how kernel values that underflow drop out, as in 2020, before the limit on the shift splits them. So does a pair whose points all lie outside a support that all the terms share: the maps increase, so $r > y$ where $t > s$, and the least target and the largest source of the pair decide.
+  All other pairs are split down to the leaves and become near field. A pair whose kernel is zero at the nodes and on a $3 \times 3$ grid over the pair, edges included, drops out. That is how kernel values that underflow drop out, as in 2020, before the limit on the shift splits them. So does a pair whose points all lie outside a support that all the terms share, also when it holds left-out pairs, since their terms are zero there: the maps increase, so $r > y$ where $t > s$, and the least target and the largest source of the pair decide.
 - **Far and near.** The far field and the near field apply separately, and each leaf lists its near zone as intervals in $t$. v1 uses their sum; v2 needs the far field first (Section 19). The near field is a block per offset of leaves on a Toeplitz form, less a sparse matrix of the terms at left-out pairs; a dense block per pair of leaves on a layout otherwise; and a sparse matrix off a layout.
 - **Sharing.** Operators are shared on a Toeplitz form: the terms are $\ell_i\, c(t_j - s_i)\, \rho_j$ with $\rho_j = h\, S(r_j)$, and $0$ where the weight is $0$. Then one operator serves every far pair of a level with the same rate and offset $b - a$. There are two such forms:
   - difference kernels on Uniform grids, with $c(v) = K(0, v)$ and $\ell_i = 1/R(y_i)$;
