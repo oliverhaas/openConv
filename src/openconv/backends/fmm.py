@@ -524,8 +524,9 @@ def blocks(points: Points, tree: Tree, near: Pairs) -> tuple[Blocks, Pair | None
             v = points.kernel(s[i][:, :, None], t[j][:, None, :])
         values[lo : lo + CHUNK] = np.where(keep, v, 0.0)
     rows, cols = (np.asarray(x, int) for x in points.left_out)
-    at = np.searchsorted(_key(tree.depth, a, b), _key(tree.depth, rows // size, cols // size))
-    values[at, rows % size, cols % size] = 0.0
+    keys, held = _key(tree.depth, a, b), _key(tree.depth, rows // size, cols // size)
+    kept = np.isin(held, keys)  # a pair outside the support drops out, and its terms are zero already
+    values[np.searchsorted(keys, held[kept]), rows[kept] % size, cols[kept] % size] = 0.0
     pair, ii, jj = np.nonzero(~np.isfinite(values))
     boxes, starts = np.unique(a, return_index=True)
     return Blocks(boxes, starts, b, values, 2**tree.depth), _first(a[pair] * size + ii, b[pair] * size + jj)

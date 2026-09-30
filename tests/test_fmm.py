@@ -421,6 +421,16 @@ def test_pairs_outside_the_support_drop_out():
     assert_close(points, fmm, data(3000))
 
 
+def test_a_left_out_pair_outside_the_support_changes_no_kept_term():
+    """On a Sinh grid through r = 0, Abel's point -y sits on nodes where r < y, in pairs of leaves that drop out."""
+    points = rule(builtin.abel(), grids.Sinh(r0=0.01, h=8 / N, n=N, t0=-1000 * 8 / N), 0.0)
+    rows, cols = points.left_out
+    assert np.any(np.asarray(points.sources)[cols] < np.asarray(points.targets)[rows])
+    fmm = FMM(points, EPS)
+    assert isinstance(fmm.close, Blocks)
+    assert_close(points, fmm, data(N))
+
+
 @pytest.mark.parametrize(
     ("kernel", "grid"),
     [(builtin.abel(), SINH), (builtin.abel(), LOG), (builtin.causal_exponential(0.01), UNIFORM)],
