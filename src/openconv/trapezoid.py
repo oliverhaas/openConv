@@ -278,6 +278,16 @@ class Sites:
             alone = all(converges(Factor(p.alpha, odd=p.odd), on) for p, _ in groups[x])
             if x == i + self.shift and len(groups[x]) > 1 and alone:  # the points meet only at the output
                 hint = f": an output_shift such as output_shift={self.other} moves the outputs off the points"
+            elif (
+                x == i + self.shift
+                and x in (0, self.grid.n - 1)
+                and self.kernel.support_of(self.kernel.terms[index]) == "all"
+                and converges(place.factor, (1, -1))
+            ):
+                hint = (
+                    ": a principal value needs both sides of its point, and an output_shift such as"
+                    f" output_shift={self.other} moves the outputs off the grid ends"
+                )
             raise ValueError(
                 f"the integral diverges at y = {self.y[i]:.6g}: the exponents at r = {place.sigma:.6g}"
                 f" add up to {float(place.factor.alpha):g}{hint}",

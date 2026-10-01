@@ -52,6 +52,16 @@ def logarithmic() -> Kernel:
     return Kernel(Term(1.0, log(at=lambda y: y)), difference=True)
 
 
+def hilbert() -> Kernel:
+    """Kernel 10: 1 / (pi (y - r)), a principal value at y."""
+    return Kernel(Term(-1 / math.pi, power(-1, at=lambda y: y, odd=True)), difference=True)
+
+
+def finite_hilbert() -> Kernel:
+    """Kernel 11: 1 / (pi (y - r)) on a grid from -1 to 1, where the principal value meets the ends."""
+    return hilbert()
+
+
 def abel() -> Kernel:
     """Kernel 12: 2r / sqrt(r^2 - y^2) for r > y, powers at y and -y, with the zero of 2r at 0 declared."""
     return Kernel(

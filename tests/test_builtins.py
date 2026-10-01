@@ -1,4 +1,4 @@
-"""The built-in kernels 1 and 5 to 9 (spec Sections 3, 6.5 and 14): formulas, references and orders on Uniform."""
+"""The built-in kernels 1 and 5 to 11 (spec Sections 3, 6.5 and 14): formulas, references and orders on Uniform."""
 
 import math
 from dataclasses import dataclass
@@ -32,7 +32,10 @@ class Case:
     reference: Callable
     alpha: float  # the exponent of the least regular site: criterion 2 predicts the order k + 1 + alpha
     steps: dict[int, float]  # the coarse step for each order, past the data resolution and above rounding
+    lo: float = 0.0  # the grid runs from lo to hi
+    hi: float = L
     logs: int = 0  # the log factors at the least regular site, whose power of |log h| divides the error
+    thetas: tuple[float, ...] = THETAS  # a principal value takes the outputs off the nodes
 
 
 def gaussian_reference(y):
@@ -56,6 +59,11 @@ def riesz_reference(y):
 def logarithmic_reference(y):
     """The integral of log|y - r| e^r over r from 0 to L, in exponential integrals."""
     return mp.e**L * mp.log(L - y) - mp.exp(y) * mp.ei(L - y) - mp.log(y) + mp.exp(y) * mp.ei(-y)
+
+
+def hilbert_reference(y, lo=0, hi=L):
+    """The principal value of the integral of e^r / (pi (y - r)) over r from lo to hi, in exponential integrals."""
+    return -mp.exp(y) / mp.pi * (mp.ei(hi - y) - mp.ei(lo - y))
 
 
 CASES = {
@@ -108,11 +116,31 @@ CASES = {
         {2: 1 / 32, 6: 1 / 32, 10: 1 / 6},
         logs=1,
     ),
+    "hilbert": Case(
+        oc.kernels.hilbert(),
+        np.exp,
+        lambda y, r: mp.exp(r) / (mp.pi * (y - r)),
+        hilbert_reference,
+        -1.0,
+        {2: 1 / 32, 6: 1 / 32, 10: 1 / 7},
+        thetas=(0.5,),
+    ),
+    "finite_hilbert": Case(
+        oc.kernels.finite_hilbert(),
+        np.exp,
+        lambda y, r: mp.exp(r) / (mp.pi * (y - r)),
+        lambda y: hilbert_reference(y, -1, 1),
+        -1.0,
+        {2: 1 / 32, 6: 1 / 32, 10: 1 / 7},
+        lo=-1.0,
+        hi=1.0,
+        thetas=(0.5,),
+    ),
 }
 
 
-def uniform(h):
-    return oc.grids.Uniform(h=h, n=round(L / h) + 1)
+def uniform(case, h):
+    return oc.grids.Uniform(h=h, n=round((case.hi - case.lo) / h) + 1, start=case.lo)
 
 
 @pytest.fixture(autouse=True, scope="module")
@@ -124,14 +152,18 @@ def _moments():
             for case in CASES.values()
             for k, h in case.steps.items()
             for step in (h, h / 2)
-            for theta in THETAS
-            for p in Sites(case.kernel, uniform(step), order=k, theta=theta).needed()
+            for theta in case.thetas
+            for p in Sites(case.kernel, uniform(case, step), order=k, theta=theta).needed()
         ],
     )
 
 
 def order(coarse, fine):
     return math.log2(coarse / fine)
+
+
+def pole(y, r):
+    return np.where(y == r, np.nan, 1 / (np.pi * (y - r)))
 
 
 @pytest.mark.parametrize(
@@ -150,6 +182,8 @@ def order(coarse, fine):
             lambda y, r: np.where(r < y, (y - r) ** 1.5 / (0.75 * math.sqrt(math.pi)), 0),
         ),
         (oc.kernels.logarithmic(), lambda y, r: np.log(np.abs(y - r))),
+        (oc.kernels.hilbert(), pole),
+        (oc.kernels.finite_hilbert(), pole),
     ],
     ids=[
         "gaussian",
@@ -159,13 +193,15 @@ def order(coarse, fine):
         "riemann_liouville",
         "riemann_liouville-2.5",
         "logarithmic",
+        "hilbert",
+        "finite_hilbert",
     ],
 )
 def test_builtins_are_their_formulas(kernel, formula):
     with np.errstate(divide="ignore", invalid="ignore"):
         expected = formula(Y, R)
         got = kernel(Y, R)
-    assert np.allclose(got, expected, rtol=1e-15, atol=0)
+    assert np.allclose(got, expected, rtol=1e-15, atol=0, equal_nan=True)
     assert kernel.difference
     kernel.check_flags(np.linspace(0.05, 2.0, 9), np.linspace(0.02, 2.5, 11))
 
@@ -189,14 +225,28 @@ def test_builtins_reject(make, value, message):
         make(value)
 
 
+def quadrature(case, y):
+    """mpmath's integral of K f over the grid; the pieces at equal distances on both sides of y go in one integrand.
+
+    That makes the principal value of the Hilbert kernels an ordinary integral.
+    """
+
+    def g(r):
+        return case.integrand(y, r)
+
+    if case.kernel.support == "r < y":
+        return mp.quad(g, [case.lo, y])
+    d = min(y - case.lo, case.hi - y)
+    return mp.quad(g, [case.lo, y - d]) + mp.quad(g, [y + d, case.hi]) + mp.quad(lambda s: g(y - s) + g(y + s), [0, d])
+
+
 @pytest.mark.parametrize("y", [0.3, 1.7])
 @pytest.mark.parametrize("name", CASES)
 def test_reference_agrees_with_quadrature(name, y):
     case = CASES[name]
     with mp.workdps(60):  # the endpoint singularity of kernel 8 costs quadrature half the digits
-        v = mp.mpf(y)
-        quad = mp.quad(lambda r: case.integrand(v, r), [0, v] if case.kernel.support == "r < y" else [0, v, L])
-        assert abs(case.reference(v) / quad - 1) < 1e-31  # 9.1e-33 for kernel 8 at y = 1.7
+        v = case.lo + mp.mpf(y) / L * (case.hi - case.lo)
+        assert abs(case.reference(v) / quadrature(case, v) - 1) < 1e-31  # 9.1e-33 for kernel 8 at y = 1.7
 
 
 def errors(case, h, k, theta):
@@ -204,9 +254,9 @@ def errors(case, h, k, theta):
 
     Each is relative to the larger of |exact| and h sum |K f|, over |log h| to the power of the logs.
     """
-    grid = uniform(h)
+    grid = uniform(case, h)
     conv = oc.Conv(case.kernel, grid, order=k, output_shift=theta)
-    inside = (conv.y > 0) & (conv.y < L)
+    inside = (conv.y > case.lo) & (conv.y < case.hi)
     y, f = conv.y[inside], case.data(grid.r)
     with mp.workdps(30):
         exact = np.array([float(case.reference(mp.mpf(v))) for v in y])
@@ -214,13 +264,12 @@ def errors(case, h, k, theta):
         terms = case.kernel(y[:, None], grid.r[None, :]) * f
     size = h * np.abs(np.where(np.isfinite(terms), terms, 0.0)).sum(axis=1)
     error = np.abs(conv.execute(f)[inside] - exact) / np.maximum(np.abs(exact), size) / abs(math.log(h)) ** case.logs
-    start, end = y <= D, y >= L - D
+    start, end = y <= case.lo + D, y >= case.hi - D
     return error[start].max(), error[end].max(), error[~(start | end)].max()
 
 
-@pytest.mark.parametrize("theta", THETAS)
+@pytest.mark.parametrize(("name", "theta"), [(name, theta) for name, case in CASES.items() for theta in case.thetas])
 @pytest.mark.parametrize("k", [2, 6, 10])
-@pytest.mark.parametrize("name", CASES)
 def test_orders_on_the_natural_grid(name, k, theta):
     """Criterion 3 within D of each grid end and criterion 2 away from them, between the steps h and h/2."""
     case = CASES[name]

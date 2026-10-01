@@ -229,6 +229,15 @@ def nan_below_half(_y, r):
             r"not finite at y = 0, r = 0\.5, away from its declared points: declare the point with power or log$",
         ),
         (
+            (oc.kernels.hilbert(), GRID),
+            {},
+            ValueError,
+            (
+                r"the integral diverges at y = 0: the exponents at r = 0 add up to -1: a principal value needs both"
+                r" sides of its point, and an output_shift such as output_shift=0\.5 moves the outputs off the grid ends$"
+            ),
+        ),
+        (
             (oc.Kernel(oc.Term(overflowing)), GRID),
             {},
             ValueError,
@@ -275,6 +284,7 @@ def nan_below_half(_y, r):
         "value",
         "flags",
         "not-finite",
+        "principal-value-at-an-end",
         "overflow",
         "factor-overflow",
         "nan",
