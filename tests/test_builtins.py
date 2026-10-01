@@ -1,4 +1,4 @@
-"""The built-in kernels 1 and 5 to 11 (spec Sections 3, 6.5 and 14): formulas, references and orders on Uniform."""
+"""The built-in kernels 1 and 4 to 11 (spec Sections 3, 6.5 and 14): formulas, references and orders on Uniform."""
 
 import math
 from dataclasses import dataclass
@@ -18,6 +18,7 @@ if TYPE_CHECKING:
 Y = np.array([[0.3], [1.1], [2.0]])
 R = np.array([[0.1, 0.7, 1.1, 1.6, 2.4]])
 SIGMA = TAU = NU = ALPHA = 0.5
+KAPPA = 2.0
 L, D = 3.0, 0.5  # the grid runs from 0 to L, and outputs within D of an end are near it
 THETAS = (0.0, 0.5)
 
@@ -42,6 +43,13 @@ def gaussian_reference(y):
     """The integral of exp(-(y - r)^2 / (2 sigma^2) - r^2) over r from 0 to L."""
     c, m = 1 + 1 / (2 * SIGMA**2), y / (1 + 2 * SIGMA**2)  # the exponent is -c (r - m)^2 - c m (y - m)
     return mp.exp(-c * m * (y - m)) * mp.sqrt(mp.pi / c) / 2 * (mp.erf(mp.sqrt(c) * (L - m)) + mp.erf(mp.sqrt(c) * m))
+
+
+def exponential_reference(y, kappa=KAPPA, lo=0, hi=L):
+    """The integral of exp(-kappa |y - r| - r^2) over r from lo to hi, in erfc, which keeps its digits at large kappa."""
+    below = mp.exp(-kappa * y) * (mp.erfc(kappa / 2 - min(y, hi)) - mp.erfc(kappa / 2 - lo)) if y > lo else 0
+    above = mp.exp(kappa * y) * (mp.erfc(max(y, lo) + kappa / 2) - mp.erfc(hi + kappa / 2)) if y < hi else 0
+    return mp.sqrt(mp.pi) / 2 * mp.exp(kappa**2 / 4) * (below + above)
 
 
 def causal_reference(y):
@@ -74,6 +82,14 @@ CASES = {
         gaussian_reference,
         0.0,
         {2: 1 / 32, 6: 1 / 32, 10: 1 / 8},
+    ),
+    "exponential": Case(
+        oc.kernels.exponential(KAPPA),
+        lambda r: np.exp(-(r**2)),
+        lambda y, r: mp.exp(-KAPPA * abs(y - r) - r**2),
+        exponential_reference,
+        0.0,  # the kink gives k + 2 (rule 5), but the grid ends give k + 1 at every output
+        {2: 1 / 32, 6: 1 / 32, 10: 1 / 4},
     ),
     "causal_exponential": Case(
         oc.kernels.causal_exponential(TAU),
@@ -143,17 +159,34 @@ def uniform(case, h):
     return oc.grids.Uniform(h=h, n=round((case.hi - case.lo) / h) + 1, start=case.lo)
 
 
+def line(h):
+    """The grid from -6 to 6, on which exp(-r^2) is below rounding at the ends."""
+    return oc.grids.Uniform(h=h, n=round(12 / h) + 1, start=-6.0)
+
+
+LINE = {2: 1 / 16, 6: 1 / 16}  # the coarse steps of kernel 4 on the line
+POINT = oc.Form(oc.power(0.5, at=0))  # the data sqrt(r) exp(-r^2)
+
+
 @pytest.fixture(autouse=True, scope="module")
 def _moments():
     """The moments of every plan below, computed in parallel: Conv computes what is missing one by one."""
+    plans = [
+        (case.kernel, uniform(case, step), k, theta, None)
+        for case in CASES.values()
+        for k, h in case.steps.items()
+        for step in (h, h / 2)
+        for theta in case.thetas
+    ]
+    plans += [
+        (CASES["exponential"].kernel, line(s), k, t, None) for k, h in LINE.items() for s in (h, h / 2) for t in THETAS
+    ]
+    plans += [(CASES["exponential"].kernel, uniform(CASES["exponential"], 1 / 64), 6, 0.0, POINT)]
     prefetch(
         [
             p
-            for case in CASES.values()
-            for k, h in case.steps.items()
-            for step in (h, h / 2)
-            for theta in case.thetas
-            for p in Sites(case.kernel, uniform(case, step), order=k, theta=theta).needed()
+            for kernel, grid, k, theta, data in plans
+            for p in Sites(kernel, grid, order=k, theta=theta, data=data).needed()
         ],
     )
 
@@ -170,6 +203,7 @@ def pole(y, r):
     ("kernel", "formula"),
     [
         (oc.kernels.gaussian(0.5), lambda y, r: np.exp(-2 * (y - r) ** 2)),
+        (oc.kernels.exponential(2.0), lambda y, r: np.exp(-2 * np.abs(y - r))),
         (oc.kernels.causal_exponential(0.5), lambda y, r: np.where(r < y, np.exp(2 * (r - y)), 0.0)),
         (oc.kernels.running_integral(), lambda y, r: np.where(r < y, 1.0, 0.0)),
         (oc.kernels.riesz(0.5), lambda y, r: np.abs(y - r) ** -0.5),
@@ -187,6 +221,7 @@ def pole(y, r):
     ],
     ids=[
         "gaussian",
+        "exponential",
         "causal_exponential",
         "running_integral",
         "riesz",
@@ -212,6 +247,7 @@ def test_builtins_are_their_formulas(kernel, formula):
         (oc.kernels.gaussian, 0.0, "sigma must be a positive finite number, got 0.0"),
         (oc.kernels.gaussian, np.inf, "sigma must be a positive finite number, got inf"),
         (oc.kernels.gaussian, "1", "sigma must be a positive finite number, got '1'"),
+        (oc.kernels.exponential, 0.0, "kappa must be a positive finite number, got 0.0"),
         (oc.kernels.causal_exponential, -1.0, "tau must be a positive finite number, got -1.0"),
         (oc.kernels.riesz, 0, "alpha must be a number between 0 and 1, got 0"),
         (oc.kernels.riesz, 1.0, "alpha must be a number between 0 and 1, got 1.0"),
@@ -279,3 +315,41 @@ def test_orders_on_the_natural_grid(name, k, theta):
     assert order(start, start_fine) >= k - 0.3
     assert order(end, end_fine) >= k - 0.3
     assert order(far, far_fine) >= k + 1 + case.alpha - 0.3
+
+
+@pytest.mark.parametrize("theta", THETAS)
+@pytest.mark.parametrize("k", LINE)
+def test_exponential_reaches_k_plus_2_at_its_kink(k, theta):
+    """Rule 5: away from grid ends the kink of kernel 4 gives the order k + 2, here with the data exp(-r^2)."""
+    errors = []
+    for h in (LINE[k], LINE[k] / 2):
+        grid = line(h)
+        conv = oc.Conv(CASES["exponential"].kernel, grid, order=k, output_shift=theta)
+        near = np.abs(conv.y) <= 1
+        with mp.workdps(30):
+            exact = np.array([float(exponential_reference(mp.mpf(v), lo=-mp.inf, hi=mp.inf)) for v in conv.y[near]])
+        errors.append(np.max(np.abs(conv.execute(np.exp(-(grid.r**2)))[near] / exact - 1)))
+    assert order(*errors) >= k + 2 - 0.3
+
+
+def test_exponential_keeps_its_digits_where_its_terms_cancel():
+    """At kappa L = 30 the terms of kernel 4 reach cosh(30) and cancel to exp(-30), so the rule takes value there."""
+    kernel, grid = oc.kernels.exponential(10.0), oc.grids.Uniform(h=1 / 64, n=193)
+    f = np.exp(-(grid.r**2))
+    with mp.workdps(30):
+        exact = np.array([float(exponential_reference(mp.mpf(v), 10)) for v in grid.r])
+    size = np.abs(kernel(grid.r[:, None], grid.r[None, :]) * f).sum(axis=1) / 64
+    by_terms = oc.Kernel(*kernel.terms, difference=True)
+    got = {k: oc.Conv(k, grid).execute(f) for k in (kernel, by_terms)}
+    assert np.max(np.abs(got[kernel] - exact) / np.maximum(np.abs(exact), size)) < 1e-6
+    assert np.max(np.abs(got[by_terms] - exact) / np.maximum(np.abs(exact), size)) > 0.1
+
+
+@pytest.mark.parametrize("kappa", [2.0, 20.0])
+def test_exponential_meets_a_data_point_at_the_output(kappa):
+    """At y = 0 the data point sqrt(r) lies on the kink: the site there ranks with the kink, and each term keeps its own."""
+    grid = uniform(CASES["exponential"], 1 / 64)
+    got = oc.Conv(oc.kernels.exponential(kappa), grid, data=POINT).execute(np.exp(-(grid.r**2)))[0]
+    with mp.workdps(30):
+        exact = mp.quad(lambda r: mp.exp(-kappa * r - r**2) * mp.sqrt(r), [0, L])
+    assert abs(got / float(exact) - 1) < 1e-5

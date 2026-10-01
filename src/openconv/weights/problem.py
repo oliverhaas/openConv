@@ -125,6 +125,19 @@ class Earlier:
         return Earlier(self.factor.moved(shift), self.sides, self.stencil, self.k)
 
 
+def summed(
+    sides: Sequence[int],
+    earlier: Sequence[tuple[Fraction, Sequence[int]]],
+) -> tuple[float | Fraction, float | Fraction]:
+    """The range that a site with these sides sums over, cut at the one-sided earlier sites (position, sides)."""
+    lo: float | Fraction = -float("inf") if -1 in sides else Fraction(0)
+    hi: float | Fraction = float("inf") if 1 in sides else Fraction(0)
+    for at, on in earlier:
+        if len(on) == 1:
+            lo, hi = (max(lo, at), hi) if at < 0 else (lo, min(hi, at))
+    return lo, hi
+
+
 def merge(factors: Sequence[Factor]) -> tuple[Factor, ...]:
     """Factors at the same point multiplied, trivial ones dropped, sorted by position."""
     at: dict[Fraction, Factor] = {}
@@ -200,12 +213,7 @@ class Problem:
     @property
     def range(self) -> tuple[float | Fraction, float | Fraction]:
         """The summed range: the site's sides, cut at the one-sided earlier sites."""
-        lo: float | Fraction = -float("inf") if -1 in self.sides else Fraction(0)
-        hi: float | Fraction = float("inf") if 1 in self.sides else Fraction(0)
-        for e in self.earlier:
-            if len(e.sides) == 1:
-                lo, hi = (max(lo, e.factor.at), hi) if e.factor.at < 0 else (lo, min(hi, e.factor.at))
-        return lo, hi
+        return summed(self.sides, [(e.factor.at, e.sides) for e in self.earlier])
 
     @property
     def logged(self) -> tuple[Factor, ...]:

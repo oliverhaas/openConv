@@ -389,9 +389,14 @@ LOG = grids.Log(r0=1e-4, h=12 / N, n=N)
 SINH = grids.Sinh(r0=0.01, h=8 / N, n=N)
 BUILT_INS = {
     "gaussian": (builtin.gaussian(0.05), UNIFORM, 0.25),
+    "exponential": (builtin.exponential(20.0), UNIFORM, 0.0),
     "causal-exponential": (builtin.causal_exponential(0.01), UNIFORM, 0.0),
     "running-integral": (builtin.running_integral(), UNIFORM, 0.5),
+    "riesz": (builtin.riesz(0.5), UNIFORM, 0.25),
     "riemann-liouville": (builtin.riemann_liouville(0.25), UNIFORM, 0.0),
+    "logarithmic": (builtin.logarithmic(), UNIFORM, 0.0),
+    "hilbert": (builtin.hilbert(), UNIFORM, 0.5),
+    "finite-hilbert": (builtin.finite_hilbert(), grids.Uniform(h=2 / N, n=N, start=-1.0), 0.5),
     "abel": (builtin.abel(), LOG, 0.25),
     "abel-inverse": (builtin.abel_inverse_kernel(), LOG, 0.5),
     "cormack": (builtin.cormack(3), LOG, 0.25),

@@ -17,6 +17,28 @@ def gaussian(sigma: float) -> Kernel:
     return Kernel(Term(lambda y, r: np.exp(-((y - r) ** 2) / (2 * s**2))), difference=True)
 
 
+def exponential(kappa: float) -> Kernel:
+    """Kernel 4: exp(-kappa |y - r|), a kink at y (rule 5): cosh(kappa (r - y)) - |r - y| sinh(kappa (r - y)) / (r - y).
+
+    value gives the kernel, which the rule takes wherever the terms would cancel.
+    """
+    k = positive("kappa", kappa)
+
+    def even(y: np.ndarray, r: np.ndarray) -> np.ndarray:
+        with np.errstate(over="ignore"):
+            return np.cosh(k * (r - y))
+
+    def kink(y: np.ndarray, r: np.ndarray) -> np.ndarray:
+        x = k * (r - y)
+        with np.errstate(over="ignore", invalid="ignore"):
+            return -k * np.where(x == 0, 1.0, np.sinh(x) / np.where(x == 0, 1.0, x))
+
+    def value(y: np.ndarray, r: np.ndarray) -> np.ndarray:
+        return np.exp(-k * np.abs(r - y))
+
+    return Kernel(Term(even), Term(kink, power(1, at=lambda y: y)), value=value, difference=True)
+
+
 def causal_exponential(tau: float) -> Kernel:
     """Kernel 5: exp(-(y - r) / tau) for r < y, a jump at y."""
     t = positive("tau", tau)

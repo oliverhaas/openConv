@@ -110,6 +110,16 @@ def test_log_data_point_on_the_stencil_of_the_output_is_exact_for_polynomials():
         assert abs(got[i] - exact) < 1e-14
 
 
+def test_kink_past_the_grid_end_goes_into_u():
+    """At theta = 1/2 the last output and its kink lie past the grid end: every site takes the kink in u (spec 9.1)."""
+    kernel = Kernel(Term(1.0, power(1, at=lambda y: y)))
+    y = GRID.shifted(0.5).r
+    got = apply(planned(kernel, GRID, theta=0.5, data=Form(power(0.5, at=0))), poly(GRID.r, POLY[:5]))
+    for i, v in enumerate(y):
+        exact = quad(lambda r, v=v: abs(r - v) * mp.sqrt(r) * poly(r, POLY[:5]), *sorted({0.0, min(v, 1.0), 1.0}))
+        assert abs(got[i] - exact) < 1e-14
+
+
 @pytest.mark.parametrize("start", [0.0, 0.05])
 def test_abel_points_beyond_the_range_join_the_site_at_y(start):
     """0 and -y lie left of the summed range: the site at y holds them, and the far end leaves them in u (spec 9.1)."""
@@ -266,6 +276,20 @@ def infinite_beyond(y):
             NotImplementedError,
             "the point r = 1.025 lies outside .* arrive in M4, and output_shift=0 keeps the outputs on the grid$",
         ),
+        (
+            Kernel(Term(1.0, power(1, at=0.2)), support="r < y"),
+            GRID,
+            {"data": Form(power(0.5, at=0))},
+            NotImplementedError,
+            r"the kink at r = 0\.2 lies outside the range of the integral but within the stencil of a site \(y = 0\.05\): such points arrive in M4$",
+        ),
+        (
+            Kernel(Term(1.0, power(1, at=0.75)), support="r < y"),
+            GRID,
+            {"data": Form(power(0.5, at=0))},
+            NotImplementedError,
+            r"the kink at r = 0\.75 lies outside the range of the integral but within the stencil of a site \(y = 0\.65\): such points arrive in M4$",
+        ),
     ],
     ids=[
         "unmappable",
@@ -277,6 +301,8 @@ def infinite_beyond(y):
         "limit-row-shifted",
         "two-sided-outside",
         "past-the-end-outside",
+        "kink-in-a-data-stencil",
+        "kink-in-a-range-end-stencil",
     ],
 )
 def test_planner_rejects(kernel, grid, kwargs, error, message):
@@ -296,6 +322,28 @@ def test_planning_maps_each_node_a_few_times_only():
     mapped[0] = 0
     Sites(Kernel(Term(1.0), support="r < y"), grid).rule()
     assert mapped[0] < 20 * grid.n
+
+
+def sites_at(sites, i):
+    """The places and terms of the sites of output i."""
+    return {(s.held[0].x, s.term) for s in sites if s.output == i}
+
+
+def test_range_ends_of_every_term_merge_into_one_site():
+    """Kernel 4's terms meet at each grid end in one site of the kernel, whose u takes value (spec 9.1 and 10).
+
+    Where the kink lies in the stencil of a grid end, the terms hold different points there and keep their sites.
+    """
+    sites = Sites(builtin.exponential(2.0), GRID).sites
+    assert sites_at(sites, 10) == {(0, None), (10, 1), (20, None)}
+    assert sites_at(sites, 2) == {(0, 0), (0, 1), (2, 1), (20, None)}
+
+
+def test_data_points_of_every_term_merge_into_one_site():
+    """A data point merges like a grid end; on the kink at the output it ranks with the kink, so the terms keep theirs."""
+    sites = Sites(builtin.exponential(2.0), GRID, data=Form(power(0.5, at=0.0))).sites
+    assert sites_at(sites, 2) == {(0, None), (2, 1), (20, None)}
+    assert sites_at(sites, 0) == {(0, 0), (0, 1), (20, None)}
 
 
 UNIFORM = grids.Uniform(h=0.05, n=40, start=-1.0)

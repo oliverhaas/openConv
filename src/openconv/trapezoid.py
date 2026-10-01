@@ -14,7 +14,7 @@ from openconv.forms import Form
 from openconv.grids import Log, Uniform
 from openconv.kernels.terms import TOLERANCE, Kernel, Power, Term, inside
 from openconv.weights import tables
-from openconv.weights.problem import MAX_LOGS, Earlier, Factor, Problem, check_convergent
+from openconv.weights.problem import MAX_LOGS, Earlier, Factor, Problem, check_convergent, summed
 
 if TYPE_CHECKING:
     from openconv.grids import Grid, Map
@@ -23,7 +23,7 @@ EPS = 10 * np.finfo(float).eps
 MAX_EXP = math.log(np.finfo(float).max)  # e^u is finite below this
 SNAP = 1e-12  # in steps: points and nodes closer than this coincide (spec 10, step 7)
 DENOMINATOR = 1000  # an output shift within SNAP of a fraction with this denominator or less is that fraction
-KERNEL, DATA, END = 0, 1, 2  # the ranks of sites: kernel points, data points, then range ends (spec 9.1)
+KERNEL, DATA, KINK, END = 0, 1, 2, 3  # the ranks of sites: kernel points, data points, kinks, range ends (spec 9.1)
 
 type Declared = tuple[Power, bool]  # a factor, and whether the kernel declares it (else the data form)
 
@@ -51,6 +51,17 @@ class Place:
         """A product of the factors here, by default all of them, as one power to evaluate in u."""
         f = self.factor if factor is None else factor
         return Power(float(f.alpha), self.sigma, f.odd, f.logs)
+
+    @property
+    def kernel(self) -> Factor:
+        """The product of the kernel's factors here: the factors without the data factors."""
+        f, d = self.factor, self.data
+        return Factor(f.alpha - d.alpha, self.x, f.logs - d.logs, odd=f.odd != d.odd)
+
+    @property
+    def kink(self) -> bool:
+        """Whether the kernel's factors here are a polynomial on each side of the point (spec 6.2, rule 5)."""
+        return kinked(self.kernel.alpha, self.kernel.logs)
 
 
 @dataclass(frozen=True)
@@ -160,9 +171,11 @@ class Sites:
         left = {0, n - 1} | {int(x) for x in at.values() if x is not None and x.denominator == 1 and 0 <= x < n}
         if x_y.denominator == 1 and x_y < n and any(self.kernel.support_of(t) != "all" for t in self.kernel.terms):
             left.add(int(x_y))
+        groups = [grouped(d, at)[0] for d in self.declared]
+        kinks = {x for g in groups for x, group in g.items() if kinked(*kernel_power(group))}
         start = len(self.sites)
-        for index, declared in enumerate(self.declared):
-            self.term(i, index, declared, at, left)
+        for index in range(len(self.declared)):
+            self.term(i, index, at, kinks, left)
         self.merge(i, start)
         return left
 
@@ -176,8 +189,11 @@ class Sites:
             return Fraction(0), min(end, x_y)
         return Fraction(0), end
 
-    def place(self, i: int, x: Fraction, group: list[Declared]) -> Place:
-        """The place of the factors in group at x, or a range end if group is empty."""
+    def place(self, i: int, x: Fraction, group: list[Declared], *, kink: bool = False) -> Place:
+        """The place of the factors in group at x, or a range end if group is empty.
+
+        Data points rank with kinks where a term has a kink, so that every term orders its sites alike (spec 9.1).
+        """
         if group:
             sigma, tau, _ = self.located[group[0][0]]
             where, r = float(np.real(tau[i])), float(np.real(sigma[i]))
@@ -190,24 +206,27 @@ class Sites:
                 f"the log factors at r = {r:.6g} (y = {self.y[i]:.6g}) add up to {logs}, but a point takes at most"
                 f" {MAX_LOGS}",
             )
-        factor = product(group, x)
-        rank = END if factor.trivial else KERNEL if any(kernel for _, kernel in group) else DATA
-        return Place(x, where, r, factor, product(group, x, data=True), rank)
+        place = Place(x, where, r, product(group, x), product(group, x, data=True), DATA)
+        if place.factor.trivial:
+            return replace(place, rank=END)
+        if any(kernel for _, kernel in group):
+            return replace(place, rank=KINK if place.kink else KERNEL)
+        return replace(place, rank=KINK) if kink else place
 
     def term(
         self,
         i: int,
         index: int,
-        declared: list[Declared],
         at: dict[Power, Fraction | None],
+        kinks: set[Fraction],
         left: set[int],
     ) -> None:
         """The sites of one term at output i, and the left-out nodes where C adds the plain rule (spec 10, step 7)."""
         lo, hi = self.span(self.kernel.terms[index], i + self.shift)
         if lo >= hi:
             return
-        groups, far = grouped(declared, at)
-        places = {x: self.place(i, x, group) for x, group in groups.items()}
+        groups, far = grouped(self.declared[index], at)
+        places = {x: self.place(i, x, group, kink=x in kinks) for x, group in groups.items()}
         if self.skips(i, index, groups, places, (lo, hi)):
             return
         for j in sorted(left):
@@ -234,24 +253,79 @@ class Sites:
         inner += [self.place(i, x, []) for x in span if x not in places]
         outer = [p for x, p in places.items() if not lo <= x <= hi]
         ordered = sorted(inner, key=lambda p: (p.rank, p.x))
+        crossed = self.crossed(i, ordered, outer, span)
         done: list[tuple[Place, tuple[int, ...], tuple[int, ...]]] = []  # place, sides and stencil offsets
+        hulls: list[tuple[int, int]] = []
         for number, place in enumerate(ordered):
             on = sides(place.x, lo, hi)
-            own = place.factor.moved(place.x)
             earlier = [d for d in done if not d[0].factor.trivial]
-            before = [Earlier(q.factor.moved(place.x), s, o) for q, s, o in earlier]
-            theta = (-place.x) % 1
-            held = self.held(i, Problem(own, theta, on, before), place, outer, after=bool(earlier))
-            problem = Problem(own, theta, on, before, [q.factor.moved(place.x) for q in held])
+            if place.rank != END:
+                held = [q for q in outer if q not in crossed]
+            elif earlier:
+                held = []
+            else:
+                a, b = summed(on, [])
+                held = [q for q in outer if not a <= q.x - place.x <= b]
             loose = [q for q in outer if q not in held] + [q for q in ordered[number + 1 :] if not q.factor.trivial]
             bad = {int(q.x) for q in loose if q.x.denominator == 1 and q.factor.singular}
             base, offsets = self.stencil(i, place, bad)
+            hull = (base + offsets[0], base + offsets[-1])
+            hulls.append(hull)
+            kept: dict[Place, Place] = {}  # places whose kink goes into u, and their data factors, which stay in W
+            if place.rank == END:  # a range end is no earlier site of any other, so kinks off its stencil go into u
+                pairs = (*(d[0] for d in earlier), *held)
+                kept = {q: replace(q, factor=q.data) for q in pairs if q.kink and not hull[0] <= q.x <= hull[1]}
+                earlier = [(kept.get(q, q), s, o) for q, s, o in earlier if not kept.get(q, q).factor.trivial]
+                held = [kept.get(q, q) for q in held if not kept.get(q, q).factor.trivial]
+                loose += [replace(q, factor=q.kernel, data=Factor(0, q.x)) for q in kept]
+            before = [Earlier(q.factor.moved(place.x), s, o) for q, s, o in earlier]
+            own = place.factor.moved(place.x)
+            problem = Problem(own, (-place.x) % 1, on, before, [q.factor.moved(place.x) for q in held])
             done.append((place, on, offsets))
             mine = (place, *(q for q, _, _ in earlier), *held)
-            data = [q.power(q.data) for q in places.values() if q not in mine and not q.data.trivial]
+            data = [q.power(q.data) for q in places.values() if q not in (*mine, *kept) and not q.data.trivial]
             data += [p for p, kernel in far if not kernel]
             loose_powers = (*(q.power() for q in loose), *(p for p, _ in far))
             self.sites.append(Site(i, index, problem, base, offsets, mine, loose_powers, tuple(data)))
+        for q in crossed:
+            if any(a < q.x < b for a, b in hulls):
+                raise NotImplementedError(
+                    f"the kink at r = {q.sigma:.6g} lies outside the range of the integral but within the stencil"
+                    f" of a site (y = {self.y[i]:.6g}): such points arrive in M4",
+                )
+
+    def crossed(
+        self,
+        i: int,
+        ordered: list[Place],
+        outer: list[Place],
+        span: tuple[Fraction, Fraction],
+    ) -> list[Place]:
+        """The outside points on a side that a site other than a range end sums over (spec 9.1).
+
+        They go into u at every such site, since later sites rebuild the earlier ones with their own outside points;
+        only kinks can, being polynomials on the range.
+        """
+        lo, hi = span
+        cuts: list[tuple[Fraction, tuple[int, ...]]] = []
+        out: list[Place] = []
+        for place in ordered:
+            on = sides(place.x, lo, hi)
+            if place.rank != END:
+                a, b = summed(on, [(x - place.x, s) for x, s in cuts])
+                for q in outer:
+                    if a <= q.x - place.x <= b and q not in out:
+                        if not kinked(q.factor.alpha, q.factor.logs):
+                            hint = ", and output_shift=0 keeps the outputs on the grid" if q.x == i + self.shift else ""
+                            raise NotImplementedError(
+                                f"the point r = {q.sigma:.6g} lies outside the range of the integral but on a side"
+                                f" that the site at r = {place.sigma:.6g} sums over (y = {self.y[i]:.6g}): such"
+                                f" points arrive in M4{hint}",
+                            )
+                        out.append(q)
+            if not place.factor.trivial:
+                cuts.append((place.x, on))
+        return out
 
     def merge(self, i: int, start: int) -> None:
         """The sites of every term at a data point or range end as one site of the kernel, where they agree (spec 10).
@@ -331,21 +405,6 @@ class Sites:
         r = self.grid.map.phi(self.grid.t0 + x * self.grid.h)
         with np.errstate(all="ignore"):
             return bool(np.all(self.kernel.terms[index].coefficient_at(self.y[i], r) == 0))
-
-    def held(self, i: int, problem: Problem, place: Place, outer: list[Place], *, after: bool) -> list[Place]:
-        """The outside points a site holds (spec 9.1): all of them at a declared point, none at an end after sites."""
-        lo, hi = problem.range
-        beyond = [q for q in outer if not lo <= q.x - place.x <= hi]
-        if place.rank == END:
-            return [] if after else beyond
-        if len(beyond) < len(outer):
-            q = next(q for q in outer if q not in beyond)
-            hint = ", and output_shift=0 keeps the outputs on the grid" if q.x == i + self.shift else ""
-            raise NotImplementedError(
-                f"the point r = {q.sigma:.6g} lies outside the range of the integral but on a side that the site"
-                f" at r = {place.sigma:.6g} sums over (y = {self.y[i]:.6g}): such points arrive in M4{hint}",
-            )
-        return outer
 
     def stencil(self, i: int, place: Place, bad: set[int]) -> tuple[int, tuple[int, ...]]:
         """The node at or right of the site, and k nodes around it inside the grid as offsets from it (spec 9.1).
@@ -625,6 +684,17 @@ def product(group: list[Declared], x: Fraction, *, data: bool = False) -> Factor
     alpha = sum((Fraction(p.alpha) for p, _ in group), Fraction(0))
     odd = sum(p.odd for p, _ in group) % 2 == 1
     return Factor(alpha, x, sum(p.logs for p, _ in group), odd=odd)
+
+
+def kernel_power(group: list[Declared]) -> tuple[Fraction, int]:
+    """The exponent and the log power of the kernel's factors in group."""
+    kernel = [p for p, k in group if k]
+    return sum((Fraction(p.alpha) for p in kernel), Fraction(0)), sum(p.logs for p in kernel)
+
+
+def kinked(alpha: Fraction, logs: int) -> bool:
+    """Whether |xi|^alpha (log|xi|)^logs is a polynomial on each side of its point: a positive integer power, no logs."""
+    return logs == 0 and alpha > 0 and alpha.denominator == 1
 
 
 def shape(site: Site) -> tuple[object, ...]:
