@@ -38,8 +38,6 @@ def later(problem: Problem) -> list[Mp]:
     """A later site: sums between the sites less the integrals, the sides beyond, and the earlier sites' weights."""
     sites = {Fraction(0): problem.factor} | {e.factor.at: e.factor for e in problem.earlier}
     factors = [f for f in (*sites.values(), *problem.outside) if not f.trivial]
-    if any(f.alpha <= -1 for f in sites.values()) or any(f.logs for f in factors):
-        raise NotImplementedError("principal values and log factors at later sites arrive in M4")
     points = sorted(sites)
     parts = [correction(problem, idx) for idx in range(len(problem.earlier))]  # first, as they refuse bad nodes
     parts += [segment(factors, b0, b1, problem.theta) for b0, b1 in pairwise(points)]
@@ -67,9 +65,10 @@ def segment(factors: list[Factor], b0: Fraction, b1: Fraction, theta: Fraction) 
 
 
 def integral(factors: list[Factor], b0: Fraction, b1: Fraction) -> list[Mp]:
-    """int_b0^b1 W xi^m: Beta functions if only the ends hold factors, else tanh-sinh from each end to the middle."""
+    """int_b0^b1 W xi^m: Beta functions if only the ends hold factors, without logs or principal values, else
+    tanh-sinh from each end to the middle."""
     ends = [next((f for f in factors if f.at == b), Factor(0, b)) for b in (b0, b1)]
-    if all(f.at in (b0, b1) for f in factors):
+    if all(f.at in (b0, b1) for f in factors) and not any(f.logs or f.alpha == -1 for f in ends):
         a0, a1 = num(ends[0].alpha), num(ends[1].alpha)
         ln, o = num(b1 - b0), num(b0)
         c = (-1 if ends[1].odd else 1) * ln ** (a0 + a1 + 1)
@@ -80,16 +79,33 @@ def integral(factors: list[Factor], b0: Fraction, b1: Fraction) -> list[Mp]:
 
 
 def half(factors: list[Factor], end: Factor, s: int, length: Fraction) -> list[Mp]:
-    """int W xi^m over length steps from the end's point in direction s, with xi = at + s v^q so the end is smooth."""
-    q = 1 / (1 + min(num(end.alpha), 0))
+    """int W xi^m over length steps from the end's point in direction s, with xi = at + s v^q so the end is smooth.
+
+    At a principal value it is the finite part, which drops the powers of log eps as side() does.
+    """
     others = [f for f in factors if f.at != end.at]
-    sgn, e, a = -1 if end.odd and s < 0 else 1, num(end.at), num(end.alpha)
+    sgn, e, a, logs, ln = -1 if end.odd and s < 0 else 1, num(end.at), num(end.alpha), end.logs, num(length)
+    if end.alpha == -1:
+
+        def g(v: Mp, m: int) -> Mp:
+            x = e + s * v
+            return value(others, x) * x**m
+
+        out = []
+        for m in range(COUNT):
+            g0 = g(CTX.zero, m)
+            head = g0 * CTX.log(ln) ** (logs + 1) / (logs + 1)
+            rest = CTX.quad(lambda v, m=m, g0=g0: (CTX.log(v) ** logs if logs else 1) * (g(v, m) - g0) / v, [0, ln])
+            out.append(sgn * (head + rest))
+        return out
+    q = 1 / (1 + min(a, 0))
 
     def f(v: Mp, m: int) -> Mp:
         x = e + s * v**q
-        return q * v ** (q * (1 + a) - 1) * value(others, x) * x**m
+        w = q * v ** (q * (1 + a) - 1) * value(others, x) * x**m
+        return w * (q * CTX.log(v)) ** logs if logs else w
 
-    return [sgn * CTX.quad(lambda v, m=m: f(v, m), [0, num(length) ** (1 / q)]) for m in range(COUNT)]
+    return [sgn * CTX.quad(lambda v, m=m: f(v, m), [0, ln ** (1 / q)]) for m in range(COUNT)]
 
 
 def correction(problem: Problem, idx: int) -> list[Mp]:

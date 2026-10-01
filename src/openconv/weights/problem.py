@@ -66,8 +66,8 @@ class Factor:
 
     @property
     def singular(self) -> bool:
-        """No finite value at its point: a negative exponent, or a jump."""
-        return self.alpha < 0 or (self.alpha == 0 and self.odd)
+        """No finite value at its point: a negative exponent, a jump or a log without a power that cancels it."""
+        return self.alpha < 0 or (self.alpha == 0 and (self.odd or self.logs > 0))
 
     def moved(self, shift: Fraction) -> Factor:
         """The same factor with xi measured from shift."""

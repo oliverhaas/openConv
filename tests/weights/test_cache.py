@@ -120,8 +120,9 @@ def test_cache_files_follow_the_umask(fresh):
 
 def test_prefetch_keeps_what_it_found_before_a_failure(fresh):
     good = Problem(Factor(Fraction(-1, 3)), Fraction(1, 3))
-    bad = Problem(Factor(-1, odd=True), earlier=(Earlier(Factor(Fraction(-1, 2), -10), (1, -1), range(-2, 4)),))
-    with pytest.raises(NotImplementedError):  # a principal value next to another point arrives in M4
+    wide = Earlier(Factor(Fraction(-1, 2), -30), (1, -1), range(-10, 11))  # 21 nodes, but COUNT moments
+    bad = Problem(Factor(Fraction(-1, 2)), earlier=(wide,))
+    with pytest.raises(ValueError, match=r"k must lie in 1\.\.20"):
         prefetch([good, bad], workers=1)
     assert (fresh / f"{good.key}.npy").exists()
 

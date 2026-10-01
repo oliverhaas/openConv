@@ -25,6 +25,13 @@ FAMILIES = {
     "plain": lambda g, t: Problem(Factor(-HALF), t, (1,), outside=(Factor(-HALF, -g),)),
     "y2": lambda g, t: Problem(Factor(-HALF), t, (1,), outside=(Factor(-2, -g), Factor(-HALF, -2 * g))),
     "end": lambda g, t: Problem(Factor(0), t, (-1,), earlier=(Earlier(Factor(-HALF, -g), (1,), s_plus(6)),)),
+    "logs": lambda g, t: Problem(Factor(-HALF, logs=1), t, (1,), outside=(Factor(-HALF, -g, logs=2),)),
+    "principal value": lambda g, t: Problem(
+        Factor(-1, odd=True),
+        t,
+        (1, -1),
+        earlier=(Earlier(Factor(-HALF, -g), (1, -1), s_plus(6)),),
+    ),
 }
 
 
@@ -36,13 +43,16 @@ def both(*cases):
 @pytest.mark.parametrize(("alpha", "theta"), both((-HALF, HALF), (-THIRD, THIRD), (-HALF, 0), (HALF, 0), (HALF, HALF)))
 def test_abel_plana_matches_hurwitz(alpha, theta):
     a, al = first_node(theta, 1), num(alpha)
-    plana = [abel_plana(lambda x, m=m: x ** (al + m), a, alpha) for m in range(COUNT)]
+    plana = [abel_plana(lambda x, m=m: x**m, a, alpha) for m in range(COUNT)]
     assert worst(plana, [hurwitz(-al - m, num(a), 0) for m in range(COUNT)]) < 1e-38
 
 
 @pytest.mark.parametrize(
     ("family", "theta"),
-    both(("lin", HALF), ("end", 0), ("lin", 0), ("plain", 0), ("plain", HALF), ("y2", 0), ("y2", HALF), ("end", HALF)),
+    [
+        *both(("lin", HALF), ("end", 0), ("lin", 0), ("plain", 0), ("plain", HALF), ("y2", 0), ("y2", HALF)),
+        *both(("logs", HALF), ("principal value", 0), ("end", HALF), ("logs", 0), ("principal value", HALF)),
+    ],
 )
 def test_series_matches_abel_plana_where_it_takes_over(family, theta, monkeypatch):
     """At 30 steps, the smallest gap of the large-gap series (check O)."""
@@ -50,6 +60,14 @@ def test_series_matches_abel_plana_where_it_takes_over(family, theta, monkeypatc
     series = compute(problem)
     monkeypatch.setattr(routes, "SERIES_GAP", math.inf)
     assert worst(series, compute(problem)) < 1e-36
+
+
+def test_value_holds_the_logs():
+    """W at a node: the power times its logs, 0 on a point with a positive exponent, refused on a bare log."""
+    assert routes.value([Factor(HALF, logs=2)], num(4)) == 2 * CTX.log(4) ** 2
+    assert routes.value([Factor(HALF, logs=2)], CTX.zero) == 0
+    with pytest.raises(ValueError, match="lies on a point with exponent 0, where the weight is infinite"):
+        routes.value([Factor(0, logs=1)], CTX.zero)
 
 
 SAMPLES = {

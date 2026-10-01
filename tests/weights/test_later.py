@@ -125,10 +125,92 @@ def test_data_point_series_matches_abel_plana(gap, monkeypatch):
     assert max(abs(a - b) / abs(b) for a, b in zip(series, plana, strict=True)) < 1e-38
 
 
-def test_later_site_with_a_principal_value_is_not_implemented():
-    earlier = (Earlier(Factor(-HALF, -10), (1, -1), s_plus(K)),)
-    with pytest.raises(NotImplementedError):
-        compute(Problem(Factor(-1, odd=True), 0, (1, -1), earlier=earlier))
+def principal_value(gap):
+    """The principal value 1 / (r - c) at a later site, gap steps right of the kernel point |xi|^(-1/2)."""
+    return Problem(
+        Factor(-1, odd=True),
+        0,
+        (1, -1),
+        earlier=(Earlier(Factor(-HALF, -gap), (1, -1), y_stencil(gap, -1)),),
+    )
+
+
+def hilbert_data_error(gap, h):
+    """PV int |y - r|^(-1/2) e^(-r^2) / (r - c) dr with c = 1/2 and y = c - gap h: relative error of the rule."""
+    c = CTX.mpf(1) / 2
+    y = c - gap * h
+
+    def u(x):
+        return CTX.exp(-((c + x * h) ** 2))
+
+    def g(r):
+        return abs(y - r) ** -HALF * CTX.exp(-(r**2))
+
+    span = int(12 / h)
+    t = CTX.fsum(u(x) / x / CTX.sqrt(abs(x + gap)) for x in range(-span, span) if x not in (0, -gap))
+    sty = y_stencil(gap, -1)
+    dy = solve(moments(Problem(Factor(-HALF))), sty, 0)
+    dc = solve(moments(principal_value(gap)), s_plus(K), 0)
+    corrections = CTX.fsum(d * u(j - gap) / (j - gap) for d, j in zip(dy, sty, strict=True))
+    corrections += CTX.fsum(d * u(j) for d, j in zip(dc, s_plus(K), strict=True))
+    rule = h**-HALF * (t + corrections)
+    d = (c - y) / 2  # the principal value pairs r = c - s and c + s
+    exact = CTX.quad(lambda r: g(r) / (r - c), [-CTX.inf, y, c - d]) + CTX.quad(
+        lambda r: g(r) / (r - c),
+        [c + d, CTX.inf],
+    )
+    exact += CTX.quad(lambda s: (g(c + s) - g(c - s)) / s, [0, d])
+    return abs(rule / exact - 1)
+
+
+def test_later_principal_value_reaches_its_order():
+    """A principal value after a kernel point, its finite parts from both sides adding up: order k + 1 + alpha = k."""
+    prefetch([principal_value(6), principal_value(12)])
+    errors = [hilbert_data_error(gap, CTX.mpf(1) / steps) for gap, steps in ((6, 64), (12, 128))]
+    assert order(*errors) >= K - 0.3
+
+
+def log_point(gap, logs=1):
+    """The data point log|xi|, or 1 for logs=0, gap steps right of the kernel point |xi|^(-1/2)."""
+    return Problem(
+        Factor(0, logs=logs),
+        0,
+        (1, -1),
+        earlier=(Earlier(Factor(-HALF, -gap), (1, -1), y_stencil(gap, -1)),),
+    )
+
+
+def log_data_error(gap, h):
+    """int |y - r|^(-1/2) log|r - c| e^(-r^2) dr with c = 1/2 and y = c - gap h: relative error of the rule.
+
+    In steps from c, log|r - c| = log|xi| + log h: the site at c takes the weights of both parts.
+    """
+    c = CTX.mpf(1) / 2
+    y = c - gap * h
+    lh = CTX.log(h)
+
+    def u(x):
+        return CTX.exp(-((c + x * h) ** 2))
+
+    span = int(12 / h)
+    t = CTX.fsum(
+        (CTX.log(abs(x)) + lh) * u(x) / CTX.sqrt(abs(x + gap)) for x in range(-span, span) if x not in (0, -gap)
+    )
+    sty = y_stencil(gap, -1)
+    dy = solve(moments(Problem(Factor(-HALF))), sty, 0)
+    d1, d0 = (solve(moments(log_point(gap, logs)), s_plus(K), 0) for logs in (1, 0))
+    corrections = CTX.fsum(d * (CTX.log(abs(j - gap)) + lh) * u(j - gap) for d, j in zip(dy, sty, strict=True))
+    corrections += CTX.fsum((a + lh * b) * u(j) for a, b, j in zip(d1, d0, s_plus(K), strict=True))
+    rule = h**HALF * (t + corrections)
+    exact = CTX.quad(lambda r: abs(y - r) ** -HALF * CTX.log(abs(r - c)) * CTX.exp(-(r**2)), [-CTX.inf, y, c, CTX.inf])
+    return abs(rule / exact - 1)
+
+
+def test_log_data_point_reaches_the_order_of_the_kernel_point():
+    """The log's own term h^(k + 1) log h fades slowly (orders 5.2, 6.1, 6.3 from 32 steps): the test starts at 128."""
+    prefetch([log_point(gap, logs) for gap in (12, 24) for logs in (1, 0)])
+    errors = [log_data_error(gap, CTX.mpf(1) / steps) for gap, steps in ((12, 128), (24, 256))]
+    assert order(*errors) >= K + HALF - 0.3
 
 
 BAD_NODES = {  # an earlier site's node on the data point |xi|^(-1/2) at 0, behind derived problems fast and slow

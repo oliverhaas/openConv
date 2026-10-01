@@ -50,13 +50,19 @@ def hurwitz(s: Mp, a: Mp, logs: int) -> Mp:
 
 
 def value(factors: Sequence[Factor], x: Mp) -> Mp:
-    """The product of the factors at x, without their logs."""
+    """The product of the factors at x, with their logs; a factor with a positive exponent is 0 at its point."""
     v = CTX.one
     for f in factors:
         d = x - num(f.at)
-        if d == 0 and f.singular:
-            raise ValueError(f"a node at {x} lies on a point with exponent {f.alpha}, where the weight is infinite")
+        if d == 0:
+            if f.singular:
+                raise ValueError(f"a node at {x} lies on a point with exponent {f.alpha}, where the weight is infinite")
+            if f.alpha > 0:
+                return CTX.zero
+            continue
         v *= abs(d) ** num(f.alpha) * (CTX.sign(d) if f.odd else 1)
+        if f.logs:
+            v *= CTX.log(abs(d)) ** f.logs
     return v
 
 
@@ -82,33 +88,58 @@ def cut_sum(terms: Callable[[int], Mp]) -> Mp:
     return total
 
 
+def product(a: Sequence[Mp], b: Sequence[Mp]) -> list[Mp]:
+    """The first SERIES_TERMS coefficients of the product of two power series."""
+    return [CTX.fsum(a[i] * b[r - i] for i in range(r + 1)) for r in range(SERIES_TERMS)]
+
+
+def expansion(f: Factor, d: Fraction) -> list[Mp]:
+    """The Taylor coefficients in x of (x + d)^alpha (log(x + d))^logs / d^alpha, d > 0."""
+    dd, al = num(d), num(f.alpha)
+    c = [CTX.binomial(al, r) for r in range(SERIES_TERMS)]
+    if f.logs:
+        log = [CTX.log(dd)] + [CTX.mpf((-1) ** (r + 1)) / r for r in range(1, SERIES_TERMS)]
+        for _ in range(f.logs):
+            c = product(c, log)
+    return [x / dd**r for r, x in enumerate(c)]
+
+
 def series(own: Factor, far: Sequence[tuple[Fraction, Factor]], a: Fraction, sgn: int) -> list[Mp]:
-    """T_l, l < COUNT, of sgn x^alpha prod (x + d)^alpha_d x^l from the Taylor series of the far factors at x = 0."""
+    """T_l, l < COUNT, of sgn x^alpha (log x)^logs prod F_d(x) x^l from the Taylor series of the far factors at 0."""
     c = [CTX.one] + [CTX.zero] * (SERIES_TERMS - 1)
     scale = CTX.one
     for d, f in far:
-        dd, al = num(d), num(f.alpha)
-        b = [CTX.binomial(al, r) / dd**r for r in range(SERIES_TERMS)]
-        c = [CTX.fsum(c[i] * b[r - i] for i in range(r + 1)) for r in range(SERIES_TERMS)]
-        scale *= dd**al
+        c = product(c, expansion(f, d))
+        scale *= num(d) ** num(f.alpha)
     aa, al = num(a), num(own.alpha)
     zeta: dict[int, Mp] = {}
 
     def term(i: int, r: int) -> Mp:
         if i + r not in zeta:
-            zeta[i + r] = CTX.zeta(-al - i - r, aa)
+            zeta[i + r] = hurwitz(-al - i - r, aa, own.logs)
         return c[r] * zeta[i + r]
 
     return [sgn * scale * cut_sum(lambda r, i=i: term(i, r)) for i in range(COUNT)]
 
 
-def abel_plana(f: Callable[[Mp], Mp], a: Fraction, alpha: Fraction) -> Mp:
-    """reg[sum_{i >= 0} f(a + i) - int_0^inf f] for f analytic for Re x >= a and f ~ x^alpha at 0.
+def abel_plana(g: Callable[[Mp], Mp], a: Fraction, alpha: Fraction, logs: int = 0) -> Mp:
+    """reg[sum_{i >= 0} f(a + i) - int_0^inf f] for f = x^alpha (log x)^logs g, g analytic for Re x >= 0.
 
-    The head integral substitutes x = v^q, q = 1/(1 + alpha), since tanh-sinh keeps few digits on x^alpha.
+    The head integral substitutes x = v^q, q = 1/(1 + alpha), since tanh-sinh keeps few digits on x^alpha. At
+    alpha = -1 it is the finite part, which drops the powers of log eps as the Stieltjes constants do.
     """
-    aa, q = num(a), 1 / (1 + num(alpha))
-    head = CTX.quad(lambda v: f(v**q) * q * v ** (q - 1), [0, aa ** (1 / q)])
+    aa, al = num(a), num(alpha)
+
+    def f(x: Mp) -> Mp:
+        return x**al * (CTX.log(x) ** logs if logs else 1) * g(x)
+
+    if alpha == -1:
+        g0 = g(CTX.zero)
+        head = g0 * CTX.log(aa) ** (logs + 1) / (logs + 1)
+        head += CTX.quad(lambda x: (CTX.log(x) ** logs if logs else 1) * (g(x) - g0) / x, [0, aa])
+    else:
+        q = 1 / (1 + al)
+        head = CTX.quad(lambda v: q * ((q * CTX.log(v)) ** logs if logs else 1) * g(v**q), [0, aa ** (1 / q)])
     tail = CTX.quad(lambda t: CTX.im(f(aa + 1j * t)) / CTX.expm1(2 * CTX.pi * t), [0, CTX.inf])
     return f(aa) / 2 - 2 * tail - head
 
@@ -121,8 +152,6 @@ def side(origin: Fraction, s: int, a: Fraction, own: Factor, others: Sequence[Fa
     far = [(s * (origin - f.at), f) for f in others]
     if any(d <= 0 for d, _ in far):
         raise ValueError("a point lies in the summed range: it is a site of its own")
-    if any(f.logs for _, f in far) or (far and own.logs):
-        raise NotImplementedError("log factors next to other points arrive in M4")
     sgn = s ** (own.odd + sum(f.odd for _, f in far))
     if not far:
         t = [sgn * s**i * hurwitz(-num(own.alpha) - i, num(a), own.logs) for i in range(COUNT)]
@@ -130,15 +159,15 @@ def side(origin: Fraction, s: int, a: Fraction, own: Factor, others: Sequence[Fa
     if min(d for d, _ in far) >= SERIES_GAP:
         t = series(own, far, a, sgn)
         return shifted([s**i * x for i, x in enumerate(t)], origin)
-    if own.alpha <= -1:
-        raise NotImplementedError("principal values next to other points arrive in M4")
-    o, al = num(origin), num(own.alpha)
-    powers = [(num(d), num(f.alpha)) for d, f in far]
+    o = num(origin)
+    parts = [(num(d), num(f.alpha), f.logs) for d, f in far]
 
-    def w(x: Mp) -> Mp:
-        v = sgn * x**al
-        for d, e in powers:
+    def g(x: Mp) -> Mp:
+        v = CTX.mpf(sgn)
+        for d, e, logs in parts:
             v *= (x + d) ** e
+            if logs:
+                v *= CTX.log(x + d) ** logs
         return v
 
-    return [abel_plana(lambda x, m=m: w(x) * (o + s * x) ** m, a, own.alpha) for m in range(COUNT)]
+    return [abel_plana(lambda x, m=m: g(x) * (o + s * x) ** m, a, own.alpha, own.logs) for m in range(COUNT)]
