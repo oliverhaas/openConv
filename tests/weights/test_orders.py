@@ -27,9 +27,9 @@ def tolerance(measured):
 
 
 def corrections(sets, h, u, stencil):
-    """sum_j (sum_p (log h)^p set[p][j]) u(j): the weights in double, as the engine returns them."""
+    """sum_j (sum_p (log h)^p set[p][j]) u(j): the weights in double, as the engine returns them, at the site's log."""
     return CTX.fsum(
-        sum(CTX.log(h) ** p * CTX.mpf(s[i]) for p, s in enumerate(sets)) * u(j) for i, j in enumerate(stencil)
+        sum(CTX.log(h) ** sum(p) * CTX.mpf(s[i]) for p, s in sets.items()) * u(j) for i, j in enumerate(stencil)
     )
 
 
@@ -79,7 +79,7 @@ def mapped_error(k, steps):
         return CTX.exp(-phi(t)) * CTX.exp(t) / 10 / CTX.sqrt(slope)
 
     total = CTX.fsum(u(j) / CTX.sqrt(j) for j in range(1, 8 * steps))
-    (d,) = weights(Problem(Factor(-HALF), 0, (1,)), s_plus(k))
+    d = weights(Problem(Factor(-HALF), 0, (1,)), s_plus(k))[()]
     rule = CTX.sqrt(h) * (total + CTX.fsum(CTX.mpf(x) * u(j) for x, j in zip(d, s_plus(k), strict=True)))
     return abs(rule / (CTX.sqrt(CTX.pi) * CTX.exp(-phi(s))) - 1)
 
@@ -103,7 +103,7 @@ def abel_error(n, family):
     else:
         w, problem = (lambda j: 1 / CTX.sqrt(j * h)), Problem(Factor(-HALF), 0, (1,))
         exact = CTX.exp(-((n * h) ** 2) / 2) * CTX.besselk(0, (n * h) ** 2 / 2) / 2
-    (d,) = weights(problem, s_plus(K))
+    d = weights(problem, s_plus(K))[()]
     scale = 1 if family == "lin" else 1 / CTX.sqrt(h)
     rule = h * CTX.fsum(w(j) * u(j) for j in range(1, 640)) + h * scale * CTX.fsum(
         CTX.mpf(x) * u(j) for x, j in zip(d, s_plus(K), strict=True)

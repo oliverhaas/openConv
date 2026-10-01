@@ -62,7 +62,7 @@ def value(factors: Sequence[Factor], x: Mp) -> Mp:
             continue
         v *= abs(d) ** num(f.alpha) * (CTX.sign(d) if f.odd else 1)
         if f.logs:
-            v *= CTX.log(abs(d)) ** f.logs
+            v *= CTX.log(abs(d) / num(f.unit)) ** f.logs
     return v
 
 
@@ -74,10 +74,10 @@ def shifted(t: Sequence[Mp], origin: Fraction) -> list[Mp]:
     return [CTX.fsum(math.comb(m, i) * o ** (m - i) * t[i] for i in range(m + 1)) for m in range(len(t))]
 
 
-def cut_sum(terms: Callable[[int], Mp]) -> Mp:
+def cut_sum(terms: Callable[[int], Mp], length: int = SERIES_TERMS) -> Mp:
     """Sum of an asymptotic series, stopped when the envelope of term pairs grows or falls below eps of the sum."""
     total, last, envelope = CTX.zero, CTX.zero, CTX.inf
-    for r in range(SERIES_TERMS):
+    for r in range(length):
         t = terms(r)
         e = max(abs(t), abs(last))
         if r >= MIN_TERMS and (e > envelope or e <= CTX.eps * abs(total)):
@@ -94,11 +94,11 @@ def product(a: Sequence[Mp], b: Sequence[Mp]) -> list[Mp]:
 
 
 def expansion(f: Factor, d: Fraction) -> list[Mp]:
-    """The Taylor coefficients in x of (x + d)^alpha (log(x + d))^logs / d^alpha, d > 0."""
+    """The Taylor coefficients in x of (x + d)^alpha (log((x + d) / unit))^logs / d^alpha, d > 0."""
     dd, al = num(d), num(f.alpha)
     c = [CTX.binomial(al, r) for r in range(SERIES_TERMS)]
     if f.logs:
-        log = [CTX.log(dd)] + [CTX.mpf((-1) ** (r + 1)) / r for r in range(1, SERIES_TERMS)]
+        log = [CTX.log(dd / num(f.unit))] + [CTX.mpf((-1) ** (r + 1)) / r for r in range(1, SERIES_TERMS)]
         for _ in range(f.logs):
             c = product(c, log)
     return [x / dd**r for r, x in enumerate(c)]
@@ -112,6 +112,7 @@ def series(own: Factor, far: Sequence[tuple[Fraction, Factor]], a: Fraction, sgn
         c = product(c, expansion(f, d))
         scale *= num(d) ** num(f.alpha)
     aa, al = num(a), num(own.alpha)
+    lead = next(r for r, x in enumerate(c) if x != 0)  # far logs with their gap as unit start at x^logs
     zeta: dict[int, Mp] = {}
 
     def term(i: int, r: int) -> Mp:
@@ -119,7 +120,7 @@ def series(own: Factor, far: Sequence[tuple[Fraction, Factor]], a: Fraction, sgn
             zeta[i + r] = hurwitz(-al - i - r, aa, own.logs)
         return c[r] * zeta[i + r]
 
-    return [sgn * scale * cut_sum(lambda r, i=i: term(i, r)) for i in range(COUNT)]
+    return [sgn * scale * cut_sum(lambda r, i=i: term(i, lead + r), SERIES_TERMS - lead) for i in range(COUNT)]
 
 
 def abel_plana(g: Callable[[Mp], Mp], a: Fraction, alpha: Fraction, logs: int = 0) -> Mp:
@@ -160,14 +161,14 @@ def side(origin: Fraction, s: int, a: Fraction, own: Factor, others: Sequence[Fa
         t = series(own, far, a, sgn)
         return shifted([s**i * x for i, x in enumerate(t)], origin)
     o = num(origin)
-    parts = [(num(d), num(f.alpha), f.logs) for d, f in far]
+    parts = [(num(d), num(f.alpha), f.logs, num(f.unit)) for d, f in far]
 
     def g(x: Mp) -> Mp:
         v = CTX.mpf(sgn)
-        for d, e, logs in parts:
+        for d, e, logs, unit in parts:
             v *= (x + d) ** e
             if logs:
-                v *= CTX.log(x + d) ** logs
+                v *= CTX.log((x + d) / unit) ** logs
         return v
 
     return [abel_plana(lambda x, m=m: g(x) * (o + s * x) ** m, a, own.alpha, own.logs) for m in range(COUNT)]

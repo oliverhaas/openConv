@@ -437,7 +437,7 @@ class Sites:
         for site in self.sites:
             key = (site.problem.key, site.offsets)
             if key not in solved:
-                (solved[key],) = tables.weights(site.problem, site.offsets, self.order)
+                (solved[key],) = tables.weights(site.problem, site.offsets, self.order).values()
             nodes = site.base + np.array(site.offsets)
             p = sum(float(q.factor.alpha) for q in site.held)
             rows.append(np.full(len(nodes), site.output))

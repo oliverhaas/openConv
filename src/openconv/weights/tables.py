@@ -1,5 +1,6 @@
 """Weights of a local problem (spec Section 9.3): solved from its moments, or from rows in 1/n beyond 31 steps."""
 
+import itertools
 import math
 from dataclasses import replace
 from fractions import Fraction
@@ -31,11 +32,18 @@ def far_points(problem: Problem) -> tuple[Factor, ...]:
     return ()
 
 
+def gap(problem: Problem) -> Fraction:
+    """Steps to the nearest far point, 0 without far points."""
+    return min((abs(f.at) for f in far_points(problem)), default=Fraction(0))
+
+
 def row(problem: Problem, x: Fraction) -> Problem:
-    """The problem with its far points moved to the gap 1/x; at x = 0 the universal one (spec 9.3)."""
-    far = far_points(problem)
-    shape = min(abs(f.at) for f in far)
-    moved = tuple(replace(f, at=f.at / shape / x) for f in far) if x else ()
+    """The problem with its far points moved to the gap 1/x; at x = 0 the universal one (spec 9.3).
+
+    Their logs take the moved distance as unit, so that the moments are smooth in x.
+    """
+    shape = gap(problem)
+    moved = tuple(replace(f, at=f.at / shape / x, unit=abs(f.at / shape / x)) for f in far_points(problem)) if x else ()
     if problem.kind == "outside":
         return Problem(problem.factor, problem.theta, problem.sides, outside=moved)
     e = problem.earlier[0]
@@ -43,48 +51,96 @@ def row(problem: Problem, x: Fraction) -> Problem:
     return Problem(Factor(0), problem.theta, problem.sides, earlier)
 
 
+def first_row(problem: Problem) -> int:
+    """1 with a log at a far point, which is 0 at the site in the units of the rows, so that row 0 is 0; else 0."""
+    return 1 if any(f.logs for f in far_points(problem)) else 0
+
+
+def scale(problem: Problem) -> Mp:
+    """The far factors at the site without their logs, by which the rows are divided."""
+    return value([replace(f, logs=0) for f in far_points(problem)], CTX.zero)
+
+
 def row_weights(problem: Problem, stencil: tuple[int, ...], k: int) -> list[list[Mp]]:
     """The weights of the rows, scaled by the far factors at the site so that row 0 holds the universal ones."""
     key = (row(problem, Fraction(1, REFERENCE)).key, stencil, k)
     if key not in _ROWS:
-        rows = [row(problem, Fraction(i, REFERENCE)) for i in range(ROWS)]
-        scales = [value(far_points(p), CTX.zero) for p in rows]
-        _ROWS[key] = [
-            solve([z / s for z in moments(p)], stencil, problem.theta, k) for p, s in zip(rows, scales, strict=True)
+        rows = [row(problem, Fraction(i, REFERENCE)) for i in range(first_row(problem), ROWS)]
+        _ROWS[key] = [[CTX.zero] * len(stencil)] * first_row(problem) + [
+            solve([z / scale(p) for z in moments(p)], stencil, problem.theta, k) for p in rows
         ]
     return _ROWS[key]
 
 
-def interpolated(problem: Problem, stencil: tuple[int, ...], k: int, gap: Fraction) -> list[Mp]:
-    """Lagrange interpolation of degree 5 in x = 1/gap on the six rows around x, times the far factors at the site."""
-    x = 1 / gap
+def interpolated(problem: Problem, stencil: tuple[int, ...], k: int) -> list[Mp]:
+    """Lagrange interpolation of degree 5 in x = 1/gap on the six rows around x, times the far factors at the site.
+
+    The logs at the far points take their distance as unit, as in the rows.
+    """
+    x = 1 / gap(problem)
     start = min(max(math.floor(REFERENCE * x) - 2, 0), ROWS - 1 - DEGREE)
     nodes = [Fraction(start + i, REFERENCE) for i in range(DEGREE + 1)]
     basis = [num(math.prod((x - b) / (a - b) for b in nodes if b != a)) for a in nodes]
     rows = row_weights(problem, stencil, k)[start : start + DEGREE + 1]
-    scale = value(far_points(problem), CTX.zero)
-    return [scale * CTX.fsum(c * r[j] for c, r in zip(basis, rows, strict=True)) for j in range(len(stencil))]
+    size = scale(problem)
+    return [size * CTX.fsum(c * r[j] for c, r in zip(basis, rows, strict=True)) for j in range(len(stencil))]
+
+
+def powers(problem: Problem) -> list[tuple[int, ...]]:
+    """Every tuple of log powers up to those of the logged factors, in the order of Problem.logged."""
+    return list(itertools.product(*(range(f.logs + 1) for f in problem.logged)))
+
+
+def by_rows(problem: Problem, reduced: Problem) -> bool:
+    """Rows beyond 31 steps, decided on the full problem, for the reduced problems that keep far points."""
+    return gap(problem) >= FIRST_ROW_GAP and bool(far_points(reduced))
 
 
 def needed(problem: Problem) -> list[Problem]:
-    """The problems whose moments weights() loads: the rows beyond 31 steps, else one per power of log h."""
-    far = far_points(problem)
-    if min((abs(f.at) for f in far), default=Fraction(0)) >= FIRST_ROW_GAP:
-        return [row(problem, Fraction(i, REFERENCE)) for i in range(ROWS)]
-    return [replace(problem, factor=replace(problem.factor, logs=j)) for j in range(problem.factor.logs + 1)]
+    """The problems whose moments weights() loads: the rows beyond 31 steps, else one per tuple of log powers."""
+    out = []
+    for q in map(problem.reduced, powers(problem)):
+        out += [row(q, Fraction(i, REFERENCE)) for i in range(first_row(q), ROWS)] if by_rows(problem, q) else [q]
+    return out
 
 
-def weights(problem: Problem, stencil: Sequence[int], k: int | None = None) -> list[np.ndarray]:
-    """The weights rounded to double, one set per power of log h: sum_p (log h)^p set[p] (spec Section 9.1)."""
+def to_unit_one(problem: Problem, sets: dict[tuple[int, ...], list[Mp]]) -> dict[tuple[int, ...], list[Mp]]:
+    """Sets whose far logs take the distance |a| as unit turned into sets with unit 1:
+
+    (log|xi - a|)^i = sum_j binom(i, j) (log|a|)^(i - j) (log(|xi - a| / |a|))^j.
+    """
+    shift = [CTX.log(abs(num(f.at))) if f.at else None for f in problem.logged]
+    out = {}
+    for p, own in sets.items():
+        total = [CTX.zero] * len(own)
+        ranges = (range(i + 1) if s is not None else (i,) for i, s in zip(p, shift, strict=True))
+        for j in itertools.product(*ranges):
+            c = math.prod(math.comb(i, b) * s ** (i - b) for i, b, s in zip(p, j, shift, strict=True) if s is not None)
+            total = [t + c * w for t, w in zip(total, sets[j], strict=True)]
+        out[p] = total
+    return out
+
+
+def by_powers(problem: Problem, stencil: tuple[int, ...], k: int) -> dict[tuple[int, ...], list[Mp]]:
+    """The weights of the reduced problems, keyed by their log powers, with logs in unit 1: rows beyond 31 steps."""
+    out = {}
+    for p in powers(problem):
+        q = problem.reduced(p)
+        out[p] = interpolated(q, stencil, k) if by_rows(problem, q) else solve(moments(q), stencil, problem.theta, k)
+    return to_unit_one(problem, out) if gap(problem) >= FIRST_ROW_GAP else out
+
+
+def weights(problem: Problem, stencil: Sequence[int], k: int | None = None) -> dict[tuple[int, ...], np.ndarray]:
+    """The weights rounded to double, one set per tuple p of powers of the logged factors (spec Section 9.1).
+
+    The planner adds prod_c ell_c^p_c set[p], with ell_c = log(h |r - sigma_c| / |t - tau_c|) per node (Section 10).
+    """
     stencil = tuple(int(j) for j in stencil)
     k = len(stencil) if k is None else k
-    far = far_points(problem)
-    gap = min((abs(f.at) for f in far), default=Fraction(0))
-    if gap >= FIRST_ROW_GAP:
-        return [np.array([float(d) for d in interpolated(problem, stencil, k, gap)])]
-    q = problem.factor.logs
-    sets = [
-        solve(moments(replace(problem, factor=replace(problem.factor, logs=j))), stencil, problem.theta, k)
-        for j in range(q + 1)
-    ]
-    return [np.array([float(math.comb(q, p) * d) for d in sets[q - p]]) for p in range(q + 1)]
+    sets = by_powers(problem, stencil, k)
+    top = tuple(f.logs for f in problem.logged)
+    out = {}
+    for p in powers(problem):
+        c = math.prod(map(math.comb, top, p, strict=True))
+        out[p] = np.array([float(c * d) for d in sets[tuple(a - b for a, b in zip(top, p, strict=True))]])
+    return out

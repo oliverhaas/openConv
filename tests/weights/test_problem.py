@@ -32,6 +32,35 @@ def test_factor_takes_log_powers_from_0_to_10(logs):
         Factor(0, logs=logs)
 
 
+def test_a_log_takes_a_positive_unit_which_is_1_without_logs():
+    with pytest.raises(ValueError, match="the unit of a log must be positive, got 0"):
+        Factor(0, logs=1, unit=0)
+    assert Factor(HALF, unit=2).unit == 1
+
+
+def test_logs_merge_only_with_the_same_unit():
+    with pytest.raises(ValueError, match="logs with the units 2 and 1 at one point do not merge"):
+        Factor(0, logs=1, unit=2).merged(Factor(-HALF, logs=1))
+    assert Factor(HALF).merged(Factor(0, logs=1, unit=2)) == Factor(HALF, logs=1, unit=2)
+
+
+def test_a_unit_of_1_keeps_the_keys_of_m3():
+    assert Factor(-HALF, 2, logs=1).canon() == ("-1/2", "2", 1, False)
+    assert Factor(-HALF, 2, logs=1, unit=3).canon() == ("-1/2", "2", 1, False, "3")
+
+
+def test_logged_orders_the_log_powers_of_the_weights():
+    """The site, the earlier sites and the outside points; a grid end sorts its earlier sites by position."""
+    a, b = Earlier(Factor(-HALF, -3, logs=1), (1, -1), [0]), Earlier(Factor(0, -5, logs=2), (1,), [0])
+    later = Problem(Factor(0, logs=1), 0, (-1,), earlier=(a,), outside=(Factor(HALF, 4, logs=3),))
+    assert [f.at for f in later.logged] == [0, -3, 4]
+    assert [f.at for f in Problem(Factor(0), 0, (-1,), earlier=(a, b)).logged] == [-5, -3]
+    reduced = later.reduced((1, 0, 2))
+    assert (reduced.factor.logs, reduced.earlier[0].factor.logs, reduced.outside[0].logs) == (1, 0, 2)
+    with pytest.raises(ValueError, match="expected 3 log powers, got 2"):
+        later.reduced((1, 0))
+
+
 @pytest.mark.parametrize(
     ("kwargs", "message"),
     [

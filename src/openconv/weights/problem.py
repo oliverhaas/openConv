@@ -47,18 +47,26 @@ def canonical_sides(sides: Sequence[int]) -> tuple[int, ...]:
 
 @dataclass(frozen=True, init=False)
 class Factor:
-    """|xi - at|^alpha (log |xi - at|)^logs sign(xi - at)^odd, with xi in steps from the site."""
+    """|xi - at|^alpha (log(|xi - at| / unit))^logs sign(xi - at)^odd, with xi in steps from the site.
+
+    The unit is 1 but in the rows in 1/n, whose far logs take the gap as unit so that they are smooth in 1/n.
+    """
 
     alpha: Fraction
     at: Fraction
     logs: int
     odd: bool
+    unit: Fraction
 
-    def __init__(self, alpha: Number, at: Number = 0, logs: int = 0, *, odd: bool = False) -> None:
+    def __init__(self, alpha: Number, at: Number = 0, logs: int = 0, *, odd: bool = False, unit: Number = 1) -> None:
         object.__setattr__(self, "alpha", exact(alpha))
         object.__setattr__(self, "at", exact(at))
         object.__setattr__(self, "logs", count("logs", logs, 0, MAX_LOGS))
         object.__setattr__(self, "odd", bool(odd))
+        unit = exact(unit)
+        if unit <= 0:
+            raise ValueError(f"the unit of a log must be positive, got {unit}")
+        object.__setattr__(self, "unit", unit if self.logs else Fraction(1))
 
     @property
     def trivial(self) -> bool:
@@ -71,14 +79,19 @@ class Factor:
 
     def moved(self, shift: Fraction) -> Factor:
         """The same factor with xi measured from shift."""
-        return Factor(self.alpha, self.at - shift, self.logs, odd=self.odd)
+        return Factor(self.alpha, self.at - shift, self.logs, odd=self.odd, unit=self.unit)
 
     def merged(self, other: Factor) -> Factor:
-        """The product with a factor at the same point."""
-        return Factor(self.alpha + other.alpha, self.at, self.logs + other.logs, odd=self.odd != other.odd)
+        """The product with a factor at the same point, whose logs have the same unit."""
+        if self.logs and other.logs and self.unit != other.unit:
+            raise ValueError(f"logs with the units {self.unit} and {other.unit} at one point do not merge")
+        unit = self.unit if self.logs else other.unit
+        return Factor(self.alpha + other.alpha, self.at, self.logs + other.logs, odd=self.odd != other.odd, unit=unit)
 
-    def canon(self) -> tuple[str, str, int, bool]:
-        return (str(self.alpha), str(self.at), self.logs, self.odd)
+    def canon(self) -> tuple[object, ...]:
+        """The parts the moments depend on; the unit only where it is not 1, so that older keys stay."""
+        out: tuple[object, ...] = (str(self.alpha), str(self.at), self.logs, self.odd)
+        return out if self.unit == 1 else (*out, str(self.unit))
 
 
 def check_convergent(factor: Factor, sides: tuple[int, ...]) -> None:
@@ -193,6 +206,28 @@ class Problem:
             if len(e.sides) == 1:
                 lo, hi = (max(lo, e.factor.at), hi) if e.factor.at < 0 else (lo, min(hi, e.factor.at))
         return lo, hi
+
+    @property
+    def logged(self) -> tuple[Factor, ...]:
+        """The factors with logs in the order of the canon, which orders the tuples of log powers of the weights."""
+        if self.kind == "boundary":
+            factors = sorted((e.factor for e in self.earlier), key=lambda f: f.at)
+        else:
+            factors = [self.factor, *(e.factor for e in self.earlier), *self.outside]
+        return tuple(f for f in factors if f.logs)
+
+    def reduced(self, logs: Sequence[int]) -> Problem:
+        """The problem with the log powers of its logged factors set to logs, in the order of logged."""
+        if len(logs) != len(self.logged):
+            raise ValueError(f"expected {len(self.logged)} log powers, got {len(logs)}")
+        power = {f.at: q for f, q in zip(self.logged, logs, strict=True)}
+
+        def put(f: Factor) -> Factor:
+            return Factor(f.alpha, f.at, power[f.at], odd=f.odd, unit=f.unit) if f.logs else f
+
+        own = put(self.factor)
+        earlier = tuple(Earlier(put(e.factor), e.sides, e.stencil, e.k) for e in self.earlier)
+        return Problem(own, self.theta, self.sides, earlier, tuple(put(f) for f in self.outside))
 
     @property
     def kind(self) -> str:
