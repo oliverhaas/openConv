@@ -72,6 +72,14 @@ def test_kernel_sums_its_terms_within_their_supports():
     assert np.array_equal(below(Y, R), np.where(R < Y, 1.0, 0.0))
 
 
+def test_kernel_is_value_within_its_support():
+    """value gives the kernel, and by_terms the sum of the terms, which T and the sites use near the points."""
+    kernel = Kernel(Term(1.0), value=lambda y, r: (r - y) ** 2, support="r < y")
+    assert np.allclose(kernel(Y, R), np.where(R < Y, (R - Y) ** 2, 0.0), rtol=1e-15, atol=0)
+    assert np.array_equal(kernel.by_terms(Y, R), np.where(R < Y, 1.0, 0.0))
+    assert np.array_equal(Kernel(Term(1.0), value=lambda _y, _r: 2.0)(Y, R), np.full((3, 5), 2.0))
+
+
 def test_true_flags_pass_on_samples():
     y, r = np.linspace(0.05, 2.0, 9), np.linspace(0.02, 2.5, 11)
     Kernel(Term(lambda y, r: np.exp(-((y - r) ** 2))), difference=True).check_flags(y, r)
@@ -143,3 +151,8 @@ def test_flags_take_numpy_booleans():
 def test_coefficient_must_return_real_values():
     with pytest.raises(ValueError, match="kernels are real"):
         Term(lambda y, _r: 1j * y)(Y, R)
+
+
+def test_value_must_return_real_values():
+    with pytest.raises(ValueError, match="value returned complex values, but kernels are real"):
+        Kernel(Term(1.0), value=lambda y, r: (r - y) * 1j)(Y, R)

@@ -169,6 +169,34 @@ def test_one_kernel_serves_plans_on_two_grids_unchanged():
     assert np.max(np.abs(other - exact)) < 1e-6  # 8.9e-8 at the last output
 
 
+def test_value_is_the_kernel_that_the_rule_sums():
+    """T sums value, and so do the sites at the grid ends, where the sites of all terms merge (spec 6.1 and 9.1).
+
+    The one term, 1, has no points, so the rule never takes it: value (r - y)^2 is the kernel.
+    """
+    grid = oc.grids.Uniform(h=1 / 16, n=17)
+    kernel = oc.Kernel(oc.Term(1.0), value=lambda y, r: (r - y) ** 2)
+    got = oc.Conv(kernel, grid).execute(np.ones(grid.n))
+    assert np.max(np.abs(got - ((1 - grid.r) ** 3 + grid.r**3) / 3)) < 1e-15
+    plain = oc.Conv(kernel, grid, order=0).execute(np.ones(grid.n))
+    assert np.allclose(plain, [np.trapezoid((grid.r - v) ** 2, grid.r) for v in grid.r], rtol=1e-14, atol=0)
+
+
+@pytest.mark.parametrize("shift", [0.0, 0.5])
+def test_value_can_take_either_side_where_the_supports_of_the_terms_meet(shift):
+    """At r = y each term counts from its own side, so the check of value against the terms leaves r = y out."""
+    grid = oc.grids.Uniform(h=1 / 16, n=17)
+    kernel = oc.Kernel(
+        oc.Term(lambda y, r: np.exp(r - y), support="r < y"),
+        oc.Term(lambda y, r: 2 * np.exp(y - r), support="r > y"),
+        value=lambda y, r: np.where(r < y, np.exp(r - y), 2 * np.exp(y - r)),
+    )
+    got = oc.Conv(kernel, grid, output_shift=shift).execute(np.ones(grid.n))
+    y = grid.shifted(shift).r
+    exact = 1 - np.exp(-y) + 2 * (1 - np.exp(y - 1))
+    assert np.max(np.abs(got - exact)[y <= 1]) < 1e-9  # 1.2e-10
+
+
 def infinite_at_half(_y, r):
     with np.errstate(divide="ignore"):
         return 1 / (r - 0.5)
@@ -182,6 +210,10 @@ def overflowing(_y, r):
 def nan_below_half(_y, r):
     with np.errstate(invalid="ignore"):
         return np.sqrt(r - 0.5)
+
+
+def twice_the_pole(y, r):
+    return 2 * np.abs(r - y) ** -0.5
 
 
 @pytest.mark.parametrize(
@@ -211,10 +243,10 @@ def nan_below_half(_y, r):
             r"the log factors at r = 0\.525 \(y = 0\) add up to 12, but a point takes at most 10$",
         ),
         (
-            (oc.Kernel(oc.Term(1.0), value=lambda y, r: y + r), GRID),
+            (oc.Kernel(oc.Term(1.0, oc.power(-0.5, at=lambda y: y)), value=twice_the_pole), GRID),
             {},
-            NotImplementedError,
-            "kernels with value arrive in M4",
+            ValueError,
+            r"the terms add up to 4\.47214 but value is 8\.94427 at y = 0, r = 0\.05: the terms must add up to value",
         ),
         (
             (oc.Kernel(oc.Term(lambda y, r: np.exp(-(y**2) - r**2)), difference=True), GRID),
@@ -227,6 +259,15 @@ def nan_below_half(_y, r):
             {},
             ValueError,
             r"not finite at y = 0, r = 0\.5, away from its declared points: declare the point with power or log$",
+        ),
+        (
+            (oc.Kernel(oc.Term(1.0), value=infinite_at_half), GRID),
+            {},
+            ValueError,
+            (
+                r"value is not finite at y = 0, r = 0\.5, away from the declared points: declare the point with power"
+                r" or log, or make value finite there$"
+            ),
         ),
         (
             (oc.kernels.hilbert(), GRID),
@@ -284,6 +325,7 @@ def nan_below_half(_y, r):
         "value",
         "flags",
         "not-finite",
+        "value-not-finite",
         "principal-value-at-an-end",
         "overflow",
         "factor-overflow",

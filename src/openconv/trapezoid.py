@@ -1,7 +1,7 @@
 """The v1 rule (spec Section 10): the sites of each output, their weights in C, and the points of T."""
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from fractions import Fraction
 from functools import partial
 from typing import TYPE_CHECKING
@@ -12,7 +12,7 @@ from scipy import sparse
 from openconv.backends import Curve, Layout, Points, Toeplitz
 from openconv.forms import Form
 from openconv.grids import Log, Uniform
-from openconv.kernels.terms import Kernel, Power, Term, inside
+from openconv.kernels.terms import TOLERANCE, Kernel, Power, Term, inside
 from openconv.weights import tables
 from openconv.weights.problem import MAX_LOGS, Earlier, Factor, Problem, check_convergent
 
@@ -44,11 +44,12 @@ class Place:
     tau: float
     sigma: float
     factor: Factor  # the product of the factors there, at x
+    data: Factor  # the product of the data factors among them
     rank: int
 
-    def power(self) -> Power:
-        """The product of the factors as one power, to evaluate in u."""
-        f = self.factor
+    def power(self, factor: Factor | None = None) -> Power:
+        """A product of the factors here, by default all of them, as one power to evaluate in u."""
+        f = self.factor if factor is None else factor
         return Power(float(f.alpha), self.sigma, f.odd, f.logs)
 
 
@@ -57,12 +58,13 @@ class Site:
     """A site of one output and term: its problem, its stencil and how it splits the factors (spec 10, step 6)."""
 
     output: int
-    term: int
+    term: int | None  # None: every term at once, from the kernel
     problem: Problem
     base: int  # the node at or right of the site, from which the offsets count
     offsets: tuple[int, ...]
     held: tuple[Place, ...]  # in W: the site, the earlier sites and the outside points it holds
     loose: tuple[Power, ...]  # in u: the later sites, the other outside points and the far points
+    data: tuple[Power, ...]  # the data factors in u, which a site of every term takes
 
 
 class Sites:
@@ -158,8 +160,10 @@ class Sites:
         left = {0, n - 1} | {int(x) for x in at.values() if x is not None and x.denominator == 1 and 0 <= x < n}
         if x_y.denominator == 1 and x_y < n and any(self.kernel.support_of(t) != "all" for t in self.kernel.terms):
             left.add(int(x_y))
+        start = len(self.sites)
         for index, declared in enumerate(self.declared):
             self.term(i, index, declared, at, left)
+        self.merge(i, start)
         return left
 
     def span(self, term: Term, x_y: Fraction) -> tuple[Fraction, Fraction]:
@@ -180,17 +184,15 @@ class Sites:
         else:
             where = self.grid.t0 + float(x) * self.grid.h
             r = float(self.grid.map.phi(np.array(where)))
-        alpha = sum((Fraction(p.alpha) for p, _ in group), Fraction(0))
-        odd = sum(p.odd for p, _ in group) % 2 == 1
         logs = sum(p.logs for p, _ in group)
         if logs > MAX_LOGS:
             raise ValueError(
                 f"the log factors at r = {r:.6g} (y = {self.y[i]:.6g}) add up to {logs}, but a point takes at most"
                 f" {MAX_LOGS}",
             )
-        factor = Factor(alpha, x, logs, odd=odd)
+        factor = product(group, x)
         rank = END if factor.trivial else KERNEL if any(kernel for _, kernel in group) else DATA
-        return Place(x, where, r, factor, rank)
+        return Place(x, where, r, factor, product(group, x, data=True), rank)
 
     def term(
         self,
@@ -204,14 +206,7 @@ class Sites:
         lo, hi = self.span(self.kernel.terms[index], i + self.shift)
         if lo >= hi:
             return
-        groups: dict[Fraction, list[Declared]] = {}
-        far: list[Power] = []
-        for d in declared:
-            x = at[d[0]]
-            if x is None:
-                far.append(d[0])
-            else:
-                groups.setdefault(x, []).append(d)
+        groups, far = grouped(declared, at)
         places = {x: self.place(i, x, group) for x, group in groups.items()}
         if self.skips(i, index, groups, places, (lo, hi)):
             return
@@ -231,7 +226,7 @@ class Sites:
         index: int,
         span: tuple[Fraction, Fraction],
         places: dict[Fraction, Place],
-        far: tuple[Power, ...],
+        far: tuple[Declared, ...],
     ) -> None:
         """The sites of one term in the order of spec 9.1, each with its problem, stencil and split of the factors."""
         lo, hi = span
@@ -253,7 +248,42 @@ class Sites:
             base, offsets = self.stencil(i, place, bad)
             done.append((place, on, offsets))
             mine = (place, *(q for q, _, _ in earlier), *held)
-            self.sites.append(Site(i, index, problem, base, offsets, mine, (*(q.power() for q in loose), *far)))
+            data = [q.power(q.data) for q in places.values() if q not in mine and not q.data.trivial]
+            data += [p for p, kernel in far if not kernel]
+            loose_powers = (*(q.power() for q in loose), *(p for p, _ in far))
+            self.sites.append(Site(i, index, problem, base, offsets, mine, loose_powers, tuple(data)))
+
+    def merge(self, i: int, start: int) -> None:
+        """The sites of every term at a data point or range end as one site of the kernel, where they agree (spec 10).
+
+        They agree in problem, stencil and held points (data factors only), and the stencil lies inside every support.
+        Then u takes the kernel as a whole, from value where given, so terms that cancel (kernel 4) lose no digits.
+        """
+        count = len(self.kernel.terms)
+        if count == 1 and self.kernel.value is None:
+            return
+        groups: dict[Fraction, list[int]] = {}
+        for number in range(start, len(self.sites)):
+            place = self.sites[number].held[0]
+            if place.rank in (DATA, END):
+                groups.setdefault(place.x, []).append(number)
+        gone: set[int] = set()
+        joined: list[Site] = []
+        for group in groups.values():
+            first, *rest = (self.sites[n] for n in group)
+            if len(group) != count or any(shape(s) != shape(first) for s in rest):
+                continue
+            if any(q.factor != q.data for q in first.held) or not self.within(i, first.base + np.array(first.offsets)):
+                continue
+            gone.update(group)
+            joined.append(replace(first, term=None, loose=first.data))
+        self.sites[start:] = [s for n, s in enumerate(self.sites[start:], start) if n not in gone] + joined
+
+    def within(self, i: int, nodes: np.ndarray) -> bool:
+        """Whether the nodes lie strictly inside the support of the kernel and of every term, at output i."""
+        y, r = self.y[i], self.grid.r[nodes]
+        supports = {self.kernel.support, *(self.kernel.support_of(t) for t in self.kernel.terms)}
+        return all(bool(np.all(inside(s, y, r))) for s in supports)
 
     def skips(
         self,
@@ -348,7 +378,10 @@ class Sites:
         """u without the data at the stencil nodes: coefficient, distortion, loose factors, phi' and 1/R (spec 10)."""
         grid, i = self.grid, site.output
         t, r, y = grid.t[nodes], grid.r[nodes], self.y[i]
-        u = self.kernel.terms[site.term].coefficient_at(y, r) * grid.map.dphi(t) * self.scale[i]
+        term = None if site.term is None else self.kernel.terms[site.term]
+        with np.errstate(divide="ignore", over="ignore", invalid="ignore"):
+            k = self.kernel(y, r) if term is None else term.coefficient_at(y, r)
+        u = k * grid.map.dphi(t) * self.scale[i]
         with np.errstate(divide="ignore", invalid="ignore"):
             for q in site.held:
                 if q.factor.alpha:
@@ -357,7 +390,7 @@ class Sites:
                 u = u * power(y, r)
         bad = ~np.isfinite(u)
         if bad.any():
-            raise self.not_finite(i, int(nodes[bad][0]), self.kernel.terms[site.term])
+            raise self.not_finite(i, int(nodes[bad][0]), term)
         return u
 
     def logs(self, site: Site, sets: dict[tuple[int, ...], np.ndarray], nodes: np.ndarray) -> np.ndarray:
@@ -383,6 +416,11 @@ class Sites:
         with np.errstate(all="ignore"):
             here, *near = value(y, np.array([r, *self.grid.map.phi(t + np.array([-0.25, 0.25]) * self.grid.h)]))
         where = f"y = {y:.6g}, r = {r:.6g}"
+        if term is None and self.kernel.value is not None and not np.isfinite(here):
+            return ValueError(
+                f"value is not finite at {where}, away from the declared points: declare the point with power or"
+                " log, or make value finite there",
+            )
         support = "all" if term is None else self.kernel.support_of(term)
         if not np.isfinite(here) and r != y and not inside(support, y, r):
             return ValueError(
@@ -458,6 +496,7 @@ class Sites:
         grid, h, n = self.grid, self.grid.h, self.grid.n
         rows, cols, vals = [np.zeros(0, int)], [np.zeros(0, int)], [np.zeros(0)]
         solved: dict[tuple[str, tuple[int, ...]], dict[tuple[int, ...], np.ndarray]] = {}
+        used = [(np.zeros(0, int), np.zeros(0, int))]  # the outputs and nodes where the terms count one by one
         for site in self.sites:
             key = (site.problem.key, site.offsets)
             if key not in solved:
@@ -467,20 +506,23 @@ class Sites:
             rows.append(np.full(len(nodes), site.output))
             cols.append(nodes)
             vals.append(h ** (1 + p) * self.logs(site, solved[key], nodes) * self.smooth(site, nodes))
-        for index, term in enumerate(self.kernel.terms):
-            mine = [(i, j, share) for i, j, k, share in self.nodes if k == index]
-            if not mine:
-                continue
-            i, j, share = (np.array(v) for v in zip(*mine, strict=True))
+            if site.term is not None:
+                used.append((np.full(len(nodes), site.output), nodes))
+        for term, (i, j, share) in self.plain():
             y, r = self.y[i], grid.r[j]
-            with np.errstate(divide="ignore", invalid="ignore"):
-                v = term(y, r) * self.data(r) * grid.map.dphi(grid.t[j]) * self.scale[i]
+            with np.errstate(divide="ignore", over="ignore", invalid="ignore"):
+                v = (self.kernel(y, r) if term is None else term(y, r)) * self.data(r) * grid.map.dphi(grid.t[j])
+            v = v * self.scale[i]
             bad = ~np.isfinite(v)
             if bad.any():
                 raise self.not_finite(int(i[bad][0]), int(j[bad][0]), term)
             rows.append(i)
             cols.append(j)
             vals.append(h * share * v)
+            if term is not None:
+                used.append((i, j))
+        if self.kernel.value is not None:
+            self.check_value(np.concatenate([u[0] for u in used]), np.concatenate([u[1] for u in used]))
         corrections = sparse.coo_array(
             (np.concatenate(vals), (np.concatenate(rows), np.concatenate(cols))),
             shape=(n, n),
@@ -493,6 +535,8 @@ class Sites:
         pairs = pairs.reshape(-1, 2)
         curves = self.curves()
         supports = {self.kernel.support_of(term) for term in self.kernel.terms}
+        if self.kernel.value is not None:
+            supports = {self.kernel.support}
         points = Points(
             self.targets,
             grid.t,
@@ -507,10 +551,85 @@ class Sites:
         )
         return Rule(points, corrections.tocsr())
 
+    def plain(self) -> list[tuple[Term | None, tuple[np.ndarray, np.ndarray, np.ndarray]]]:
+        """The left-out nodes where C adds the plain rule: outputs, nodes and shares, per term or for all at once.
+
+        A node that every term leaves to the plain rule with one share, strictly inside every support, takes the
+        kernel as a whole, as a site of every term does.
+        """
+        shares: dict[tuple[int, int], dict[int, float]] = {}
+        for i, j, index, share in self.nodes:
+            shares.setdefault((i, j), {})[index] = share
+        count, whole = len(self.kernel.terms), len(self.kernel.terms) > 1 or self.kernel.value is not None
+        groups: dict[int | None, list[tuple[int, int, float]]] = {}
+        for (i, j), by_term in shares.items():
+            one = set(by_term.values())
+            if whole and len(by_term) == count and len(one) == 1 and self.within(i, np.array([j])):
+                groups.setdefault(None, []).append((i, j, one.pop()))
+            else:
+                for index, share in by_term.items():
+                    groups.setdefault(index, []).append((i, j, share))
+        out = []
+        for index, entries in groups.items():
+            i, j, share = (np.array(v) for v in zip(*entries, strict=True))
+            out.append((None if index is None else self.kernel.terms[index], (i, j, share)))
+        return out
+
+    def check_value(self, i: np.ndarray, j: np.ndarray) -> None:
+        """The terms must add up to value wherever the rule takes them one by one (spec 6.2, rule 3).
+
+        Where a support ends, at r = y, each term counts from its own side, and value can jump there.
+        """
+        y, r = self.y[i], self.grid.r[j]
+        supports = {self.kernel.support, *(self.kernel.support_of(t) for t in self.kernel.terms)}
+        ends = (r == y) & (supports != {"all"})
+        with np.errstate(all="ignore"):
+            k = self.kernel(y, r)
+            parts = [np.where(inside(self.kernel.support_of(t), y, r), t(y, r), 0.0) for t in self.kernel.terms]
+            total = np.sum(parts, axis=0)
+            size = np.maximum(np.abs(k), np.sum(np.abs(parts), axis=0))
+            bad = np.isfinite(k) & np.isfinite(size) & (np.abs(k - total) > TOLERANCE * size) & ~ends
+        if bad.any():
+            m = int(np.flatnonzero(bad)[0])
+            raise ValueError(
+                f"the terms add up to {total[m]:.6g} but value is {k[m]:.6g} at y = {y[m]:.6g}, r = {r[m]:.6g}:"
+                " the terms must add up to value near their points and at the ends of the range, where the rule"
+                " takes them one by one (rule 3)",
+            )
+
 
 def polynomial(p: Power) -> bool:
     """Whether a factor is a polynomial in r, smooth everywhere: no logs, an integer power, odd with odd powers."""
     return p.logs == 0 and p.alpha >= 0 and float(p.alpha).is_integer() and (int(p.alpha) % 2 == 1) == p.odd
+
+
+def grouped(
+    declared: list[Declared],
+    at: dict[Power, Fraction | None],
+) -> tuple[dict[Fraction, list[Declared]], list[Declared]]:
+    """The factors of a term by their position in steps, and the far ones."""
+    groups: dict[Fraction, list[Declared]] = {}
+    far: list[Declared] = []
+    for d in declared:
+        x = at[d[0]]
+        if x is None:
+            far.append(d)
+        else:
+            groups.setdefault(x, []).append(d)
+    return groups, far
+
+
+def product(group: list[Declared], x: Fraction, *, data: bool = False) -> Factor:
+    """The factors of group multiplied, as one factor at x, or only the data factors."""
+    group = [(p, kernel) for p, kernel in group if not (data and kernel)]
+    alpha = sum((Fraction(p.alpha) for p, _ in group), Fraction(0))
+    odd = sum(p.odd for p, _ in group) % 2 == 1
+    return Factor(alpha, x, sum(p.logs for p, _ in group), odd=odd)
+
+
+def shape(site: Site) -> tuple[object, ...]:
+    """What the sites of the terms at one place share when they merge: problem, stencil and the points they hold."""
+    return (site.problem.key, site.base, site.offsets, tuple((q.x, q.factor, q.data, q.rank) for q in site.held))
 
 
 def curve(m: Map, p: Power, s: np.ndarray) -> np.ndarray:
@@ -536,6 +655,9 @@ def homogeneous_core(kernel: Kernel, u: np.ndarray) -> np.ndarray:
     """
     u = np.asarray(u, float)
     e, one = np.exp(u), np.ones(u.shape)
+    if kernel.value is not None:
+        with np.errstate(divide="ignore", over="ignore", invalid="ignore"):
+            return e * np.where(inside(kernel.support, np.zeros(u.shape), u), kernel.value(one, e), 0.0)
     out = np.zeros(u.shape)
     for term in kernel.terms:
         value = term.coefficient_at(one, e)

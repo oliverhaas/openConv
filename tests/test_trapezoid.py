@@ -355,6 +355,15 @@ def test_homogeneous_core_keeps_its_digits_where_t_minus_s_is_small():
     assert np.allclose(toeplitz.core(u), 2 * np.exp(2 * u) / np.sqrt(np.expm1(2 * u)), rtol=1e-14, atol=0)
 
 
+def test_homogeneous_core_takes_value():
+    """With value, the core is e^u value(1, e^u) = e^u (1 / e^u)^2 = e^(-u); the term 1 would give e^u."""
+    kernel = Kernel(Term(1.0), value=lambda y, r: (y / r) ** 2, homogeneous=0)
+    toeplitz = Sites(kernel, LOG, order=0).rule().points.toeplitz
+    assert toeplitz is not None
+    u = np.linspace(-1.0, 1.0, 21)
+    assert np.allclose(toeplitz.core(u), np.exp(-u), rtol=1e-14, atol=0)
+
+
 @pytest.mark.parametrize(
     ("kernel", "grid"),
     [

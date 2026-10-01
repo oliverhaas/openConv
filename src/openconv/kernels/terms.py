@@ -128,7 +128,7 @@ class Kernel:
     """K(y, r) as a sum of terms, each within its support (spec 6.1); planning never changes it."""
 
     terms: tuple[Term, ...]
-    value: Callable[[np.ndarray, np.ndarray], np.ndarray] | None
+    value: Callable[[np.ndarray, np.ndarray], np.ndarray | float] | None
     support: str
     difference: bool
     homogeneous: float | None
@@ -136,7 +136,7 @@ class Kernel:
     def __init__(
         self,
         *terms: Term,
-        value: Callable[[np.ndarray, np.ndarray], np.ndarray] | None = None,
+        value: Callable[[np.ndarray, np.ndarray], np.ndarray | float] | None = None,
         support: str = "all",
         difference: bool | np.bool_ = False,
         homogeneous: float | None = None,
@@ -161,6 +161,18 @@ class Kernel:
         return term.support or self.support
 
     def __call__(self, y: np.ndarray, r: np.ndarray) -> np.ndarray:
+        """value within the kernel's support if given, else the sum of the terms (spec 6.1)."""
+        y, r = np.asarray(y, float), np.asarray(r, float)
+        if self.value is None:
+            return self.by_terms(y, r)
+        with np.errstate(divide="ignore", over="ignore", invalid="ignore"):
+            v = np.asarray(self.value(y, r))
+        if np.iscomplexobj(v):
+            raise ValueError("value returned complex values, but kernels are real")
+        v = np.broadcast_to(v.astype(float), np.broadcast_shapes(y.shape, r.shape))
+        return np.where(inside(self.support, y, r), v, 0.0)
+
+    def by_terms(self, y: np.ndarray, r: np.ndarray) -> np.ndarray:
         """The sum of the terms, each zero outside its support."""
         y, r = np.asarray(y, float), np.asarray(r, float)
         out = np.zeros(np.broadcast_shapes(y.shape, r.shape))

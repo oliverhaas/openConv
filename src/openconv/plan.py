@@ -49,8 +49,6 @@ class Conv:
         order, theta, eps = _order(order, grid.n), _shift(output_shift), _eps(eps)
         _parity(parity)
         check(backend)
-        if kernel.value is not None:
-            raise NotImplementedError("kernels with value arrive in M4: declare the kernel by its terms meanwhile")
         self.output_grid = grid.shifted(theta)
         kernel.check_flags(_sample(self.output_grid.r, SAMPLES[0]), _sample(grid.r, SAMPLES[1]))
         sites = Sites(kernel, grid, order=order, theta=theta, eps=eps, data=data, result=result)
