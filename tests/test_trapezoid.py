@@ -82,12 +82,32 @@ def test_two_sided_point_is_exact_for_polynomials(theta):
         assert abs(got[i] - exact) < 1e-14
 
 
+@pytest.mark.parametrize("theta", [0.0, 0.5])
+def test_log_point_is_exact_for_polynomials(theta):
+    """Kernel 9: the weights of the log at y are sets in the powers of log h (spec 10)."""
+    kernel = Kernel(Term(1.0, log(at=lambda y: y)))
+    y = GRID.shifted(theta).r
+    got = apply(planned(kernel, GRID, theta=theta), poly(GRID.r))
+    for i in np.flatnonzero(y <= GRID.r[-1]):
+        exact = quad(lambda r, v=y[i]: mp.log(abs(r - v)) * poly(r), 0, y[i], 1)
+        assert abs(got[i] - exact) < 1e-14
+
+
 def test_data_point_is_a_site_of_every_output():
     kernel = Kernel(Term(lambda y, r: 1 + (y - r) ** 2))
     got = apply(planned(kernel, GRID, data=Form(power(0.5, at=0.4))), poly(GRID.r, POLY[:3]))
     for i, v in enumerate(GRID.r):
         exact = quad(lambda r, v=v: (1 + (v - r) ** 2) * abs(r - 0.4) ** 0.5 * poly(r, POLY[:3]), 0, 0.4, 1)
         assert abs(got[i] - exact) < 1e-16
+
+
+def test_log_data_point_on_the_stencil_of_the_output_is_exact_for_polynomials():
+    """The data sqrt(r) log r is 0 at the node r = 0 on the stencil of the site at y, not 0 times infinity."""
+    kernel = Kernel(Term(1.0, power(-0.5, at=lambda y: y)))
+    got = apply(planned(kernel, GRID, data=Form(power(0.5, at=0, logs=1))), poly(GRID.r))
+    for i, v in enumerate(GRID.r):
+        exact = quad(lambda r, v=v: abs(r - v) ** -0.5 * mp.sqrt(r) * mp.log(r) * poly(r), 0, v, 1)
+        assert abs(got[i] - exact) < 1e-14
 
 
 @pytest.mark.parametrize("start", [0.0, 0.05])
@@ -195,7 +215,6 @@ def infinite_beyond(y):
 @pytest.mark.parametrize(
     ("kernel", "grid", "kwargs", "error", "message"),
     [
-        (Kernel(Term(1.0, log(at=lambda y: y))), GRID, {}, NotImplementedError, "log factors at sites arrive in M4"),
         (Kernel(Term(1.0, power(-0.5, at=10.0))), unmappable(), {}, ValueError, "cannot send the point r = 10"),
         (Kernel(Term(1.0, power(-0.5, at=infinite_beyond))), GRID, {}, ValueError, "not finite at y = 0.55"),
         (
@@ -249,7 +268,6 @@ def infinite_beyond(y):
         ),
     ],
     ids=[
-        "log",
         "unmappable",
         "not-finite",
         "complex",

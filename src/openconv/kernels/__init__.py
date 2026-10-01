@@ -7,7 +7,9 @@ from openconv.kernels.builtin import (
     cormack,
     erdelyi_kober,
     gaussian,
+    logarithmic,
     riemann_liouville,
+    riesz,
     running_integral,
 )
 from openconv.kernels.terms import Kernel, Power, Term, log, power
@@ -23,7 +25,9 @@ __all__ = [
     "erdelyi_kober",
     "gaussian",
     "log",
+    "logarithmic",
     "power",
     "riemann_liouville",
+    "riesz",
     "running_integral",
 ]

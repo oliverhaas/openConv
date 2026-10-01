@@ -21,6 +21,13 @@ def test_log_is_power_zero_with_one_log():
     assert np.allclose(log(at=0.5)(Y, R), np.log(np.abs(R - 0.5)), rtol=1e-15, atol=0)
 
 
+def test_log_factor_below_a_positive_power_is_0_at_its_point():
+    """|d| log^2|d| tends to 0 at d = 0, where the floats give 0 times infinity."""
+    r = np.array([[0.1, 0.5, 1.1]])
+    expected = np.array([[0.4 * np.log(0.4) ** 2, 0.0, 0.6 * np.log(0.6) ** 2]])
+    assert np.allclose(power(1, at=0.5, logs=2)(Y, r), expected, rtol=1e-14, atol=0)
+
+
 def test_odd_factor_carries_the_sign():
     f = power(0.5, at=1.1, odd=True)
     assert np.allclose(f(Y, R), np.sign(R - 1.1) * np.abs(R - 1.1) ** 0.5, rtol=1e-15, atol=0)

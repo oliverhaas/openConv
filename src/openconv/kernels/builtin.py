@@ -1,10 +1,12 @@
 """The built-in kernels (spec Section 6.5), declared by terms and factors as a user would declare them."""
 
+import math
+
 import numpy as np
 from scipy.special import rgamma
 
-from openconv.checks import count, positive
-from openconv.kernels.terms import Kernel, Term, power
+from openconv.checks import as_float, count, positive, real
+from openconv.kernels.terms import Kernel, Term, log, power
 
 MAX_CORMACK = 1000  # past about 1000, r^n or r^(1 - n) overflows on every grid that spans a factor of 4 in r
 
@@ -35,6 +37,19 @@ def riemann_liouville(nu: float) -> Kernel:
     """Kernel 8: (y - r)^(nu - 1) / Gamma(nu) for r < y, a one-sided power at y that meets the grid start."""
     v = positive("nu", nu)
     return Kernel(Term(float(rgamma(v)), power(v - 1, at=lambda y: y)), support="r < y", difference=True)
+
+
+def riesz(alpha: float) -> Kernel:
+    """Kernel 7: |y - r|^(-alpha) for 0 < alpha < 1, a power at y."""
+    a = as_float("alpha", alpha) if real(alpha) else math.nan
+    if not 0 < a < 1:
+        raise ValueError(f"alpha must be a number between 0 and 1, got {alpha!r}")
+    return Kernel(Term(1.0, power(-a, at=lambda y: y)), difference=True)
+
+
+def logarithmic() -> Kernel:
+    """Kernel 9: log|y - r|, a log at y."""
+    return Kernel(Term(1.0, log(at=lambda y: y)), difference=True)
 
 
 def abel() -> Kernel:

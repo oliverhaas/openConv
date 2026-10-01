@@ -247,8 +247,6 @@ class Sites:
             before = [Earlier(q.factor.moved(place.x), s, o) for q, s, o in earlier]
             theta = (-place.x) % 1
             held = self.held(i, Problem(own, theta, on, before), place, outer, after=bool(earlier))
-            if any(q.factor.logs for q in (place, *held)):
-                raise NotImplementedError("log factors at sites arrive in M4")
             problem = Problem(own, theta, on, before, [q.factor.moved(place.x) for q in held])
             loose = [q for q in outer if q not in held] + [q for q in ordered[number + 1 :] if not q.factor.trivial]
             bad = {int(q.x) for q in loose if q.x.denominator == 1 and q.factor.singular}
@@ -352,6 +350,22 @@ class Sites:
             raise self.not_finite(i, int(nodes[bad][0]), self.kernel.terms[site.term])
         return u
 
+    def logs(self, site: Site, sets: dict[tuple[int, ...], np.ndarray], nodes: np.ndarray) -> np.ndarray:
+        """The weight sets times the powers of ell_c = log(h |r - sigma_c| / |t - tau_c|) at the nodes (spec 10).
+
+        log|r - sigma_c| = ell_c + log|xi - a_c|, with xi - a_c in steps, at each held point with logs.
+        """
+        t = self.grid.t[nodes]
+        tau = {q.x: q.tau for q in site.held}
+        ell = [
+            np.log(self.grid.h * self.grid.map.ratio(t, np.array(tau[site.held[0].x + f.at])))
+            for f in site.problem.logged
+        ]
+        return sum(
+            (w * math.prod(e**k for e, k in zip(ell, p, strict=True)) for p, w in sets.items()),
+            np.zeros(len(t)),
+        )
+
     def not_finite(self, i: int, j: int, term: Term | None = None) -> ValueError:
         """The error for a value at output i and node j that is not finite, by its cause (spec Section 13)."""
         y, t, r = self.y[i], self.grid.t[j], self.grid.r[j]
@@ -433,16 +447,16 @@ class Sites:
         """C from the weights of every site and the plain rule at left-out nodes, and T as points (spec 10)."""
         grid, h, n = self.grid, self.grid.h, self.grid.n
         rows, cols, vals = [np.zeros(0, int)], [np.zeros(0, int)], [np.zeros(0)]
-        solved: dict[tuple[str, tuple[int, ...]], np.ndarray] = {}
+        solved: dict[tuple[str, tuple[int, ...]], dict[tuple[int, ...], np.ndarray]] = {}
         for site in self.sites:
             key = (site.problem.key, site.offsets)
             if key not in solved:
-                (solved[key],) = tables.weights(site.problem, site.offsets, self.order).values()
+                solved[key] = tables.weights(site.problem, site.offsets, self.order)
             nodes = site.base + np.array(site.offsets)
             p = sum(float(q.factor.alpha) for q in site.held)
             rows.append(np.full(len(nodes), site.output))
             cols.append(nodes)
-            vals.append(h ** (1 + p) * solved[key] * self.smooth(site, nodes))
+            vals.append(h ** (1 + p) * self.logs(site, solved[key], nodes) * self.smooth(site, nodes))
         for index, term in enumerate(self.kernel.terms):
             mine = [(i, j, share) for i, j, k, share in self.nodes if k == index]
             if not mine:

@@ -45,6 +45,8 @@ class Power:
                 out = out * np.sign(d)
             if self.logs:
                 out = out * np.log(size) ** self.logs
+                if self.alpha > 0:
+                    out = np.where(size == 0, 0.0, out)
         return out
 
 
