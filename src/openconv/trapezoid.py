@@ -319,7 +319,10 @@ class Sites:
                 for q in outer:
                     if a <= q.x - place.x <= b and q not in out:
                         if not kinked(q.factor.alpha, q.factor.logs):
-                            hint = ", and output_shift=0 keeps the outputs on the grid" if q.x == i + self.shift else ""
+                            end = next((p.factor for p in ordered if p.x == i), Factor(0))  # output_shift=0 puts y here
+                            meet = Factor(q.kernel.alpha + end.alpha, odd=q.kernel.odd != end.odd)
+                            lands = q.x == i + self.shift and converges(meet, (-1,))
+                            hint = ", and output_shift=0 keeps the outputs on the grid" if lands else ""
                             raise NotImplementedError(
                                 f"the point r = {q.sigma:.6g} lies outside the range of the integral but on a side"
                                 f" that the site at r = {place.sigma:.6g} sums over (y = {self.y[i]:.6g}): such"
