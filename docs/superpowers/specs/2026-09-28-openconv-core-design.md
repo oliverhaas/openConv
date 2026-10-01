@@ -750,6 +750,7 @@ Grids and kernels check their own parameters when they are made, and every count
 
 - at most $10^{11}$ grid nodes, 800 GB for the nodes alone;
 - at most 10 log factors at one point, also where the factors of several declarations meet. Kernels need 1 or 2, and the order test at an end holds up to 12;
+- at most 121 sets of weights at one site, one for each tuple of log powers of the site and the points it holds: two points with 10 log factors. Each further such point takes 11 times the weight problems (4125 for three points on 41 nodes);
 - $n \le 1000$ for `cormack`. Past about 1000, $r^n$ or $r^{1 - n}$ overflows on every grid that spans a factor of 4 in $r$.
 
 **Warnings.** Built-in kernels with a length scale that the corrections do not handle warn when the grid does not resolve it: the Gaussian, the exponentials and the screened multipole. The Lorentzian and the soft Coulomb kernel do not warn: math item 2 sets no bound on the distance of their points from the axis (check L). The accuracy tests set the thresholds.

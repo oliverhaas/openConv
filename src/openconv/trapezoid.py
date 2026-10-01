@@ -14,7 +14,7 @@ from openconv.forms import Form
 from openconv.grids import Log, Uniform
 from openconv.kernels.terms import TOLERANCE, Kernel, Power, Term, inside
 from openconv.weights import tables
-from openconv.weights.problem import MAX_LOGS, Earlier, Factor, Problem, check_convergent, summed
+from openconv.weights.problem import MAX_LOG_SETS, MAX_LOGS, Earlier, Factor, Problem, check_convergent, summed
 
 if TYPE_CHECKING:
     from openconv.grids import Grid, Map
@@ -283,6 +283,13 @@ class Sites:
             before = [Earlier(q.factor.moved(place.x), s, o) for q, s, o in earlier]
             own = place.factor.moved(place.x)
             problem = Problem(own, (-place.x) % 1, on, before, [q.factor.moved(place.x) for q in held])
+            sets = math.prod(f.logs + 1 for f in problem.logged)
+            if sets > MAX_LOG_SETS:
+                raise ValueError(
+                    f"the site at r = {place.sigma:.6g} (y = {self.y[i]:.6g}) holds points with"
+                    f" {tuple(f.logs for f in problem.logged)} log factors, whose weights take {sets} sets, but a site"
+                    f" takes at most {MAX_LOG_SETS}",
+                )
             done.append((place, on, offsets))
             mine = (place, *(q for q, _, _ in earlier), *held)
             data = [q.power(q.data) for q in places.values() if q not in (*mine, *kept) and not q.data.trivial]

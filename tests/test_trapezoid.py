@@ -334,6 +334,13 @@ def infinite_beyond(y):
             NotImplementedError,
             r"the point r = 0\.2 lies outside the range of the integral but within the stencil of a site \(y = 0\.05\): such points arrive in M4$",
         ),
+        (
+            Kernel(Term(1.0)),
+            GRID,
+            {"data": Form(*(power(0.5, at=0.05 * m, logs=10) for m in (1, 2, 3)))},
+            ValueError,
+            r"the site at r = 0\.15 \(y = 0\) holds points with \(10, 10, 10\) log factors, whose weights take 1331 sets",
+        ),
     ],
     ids=[
         "unmappable",
@@ -352,6 +359,7 @@ def infinite_beyond(y):
         "point-in-a-grid-end-stencil",
         "kink-in-a-grid-end-stencil",
         "point-in-a-grid-end-stencil-after-a-site",
+        "log-sets-of-a-site",
     ],
 )
 def test_planner_rejects(kernel, grid, kwargs, error, message):
