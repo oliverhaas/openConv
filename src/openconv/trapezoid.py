@@ -256,6 +256,7 @@ class Sites:
         crossed = self.crossed(i, ordered, outer, span)
         done: list[tuple[Place, tuple[int, ...], tuple[int, ...]]] = []  # place, sides and stencil offsets
         hulls: list[tuple[int, int]] = []
+        into: list[tuple[Place, tuple[int, int]]] = []  # outside points that a range end puts into u, with its stencil
         for number, place in enumerate(ordered):
             on = sides(place.x, lo, hi)
             earlier = [d for d in done if not d[0].factor.trivial]
@@ -273,6 +274,7 @@ class Sites:
             hulls.append(hull)
             kept: dict[Place, Place] = {}  # places whose kink goes into u, and their data factors, which stay in W
             if place.rank == END:  # a range end is no earlier site of any other, so kinks off its stencil go into u
+                into += [(q, hull) for q in outer if q not in held]
                 pairs = (*(d[0] for d in earlier), *held)
                 kept = {q: replace(q, factor=q.data) for q in pairs if q.kink and not hull[0] <= q.x <= hull[1]}
                 earlier = [(kept.get(q, q), s, o) for q, s, o in earlier if not kept.get(q, q).factor.trivial]
@@ -287,11 +289,12 @@ class Sites:
             data += [p for p, kernel in far if not kernel]
             loose_powers = (*(q.power() for q in loose), *(p for p, _ in far))
             self.sites.append(Site(i, index, problem, base, offsets, mine, loose_powers, tuple(data)))
-        for q in crossed:
-            if any(a < q.x < b for a, b in hulls):
+        for q, (a, b) in [*((q, hull) for q in crossed for hull in hulls), *into]:
+            kink = kinked(q.factor.alpha, q.factor.logs)
+            if a < q.x < b or (not kink and a <= q.x <= b):
                 raise NotImplementedError(
-                    f"the kink at r = {q.sigma:.6g} lies outside the range of the integral but within the stencil"
-                    f" of a site (y = {self.y[i]:.6g}): such points arrive in M4",
+                    f"the {'kink at' if kink else 'point'} r = {q.sigma:.6g} lies outside the range of the integral"
+                    f" but within the stencil of a site (y = {self.y[i]:.6g}): such points arrive in M4",
                 )
 
     def crossed(

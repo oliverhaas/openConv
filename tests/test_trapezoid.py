@@ -120,6 +120,15 @@ def test_kink_past_the_grid_end_goes_into_u():
         assert abs(got[i] - exact) < 1e-14
 
 
+def test_kink_on_the_last_node_of_a_grid_end_stencil_stays_in_u():
+    """Below y = 0.25 the kink lies on the last node of the stencil at r = 0, where it is a polynomial (spec 9.1)."""
+    kernel = Kernel(Term(1.0, power(1, at=0.25)), support="r < y")
+    got = apply(planned(kernel, GRID), poly(GRID.r, POLY[:5]))
+    for i, v in enumerate(GRID.r[1:], 1):
+        exact = quad(lambda r: abs(r - 0.25) * poly(r, POLY[:5]), *sorted({0.0, min(v, 0.25), v}))
+        assert abs(got[i] - exact) < 1e-14
+
+
 @pytest.mark.parametrize("start", [0.0, 0.05])
 def test_abel_points_beyond_the_range_join_the_site_at_y(start):
     """0 and -y lie left of the summed range: the site at y holds them, and the far end leaves them in u (spec 9.1)."""
@@ -290,6 +299,27 @@ def infinite_beyond(y):
             NotImplementedError,
             r"the kink at r = 0\.75 lies outside the range of the integral but within the stencil of a site \(y = 0\.65\): such points arrive in M4$",
         ),
+        (
+            builtin.running_integral(),
+            GRID,
+            {"data": Form(power(0.5, at=0.2))},
+            NotImplementedError,
+            r"the point r = 0\.2 lies outside the range of the integral but within the stencil of a site \(y = 0\.05\): such points arrive in M4$",
+        ),
+        (
+            Kernel(Term(1.0, power(1, at=0.2)), support="r < y"),
+            GRID,
+            {},
+            NotImplementedError,
+            r"the kink at r = 0\.2 lies outside the range of the integral but within the stencil of a site \(y = 0\.05\): such points arrive in M4$",
+        ),
+        (
+            builtin.riemann_liouville(0.5),
+            GRID,
+            {"data": Form(power(0.5, at=0.2))},
+            NotImplementedError,
+            r"the point r = 0\.2 lies outside the range of the integral but within the stencil of a site \(y = 0\.05\): such points arrive in M4$",
+        ),
     ],
     ids=[
         "unmappable",
@@ -303,6 +333,9 @@ def infinite_beyond(y):
         "past-the-end-outside",
         "kink-in-a-data-stencil",
         "kink-in-a-range-end-stencil",
+        "point-in-a-grid-end-stencil",
+        "kink-in-a-grid-end-stencil",
+        "point-in-a-grid-end-stencil-after-a-site",
     ],
 )
 def test_planner_rejects(kernel, grid, kwargs, error, message):
