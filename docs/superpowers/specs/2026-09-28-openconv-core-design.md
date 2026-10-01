@@ -70,7 +70,7 @@ openAbel stays a separate, closed package. openConv does not depend on it; its A
    - entries that are zero in exact arithmetic, which the tables store as $0$ or below $10^{-150}$ and the weights give below $10^{-40}$.
 
    openAbel's tables are named as in 0.7.0. That release dropped `coeffs_inv_sqrt_sing` as unused; it remains in openAbel's history.
-2. **Order.** For every built-in kernel on every grid it supports, with smooth reference data, the observed order between $h$ and $h/2$, at the outputs a fixed distance from every meeting point (Section 8), is at most $0.3$ below the order the rule predicts for the least regular site ($k + 1 + \alpha$, with the error divided by $\lvert \log h \rvert^{p}$ at sites with $p$ log factors), until the data resolution or rounding limits it. It can be higher: for kernel 8 with $\nu = \tfrac12$, $\theta = 0$ and $k = 10$ it is $11.55$ at the distance $0.5$ from the grid start, where the rule predicts $k + \tfrac12$ (check M). Near meeting points criterion 3 applies, and its exception for the Lorentzian holds here too.
+2. **Order.** For every built-in kernel on every grid it supports, with smooth reference data, the observed order between $h$ and $h/2$, at the outputs a fixed distance from every meeting point (Section 8), is at most $0.3$ below the order the rule predicts for the least regular site ($k + 1 + \alpha$, with the error divided by $\lvert \log h \rvert^{p}$ at sites with $p$ log factors), until the data resolution or rounding limits it. It can be higher: for kernel 8 with $\nu = \tfrac12$, $\theta = 0$ and $k = 10$ it is $11.55$ at the distance $0.5$ from the grid start, where the rule predicts $k + \tfrac12$ (check M). It can also approach the prediction slowly. For kernel 7 with $\alpha = \tfrac12$, $\theta = \tfrac12$ and $k = 6$ the rule predicts $6.5$. At the distance $0.5$ from the grid end, the end's error term, of order $k + 1$, is not yet small against the power's and partly cancels it, so the order there is $6.07$ between $h = 1/16$ and $1/32$ and $6.20$ between $1/32$ and $1/64$. On a line with no grid end near, it is $6.50$ at every step. The tests take $h = 1/8$, where the far order is $6.99$ (Section 14). Near meeting points criterion 3 applies, and its exception for the Lorentzian holds here too.
 3. **Uniform accuracy.** Near merging points, grid ends and declared points the accuracy is uniform in the number of steps $n$ to the meeting: the largest error over the outputs within a fixed distance of it has an observed order of at least $k - 0.3$ between $h$ and $h/2$ (check M), until the data resolution or rounding limits it. It can exceed the error far away, where the order is higher, by a factor that grows as $h \to 0$: for kernel 8 with $\nu = \tfrac12$, $\theta = 0$, $k = 10$ and $h = 1/64$ it is $4 \times 10^{-21}$ at $n = 1$ and $8 \times 10^{-24}$ at $n = 64$. For the Abel kernel with $k = 6$ and $h = 1/64$ it is $10^{-13}$ at every $n$ (check F). The Lorentzian is the exception: with the output on a node and a fixed $a < h$, its error is proportional to $a/h$, so its observed order is $k - 1$ (checks L and P). At $k = 10$ on Log grids the errors near the ends approach their order so slowly that rounding sets in first, so there they are held to tolerances (Section 14).
 4. **Per-output FMM accuracy.** Every FMM output is within $10\, \varepsilon \sum_j \lvert K_{ij} f_j \rvert + 10\, u \sum_j \kappa_{ij} \lvert K_{ij} f_j \rvert$ of the exact sum of the float64 terms that the backend keeps, including the tails of exponentially decaying kernels. This holds on non-uniform source and target points too (Section 19).
    - $u$ is the machine epsilon, and $\kappa_{ij} \lvert K_{ij} \rvert = \lvert K_{ij} \rvert + \lvert s\, \partial_s K \rvert + \lvert t\, \partial_t K \rvert$ at $(s_i, t_j)$: rounding the points changes each term by that much, so no backend beats the second term.
@@ -115,7 +115,7 @@ $$
 Two cases:
 
 - **One factor.** For $w = \xi^{\alpha}$ on one unbounded side, $Z_m = \zeta(-\alpha - m, a)$, with $a = 1$ for $\theta = 0$ and $a = \theta$ otherwise (Navot 1961). The error is $O(h^{k + 1 + \alpha})$.
-- **Log factors.** They make $h^p$ a polynomial in $\log h$, and the weights come as one set per power of $\log h$. For a single log this is $d_j \log h + e_j$ with $\sum_j e_j (j + \theta)^m = \zeta'(-\alpha - m, a)$.
+- **Log factors.** They make $h^p$ a polynomial in $\log h$, and the weights come as one set per power of $\log h$, or per tuple of powers where logs sit at several points. For a single log this is $d_j \log h + e_j$ with $\sum_j e_j (j + \theta)^m = \zeta'(-\alpha - m, a)$. On a mapped grid the log of a point $\tau$ scales $h$ at each node $t$ by the slope $\lvert \varphi(t) - \varphi(\tau) \rvert / \lvert t - \tau \rvert$, which is smooth (Section 10, step 6).
 
 The weights depend only on $w$, the sides, $\theta$, the stencil $S$ and $k$, and at a later site (Section 9.1) on the offsets and stencils of the earlier ones. They do not depend on $h$, the coefficient or the data.
 
@@ -339,7 +339,7 @@ Examples:
 - the soft Coulomb kernel is `power(-1, at=y + 1j*eps)`;
 - $1/(r^2 + c^2)$ is `power(-2, at=1j*c)`.
 
-**`value`.** An optional vectorized callable that gives the full kernel. $T$ sums `value` when it is given, and the terms otherwise.
+**`value`.** An optional vectorized callable that gives the full kernel, as a real array or a scalar. $T$ sums `value` within the kernel's support when it is given, and the terms otherwise. The corrections take the terms one by one at the sites that hold a point of the kernel, and the kernel as a whole elsewhere: at data points and grid ends where the sites of all terms agree, and at nodes that every term leaves to the plain rule (Section 10). So parts that cancel, such as the $\cosh$ and $\sinh$ of kernel 4, reach the rule only near their points.
 
 **Support.** `support` is `"all"`, `"r > y"` or `"r < y"`. The correction at a support boundary is one-sided. A term's own `support` overrides the kernel's, for kernels made of pieces.
 
@@ -354,9 +354,9 @@ They let the planner share weights between sites and the FMM share operators bet
 
 1. **Every nearby point.** Declare every point where the kernel is singular or has a kink and that can come within reach of the grid. This includes points outside the domain, such as Abel's $r = -y$. A point that is not declared cannot be corrected.
 2. **Zeros.** Declare zeros that meet a singular point. Abel's $2r$ is `power(1, at=0)`, because at $y = 0$ it cancels the merged pole $\lvert r \rvert^{-1}$.
-3. **Terms near the points.** The terms add up to the kernel near every declared point. When they hold only near the points, pass `value`. An example is the thin disc, $A \log \lvert r - y \rvert + B$ from a series.
+3. **Terms near the points.** The terms add up to the kernel near every declared point. When they hold only near the points, pass `value`. An example is the thin disc, $A \log \lvert r - y \rvert + B$ from a series. The rule takes the terms one by one wherever a site holds a point of the kernel, and the planner checks there that they add up to `value` (Section 13). Grid ends and data points hold the kernel's real points other than kinks at every distance (Section 9.1). So until they can leave far points in $u$ and take `value` (M4, Section 17), the terms must also add up to `value` on their stencils.
 4. **Smooth coefficients.** A term's coefficient must be smooth over the stencil at every site where the term is corrected. This includes a few nodes past its support boundary, because stencils use nodes on both sides of a site where data exists there. A coefficient with singular points of its own declares them as factors.
-5. **Kinks.** A declared kink is a factor with $\alpha = 1$, when the kernel splits into smooth parts: $e^{-\kappa \lvert x \rvert} = \cosh(\kappa x) - \lvert x \rvert \sinh(\kappa x)/x$. When such a split puts singularities into the parts, declare the pieces as terms with their own support instead. For $r_<^l / r_>^{l+1}$ both parts of the split have a pole at $r = 0$, which the kernel itself does not have.
+5. **Kinks.** A declared kink is a factor with $\alpha = 1$, when the kernel splits into smooth parts: $e^{-\kappa \lvert x \rvert} = \cosh(\kappa x) - \lvert x \rvert \sinh(\kappa x)/x$. When such a split puts singularities into the parts, declare the pieces as terms with their own support instead. For $r_<^l / r_>^{l+1}$ both parts of the split have a pole at $r = 0$, which the kernel itself does not have. The planner treats every factor $\lvert r - \sigma \rvert^{\alpha}$ with a positive integer $\alpha$ and no log as a kink: a polynomial on each side of its point. Kinks are corrected after data points, and grid ends leave the kinks outside their stencils in $u$ (Section 9.1). When the parts grow apart from the kink and cancel, as $\cosh$ and $\sinh$ do for large $\kappa$, pass `value` too (Section 6.1).
 
 ### 6.3 Fitted kernels
 
@@ -407,9 +407,9 @@ The middle step of a chain convolves two computed functions, for example the Abe
 | 6 | `running_integral()` | $1$, $r < y$ | jump at $y$ | difference | `Uniform` | erf |
 | 7 | `riesz(alpha)` | $\lvert y - r \rvert^{-\alpha}$, $0 < \alpha < 1$ | power at $y$ | difference | `Uniform` | ${}_1F_1$ |
 | 8 | `riemann_liouville(nu)` | $(y - r)^{\nu - 1} / \Gamma(\nu)$, $r < y$ | one-sided power at $y$, meets the grid start | difference | `Uniform` | incomplete $\Gamma$ |
-| 9 | `logarithmic()` | $\log \lvert y - r \rvert$ | log at $y$ | difference | `Uniform` | mpmath |
-| 10 | `hilbert()` | $\frac{1}{\pi (y - r)}$ | principal value at $y$ | difference | `Uniform` | Dawson |
-| 11 | `finite_hilbert()` | $\frac{1}{\pi (y - r)}$ on $[-1, 1]$ | principal value at $y$, meets the ends | difference | `Uniform` | log formula |
+| 9 | `logarithmic()` | $\log \lvert y - r \rvert$ | log at $y$ | difference | `Uniform` | Ei |
+| 10 | `hilbert()` | $\frac{1}{\pi (y - r)}$ | principal value at $y$ | difference | `Uniform` | Ei |
+| 11 | `finite_hilbert()` | $\frac{1}{\pi (y - r)}$ on $[-1, 1]$ | principal value at $y$, meets the ends | difference | `Uniform` | Ei |
 | 12 | `abel()` | $\frac{2r}{\sqrt{r^2 - y^2}}$, $r > y$ | power at $y$, meets $-y$ | homogeneous, $q = 0$ | `Log` | Gaussian |
 | 13 | `abel_inverse_kernel()` | $\frac{1}{\sqrt{r^2 - y^2}}$, $r > y$ | as 12 | homogeneous, $q = -1$ | `Log` | $K_0$ |
 | 14 | `cormack(n)` | $\frac{2r\, T_n(y/r)}{\sqrt{r^2 - y^2}}$, $r > y$ | as 12, and a pole of order $n - 1$ at $r = 0$ for $n \ge 2$ | homogeneous, $q = 0$ | `Log` | Hermite times Gaussian |
@@ -425,7 +425,7 @@ Conventions and notes:
 - **Special functions.** $r_< = \min(r, y)$ and $r_> = \max(r, y)$. The modified spherical Bessel functions are $i_l(x) = \sqrt{\pi/(2x)}\, I_{l + 1/2}(x)$ and $k_l(x) = \sqrt{2/(\pi x)}\, K_{l + 1/2}(x)$, so kernel 19 tends to kernel 18 as $\kappa \to 0$. In kernel 20, $K(m)$ is the complete elliptic integral of the first kind with parameter $m$, as in `scipy.special.ellipk`.
 - **References.** Every closed-form reference agrees with mpmath quadrature at $y = 0.3$ and $1.7$.
 - **Grids.** Each built-in lists the grids it supports, and the accuracy tests cover exactly those. The natural grid is the grid of its default test and its example. Kernels 12 to 16 support Atomic grids (check N); kernels 17 and 20 do not in v1 (math item 4).
-- **Declarations.** Check K (math item 1) fixed them. Kernel 4 is declared as a kink (rule 5): `value` gives the kernel, and the term $-\sinh(\kappa (r - y))/(r - y)$ times `power(1, at=y)` carries the kink, which gives order $k + 2$; as two pieces it would give $k + 1$. Kernels 18 and 19 are declared as two pieces with their own support. Kernels 7, 9, 10, 17 and 20 are declared by their factor at $y$; kernel 20 takes the coefficient of $\log \lvert r - y \rvert$ from $K(m)$ and the rest from `value`. On a Log grid the point $-y$ of kernels 17 and 20 lies at $t = s + \mathrm{i}\pi$, far from the axis. Kernels 12 and 15 declare the zero of $2r$ at $r = 0$, as the hand-made Abel kernel of Section 5.3 does, and kernel 14 declares its pole there for $n \ge 2$. Left in $u$, the zero costs kernel 12 up to half an order near the axis of an Atomic grid, and the pole drops kernel 14's order there to about 1 (check N). At $y = 0$ the kernel is $2 T_n(0)$, yet the exponents at $r = 0$ add up to $-n$. For odd $n$ the coefficient is zero there. For even $n \ge 2$ the term $2 T_n(0)\, r/\sqrt{r^2 - y^2}$ (kernel 12 times $T_n(0)$) splits off, so the rest is zero there too. The planner leaves out a term whose coefficient is zero on its range (Section 10).
+- **Declarations.** Check K (math item 1) fixed them. Kernel 4 is declared as a kink (rule 5): the terms $\cosh(\kappa (r - y))$ and $-\sinh(\kappa (r - y))/(r - y)$ times `power(1, at=y)`, and `value` for the kernel. The kink gives order $k + 2$ away from grid ends, where two pieces would give $k + 1$; grid ends give $k + 1$ at every output. The terms grow like $e^{\kappa \lvert r - y \rvert}$ and cancel, so the rule takes them only near the kink: at $\kappa = 10$ on $[0, 3]$ with $h = 1/64$ the largest error is $1.4 \times 10^{-7}$, against $0.31$ from the terms alone. Kernel 11 is kernel 10 on a grid from $-1$ to $1$. Kernels 18 and 19 are declared as two pieces with their own support. Kernels 7, 9, 10, 17 and 20 are declared by their factor at $y$; kernel 20 takes the coefficient of $\log \lvert r - y \rvert$ from $K(m)$ and the rest from `value`. On a Log grid the point $-y$ of kernels 17 and 20 lies at $t = s + \mathrm{i}\pi$, far from the axis. Kernels 12 and 15 declare the zero of $2r$ at $r = 0$, as the hand-made Abel kernel of Section 5.3 does, and kernel 14 declares its pole there for $n \ge 2$. Left in $u$, the zero costs kernel 12 up to half an order near the axis of an Atomic grid, and the pole drops kernel 14's order there to about 1 (check N). At $y = 0$ the kernel is $2 T_n(0)$, yet the exponents at $r = 0$ add up to $-n$. For odd $n$ the coefficient is zero there. For even $n \ge 2$ the term $2 T_n(0)\, r/\sqrt{r^2 - y^2}$ (kernel 12 times $T_n(0)$) splits off, so the rest is zero there too. The planner leaves out a term whose coefficient is zero on its range (Section 10).
 - **Shipped tables.** Built-ins ship the moments of their universal weights, of their tables in $n$ below 32 and of their rows in $1/n$, for $\theta = 0$ and $\tfrac12$ (Section 9.5). Moments that depend on a parameter are computed at first use: those of the free exponents (7, 8, 15), and those of the complex points (2, 3), with one set per $\lambda = a/h$ or $\varepsilon/h$ and $\theta$ on Uniform grids and, on mapped grids, one set per output whose points lie within reach (Section 9.3).
 
 ## 7. Grids
@@ -541,15 +541,17 @@ The planner hands the engine a local problem in grid units. It never sees the da
 - **Rule inputs:** the offset $\theta$, the stencil $S$ and the order $k$.
 - **Families:** for mixed weights only, the exponents and log powers of the extra families and their positions.
 
-The engine returns the weights: one set per power of $\log h$, and for mixed weights the $e_j$ of Section 4.3.
+The engine returns the weights: one set per power of $\log h$, or per tuple of powers where $w$ has logs at several points (Section 4.1), and for mixed weights the $e_j$ of Section 4.3.
 
 **Stencils.** $S$ is $k$ consecutive nodes, $S_+ = \{-\lfloor (k - 1)/2 \rfloor, \dots, \lfloor k/2 \rfloor\}$ around the site. Where data does not exist on one side it is shifted to stay inside the grid, one-sided at a grid end. Mirrored nodes count as data when parity applies. The tests also use $S_-$, to reproduce openAbel's `coeffs_inv_sqrt_sing`. Extra families use wider stencils (Section 9.4). Each site has its own stencil, and the weights of all sites add. A node of an earlier site's stencil that lies on a later site where the later factor is infinite gives way to the next node past the other end of the stencil.
 
-**Ordered sites.** Sites within reach of each other are corrected in order: kernel points first, then data points, then grid ends and support boundaries. Points that coincide are one site, with their exponents added.
+**Ordered sites.** Sites within reach of each other are corrected in order: kernel points first, then data points, then kinks (rule 5 of Section 6.2), then grid ends and support boundaries. Points that coincide are one site, with their exponents added. A data point on a kink ranks with the kink, also in the terms without the kink, so that all terms order their sites alike.
 
 - The first site gets the weights of its own factor, joined by the factors of the points outside the summed range within reach; with none of those, they are its universal weights.
 - A later site's moments are those of the product of its own factor and the earlier sites' factors, plus the earlier sites' weights applied to its factor times $\xi^m$, with $\xi$ measured from the later site. At a grid end, whose factor is $1$, that second part is minus the earlier sites' moments, moved to the end. With the sign of Section 4.1, all corrections together are then exact for polynomial $u$ of degree below $k$.
 - Points outside the summed range, such as Abel's $-y$ and the pole of kernel 16, need no stencil. Their factors join $w$ at every site within reach.
+- A grid end leaves the kinks outside its stencil in $u$, earlier sites among them, and keeps their data factors in $w$. On its stencil a kink is a polynomial.
+- A point outside the range of the integral can lie on a side that a kernel or data site sums over, such as the kink of an output past the grid end. A kink there goes into $u$ at every site, since it is a polynomial on the range. A kink within a stencil, and any other such point, raises `NotImplementedError` (M4).
 
 openAbel's `coeffs_inv_sqrt_nonsing` tables are ordered sites: the point of $x^{-1/2}$ first, the grid end $N$ steps away second (checks J and M). One stencil for several sites is exact only while all of them fit in it. Beyond that its error grows like $(nh)^k$, and its largest error near the meeting converges at order $1.53$ or less (check M).
 
@@ -579,7 +581,7 @@ The tests check the series, the closed forms at complex points and Abel-Plana ag
 | per site | non-integer gaps (Atomic, $y < r_0$) | about 2 s per site where the gap is below 22 steps, under 0.1 s beyond (check N) |
 | per site, closed forms | complex points of kernels 2 and 3 within reach on mapped grids, whose offset changes from output to output | 10 to 170 ms per site (check P) |
 
-A first use of a few minutes is acceptable. Tables in $n$ run up to $n = 31$. Beyond, 35 rows of moments at $x = 1/n = i/1024$, $i = 0, \dots, 34$, come from the large-$n$ series and are interpolated in $x$ with degree 5. They are scaled as in openAbel's large tables, so that the row $x = 0$ holds the moments of the universal weights. The weights solved from them agree with the direct ones to $2 \times 10^{-18}$ or better in the four cases of check O, for $\theta = 0$ and $\tfrac12$, relative to the largest weight or to the far factors at the site, whichever is larger. The second measure serves where the weights vanish, as at a grid end with $\theta = \tfrac12$ and $k = 1$. Tables in $n$ for ordered sites (Section 9.1) cost, for $m < 20$ at 40 digits on one core, 0.1 to 0.3 s per $n$ at a grid end and 6 to 12 s per gap at a data point. That is up to about 6 min for $n < 32$ per pair of $\theta$ at a data point, so the engine computes those gaps in parallel (check M). Data points have no rows in $1/n$ yet. Beyond 31 steps the series of check O serves on their unbounded sides, with finite sums between the sites: at gaps 32 and 64 it agrees with Abel-Plana to 40 digits and takes under 0.5 s per gap, against 7 to 8 s. That is one gap per output on a Uniform grid. Per-site moments on Atomic grids are computed at first use. Abel-Plana is needed only where the gap $g$ from the output to $-y$ is below 22 steps, at no more than 11 outputs per grid and $\theta$. From $g = 22$ on the series in $1/g$ serves, and from $g = 64$ on the rows of kernel 13's table in $n$, interpolated in $2/g$, which do not depend on the grid. A free exponent (kernel 15) takes Abel-Plana at every site (check N).
+A first use of a few minutes is acceptable. Tables in $n$ run up to $n = 31$. Beyond, 35 rows of moments at $x = 1/n = i/1024$, $i = 0, \dots, 34$, come from the large-$n$ series and are interpolated in $x$ with degree 5. They are scaled as in openAbel's large tables, so that the row $x = 0$ holds the moments of the universal weights. A log at a far point takes the point's distance as its unit in the rows, which keeps them smooth in $x$. The row $x = 0$ is then zero, and the interpolated weights go back to the unit $1$. The weights solved from them agree with the direct ones to $2 \times 10^{-18}$ or better in the four cases of check O, for $\theta = 0$ and $\tfrac12$, relative to the largest weight or to the far factors at the site, whichever is larger. The second measure serves where the weights vanish, as at a grid end with $\theta = \tfrac12$ and $k = 1$. Tables in $n$ for ordered sites (Section 9.1) cost, for $m < 20$ at 40 digits on one core, 0.1 to 0.3 s per $n$ at a grid end and 6 to 12 s per gap at a data point. That is up to about 6 min for $n < 32$ per pair of $\theta$ at a data point, so the engine computes those gaps in parallel (check M). Data points have no rows in $1/n$ yet. Beyond 31 steps the series of check O serves on their unbounded sides, with finite sums between the sites: at gaps 32 and 64 it agrees with Abel-Plana to 40 digits and takes under 0.5 s per gap, against 7 to 8 s. That is one gap per output on a Uniform grid. Per-site moments on Atomic grids are computed at first use. Abel-Plana is needed only where the gap $g$ from the output to $-y$ is below 22 steps, at no more than 11 outputs per grid and $\theta$. From $g = 22$ on the series in $1/g$ serves, and from $g = 64$ on the rows of kernel 13's table in $n$, interpolated in $2/g$, which do not depend on the grid. A free exponent (kernel 15) takes Abel-Plana at every site (check N).
 
 ### 9.4 Mixed weights for extra families
 
@@ -633,13 +635,14 @@ The planner runs in Python, once per `Conv`. It takes these steps:
 
    Sites within reach of each other are corrected in order, each with its own local problem and stencil (Section 9.1). Points that coincide are one site.
 6. **Correct each site.**
-   - Split the factors into $W$ and $u$. $W$ holds the site's own factor, those of the earlier sites within reach and those of the outside points within reach. The later sites' factors, the coefficient, the far factors, the distortion and $\varphi'$ go into $u$.
+   - Split the factors into $W$ and $u$. $W$ holds the site's own factor, those of the earlier sites within reach and those of the outside points within reach. The later sites' factors, the coefficient, the far factors, the distortion and $\varphi'$ go into $u$, and so do the kinks that Section 9.1 leaves in $u$.
+   - Join the sites of all terms at a data point or grid end into one site of the kernel where they agree: the same local problem and stencil, only data factors in $W$, and the stencil inside every support. Its $u$ takes the kernel as a whole, from `value` where given (Section 6.1).
    - Take $\theta$ from the site's position relative to the nodes. At a complex point $\tau$ the offset is $\delta = (\operatorname{Re} \tau - t_j)/h$ and the distance $\lambda = \lvert \operatorname{Im} \tau \rvert / h$, with $t_j$ the site's node.
    - Choose the stencil and get the weights from the engine.
-   - For each stencil node $t_j$, at offset $\ell$ from the site, add $h^{1 + p} d_\ell\, \tilde u_i(t_j)$ to $C_{ij}$. Here $\tilde u$ is $u$ without the data, and $d_\ell$ has the powers of $\log h$ summed in.
+   - For each stencil node $t_j$, at offset $\ell$ from the site, add $h^{1 + p} d_\ell\, \tilde u_i(t_j)$ to $C_{ij}$. Here $\tilde u$ is $u$ without the data, and $d_\ell$ has the powers of $\log h$ summed in, with $h$ scaled at $t_j$ by the slope $\lvert \varphi(t_j) - \varphi(\tau_c) \rvert / \lvert t_j - \tau_c \rvert$ for the log at each point $\tau_c$ in $W$ (Section 4.1).
 7. **Nodes on sites.** For output $i$, $T$ leaves out every node that lies on one of its sites (within $10^{-12} h$), on a declared point, a support boundary or a grid end, and the node of each of its complex sites. $C$ carries the full weight there:
    - at one-sided sites, the weights include the node's share, as the $\tfrac12$ of the trapezoidal end weight;
-   - at two-sided sites, $C$ adds $h$ times the terms without a factor at that point;
+   - at two-sided sites, $C$ adds $h$ times the terms without a factor at that point, or $h$ times the kernel as a whole where all terms leave the node to it with the same share and the node lies strictly inside every support;
    - at complex sites, the moments leave out the site's node, so $d_0$ carries its kernel value. With that node in $T$, the float64 rounding grows like $1/\lambda$, to $3 \times 10^{-12}$ at $\lambda = 10^{-4}$ steps from the axis (check L).
 8. **Build $T$** on the backend. The planner hands it points, not a grid:
    - the targets $s_i$ and the sources $t_j$;
@@ -647,7 +650,7 @@ The planner runs in Python, once per `Conv`. It takes these steps:
    - the scale $1/R(y_i)$ of each target;
    - the kernel at the points, $\tilde K(s, t) = K(\varphi(s), \varphi(t))$, from `value` or from the terms;
    - the pairs left out on sites;
-   - the support that all the terms share, if they share one;
+   - the kernel's support where `value` is given, else the support that all the terms share, if they share one;
    - the declared curves $t = \tau(s)$ where the kernel is not smooth, which set admissibility: the point of each factor that is no polynomial, and $t = s$ where a support ends;
    - the layout: targets at $t_0 + (i + \theta) h$ and sources at $t_0 + j h$;
    - the Toeplitz form, where the terms are a function of $t - s$ (Section 11), which decides whether operators can be shared and whether the FFT applies.
@@ -730,13 +733,14 @@ The merged FMM works as follows:
   - the backend name, and `"fft"` only for Toeplitz cases.
 - **Declarations:**
   - the `difference` and `homogeneous` flags, on sample points;
-  - terms against `value`, near each declared point;
+  - terms against `value` wherever the rule takes them one by one (rule 3 of Section 6.2), with the message naming the $(y, r)$; where a support ends at $r = y$, `value` can take either side;
   - a non-finite `value` away from the declared points, with the message naming the $(y, r)$ where it happened;
+  - a `value` that returns complex numbers;
   - a kernel that is not finite where the rule evaluates it, with the message naming the $(y, r)$ and the cause: an undeclared point, an overflow of the coefficient or of a declared factor, a NaN, or a coefficient past its support where stencils reach (rule 4 of Section 6.2);
   - odd factors at complex points;
   - parity on a grid that does not allow it;
   - for `Sampled`, the length of `values` and $\theta$ against parity.
-- **Divergent outputs.** An example is the inverse Abel kernel at $y = 0$ with $\theta = 0$, where the message suggests `output_shift=0.5`. The message suggests another shift only where a shift helps: where points that converge alone meet at the output.
+- **Divergent outputs.** An example is the inverse Abel kernel at $y = 0$ with $\theta = 0$, where the message suggests `output_shift=0.5`. The message suggests another shift only where a shift helps: where points that converge alone meet at the output, and where a principal value meets a grid end at the output, since it needs both sides of its point (kernels 10 and 11 with $\theta = 0$).
 - **Unmappable points:** a declared point that the map cannot send to $t$.
 
 `execute` raises `ValueError` if the length of the data does not match the grid, and `TypeError` for input that is not a numeric array.
@@ -766,7 +770,7 @@ Grids and kernels check their own parameters when they are made, and every count
 
 ## 14. Testing
 
-**Tolerances and errors.** As in openAbel, tolerances are 5 times the measured error, rounded up to a power of ten. Errors are measured per output, relative to the output, or to $\sum_j \lvert K_{ij} f_j \rvert$ where the integrand changes sign. So the tails are tested too.
+**Tolerances and errors.** As in openAbel, tolerances are 5 times the measured error, rounded up to a power of ten. Errors are measured per output, relative to the larger of the output and the sum of the absolute terms of the trapezoidal rule, which serves where the integrand changes sign, and divided by $\lvert \log h \rvert^{p}$ where the least regular site has $p$ log factors (criterion 2). So the tails are tested too.
 
 **Layer tests:**
 
@@ -782,7 +786,7 @@ Grids and kernels check their own parameters when they are made, and every count
 - backends: the FMM against the exact sum of the terms it keeps (criterion 4) and the FFT against dense, per output; the FMM also on non-uniform source and target points with random quadrature weights, including targets outside the range of the sources, and its growth from $N = 10^4$ to $10^6$ (criterion 5, slow);
 - execute: shapes, dtypes, complex data.
 
-**Accuracy matrix.** Every built-in runs on every grid it supports, for $k \in \{2, 6, 10\}$ and $\theta \in \{0, \tfrac12\}$, against its reference. The default run covers each kernel on its natural grid. The full matrix is marked slow. Uniform accuracy (criterion 3) is tested as the largest error over the outputs within a fixed distance of each meeting point, at two step sizes. At $k = 10$ on Log grids, where rounding comes first, the largest errors near and far are held to tolerances at one step size instead. Complex points are tested from $10^{-4}$ to $10$ steps from the axis. With the output on a node, the Lorentzian's error is proportional to $\lambda = a/h$ for $\lambda < 1$, so at a fixed $a$ below $h$ its order is $k - 1$ (check L).
+**Accuracy matrix.** Every built-in runs on every grid it supports, for $k \in \{2, 6, 10\}$ and $\theta \in \{0, \tfrac12\}$, against its reference. The default run covers each kernel on its natural grid. The full matrix is marked slow. Uniform accuracy (criterion 3) is tested as the largest error over the outputs within a fixed distance of each meeting point, at two step sizes. The coarse step lies past the data resolution and above rounding, where the orders have settled: for kernel 7 at $k = 6$ it is $1/8$ (criterion 2), and for kernels 10 and 11 at $k = 10$ it is $1/7$, since their errors at the fine step are about $5 \times 10^{-15}$ and their end orders scatter from $9.67$ to $10.08$ over nearby steps. At $k = 10$ on Log grids, where rounding comes first, the largest errors near and far are held to tolerances at one step size instead. Complex points are tested from $10^{-4}$ to $10$ steps from the axis. With the output on a node, the Lorentzian's error is proportional to $\lambda = a/h$ for $\lambda < 1$, so at a fixed $a$ below $h$ its order is $k - 1$ (check L).
 
 **openAbel cross-check.** When openAbel is installed, an optional test dependency, the Abel kernels are compared with its transforms, including mode $-2$.
 
@@ -872,7 +876,7 @@ Grids and kernels check their own parameters when they are made, and every count
 
 ## 17. Milestones
 
-Each milestone gets its own implementation plan, written when it is next. M1 comes first and M0 second, since M0's checks read the reference tables that M1 puts in `tests/data/`.
+Each milestone gets its own implementation plan, written when it is next. M4 gets several, M4a first: the built-ins 4, 7, 9, 10 and 11 on Uniform grids. M1 comes first and M0 second, since M0's checks read the reference tables that M1 puts in `tests/data/`.
 
 | | milestone | contents | done when |
 |---|---|---|---|
@@ -880,7 +884,7 @@ Each milestone gets its own implementation plan, written when it is next. M1 com
 | M1 | Skeleton and tooling | src layout, `pyproject.toml`, `setup.py`, CI workflows, mkdocs with `exclude_docs`, the 2020 modules removed, the 2020 tables moved to `tests/data/` | the lint job and a placeholder test pass on the CI matrix |
 | M2 | Core on the dense backend | grids and maps, `Kernel`, `Term` and factors, data and result factors, the weight engine (routes, classes, cache), the planner and the trapezoidal rule, the dense backend on points, `execute`, input checks, the built-ins 1, 5, 6, 8 and 12 to 15 | criterion 1; criteria 2 and 3 for kernels 1, 5, 6, 8 and 12 to 15 on their natural grids; the openAbel cross-check |
 | M3 | FMM | the merged FMM in NumPy: the tree on coordinates, far and near fields apart, exponential shift, admissibility, shared and per-pair operators; math item 7 | criteria 4 and 5 |
-| M4 | Catalogue | the other built-ins, `Fitted`, parity, the remaining errors and warnings, `summary`, `estimate_error`, per-site moments at complex points (the shifted digamma forms for kernel 2, the Legendre series for kernel 3), the shipped tables, FMM rates that grow with the distance for kernels that decay faster than any exponential, the rows in $1/n$ for all sites at once, one example per kernel, the slow matrix job | criteria 2 and 3 for every built-in on every grid it supports |
+| M4 | Catalogue | the other built-ins, `Fitted`, parity, the remaining errors and warnings, `summary`, `estimate_error`, per-site moments at complex points (the shifted digamma forms for kernel 2, the Legendre series for kernel 3), the shipped tables, FMM rates that grow with the distance for kernels that decay faster than any exponential, the rows in $1/n$ for all sites at once, outside points on summed sides and kinks within stencils (Section 9.1), grid ends and data points that leave far points of the kernel in $u$ and take `value` (rule 3 of Section 6.2), one example per kernel, the slow matrix job | criteria 2 and 3 for every built-in on every grid it supports |
 | M5 | Chains | extra families, `Sampled` kernels (with the FMM interpolation), limit rows, meeting-point prediction, result-form warnings, the chain examples | criterion 6 |
 | M6 | Docs and release | how-to examples, the FFT comparison backend and its example, the docs site, the changelog, wheels, the release | criterion 8, and the release published |
 
@@ -901,7 +905,7 @@ Each milestone gets its own implementation plan, written when it is next. M1 com
 
 **Verdicts.** M0 checked every item except 7, and M3 checked item 7 (notes Section 12, checks K to T):
 
-- **Item 1** passes for the order: every kernel reaches its predicted order for $k$ up to 10 at $y = 0.3$ and $1.7$, with the declarations of Section 6.5 (check K). Its uniform accuracy near grid ends was not run (below).
+- **Item 1** passes for the order: every kernel reaches its predicted order for $k$ up to 10 at $y = 0.3$ and $1.7$, with the declarations of Section 6.5 (check K). Its uniform accuracy near grid ends passes for kernels 4, 7, 9, 10 and 11 (M4, below) and was not run for kernels 17 to 20.
 - **Item 2** passes for kernels 2 and 3, with no bound on the distance from the axis. The weights agree with Wu's coefficients, and the node on a complex site goes into $C$ (Section 10, step 7; check L).
 - **Item 3** passes with ordered sites (Section 9.1) for kernels 8, 11 and 16 and for data points. Criterion 3 is stated as an order (Section 3; check M).
 - **Item 4** passes for kernels 12 to 16, with per-site weights for $y < r_0$ and universal weights beyond. Kernels 17 and 20 were not run, so they do not support Atomic grids in v1 (check N).
@@ -917,8 +921,14 @@ Each milestone gets its own implementation plan, written when it is next. M1 com
 - Data points at gaps beyond 31 steps take the large-$n$ series on their unbounded sides, with finite sums between the sites. At gaps 32 and 64 it agrees with Abel-Plana to 40 digits (Section 9.3). The rows in $1/n$ agree with the direct weights at $\theta = \tfrac12$ as at $\theta = 0$.
 - A grid end with an earlier site and an outside point, the far end of Abel's kernel with $k = 6$, keeps the order of a regular end with the outside point in $u$ (Section 9.1).
 
+**Run in M4.** Kernels 4, 7, 9, 10 and 11 pass criteria 2 and 3 on Uniform grids for $k = 2$, $6$ and $10$ (item 1).
+
+- Kernel 4 reaches $k + 2$ at its kink on a line away from grid ends: $4.00$ for $k = 2$, and $7.91$ to $8.00$ for $k = 6$. With grid ends in the range, their order $k + 1$ holds at every output (Section 6.5).
+- Kernel 7 approaches its far order slowly next to a grid end, and the tests take the steps where it holds (criterion 2).
+- Kernels 10 and 11 run with $\theta = \tfrac12$: with $\theta = 0$ the outputs on the grid ends diverge (Section 13).
+
 **Not run.** The milestone named with each case checks it before it builds the case. A case that fails leaves v1 for the kernels and grids it concerns, as in the last column of the table.
-- Uniform accuracy near grid ends for kernels 4, 7, 9, 10 and 17 to 20 (item 1), since check K ran the outputs $y = 0.3$ and $1.7$ only (M4).
+- Uniform accuracy near grid ends for kernels 17 to 20 (item 1), since check K ran the outputs $y = 0.3$ and $1.7$ only (M4).
 - Kernels 17 and 20 on Uniform and Sinh grids, where check K did not run them (M4).
 - Sinh and Atomic grids with `t0 = h/2` (Section 7; M4).
 - `cormack(n)` with $n \ge 3$ on Atomic grids, and for $n \ge 2$ its pole at the grid start of Uniform and Sinh grids (M4).
