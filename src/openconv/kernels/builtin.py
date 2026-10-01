@@ -21,6 +21,7 @@ def exponential(kappa: float) -> Kernel:
     """Kernel 4: exp(-kappa |y - r|), a kink at y (rule 5): cosh(kappa (r - y)) - |r - y| sinh(kappa (r - y)) / (r - y).
 
     value gives the kernel, which the rule takes wherever the terms would cancel.
+    Near grid ends the terms grow to about exp((k - 1) kappa h) times the kernel, so order 6 needs kappa h <= 1/2 there.
     """
     k = positive("kappa", kappa)
 

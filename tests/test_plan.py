@@ -249,6 +249,12 @@ def twice_the_pole(y, r):
             r"the terms add up to 4\.47214 but value is 8\.94427 at y = 0, r = 0\.05: the terms must add up to value",
         ),
         (
+            (oc.kernels.exponential(30.0), GRID),
+            {},
+            ValueError,
+            r"at y = 0 the terms reach \S+ times value where the rule takes them one by one .* a finer grid or a lower order",
+        ),
+        (
             (oc.Kernel(oc.Term(lambda y, r: np.exp(-(y**2) - r**2)), difference=True), GRID),
             {},
             ValueError,
@@ -323,6 +329,7 @@ def twice_the_pole(y, r):
         "result",
         "logs",
         "value",
+        "value-growth",
         "flags",
         "not-finite",
         "value-not-finite",

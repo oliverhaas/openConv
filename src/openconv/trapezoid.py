@@ -23,6 +23,7 @@ EPS = 10 * np.finfo(float).eps
 MAX_EXP = math.log(np.finfo(float).max)  # e^u is finite below this
 SNAP = 1e-12  # in steps: points and nodes closer than this coincide (spec 10, step 7)
 DENOMINATOR = 1000  # an output shift within SNAP of a fraction with this denominator or less is that fraction
+MAX_GROWTH = 100  # terms over value at the nodes of an output: past 150, kernel 4 at order 6 loses to order 0
 KERNEL, DATA, KINK, END = 0, 1, 2, 3  # the ranks of sites: kernel points, data points, kinks, range ends (spec 9.1)
 
 type Declared = tuple[Power, bool]  # a factor, and whether the kernel declares it (else the data form)
@@ -651,6 +652,7 @@ class Sites:
         """The terms must add up to value wherever the rule takes them one by one (spec 6.2, rule 3).
 
         Where a support ends, at r = y, each term counts from its own side, and value can jump there.
+        The errors of the rule grow with the terms, so at the nodes of an output they reach at most MAX_GROWTH times value.
         """
         y, r = self.y[i], self.grid.r[j]
         supports = {self.kernel.support, *(self.kernel.support_of(t) for t in self.kernel.terms)}
@@ -659,7 +661,8 @@ class Sites:
             k = self.kernel(y, r)
             parts = [np.where(inside(self.kernel.support_of(t), y, r), t(y, r), 0.0) for t in self.kernel.terms]
             total = np.sum(parts, axis=0)
-            size = np.maximum(np.abs(k), np.sum(np.abs(parts), axis=0))
+            terms = np.sum(np.abs(parts), axis=0)
+            size = np.maximum(np.abs(k), terms)
             bad = np.isfinite(k) & np.isfinite(size) & (np.abs(k - total) > TOLERANCE * size) & ~ends
         if bad.any():
             m = int(np.flatnonzero(bad)[0])
@@ -667,6 +670,20 @@ class Sites:
                 f"the terms add up to {total[m]:.6g} but value is {k[m]:.6g} at y = {y[m]:.6g}, r = {r[m]:.6g}:"
                 " the terms must add up to value near their points and at the ends of the range, where the rule"
                 " takes them one by one (rule 3)",
+            )
+        finite = np.isfinite(k) & np.isfinite(size)
+        top = np.zeros(len(self.y)), np.zeros(len(self.y))
+        np.maximum.at(top[0], i[finite], terms[finite])
+        np.maximum.at(top[1], i[finite], np.abs(k[finite]))
+        with np.errstate(all="ignore"):
+            growth = top[0] / top[1]
+        grown = np.flatnonzero(growth > MAX_GROWTH)
+        if grown.size:
+            o = int(grown[0])
+            raise ValueError(
+                f"at y = {self.y[o]:.6g} the terms reach {growth[o]:.3g} times value where the rule takes"
+                f" them one by one (rule 3), but at most {MAX_GROWTH} times keeps the errors of the rule small: a finer"
+                " grid or a lower order makes the terms smaller",
             )
 
 
