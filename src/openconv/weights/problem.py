@@ -121,22 +121,25 @@ def check_convergent(factor: Factor, sides: tuple[int, ...]) -> None:
 
 @dataclass(frozen=True, init=False)
 class Earlier:
-    """An earlier site within reach: its factor (at its position), sides, stencil, order (0: the stencil size) and the
-    factors of its complex points, lifted off the axis."""
+    """An earlier site within reach: its factor (at its position), sides, stencil, order (0: the stencil size), the
+    factors of its complex points, lifted off the axis, and the outside points that its own problem holds."""
 
     factor: Factor
     sides: tuple[int, ...]
     stencil: tuple[int, ...]
     k: int
     lifted: tuple[Factor, ...]
+    outside: tuple[Factor, ...]
 
-    def __init__(
+    def __init__(  # noqa: PLR0913
         self,
         factor: Factor,
         sides: Sequence[int],
         stencil: Sequence[int],
         k: int = 0,
+        *,
         lifted: Sequence[Factor] = (),
+        outside: Sequence[Factor] = (),
     ) -> None:
         stencil = tuple(int(j) for j in stencil)
         k = k or len(stencil)
@@ -147,15 +150,17 @@ class Earlier:
         object.__setattr__(self, "stencil", stencil)
         object.__setattr__(self, "k", k)
         object.__setattr__(self, "lifted", check_lifted(lifted))
+        object.__setattr__(self, "outside", merge(outside))
         check_convergent(factor, self.sides)
 
     def moved(self, shift: Fraction) -> Earlier:
-        lifted = tuple(f.moved(shift) for f in self.lifted)
-        return Earlier(self.factor.moved(shift), self.sides, self.stencil, self.k, lifted)
+        lifted, outside = (tuple(f.moved(shift) for f in fs) for fs in (self.lifted, self.outside))
+        return Earlier(self.factor.moved(shift), self.sides, self.stencil, self.k, lifted=lifted, outside=outside)
 
     def canon(self) -> tuple[object, ...]:
-        out = (self.factor.canon(), self.sides, self.stencil, self.k)
-        return (*out, tuple(f.canon() for f in self.lifted)) if self.lifted else out
+        out: tuple[object, ...] = (self.factor.canon(), self.sides, self.stencil, self.k)
+        out = (*out, tuple(f.canon() for f in self.lifted)) if self.lifted else out
+        return (*out, ("outside", tuple(f.canon() for f in self.outside))) if self.outside else out
 
 
 def check_lifted(factors: Sequence[Factor]) -> tuple[Factor, ...]:
@@ -227,12 +232,15 @@ class Problem:
         check_convergent(own, self.sides)
         self.check_positions()
         if self.kind == "later":
+            if any(f not in self.outside for e in self.earlier for f in e.outside):
+                raise ValueError("an earlier site holds an outside point that the site does not hold")
             self.check_nodes()
 
     def check_nodes(self) -> None:
         for i, e in enumerate(self.earlier):
             p = e.factor.at
             rest = (self.factor, *(x.factor for x in self.earlier[i + 1 :]))
+            rest += tuple(f for f in self.outside if f not in e.outside)
             for j in e.stencil:
                 x = p + j + (self.theta - p) % 1
                 if any(f.at == x and f.singular for f in rest):
@@ -260,8 +268,9 @@ class Problem:
 
     @property
     def product(self) -> tuple[Factor, ...]:
-        """The factors of the earlier sites and their complex points, merged: all that a grid end after them holds."""
-        return merge([f for e in self.earlier for f in (e.factor, *e.lifted)])
+        """The factors of the earlier sites, their complex points and the outside points, merged: all that a grid end
+        holds."""
+        return merge([*(f for e in self.earlier for f in (e.factor, *e.lifted)), *self.outside])
 
     @property
     def logged(self) -> tuple[Factor, ...]:
@@ -279,20 +288,32 @@ class Problem:
             raise ValueError(f"expected {len(self.logged)} log powers, got {len(logs)}")
         power = {f.point: q for f, q in zip(self.logged, logs, strict=True)}
 
-        def put(f: Factor) -> Factor:
-            return Factor(f.alpha, f.at, power[f.point], odd=f.odd, unit=f.unit, lift=f.lift) if f.logs else f
+        def put(f: Factor) -> Factor:  # a grid end keeps the logs of outside points that only earlier sites hold
+            logs = power.get(f.point, f.logs)
+            return Factor(f.alpha, f.at, logs, odd=f.odd, unit=f.unit, lift=f.lift) if f.logs else f
 
-        earlier = [Earlier(put(e.factor), e.sides, e.stencil, e.k, [put(f) for f in e.lifted]) for e in self.earlier]
+        earlier = [
+            Earlier(
+                put(e.factor),
+                e.sides,
+                e.stencil,
+                e.k,
+                lifted=list(map(put, e.lifted)),
+                outside=list(map(put, e.outside)),
+            )
+            for e in self.earlier
+        ]
         outside, lifted = [put(f) for f in self.outside], [put(f) for f in self.lifted]
         return Problem(put(self.factor), self.theta, self.sides, earlier, outside, lifted=lifted)
 
     @property
     def kind(self) -> str:
-        """universal, outside (outside points or complex points only), boundary (a grid end after earlier sites) or
-        later."""
+        """universal, outside (outside points or complex points only), boundary (a grid end after earlier sites,
+        holding outside points on its summed side only) or later."""
         if not self.earlier:
             return "outside" if self.outside or self.lifted else "universal"
-        if self.factor.trivial and len(self.sides) == 1 and not self.outside and not self.lifted:
+        ahead = all(self.sides[0] * f.at > 0 for f in self.outside)
+        if self.factor.trivial and len(self.sides) == 1 and ahead and not self.lifted:
             return "boundary"
         return "later"
 

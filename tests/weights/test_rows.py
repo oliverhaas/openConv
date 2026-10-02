@@ -34,6 +34,27 @@ FAMILIES = {  # the problem at n steps and theta, the stencil of k nodes, and th
         lambda k: list(range(1 - k, 1)),
         1e-17,
     ),
+    "guarded end": (  # a range end first, which holds no factor, then the far site
+        lambda n, t: Problem(
+            Factor(0),
+            t,
+            (-1,),
+            earlier=(Earlier(Factor(0, -2 * n), (1,), s_plus(6)), Earlier(Factor(-HALF, -n), (1, -1), s_plus(6))),
+        ),
+        lambda k: list(range(1 - k, 1)),
+        1e-17,
+    ),
+    "held end": (  # the far point held beyond a range end
+        lambda n, t: Problem(
+            Factor(0),
+            t,
+            (-1,),
+            earlier=(Earlier(Factor(0, -Fraction(n) / 2), (1,), s_plus(6), outside=(Factor(-HALF, -n),)),),
+            outside=(Factor(-HALF, -n),),
+        ),
+        lambda k: list(range(1 - k, 1)),
+        1e-17,
+    ),
 }
 SAMPLE = ((1, 10, 19), (32, Fraction(65, 2), 1000, 5000))
 FULL = (
@@ -58,7 +79,7 @@ def interpolation_error(family, theta, ks, ns):
     return worst
 
 
-@pytest.mark.parametrize(("family", "theta"), [("lin", HALF), ("end", 0)])
+@pytest.mark.parametrize(("family", "theta"), [("lin", HALF), ("end", 0), ("guarded end", 0), ("held end", 0)])
 def test_rows_match_the_solved_weights(family, theta):
     assert interpolation_error(family, theta, *SAMPLE) < FAMILIES[family][2]
 

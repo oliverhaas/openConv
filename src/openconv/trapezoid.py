@@ -309,7 +309,7 @@ class Sites:
         every = [q for p in (*places.values(), *lifted) for q in p.flat]
         ordered = sorted(inner, key=lambda p: (p.rank, p.x))
         crossed = self.crossed(i, ordered, outer, span)
-        done: list[tuple[Place, tuple[int, ...], tuple[int, ...]]] = []  # place, sides and stencil offsets
+        done: list[tuple[Place, tuple[int, ...], tuple[int, ...], list[Place]]] = []  # place, sides, offsets, held
         hulls: list[tuple[int, int]] = []
         into: list[tuple[Place, tuple[int, int]]] = []  # outside points that a range end puts into u, with its stencil
         for number, place in enumerate(ordered):
@@ -332,10 +332,13 @@ class Sites:
                 into += [(q, hull) for q in outer if q not in held]
                 taken = (*(d[0] for d in earlier), *held)
                 kept = {q: replace(q, factor=q.data) for q in taken if q.kink and not hull[0] <= q.x <= hull[1]}
-                earlier = [(kept.get(q, q), s, o) for q, s, o in earlier if not kept.get(q, q).trivial]
+                earlier = [(kept.get(q, q), s, o, h) for q, s, o, h in earlier if not kept.get(q, q).trivial]
                 held = [kept.get(q, q) for q in held if not kept.get(q, q).trivial]
                 loose += [replace(q, factor=q.kernel, data=Factor(0, q.x), pairs=()) for q in kept]
-            before = [Earlier(q.factor.moved(place.x), s, o, lifted=moved(q.pairs, place.x)) for q, s, o in earlier]
+            before = [
+                Earlier(q.factor.moved(place.x), s, o, lifted=moved(q.pairs, place.x), outside=moved(h, place.x))
+                for q, s, o, h in earlier
+            ]
             own, pairs = place.factor.moved(place.x), moved(place.pairs, place.x)
             problem = Problem(own, (-place.x) % 1, on, before, moved(held, place.x), lifted=pairs)
             sets = math.prod(f.logs + 1 for f in problem.logged)
@@ -345,8 +348,8 @@ class Sites:
                     f" {tuple(f.logs for f in problem.logged)} log factors, whose weights take {sets} sets, but a site"
                     f" takes at most {MAX_LOG_SETS}",
                 )
-            done.append((place, on, offsets))
-            mine = (*place.flat, *(p for q, _, _ in earlier for p in q.flat), *held)
+            done.append((place, on, offsets, held))
+            mine = (*place.flat, *(p for q, *_ in earlier for p in q.flat), *held)
             data = [q.power(q.data) for q in every if q not in (*mine, *kept) and not q.data.trivial]
             data += [p for p, kernel in far if not kernel]
             loose_powers = (*(p.power() for q in loose for p in q.flat if not p.factor.trivial), *(p for p, _ in far))

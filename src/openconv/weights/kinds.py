@@ -85,14 +85,16 @@ def integral(factors: list[Factor], b0: Fraction, b1: Fraction) -> list[Mp]:
 
 
 def correction(problem: Problem, idx: int) -> list[Mp]:
-    """An earlier site's weights applied to the factors its problem does not hold, times xi^m (spec 9.1)."""
+    """An earlier site's weights applied to the factors its problem does not hold, outside points too, times xi^m
+    (spec 9.1)."""
     e = problem.earlier[idx]
     p = e.factor.at
     theta = (problem.theta - p) % 1
     earlier = tuple(x.moved(p) for x in problem.earlier[:idx])
-    outside, lifted = [f.moved(p) for f in problem.outside], [f.moved(p) for f in e.lifted]
+    outside, lifted = [f.moved(p) for f in e.outside], [f.moved(p) for f in e.lifted]
     derived = Problem(e.factor.moved(p), theta, e.sides, earlier, outside, lifted=lifted)
     rest = [problem.factor, *problem.lifted, *(f for x in problem.earlier[idx + 1 :] for f in (x.factor, *x.lifted))]
+    rest += [f for f in problem.outside if f not in e.outside]
     total = [CTX.zero] * COUNT
     for d, j in zip(solve(compute(derived), e.stencil, theta, e.k), e.stencil, strict=True):
         x = num(p + j + theta)

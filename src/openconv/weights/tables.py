@@ -30,7 +30,7 @@ _BASES: dict[tuple[Fraction, int, tuple[int, ...], int], list[list[Mp]]] = {}
 
 
 def far_points(problem: Problem) -> tuple[Factor, ...]:
-    """The points that set the gap of a problem with rows: outside points, or the one earlier site of a grid end.
+    """The points that set the gap of a problem with rows: outside points, or the one factor that a grid end holds.
 
     Complex points have no rows.
     """
@@ -38,8 +38,8 @@ def far_points(problem: Problem) -> tuple[Factor, ...]:
         return ()
     if problem.kind == "outside":
         return problem.outside
-    if problem.kind == "boundary" and len(problem.earlier) == 1:
-        return (problem.earlier[0].factor,)
+    if problem.kind == "boundary" and len(problem.product) == 1:
+        return problem.product
     return ()
 
 
@@ -49,17 +49,17 @@ def gap(problem: Problem) -> Fraction:
 
 
 def row(problem: Problem, x: Fraction) -> Problem:
-    """The problem with its far points moved to the gap 1/x; at x = 0 the universal one (spec 9.3).
+    """The problem with its far points moved to the gap 1/x; at x = 0 the universal one (spec 9.3). A grid end holds
+    its point beyond a range end halfway there.
 
     Their logs take the moved distance as unit, so that the moments are smooth in x.
     """
     shape = gap(problem)
     moved = tuple(replace(f, at=f.at / shape / x, unit=abs(f.at / shape / x)) for f in far_points(problem)) if x else ()
-    if problem.kind == "outside":
+    if problem.kind == "outside" or not moved:
         return Problem(problem.factor, problem.theta, problem.sides, outside=moved)
-    e = problem.earlier[0]
-    earlier = tuple(Earlier(f, e.sides, e.stencil, e.k) for f in moved)
-    return Problem(Factor(0), problem.theta, problem.sides, earlier)
+    end = Earlier(Factor(0, moved[0].at / 2), (-problem.sides[0],), [0])
+    return Problem(Factor(0), problem.theta, problem.sides, (end,), moved)
 
 
 def first_row(problem: Problem) -> int:

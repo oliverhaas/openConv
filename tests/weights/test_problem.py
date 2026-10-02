@@ -10,6 +10,7 @@ from openconv.weights import Earlier, Factor, Problem
 HALF = Fraction(1, 2)
 EARLIER = (Earlier(Factor(-HALF, -3), (1, -1), [0]),)
 LIFTED = (Factor(-2, Fraction(-13, 5), lift=HALF),)
+GUARD = (Earlier(Factor(0, -3), (1,), [0], outside=(Factor(-HALF, -5),)),)  # a range end that holds the point beyond
 
 
 def test_floats_and_numpy_scalars_name_the_same_problem():
@@ -91,6 +92,7 @@ def test_logged_orders_the_log_powers_of_the_weights():
         ({"earlier": (*EARLIER, Earlier(Factor(0, -3), (1, -1), [0]))}, "distinct"),
         ({"sides": (1,), "earlier": EARLIER}, "outside the summed range"),
         ({"earlier": (Earlier(Factor(-HALF, -3), (-1,), [0]),)}, "outside the support"),
+        ({"factor": Factor(HALF), "sides": (-1,), "earlier": GUARD}, "holds an outside point that the site does not"),
     ],
 )
 def test_problem_rejects(kwargs, message):
@@ -124,6 +126,7 @@ def test_outside_factors_at_the_site_merge_into_its_own():
         (Problem(Factor(HALF), 0, (-1,), earlier=EARLIER), "later"),
         (Problem(Factor(0), 0, (1, -1), earlier=EARLIER), "later"),
         (Problem(Factor(0), 0, (-1,), earlier=EARLIER, outside=(Factor(-HALF, 2),)), "later"),
+        (Problem(Factor(0), 0, (-1,), earlier=GUARD, outside=GUARD[0].outside), "boundary"),
         (Problem(lifted=(Factor(-2, HALF, lift=1),)), "outside"),
         (Problem(Factor(-HALF), 0, (1, -1), outside=(Factor(-1, 3, lift=2),)), "outside"),
         (Problem(Factor(0), 0, (-1,), earlier=(Earlier(Factor(0, -3), (1, -1), [0], lifted=LIFTED),)), "boundary"),
@@ -143,6 +146,8 @@ def test_a_grid_end_key_depends_on_the_product_of_the_earlier_factors_only():
     assert end(a, b) != end(a)
     c = Earlier(Factor(0, -3), (1, -1), [0], lifted=(Factor(-HALF, -3, lift=1),))
     assert end(c) == end(Earlier(Factor(0, -4), (1, -1), [0, 1], lifted=c.lifted)) != end(a)
+    held = Problem(Factor(0), 0, (-1,), earlier=GUARD, outside=GUARD[0].outside).key
+    assert held == end(Earlier(Factor(-HALF, -5), (1,), [0])) != end(*GUARD)
 
 
 def test_a_later_site_key_holds_the_earlier_stencils():
@@ -151,3 +156,11 @@ def test_a_later_site_key_holds_the_earlier_stencils():
 
     assert later([0, 1]) != later([-1, 0])
     assert later([0, 1]) == later((0, 1))
+
+
+def test_a_later_site_key_holds_the_outside_points_of_its_earlier_sites():
+    def later(*held):
+        guard = Earlier(Factor(0, -3), (1,), [0], outside=held)
+        return Problem(Factor(HALF), 0, (1, -1), earlier=(guard,), outside=(Factor(-HALF, -5),)).key
+
+    assert later() != later(Factor(-HALF, -5))

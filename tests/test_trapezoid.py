@@ -192,6 +192,20 @@ def test_abel_points_beyond_the_range_join_the_site_at_y(start):
     assert np.max(np.abs(got - exact)) < 1e-5
 
 
+def test_data_site_after_the_site_at_y_corrects_it_with_the_points_it_holds():
+    """At y = 0.05 and 0.1 the site at y holds 0 and -y, and the data site at 0.15 corrects the weights of the site at
+    y as solved, with them (spec 9.1). The rest of the kernel is in u, so the error is O(h^6)."""
+    got = apply(planned(ABEL, GRID, data=Form(power(0.5, at=0.15))), poly(GRID.r))
+    for i, v in enumerate(GRID.r[1:3], 1):
+        exact = quad(
+            lambda r, v=v: 2 * r * abs(r - v) ** -0.5 * (r + v) ** -0.5 * abs(r - 0.15) ** 0.5 * poly(r),
+            v,
+            0.15,
+            1,
+        )
+        assert abs(got[i] - exact) < 1e-7
+
+
 def test_result_form_scales_the_rows():
     kernel = Kernel(Term(1.0), support="r < y")
     grid = grids.Uniform(h=0.05, n=21, start=0.025)

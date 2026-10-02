@@ -8,7 +8,7 @@ from fractions import Fraction
 import pytest
 
 from openconv.weights import Earlier, Factor, Problem, cache, compute, moments, prefetch, routes, solve
-from openconv.weights.routes import CTX
+from openconv.weights.routes import CTX, value
 
 HALF = Fraction(1, 2)
 K = 6
@@ -81,7 +81,7 @@ def abel_far_end(n, steps, *, outside_in_u):
 
     lin = Problem(Factor(-HALF), 0, (1,), outside=(Factor(1, -n), Factor(-HALF, -2 * n)))
     end_stencil = list(range(1 - K, 1))
-    earlier = (Earlier(Factor(-HALF, -big_n), (1,), s_plus(K)),)
+    earlier = (Earlier(Factor(-HALF, -big_n), (1,), s_plus(K), outside=[f.moved(big_n) for f in lin.outside]),)
     t = CTX.fsum(w(x) * f(x) for x in range(1, big_n))
     t += CTX.fsum(d * f(j) for d, j in zip(solve(moments(lin), s_plus(K), 0), s_plus(K), strict=True))
     if outside_in_u:
@@ -214,16 +214,25 @@ def test_log_data_point_reaches_the_order_of_the_kernel_point():
 
 
 BAD_NODES = {  # an earlier site's node on the data point |xi|^(-1/2) at 0, behind derived problems fast and slow
-    "universal": ((Earlier(Factor(-HALF, -3), (1, -1), s_plus(K)),), (), "node 3 of the earlier site at -3"),
+    "universal": (
+        (Earlier(Factor(-HALF, -3), (1, -1), s_plus(K)),),
+        (),
+        "node 3 of the earlier site at -3 lies on the point 0",
+    ),
     "grid end with an outside point": (
-        (Earlier(Factor(0, -3), (1,), range(K)),),
+        (Earlier(Factor(0, -3), (1,), range(K), outside=(Factor(-HALF, -5),)),),
         (Factor(-HALF, -5),),
-        "node 3 of the earlier site at -3",
+        "node 3 of the earlier site at -3 lies on the point 0",
     ),
     "nested later site": (
         (Earlier(Factor(-HALF, -6), (1, -1), s_plus(K)), Earlier(Factor(-HALF, -5 * HALF), (1, -1), s_plus(K))),
         (),
-        "node 2 of the earlier site at -5/2",
+        "node 2 of the earlier site at -5/2 lies on the point 0",
+    ),
+    "outside point the earlier site leaves in u": (
+        (Earlier(Factor(0, -3), (1,), range(1 - K, 1)),),
+        (Factor(-HALF, -5),),
+        "node -2 of the earlier site at -3 lies on the point -5",
     ),
 }
 
@@ -232,8 +241,45 @@ BAD_NODES = {  # an earlier site's node on the data point |xi|^(-1/2) at 0, behi
 def test_an_earlier_node_on_an_infinite_factor_is_refused(name):
     """A weight there would be infinite: the problem is refused when it is made, before any route runs."""
     earlier, outside, node = BAD_NODES[name]
-    with pytest.raises(ValueError, match=f"{node} lies on the point 0, where a factor has no finite value"):
+    with pytest.raises(ValueError, match=f"{node}, where a factor has no finite value"):
         Problem(Factor(-HALF), 0, (1, -1), earlier, outside)
+
+
+def two_ends(lo, hi, w, w_lo, length):
+    """The rule on the nodes 0, ..., length with the problem lo at 0 and hi at length, for f = (1 + r / length)^(K - 2),
+    and the exact integral of w f. The end at 0 leaves w / w_lo in u; the end at length holds all of w."""
+
+    def f(x):
+        return (1 + CTX.mpf(x) / length) ** (K - 2)
+
+    d0, d1 = solve(moments(lo), range(K), 0), solve(moments(hi), range(1 - K, 1), 0)
+    rule = CTX.fsum(w(x) * f(x) for x in range(1, length))
+    rule += CTX.fsum(d * w(j) / w_lo(j) * f(j) for d, j in zip(d0, range(K), strict=True))
+    rule += CTX.fsum(d * f(length + j) for d, j in zip(d1, range(1 - K, 1), strict=True))
+    return rule, CTX.quad(lambda x: w(x) * f(x), [0, length])
+
+
+def guarded(case):
+    """Range ends at 0 and 8 that hold the points beyond them (spec 9.1). "both": p = -1/2 and q = 17/2, the end at 0
+    first, leaving q in u; "right": q alone, the end at 8 first, then the end at 0 holds it too."""
+    length, p, q = 8, Factor(-HALF, -HALF), Factor(-HALF, 17 * HALF)
+    shift = Fraction(length)
+    if case == "both":
+        q = Factor(1, q.at)  # in u at the end at 0: (q - r) f is a polynomial there
+        lo = Problem(Factor(0), 0, (1,), outside=(p,))
+        first = Earlier(Factor(0, -length), (1,), range(K), outside=(p.moved(shift),))
+        hi = Problem(Factor(0), 0, (-1,), earlier=(first,), outside=(p.moved(shift), q.moved(shift)))
+        return lo, hi, (p, q), (p,), length
+    hi = Problem(Factor(0), 0, (-1,), outside=(q.moved(shift),))
+    first = Earlier(Factor(0, length), (-1,), range(1 - K, 1), outside=(q,))
+    return Problem(Factor(0), 0, (1,), earlier=(first,), outside=(q,)), hi, (q,), (q,), length
+
+
+@pytest.mark.parametrize("case", ["both", "right"])
+def test_range_ends_that_hold_the_points_beyond_them_are_exact_for_polynomials(case):
+    lo, hi, points, held, length = guarded(case)
+    rule, exact = two_ends(lo, hi, lambda x: value(points, CTX.mpf(x)), lambda x: value(held, CTX.mpf(x)), length)
+    assert abs(rule / exact - 1) < 1e-30
 
 
 @pytest.mark.parametrize("busy", ["moments", "solve"])
