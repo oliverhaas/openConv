@@ -1,16 +1,19 @@
-"""Weights of a local problem (spec Section 9.3): solved from its moments, or from rows in 1/n beyond 31 steps."""
+"""Weights of a local problem (spec Section 9.3): solved from its moments, from rows in 1/n beyond 31 steps, or at a
+grid end after far complex points from a folded series."""
 
 import itertools
 import math
 from dataclasses import replace
 from fractions import Fraction
+from functools import partial, reduce
 from typing import TYPE_CHECKING
 
 import numpy as np
 
+from openconv.weights import routes
 from openconv.weights.cache import moments
 from openconv.weights.problem import Earlier, Factor, Problem
-from openconv.weights.routes import CTX, Mp, num, value
+from openconv.weights.routes import CTX, Mp, expansion, first_node, hurwitz, num, size, value
 from openconv.weights.solve import solve
 
 if TYPE_CHECKING:
@@ -20,11 +23,19 @@ ROWS = 35  # rows at x = 1/n = i/1024, i = 0, ..., 34
 REFERENCE = 1024
 DEGREE = 5
 FIRST_ROW_GAP = 32  # tables in n run up to n = 31
+FOLD_GAP = 12  # a grid end whose earlier points all lie this many steps behind it or more folds their series
+FOLD_TERMS = 40  # the terms fall like (m + r)! / (2 pi rho)^(m + r): 2e-21 of the weights at rho = 12, k = 19
 _ROWS: dict[tuple[str, tuple[int, ...], int], list[list[Mp]]] = {}
+_BASES: dict[tuple[Fraction, int, tuple[int, ...], int], list[list[Mp]]] = {}
 
 
 def far_points(problem: Problem) -> tuple[Factor, ...]:
-    """The points that set the gap of a problem with rows: outside points, or the one earlier site of a grid end."""
+    """The points that set the gap of a problem with rows: outside points, or the one earlier site of a grid end.
+
+    Complex points have no rows.
+    """
+    if any(f.lift for f in (*problem.outside, *problem.lifted, *problem.product)):
+        return ()
     if problem.kind == "outside":
         return problem.outside
     if problem.kind == "boundary" and len(problem.earlier) == 1:
@@ -86,6 +97,41 @@ def interpolated(problem: Problem, stencil: tuple[int, ...], k: int) -> list[Mp]
     return [size * CTX.fsum(c * r[j] for c, r in zip(basis, rows, strict=True)) for j in range(len(stencil))]
 
 
+def folds(problem: Problem) -> bool:
+    """Whether a grid end after complex points takes the folded series: its earlier points all lie behind it, at
+    least FOLD_GAP steps away."""
+    if problem.kind != "boundary" or not any(f.lift for f in problem.product):
+        return False
+    s = -problem.sides[0]
+    return all(-s * f.at > 0 and math.hypot(-s * f.at, f.lift) >= FOLD_GAP for f in problem.product)
+
+
+def bases(theta: Fraction, s: int, stencil: tuple[int, ...], k: int) -> list[list[Mp]]:
+    """The weights of the moments s^m zeta(-m - r, a), r < FOLD_TERMS, the sums of x^r beyond a grid end, and last
+    those of -1 at m = 0 alone, the end's node."""
+    key = (theta, s, stencil, k)
+    if key not in _BASES:
+        zeta = [hurwitz(CTX.mpf(-j), num(first_node(theta, s)), 0) for j in range(k + FOLD_TERMS)]
+        sets = [[s**m * zeta[m + r] for m in range(k)] for r in range(FOLD_TERMS)]
+        _BASES[key] = [solve(z, stencil, theta, k) for z in [*sets, [-CTX.one] + [CTX.zero] * (k - 1)]]
+    return _BASES[key]
+
+
+def fold(problem: Problem, stencil: tuple[int, ...], k: int) -> list[Mp]:
+    """The weights of a grid end that folds: the Taylor series of the earlier factors at the end, summed term by term
+    beyond it as in routes.series, with the weights of each term from bases()."""
+    s = -problem.sides[0]
+    far = [(f, num(-s * f.at)) for f in problem.product]
+    terms = reduce(partial(routes.product, count=FOLD_TERMS), (expansion(f, d, FOLD_TERMS) for f, d in far))
+    c = -(s ** sum(f.odd for f in problem.product)) * math.prod(size(f, d) for f, d in far)
+    *by_term, node = bases(problem.theta, s, stencil, k)
+    out = [c * CTX.fsum(t * b[j] for t, b in zip(terms, by_term, strict=True)) for j in range(len(stencil))]
+    if problem.theta == 0:
+        v = value(problem.product, CTX.zero)
+        out = [w + v * e for w, e in zip(out, node, strict=True)]
+    return out
+
+
 def powers(problem: Problem) -> list[tuple[int, ...]]:
     """Every tuple of log powers up to those of the logged factors, in the order of Problem.logged."""
     return list(itertools.product(*(range(f.logs + 1) for f in problem.logged)))
@@ -97,10 +143,14 @@ def by_rows(problem: Problem, reduced: Problem) -> bool:
 
 
 def needed(problem: Problem) -> list[Problem]:
-    """The problems whose moments weights() loads: the rows beyond 31 steps, else one per tuple of log powers."""
+    """The problems whose moments weights() loads: the rows beyond 31 steps, else one per tuple of log powers that
+    does not fold."""
     out = []
     for q in map(problem.reduced, powers(problem)):
-        out += [row(q, Fraction(i, REFERENCE)) for i in range(first_row(q), ROWS)] if by_rows(problem, q) else [q]
+        if by_rows(problem, q):
+            out += [row(q, Fraction(i, REFERENCE)) for i in range(first_row(q), ROWS)]
+        elif not folds(q):
+            out.append(q)
     return out
 
 
@@ -126,7 +176,10 @@ def by_powers(problem: Problem, stencil: tuple[int, ...], k: int) -> dict[tuple[
     out = {}
     for p in powers(problem):
         q = problem.reduced(p)
-        out[p] = interpolated(q, stencil, k) if by_rows(problem, q) else solve(moments(q), stencil, problem.theta, k)
+        if by_rows(problem, q):
+            out[p] = interpolated(q, stencil, k)
+        else:
+            out[p] = fold(q, stencil, k) if folds(q) else solve(moments(q), stencil, problem.theta, k)
     return to_unit_one(problem, out) if gap(problem) >= FIRST_ROW_GAP else out
 
 

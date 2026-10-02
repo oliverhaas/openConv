@@ -1,10 +1,12 @@
-"""Weights interpolated in 1/n from the rows against weights solved at n (spec Section 9.3)."""
+"""Weights interpolated in 1/n from the rows, and folded at a grid end after far complex points, against weights solved
+from the moments (spec Section 9.3)."""
 
+from dataclasses import replace
 from fractions import Fraction
 
 import pytest
 
-from openconv.weights import Earlier, Factor, Problem, cache, moments, prefetch, solve, tables, weights
+from openconv.weights import Earlier, Factor, Problem, cache, compute, moments, prefetch, solve, tables, weights
 from openconv.weights.routes import CTX, value
 from openconv.weights.tables import REFERENCE, ROWS, by_powers, far_points, interpolated, needed, powers, row
 
@@ -119,3 +121,55 @@ def test_needed_lists_the_moments_weights_loads(problem, tmp_path, monkeypatch):
 
     monkeypatch.setattr(cache, "work", fail)
     weights(problem, s_plus(6))
+
+
+def after(theta, *factors, side=1):
+    """A grid end summing on side after a complex site at each lifted factor and a data site at each other one, the
+    factors given at their distance from the end."""
+
+    def site(f):
+        f = replace(f, at=side * f.at)
+        return Earlier(Factor(0, f.at), (1, -1), s_plus(6), lifted=[f]) if f.lift else Earlier(f, (1, -1), s_plus(6))
+
+    return Problem(Factor(0), theta, (side,), [site(f) for f in factors])
+
+
+FOLDED = {
+    "Lorentzian at the fold gap": after(0, Factor(-2, 12, lift=Fraction(1, 10**4))),
+    "soft Coulomb": after(HALF, Factor(-1, 15, lift=1)),
+    "logs": after(HALF, Factor(-1, 13, logs=2, lift=HALF)),
+    "with a data site": after(HALF, Factor(-2, 20, lift=2), Factor(-HALF, 14)),
+    "right end": after(0, Factor(-2, 12, lift=Fraction(1, 3)), side=-1),
+}
+
+
+@pytest.mark.parametrize("problem", FOLDED.values(), ids=FOLDED.keys())
+def test_a_grid_end_after_far_complex_points_folds_their_series(problem):
+    """The Taylor series of the earlier factors summed term by term beyond the end, against the moments (spec 9.3)."""
+    z = compute(problem)
+    for k in (1, 2, 6, 10, 19):
+        stencil = tuple(range(k)) if problem.sides == (1,) else tuple(range(1 - k, 1))
+        direct = solve(z, stencil, problem.theta, k)
+        got = tables.fold(problem, stencil, k)
+        assert max(abs(a - b) for a, b in zip(got, direct, strict=True)) / max(abs(d) for d in direct) < 1e-20
+
+
+def test_a_grid_end_that_folds_needs_no_moments(tmp_path, monkeypatch):
+    monkeypatch.setenv("OPENCONV_CACHE_DIR", str(tmp_path))
+    monkeypatch.setattr(cache, "_MEMO", {})
+
+    def fail(p):
+        raise AssertionError(f"computed: {p}")
+
+    monkeypatch.setattr(cache, "work", fail)
+    problem = FOLDED["Lorentzian at the fold gap"]
+    assert needed(problem) == []
+    weights(problem, range(6))
+
+
+def test_complex_points_take_no_rows():
+    """A real point beyond 31 steps leaves the moments of a site with complex points to its own problem."""
+    problem = Problem(Factor(-HALF), HALF, (1,), outside=(Factor(-HALF, -40),), lifted=(Factor(-2, -HALF, lift=1),))
+    got = by_powers(problem, tuple(s_plus(6)), 6)[()]
+    direct = solve(compute(problem), s_plus(6), HALF, 6)
+    assert max(abs(a - b) for a, b in zip(got, direct, strict=True)) / max(abs(d) for d in direct) < 1e-30
