@@ -1,5 +1,6 @@
-"""The built-in kernels 1 and 4 to 11 (spec Sections 3, 6.5 and 14): formulas, references and orders on Uniform."""
+"""The built-in kernels 1 to 11 (spec Sections 3, 6.5 and 14): formulas, references and orders on Uniform."""
 
+import functools
 import math
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
@@ -21,6 +22,16 @@ SIGMA = TAU = NU = ALPHA = 0.5
 KAPPA = 2.0
 L, D = 3.0, 0.5  # the grid runs from 0 to L, and outputs within D of an end are near it
 THETAS = (0.0, 0.5)
+A = 1e-4  # a and eps of kernels 2 and 3 where their orders are measured: below both steps, so near the axis
+LIFTS = (1e-4, 1.0, 10.0)  # the distances of the complex points from the axis in steps, at the step 1/16
+LIFTED = {  # the bounds for (k, theta) at the lifts 1e-4 and 1: 5 times the largest error, rounded up to a power of ten
+    (2, 0.0): 1e-3,
+    (2, 0.5): 1e-2,
+    (6, 0.0): 1e-8,
+    (6, 0.5): 1e-6,
+    (10, 0.0): 1e-12,
+    (10, 0.5): 1e-10,
+}
 
 
 @dataclass(frozen=True)
@@ -155,6 +166,28 @@ CASES = {
 }
 
 
+def voigt(y, a):
+    """The integral of a / (pi ((y - r)^2 + a^2)) exp(-r^2) over the line: the real part of the Faddeeva function."""
+    z = mp.mpc(y, a)
+    return mp.re(mp.exp(-z * z) * mp.erfc(-1j * z))
+
+
+def soft_coulomb_reference(y, eps):
+    """The integral of ((y - r)^2 + eps^2)^(-1/2) exp(-r^2) over r from -10 to 10, with r = y + eps sinh(v)."""
+    ends = [mp.asinh((-10 - y) / eps), mp.asinh(-y / eps), mp.asinh((10 - y) / eps)]
+    return mp.quad(lambda v: mp.exp(-((y + eps * mp.sinh(v)) ** 2)), ends)
+
+
+NEAR = {  # kernels 2 and 3 with the data exp(-r^2): the kernel at a, K f at a and the integral of K f over the line
+    "lorentzian": (oc.kernels.lorentzian, lambda a, y, r: a / (mp.pi * ((y - r) ** 2 + a**2)) * mp.exp(-(r**2)), voigt),
+    "soft_coulomb": (
+        oc.kernels.soft_coulomb,
+        lambda a, y, r: ((y - r) ** 2 + a**2) ** -0.5 * mp.exp(-(r**2)),
+        soft_coulomb_reference,
+    ),
+}
+
+
 def uniform(case, h):
     return oc.grids.Uniform(h=h, n=round((case.hi - case.lo) / h) + 1, start=case.lo)
 
@@ -182,6 +215,14 @@ def _moments():
         (CASES["exponential"].kernel, line(s), k, t, None) for k, h in LINE.items() for s in (h, h / 2) for t in THETAS
     ]
     plans += [(CASES["exponential"].kernel, uniform(CASES["exponential"], 1 / 64), 6, 0.0, POINT)]
+    near = [(A, 1 / 8), (A, 1 / 16)] + [(lift / 16, 1 / 16) for lift in LIFTS]
+    plans += [
+        (make(a), line(h), k, t, None)
+        for make, _, _ in NEAR.values()
+        for a, h in near
+        for k in (2, 6, 10)
+        for t in THETAS
+    ]
     prefetch(
         [
             p
@@ -203,6 +244,8 @@ def pole(y, r):
     ("kernel", "formula"),
     [
         (oc.kernels.gaussian(0.5), lambda y, r: np.exp(-2 * (y - r) ** 2)),
+        (oc.kernels.lorentzian(0.5), lambda y, r: 0.5 / (np.pi * ((y - r) ** 2 + 0.25))),
+        (oc.kernels.soft_coulomb(0.5), lambda y, r: ((y - r) ** 2 + 0.25) ** -0.5),
         (oc.kernels.exponential(2.0), lambda y, r: np.exp(-2 * np.abs(y - r))),
         (oc.kernels.causal_exponential(0.5), lambda y, r: np.where(r < y, np.exp(2 * (r - y)), 0.0)),
         (oc.kernels.running_integral(), lambda y, r: np.where(r < y, 1.0, 0.0)),
@@ -221,6 +264,8 @@ def pole(y, r):
     ],
     ids=[
         "gaussian",
+        "lorentzian",
+        "soft_coulomb",
         "exponential",
         "causal_exponential",
         "running_integral",
@@ -247,6 +292,8 @@ def test_builtins_are_their_formulas(kernel, formula):
         (oc.kernels.gaussian, 0.0, "sigma must be a positive finite number, got 0.0"),
         (oc.kernels.gaussian, np.inf, "sigma must be a positive finite number, got inf"),
         (oc.kernels.gaussian, "1", "sigma must be a positive finite number, got '1'"),
+        (oc.kernels.lorentzian, 0.0, "a must be a positive finite number, got 0.0"),
+        (oc.kernels.soft_coulomb, np.inf, "eps must be a positive finite number, got inf"),
         (oc.kernels.exponential, 0.0, "kappa must be a positive finite number, got 0.0"),
         (oc.kernels.causal_exponential, -1.0, "tau must be a positive finite number, got -1.0"),
         (oc.kernels.riesz, 0, "alpha must be a number between 0 and 1, got 0"),
@@ -353,3 +400,50 @@ def test_exponential_meets_a_data_point_at_the_output(kappa):
     with mp.workdps(30):
         exact = mp.quad(lambda r: mp.exp(-kappa * r - r**2) * mp.sqrt(r), [0, L])
     assert abs(got / float(exact) - 1) < 1e-5
+
+
+@pytest.mark.parametrize("y", [0.3, 1.7])
+@pytest.mark.parametrize("name", NEAR)
+def test_complex_point_references_agree_with_quadrature(name, y):
+    """At a = 1e-4 the peak of K f is 1e-4 wide, so quadrature takes the distance from y in pieces that grow from a."""
+    _, integrand, reference = NEAR[name]
+    with mp.workdps(60):
+        v, a = mp.mpf(y), mp.mpf(A)
+        pieces = [0, a, 10 * a, 100 * a, 1000 * a, mp.mpf(1) / 10, 1, 4, 12]
+        quad = mp.quad(lambda s: integrand(a, v, v - s) + integrand(a, v, v + s), pieces)
+        assert abs(reference(v, a) / quad - 1) < 1e-31
+
+
+@functools.cache
+def line_exact(name, y, a):
+    """The integral of K f over the line for kernel 2 or 3, kept for the outputs that several orders share."""
+    with mp.workdps(30):
+        return float(NEAR[name][2](mp.mpf(y), mp.mpf(a)))
+
+
+def line_error(name, a, h, k, theta):
+    """The largest error of kernel 2 or 3 over the outputs |y| <= 1 on the line, relative to |exact|."""
+    grid = line(h)
+    conv = oc.Conv(NEAR[name][0](a), grid, order=k, output_shift=theta)
+    near = np.abs(conv.y) <= 1
+    exact = np.array([line_exact(name, float(v), a) for v in conv.y[near]])
+    return np.max(np.abs(conv.execute(np.exp(-(grid.r**2)))[near] / exact - 1))
+
+
+@pytest.mark.parametrize("theta", THETAS)
+@pytest.mark.parametrize("k", [2, 6, 10])
+@pytest.mark.parametrize("name", NEAR)
+def test_complex_points_near_the_axis_reach_order_k(name, k, theta):
+    """Criterion 3 at a = 1e-4, below both steps. With the outputs on nodes the Lorentzian reaches k - 1 (check L)."""
+    expected = k - 1 if name == "lorentzian" and theta == 0 else k
+    assert order(line_error(name, A, 1 / 8, k, theta), line_error(name, A, 1 / 16, k, theta)) >= expected - 0.3
+
+
+@pytest.mark.parametrize("lift", LIFTS)
+@pytest.mark.parametrize("theta", THETAS)
+@pytest.mark.parametrize("k", [2, 6, 10])
+@pytest.mark.parametrize("name", NEAR)
+def test_complex_points_hold_from_1e_4_to_10_steps_from_the_axis(name, k, theta, lift):
+    """Spec Section 14. At 10 steps from the axis the kernels are smooth on the grid, so only rounding remains."""
+    tolerance = 1e-14 if lift == 10 else LIFTED[k, theta]
+    assert line_error(name, lift / 16, 1 / 16, k, theta) < tolerance

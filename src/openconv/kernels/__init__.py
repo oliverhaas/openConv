@@ -11,9 +11,11 @@ from openconv.kernels.builtin import (
     gaussian,
     hilbert,
     logarithmic,
+    lorentzian,
     riemann_liouville,
     riesz,
     running_integral,
+    soft_coulomb,
 )
 from openconv.kernels.terms import Kernel, Power, Term, log, power
 
@@ -32,8 +34,10 @@ __all__ = [
     "hilbert",
     "log",
     "logarithmic",
+    "lorentzian",
     "power",
     "riemann_liouville",
     "riesz",
     "running_integral",
+    "soft_coulomb",
 ]

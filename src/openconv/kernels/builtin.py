@@ -17,6 +17,18 @@ def gaussian(sigma: float) -> Kernel:
     return Kernel(Term(lambda y, r: np.exp(-((y - r) ** 2) / (2 * s**2))), difference=True)
 
 
+def lorentzian(a: float) -> Kernel:
+    """Kernel 2: a / (pi ((y - r)^2 + a^2)), poles at y +- i a, which one complex point declares (spec 6.1)."""
+    s = positive("a", a)
+    return Kernel(Term(s / math.pi, power(-2, at=lambda y: y + 1j * s)), difference=True)
+
+
+def soft_coulomb(eps: float) -> Kernel:
+    """Kernel 3: ((y - r)^2 + eps^2)^(-1/2), branch points at y +- i eps."""
+    e = positive("eps", eps)
+    return Kernel(Term(1.0, power(-1, at=lambda y: y + 1j * e)), difference=True)
+
+
 def exponential(kappa: float) -> Kernel:
     """Kernel 4: exp(-kappa |y - r|), a kink at y (rule 5): cosh(kappa (r - y)) - |r - y| sinh(kappa (r - y)) / (r - y).
 
