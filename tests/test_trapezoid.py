@@ -206,6 +206,91 @@ def test_data_site_after_the_site_at_y_corrects_it_with_the_points_it_holds():
         assert abs(got[i] - exact) < 1e-7
 
 
+def integral(integrand, top, *points):
+    """int_0^top integrand(r) p(r) dr for p with coefficients POLY[:5], broken at the points that lie inside."""
+    return quad(lambda r: integrand(r) * poly(r, POLY[:5]), *sorted({0.0, top, *(x for x in points if 0 < x < top)}))
+
+
+def hilbert_of_sqrt(v):
+    """int_0^1 sqrt(r) p(r) / (pi (v - r)) dr, a principal value for v in (0, 1): with g(v) taken off, the integrand is
+    smooth at v, and g(v) / (v - r) integrates to g(v) log(v / (1 - v))."""
+
+    def g(r):
+        return mp.sqrt(r) * poly(r, POLY[:5]) / mp.pi
+
+    if v > 1:
+        return integral(lambda r: mp.sqrt(r) / (mp.pi * (v - r)), 1.0)
+    return quad(lambda r: (g(r) - g(v)) / (v - r), 0, v, 1) + float(g(v) * mp.log(v / (1 - v)))
+
+
+RIEMANN = Kernel(Term(1.0, power(-0.5, at=lambda y: y)), support="r < y")
+KINK = Kernel(Term(1.0, power(1, at=0.2)), support="r < y")
+SQRT = Form(power(0.5, at=0))
+
+
+@pytest.mark.parametrize(
+    ("kernel", "options", "exact", "tol"),
+    [
+        (
+            Kernel(Term(1.0, power(-0.5, at=lambda y: y), power(-0.5, at=lambda y: -y))),
+            {"theta": 0.5},
+            lambda v: integral(lambda r: abs(r - v) ** -0.5 * (r + v) ** -0.5, 1.0, v),
+            1e-8,  # below y = 1 the end r = 1 takes -y into u: 1.1e-9, order k + 1
+        ),
+        (
+            RIEMANN,
+            {"theta": 0.5, "data": Form(power(0.5, at=0.4))},
+            lambda v: integral(lambda r: (v - r) ** -0.5 * abs(r - 0.4) ** 0.5, min(v, 1.0), 0.4),
+            1e-6,  # the end r = 0 takes 0.4 or y into u: 1.3e-7, order k + 1
+        ),
+        (builtin.hilbert(), {"theta": 0.5, "data": SQRT}, hilbert_of_sqrt, 1e-14),
+        (
+            RIEMANN,
+            {"theta": 0.5, "data": Form(power(0.5, at=0), power(-0.6, at=1.0))},
+            lambda v: integral(lambda r: (v - r) ** -0.5 * mp.sqrt(r) * abs(r - 1) ** -0.6, min(v, 1.0)),
+            1e-11,  # at y = 1.025, where the result is 6.1: 3.6e-13, not falling with h
+        ),
+        (KINK, {"data": SQRT}, lambda v: integral(lambda r: abs(r - 0.2) * mp.sqrt(r), v, 0.2), 1e-14),
+        (
+            Kernel(Term(1.0, power(1, at=0.75)), support="r < y"),
+            {"data": SQRT},
+            lambda v: integral(lambda r: abs(r - 0.75) * mp.sqrt(r), v, 0.75),
+            1e-14,
+        ),
+        (
+            builtin.running_integral(),
+            {"data": Form(power(0.5, at=0.2))},
+            lambda v: integral(lambda r: abs(r - 0.2) ** 0.5, v, 0.2),
+            1e-14,
+        ),
+        (KINK, {}, lambda v: integral(lambda r: abs(r - 0.2), v, 0.2), 1e-14),
+        (
+            builtin.riemann_liouville(0.5),
+            {"data": Form(power(0.5, at=0.2))},
+            lambda v: integral(lambda r: (v - r) ** -0.5 * abs(r - 0.2) ** 0.5 / mp.gamma(0.5), v, 0.2),
+            1e-14,
+        ),
+    ],
+    ids=[
+        "two-sided-outside",
+        "past-the-end-outside",
+        "principal-value-past-the-end",
+        "past-the-end-onto-a-data-point",
+        "kink-in-a-data-stencil",
+        "kink-in-a-range-end-stencil",
+        "point-in-a-grid-end-stencil",
+        "kink-in-a-grid-end-stencil",
+        "point-in-a-grid-end-stencil-after-a-site",
+    ],
+)
+def test_range_ends_guard_the_points_beyond_them(kernel, options, exact, tol):
+    """A range end with points outside the range beyond it takes its site first and holds them, and the later sites,
+    cut there, hold them too; a kink within a stencil makes its range end such a guard (spec 9.1)."""
+    got = apply(planned(kernel, GRID, **options), poly(GRID.r, POLY[:5]))
+    y = GRID.shifted(options.get("theta", 0.0)).r
+    assert max(abs(got[i] - exact(v)) for i, v in enumerate(y)) < tol
+
+
 def test_result_form_scales_the_rows():
     kernel = Kernel(Term(1.0), support="r < y")
     grid = grids.Uniform(h=0.05, n=21, start=0.025)
@@ -339,69 +424,6 @@ def infinite_beyond(y):
             r"result form is zero or infinite at y = 0\.375.*output_shift=0 moves",
         ),
         (
-            Kernel(Term(1.0, power(-0.5, at=lambda y: y), power(-0.5, at=lambda y: -y))),
-            GRID,
-            {"theta": 0.5},
-            NotImplementedError,
-            "outside the range of the integral but on a side that the site at r = 0.025 sums over.*arrive in M4$",
-        ),
-        (
-            Kernel(Term(1.0, power(-0.5, at=lambda y: y)), support="r < y"),
-            GRID,
-            {"theta": 0.5, "data": Form(power(0.5, at=0.4))},
-            NotImplementedError,
-            "the point r = 1.025 lies outside .* arrive in M4, and output_shift=0 keeps the outputs on the grid$",
-        ),
-        (
-            builtin.hilbert(),
-            GRID,
-            {"theta": 0.5, "data": Form(power(0.5, at=0))},
-            NotImplementedError,
-            r"the point r = 1\.025 lies outside the range of the integral but on a side that the site at r = 0 sums over \(y = 1\.025\): such points arrive in M4$",
-        ),
-        (
-            Kernel(Term(1.0, power(-0.5, at=lambda y: y)), support="r < y"),
-            GRID,
-            {"theta": 0.5, "data": Form(power(0.5, at=0), power(-0.6, at=1.0))},
-            NotImplementedError,
-            "the point r = 1.025 lies outside .* arrive in M4$",
-        ),
-        (
-            Kernel(Term(1.0, power(1, at=0.2)), support="r < y"),
-            GRID,
-            {"data": Form(power(0.5, at=0))},
-            NotImplementedError,
-            r"the kink at r = 0\.2 lies outside the range of the integral but within the stencil of a site \(y = 0\.05\): such points arrive in M4$",
-        ),
-        (
-            Kernel(Term(1.0, power(1, at=0.75)), support="r < y"),
-            GRID,
-            {"data": Form(power(0.5, at=0))},
-            NotImplementedError,
-            r"the kink at r = 0\.75 lies outside the range of the integral but within the stencil of a site \(y = 0\.65\): such points arrive in M4$",
-        ),
-        (
-            builtin.running_integral(),
-            GRID,
-            {"data": Form(power(0.5, at=0.2))},
-            NotImplementedError,
-            r"the point r = 0\.2 lies outside the range of the integral but within the stencil of a site \(y = 0\.05\): such points arrive in M4$",
-        ),
-        (
-            Kernel(Term(1.0, power(1, at=0.2)), support="r < y"),
-            GRID,
-            {},
-            NotImplementedError,
-            r"the kink at r = 0\.2 lies outside the range of the integral but within the stencil of a site \(y = 0\.05\): such points arrive in M4$",
-        ),
-        (
-            builtin.riemann_liouville(0.5),
-            GRID,
-            {"data": Form(power(0.5, at=0.2))},
-            NotImplementedError,
-            r"the point r = 0\.2 lies outside the range of the integral but within the stencil of a site \(y = 0\.05\): such points arrive in M4$",
-        ),
-        (
             Kernel(Term(1.0)),
             GRID,
             {"data": Form(*(power(0.5, at=0.05 * m, logs=10) for m in (1, 2, 3)))},
@@ -417,15 +439,6 @@ def infinite_beyond(y):
         "data-extra",
         "limit-row",
         "limit-row-shifted",
-        "two-sided-outside",
-        "past-the-end-outside",
-        "principal-value-past-the-end",
-        "past-the-end-onto-a-data-point",
-        "kink-in-a-data-stencil",
-        "kink-in-a-range-end-stencil",
-        "point-in-a-grid-end-stencil",
-        "kink-in-a-grid-end-stencil",
-        "point-in-a-grid-end-stencil-after-a-site",
         "log-sets-of-a-site",
     ],
 )
@@ -506,7 +519,7 @@ def test_points_carry_the_support_that_all_terms_share(kernel, support):
     [
         (builtin.gaussian(0.2), UNIFORM, DATA),
         (builtin.causal_exponential(0.1), UNIFORM, DATA),
-        (builtin.riemann_liouville(0.5), UNIFORM, None),  # a data point left of a one-sided power arrives in M4
+        (builtin.riemann_liouville(0.5), UNIFORM, DATA),
         (builtin.abel(), LOG, DATA),
         (builtin.erdelyi_kober(0.7), LOG, DATA),
     ],

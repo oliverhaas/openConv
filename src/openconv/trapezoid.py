@@ -30,6 +30,7 @@ KERNEL, DATA, KINK, END = 0, 1, 2, 3  # the ranks of sites: kernel points, data 
 
 type Declared = tuple[Power, bool]  # a factor, and whether the kernel declares it (else the data form)
 type Point = tuple[Fraction, Fraction]  # a position in steps and a lift off the axis in steps, 0 for real points
+type Done = tuple[Place, tuple[int, ...], tuple[int, ...], list[Place]]  # a site: place, sides, offsets, held points
 
 
 @dataclass(frozen=True)
@@ -300,41 +301,75 @@ class Sites:
     ) -> None:
         """The sites of one term in the order of spec 9.1, each with its problem, stencil and split of the factors.
 
-        lifted holds the complex points outside the range, which act as outside points.
+        lifted holds the complex points outside the range, which act as outside points. A range end with outside
+        points beyond it that are no kinks is a guard: its site comes first and holds them (spec 9.1).
         """
         lo, hi = span
         inner = [p for x, p in places.items() if lo <= x <= hi]
         inner += [self.place(i, x, []) for x in span if x not in places]
-        outer = [p for x, p in places.items() if not lo <= x <= hi] + list(lifted)
+        outer = [p for x, p in places.items() if not lo <= x <= hi and not p.factor.trivial] + list(lifted)
         every = [q for p in (*places.values(), *lifted) for q in p.flat]
-        ordered = sorted(inner, key=lambda p: (p.rank, p.x))
-        crossed = self.crossed(i, ordered, outer, span)
-        done: list[tuple[Place, tuple[int, ...], tuple[int, ...], list[Place]]] = []  # place, sides, offsets, held
-        hulls: list[tuple[int, int]] = []
-        into: list[tuple[Place, tuple[int, int]]] = []  # outside points that a range end puts into u, with its stencil
+        guards = {x for x in span if any(not bends(q) and (q.x < lo) == (x == lo) for q in outer)}
+        while True:  # a kink within a stencil makes the range end beyond it a guard, and the sites start over
+            found = self.layout(i, index, span, (inner, outer, every), guards=guards, far=far)
+            if isinstance(found, Fraction):
+                guards.add(found)
+                continue
+            self.sites += found
+            return
+
+    def layout(  # noqa: PLR0913
+        self,
+        i: int,
+        index: int,
+        span: tuple[Fraction, Fraction],
+        points: tuple[list[Place], list[Place], list[Place]],
+        *,
+        guards: set[Fraction],
+        far: tuple[Declared, ...],
+    ) -> list[Site] | Fraction:
+        """The sites of one term with the guards first, or the range end that must guard a kink within a stencil.
+
+        A site holds the outside points beyond its summed range, which the earlier one-sided sites cut (spec 9.1).
+        """
+        lo, hi = span
+        inner, outer, every = points
+        ends = (0, self.grid.n - 1)  # of two guards, the one inside the grid comes first: no point crosses it on-grid
+        ordered = sorted(inner, key=lambda p: (p.x not in guards, p.x in guards and p.x in ends, p.rank, p.x))
+        done: list[Done] = []
+        out: list[Site] = []
         for number, place in enumerate(ordered):
             on = sides(place.x, lo, hi)
-            earlier = [d for d in done if not d[0].trivial]
-            if place.rank != END:
-                held = [q for q in outer if q not in crossed]
-            elif earlier:
-                held = []
-            else:
-                a, b = summed(on, [])
-                held = [q for q in outer if not a <= q.x - place.x <= b]
-            loose = [q for q in outer if q not in held] + [q for q in ordered[number + 1 :] if not q.trivial]
-            bad = {int(q.x) for q in loose if q.x.denominator == 1 and q.factor.singular}
-            base, offsets = self.stencil(i, place, bad)
+            later = [q for q in ordered[number + 1 :] if not q.trivial]
+            earlier = [d for d in done if not d[0].trivial or d[0].x in guards]
+            a, b = summed(on, [(q.x - place.x, s) for q, s, *_ in earlier])
+            beyond = [q for q in outer if not a <= q.x - place.x <= b]
+            end = place.rank == END and place.x not in guards
+            held = self.end_held(i, place, on, earlier, (outer, beyond, later)) if end else beyond
+            loose = [q for q in outer if q not in held] + later
+            base, offsets = self.stencil(i, place, singular(loose))
             hull = (base + offsets[0], base + offsets[-1])
-            hulls.append(hull)
+            for q in (q for q in outer if q not in held and spoils(q, hull)):
+                guard = lo if q.x < lo else hi
+                if bends(q) and guard not in guards:
+                    return guard
+                raise NotImplementedError(
+                    f"the point r = {q.sigma:.6g} lies outside the range of the integral but within the stencil of"
+                    f" the site at r = {place.sigma:.6g} (y = {self.y[i]:.6g}), and no range end holds it: a lower"
+                    " order makes the stencils smaller",
+                )
+            late = bool(earlier) and any(on[0] * (q.x - place.x) < 0 for q in held)  # its problem is a later one
             kept: dict[Place, Place] = {}  # places whose kink goes into u, and their data factors, which stay in W
-            if place.rank == END:  # a range end is no earlier site of any other, so kinks off its stencil go into u
-                into += [(q, hull) for q in outer if q not in held]
+            if end and not late:  # no site takes this range end as an earlier one, so kinks off its stencil go into u
                 taken = (*(d[0] for d in earlier), *held)
                 kept = {q: replace(q, factor=q.data) for q in taken if q.kink and not hull[0] <= q.x <= hull[1]}
-                earlier = [(kept.get(q, q), s, o, h) for q, s, o, h in earlier if not kept.get(q, q).trivial]
+                earlier = [
+                    (kept.get(q, q), s, o, h) for q, s, o, h in earlier if not kept.get(q, q).trivial or q.x in guards
+                ]
                 held = [kept.get(q, q) for q in held if not kept.get(q, q).trivial]
                 loose += [replace(q, factor=q.kernel, data=Factor(0, q.x), pairs=()) for q in kept]
+            if end and not held:  # the guards cut nothing that it holds
+                earlier = [d for d in earlier if not d[0].trivial]
             before = [
                 Earlier(q.factor.moved(place.x), s, o, lifted=moved(q.pairs, place.x), outside=moved(h, place.x))
                 for q, s, o, h in earlier
@@ -353,50 +388,28 @@ class Sites:
             data = [q.power(q.data) for q in every if q not in (*mine, *kept) and not q.data.trivial]
             data += [p for p, kernel in far if not kernel]
             loose_powers = (*(p.power() for q in loose for p in q.flat if not p.factor.trivial), *(p for p, _ in far))
-            self.sites.append(Site(i, index, problem, base, offsets, mine, loose_powers, tuple(data)))
-        for q, (a, b) in [*((q, hull) for q in crossed for hull in hulls), *into]:
-            kink = not q.factor.lift and kinked(q.factor.alpha, q.factor.logs)
-            if a < q.x < b or (not kink and a <= q.x <= b):
-                raise NotImplementedError(
-                    f"the {'kink at' if kink else 'point'} r = {q.sigma:.6g} lies outside the range of the integral"
-                    f" but within the stencil of a site (y = {self.y[i]:.6g}): such points arrive in M4",
-                )
+            out.append(Site(i, index, problem, base, offsets, mine, loose_powers, tuple(data)))
+        return out
 
-    def crossed(
+    def end_held(
         self,
         i: int,
-        ordered: list[Place],
-        outer: list[Place],
-        span: tuple[Fraction, Fraction],
+        place: Place,
+        on: tuple[int, ...],
+        earlier: list[Done],
+        points: tuple[list[Place], list[Place], list[Place]],
     ) -> list[Place]:
-        """The outside points on a side that a site other than a range end sums over (spec 9.1).
-
-        They go into u at every such site, since later sites rebuild the earlier ones with their own outside points;
-        only kinks can, being polynomials on the range.
-        """
-        lo, hi = span
-        cuts: list[tuple[Fraction, tuple[int, ...]]] = []
-        out: list[Place] = []
-        for place in ordered:
-            on = sides(place.x, lo, hi)
-            if place.rank != END:
-                a, b = summed(on, [(x - place.x, s) for x, s in cuts])
-                for q in outer:
-                    if a <= q.x - place.x <= b and q not in out:
-                        if q.factor.lift or not kinked(q.factor.alpha, q.factor.logs):
-                            end = next((p.factor for p in ordered if p.x == i), Factor(0))  # output_shift=0 puts y here
-                            meet = Factor(q.kernel.alpha + end.alpha, odd=q.kernel.odd != end.odd)
-                            lands = q.x == i + self.shift and converges(meet, (-1,))
-                            hint = ", and output_shift=0 keeps the outputs on the grid" if lands else ""
-                            raise NotImplementedError(
-                                f"the point r = {q.sigma:.6g} lies outside the range of the integral but on a side"
-                                f" that the site at r = {place.sigma:.6g} sums over (y = {self.y[i]:.6g}): such"
-                                f" points arrive in M4{hint}",
-                            )
-                        out.append(q)
-            if not place.trivial:
-                cuts.append((place.x, on))
-        return out
+        """The outside points that a range end other than a guard holds: without earlier sites those off its summed
+        side, and those beyond its summed range that lie within its stencil (spec 9.1). points: outer, beyond, later."""
+        outer, beyond, later = points
+        a, b = summed(on, [])
+        plain = [] if any(not q.trivial for q, *_ in earlier) else [q for q in outer if not a <= q.x - place.x <= b]
+        base, offsets = self.stencil(i, place, singular([q for q in outer if q not in plain] + later))
+        hull = (base + offsets[0], base + offsets[-1])
+        held = plain + [q for q in beyond if q not in plain and spoils(q, hull)]
+        if earlier and any(on[0] * (q.x - place.x) < 0 for q in held):  # a later problem holds what earlier ones hold
+            held += [q for *_, h in earlier for q in h if q not in held]
+        return held
 
     def merge(self, i: int, start: int) -> None:
         """The sites of every term at a data point or range end as one site of the kernel, where they agree (spec 10).
@@ -792,6 +805,22 @@ def kernel_power(group: list[Declared]) -> tuple[Fraction, int]:
 def kinked(alpha: Fraction, logs: int) -> bool:
     """Whether |xi|^alpha (log|xi|)^logs is a polynomial on each side of its point: a positive integer power, no logs."""
     return logs == 0 and alpha > 0 and alpha.denominator == 1
+
+
+def bends(q: Place) -> bool:
+    """Whether the factors at an outside point are a polynomial on each side of it: a kink, which u takes where no
+    stencil straddles it."""
+    return not q.factor.lift and kinked(q.factor.alpha, q.factor.logs)
+
+
+def spoils(q: Place, hull: tuple[int, int]) -> bool:
+    """Whether an outside point in u spoils a stencil from hull[0] to hull[1]: a kink strictly inside, else within."""
+    return hull[0] < q.x < hull[1] if bends(q) else hull[0] <= q.x <= hull[1]
+
+
+def singular(loose: list[Place]) -> set[int]:
+    """The nodes on points in u where a factor is infinite, which stencils avoid."""
+    return {int(q.x) for q in loose if q.x.denominator == 1 and q.factor.singular}
 
 
 def shape(site: Site) -> tuple[object, ...]:
