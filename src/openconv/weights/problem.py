@@ -14,7 +14,7 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
 RULE = "trapezoid"
-FORMAT = 1
+FORMAT = 2
 SIDES = ((1,), (-1,), (1, -1))
 MAX_LOGS = 10  # log factors at one point: kernels need 1 or 2, and the order test at an end holds up to 12
 MAX_LOG_SETS = (MAX_LOGS + 1) ** 2  # weight sets of one site, one for each tuple of log powers: two points at MAX_LOGS

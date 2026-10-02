@@ -107,6 +107,22 @@ def test_one_side_matches_abel_plana_at_branch_points(c, lam, theta):
     assert worst(compute(problem), reference) < 1e-36
 
 
+def test_one_side_with_a_far_pair_matches_abel_plana_next_to_a_real_point():
+    """A branch point half a step behind the grid end and a soft Coulomb pair 40 steps behind it: the nodes run past
+    both before the Euler-Maclaurin series starts (spec 9.2)."""
+    c, b = num(-HALF), num(-40)
+    reference = [
+        abel_plana(
+            lambda x, m=m: (x - c) ** CTX.mpf(-0.5) * ((x - b) ** 2 + 4) ** CTX.mpf(-0.5) * x**m,
+            first_node(Fraction(0), 1),
+            Fraction(0),
+        )
+        for m in range(COUNT)
+    ]
+    problem = Problem(Factor(0), 0, (1,), outside=(Factor(-HALF, -HALF), Factor(-1, -40, lift=2)))
+    assert worst(compute(problem), reference) < 1e-36
+
+
 def test_value_holds_the_logs():
     """W at a node: the power times its logs, 0 on a point with a positive exponent, refused on a bare log, and
     finite at the real part of a point off the axis."""

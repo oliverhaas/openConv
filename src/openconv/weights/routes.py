@@ -277,7 +277,7 @@ def euler_maclaurin(own: Factor, far: Sequence[tuple[Fraction, Factor]], a: Frac
     rest = [replace(f, at=-d, odd=False) for d, f in far if not f.trivial]
     local = rest if own.trivial else [own, *rest]
     reach = CTX.dps * math.log(10) / (2 * math.pi) + 2
-    start = max([0 if own.trivial else reach] + [reach + float(f.at) for f in rest if f.lift])
+    start = max([0 if own.trivial else reach] + [reach + float(f.at) for f in rest])
     nodes = max(0, math.ceil(start - a))
     x0 = num(a + nodes)
     rho = min(CTX.hypot(x0 - num(f.at), num(f.lift)) for f in local)

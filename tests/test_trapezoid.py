@@ -146,6 +146,20 @@ def test_complex_data_point_is_a_site_of_every_output():
         assert abs(got[i] - exact) < 1e-13 * abs(exact)
 
 
+@pytest.mark.parametrize("theta", [pytest.param(0.0, marks=pytest.mark.slow), 0.5])
+def test_outputs_next_to_the_ends_are_exact_with_a_far_complex_data_point(theta):
+    """The data pair at 0.4 +- 0.01 i lies 40 and 60 steps from the grid ends. At the outputs next to an end the point
+    at y lies a few steps inside it, and the end sums past both (spec 9.2)."""
+    grid = grids.Uniform(h=0.01, n=101)
+    kernel = Kernel(Term(1.0, power(-0.5, at=lambda y: y)))
+    got = apply(planned(kernel, grid, theta=theta, data=Form(power(-2, at=0.4 + 0.01j))), poly(grid.r))
+    y = grid.shifted(theta).r
+    for i in np.flatnonzero(y <= grid.r[-1]):
+        breaks = sorted({y[i], *grid.r[[0, 39, 40, 41, -1]]})
+        exact = quad(lambda r, v=y[i]: abs(r - v) ** -0.5 / ((r - 0.4) ** 2 + 1e-4) * poly(r), *breaks)
+        assert abs(got[i] - exact) < 1e-13 * abs(exact)
+
+
 def test_data_point_is_a_site_of_every_output():
     kernel = Kernel(Term(lambda y, r: 1 + (y - r) ** 2))
     got = apply(planned(kernel, GRID, data=Form(power(0.5, at=0.4))), poly(GRID.r, POLY[:3]))
