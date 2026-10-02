@@ -2,6 +2,7 @@
 
 import math
 from dataclasses import replace
+from functools import partial
 
 import mpmath as mp
 import numpy as np
@@ -42,6 +43,29 @@ def poly(r, c=POLY):
 def quad(integrand, *breaks):
     with mp.workdps(30):
         return float(mp.quad(integrand, breaks))
+
+
+def cauchy(c, z):
+    """int_0^1 p(r) / (r - z) dr for p with coefficients c and z off the axis: (p(r) - p(z)) / (r - z) is a polynomial,
+    and p(z) / (r - z) integrates to a log."""
+    quotient = [mp.mpf(0)]
+    for a in reversed(c):  # Horner's scheme: the quotient's coefficients from the top, then p(z)
+        quotient.append(quotient[-1] * z + a)
+    *top, pz = quotient[1:]
+    return mp.fsum(b / (m + 1) for m, b in enumerate(reversed(top))) + pz * (mp.log(1 - z) - mp.log(-z))
+
+
+def lorentzian(y, b, c=POLY):
+    """int_0^1 p(r) / ((r - y)^2 + b^2) dr = Im cauchy(p, y + i b) / b."""
+    with mp.workdps(30):
+        return float(mp.im(cauchy(c, mp.mpc(y, b))) / b)
+
+
+def log_off_axis(y, b):
+    """int_0^1 p(r) log|r - y - i b| dr = Re[P(1) log(1 - z) - cauchy(P, z)], by parts with P' = p and P(0) = 0."""
+    with mp.workdps(30):
+        big, z = [0, *(a / (m + 1) for m, a in enumerate(POLY))], mp.mpc(y, b)
+        return float(mp.re(sum(big) * mp.log(1 - z) - cauchy(big, z)))
 
 
 @pytest.mark.parametrize("theta", [0.0, 0.5])
@@ -91,6 +115,35 @@ def test_log_point_is_exact_for_polynomials(theta):
     for i in np.flatnonzero(y <= GRID.r[-1]):
         exact = quad(lambda r, v=y[i]: mp.log(abs(r - v)) * poly(r), 0, y[i], 1)
         assert abs(got[i] - exact) < 1e-14
+
+
+OFF_AXIS = {"lorentzian": (partial(power, -2), lorentzian), "log": (log, log_off_axis)}  # factor and integral
+
+
+@pytest.mark.parametrize("theta", [0.0, 0.5])
+@pytest.mark.parametrize(
+    ("kind", "lam"),
+    [("lorentzian", 1e-4), ("lorentzian", 0.3), ("lorentzian", 3.0), ("lorentzian", 10.0), ("log", 0.3)],
+)
+def test_complex_point_is_exact_for_polynomials(kind, lam, theta):
+    """The pair y +- i lam h takes a site at the node nearest y, which T leaves out, and the ends hold it at any lam
+    (spec 10, steps 5 to 7)."""
+    b, (factor, integral) = lam * GRID.h, OFF_AXIS[kind]
+    got = apply(planned(Kernel(Term(1.0, factor(at=lambda y: y + 1j * b))), GRID, theta=theta), poly(GRID.r))
+    y = GRID.shifted(theta).r
+    inside = np.flatnonzero(y <= GRID.r[-1])
+    exact = np.array([integral(y[i], b) for i in inside])
+    assert np.max(np.abs(got[inside] - exact)) < 1e-13 * np.max(np.abs(exact))
+
+
+def test_complex_data_point_is_a_site_of_every_output():
+    """The data factor at 0.4 +- 0.01 i takes a site at the node 0.4, the ends hold it (spec 8 and 10)."""
+    kernel = Kernel(Term(lambda y, r: 1 + (y - r) ** 2))
+    got = apply(planned(kernel, GRID, data=Form(power(-2, at=0.4 + 0.01j))), poly(GRID.r, POLY[:3]))
+    for i, v in enumerate(GRID.r):
+        c = np.polynomial.polynomial.polymul([1 + v**2, -2 * v, 1], POLY[:3])
+        exact = lorentzian(0.4, 0.01, c)
+        assert abs(got[i] - exact) < 1e-13 * abs(exact)
 
 
 def test_data_point_is_a_site_of_every_output():
@@ -238,10 +291,10 @@ def infinite_beyond(y):
         (Kernel(Term(1.0, power(-0.5, at=infinite_beyond))), GRID, {}, ValueError, "not finite at y = 0.55"),
         (
             Kernel(Term(1.0, power(-1, at=lambda y: y + 0.01j))),
-            GRID,
+            grids.Sinh(r0=0.5, h=0.05, n=30),
             {},
             NotImplementedError,
-            "complex points within reach arrive in M4",
+            r"complex points within reach of a mapped grid arrive in M4c: r = 0\+0\.01j at y = 0$",
         ),
         (
             Kernel(Term(1.0, power(-1, at=lambda y: y + 1j, odd=True))),

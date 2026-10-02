@@ -17,6 +17,8 @@ from openconv.weights import tables
 from openconv.weights.problem import MAX_LOG_SETS, MAX_LOGS, Earlier, Factor, Problem, check_convergent, summed
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     from openconv.grids import Grid, Map
 
 EPS = 10 * np.finfo(float).eps
@@ -27,6 +29,7 @@ MAX_GROWTH = 100  # terms over value at the nodes of an output: past 150, kernel
 KERNEL, DATA, KINK, END = 0, 1, 2, 3  # the ranks of sites: kernel points, data points, kinks, range ends (spec 9.1)
 
 type Declared = tuple[Power, bool]  # a factor, and whether the kernel declares it (else the data form)
+type Point = tuple[Fraction, Fraction]  # a position in steps and a lift off the axis in steps, 0 for real points
 
 
 @dataclass(frozen=True)
@@ -39,14 +42,18 @@ class Rule:
 
 @dataclass(frozen=True)
 class Place:
-    """Declared points of a term that coincide at an output, or a range end: x in steps, tau in t, sigma in r."""
+    """Declared points of a term that coincide at an output, or a range end: x in steps, tau in t, sigma in r.
+
+    A complex point lies at x = Re tau with its factors lifted off the axis, and its site is the node that holds it.
+    """
 
     x: Fraction
-    tau: float
-    sigma: float
+    tau: complex
+    sigma: complex
     factor: Factor  # the product of the factors there, at x
     data: Factor  # the product of the data factors among them
     rank: int
+    pairs: tuple[Place, ...] = ()  # the complex points whose site this node is
 
     def power(self, factor: Factor | None = None) -> Power:
         """A product of the factors here, by default all of them, as one power to evaluate in u."""
@@ -57,12 +64,22 @@ class Place:
     def kernel(self) -> Factor:
         """The product of the kernel's factors here: the factors without the data factors."""
         f, d = self.factor, self.data
-        return Factor(f.alpha - d.alpha, self.x, f.logs - d.logs, odd=f.odd != d.odd)
+        return Factor(f.alpha - d.alpha, self.x, f.logs - d.logs, odd=f.odd != d.odd, lift=f.lift)
 
     @property
     def kink(self) -> bool:
         """Whether the kernel's factors here are a polynomial on each side of the point (spec 6.2, rule 5)."""
-        return kinked(self.kernel.alpha, self.kernel.logs)
+        return not self.factor.lift and kinked(self.kernel.alpha, self.kernel.logs)
+
+    @property
+    def trivial(self) -> bool:
+        """Whether the place holds no factor: a range end, or a node without complex points."""
+        return self.factor.trivial and not self.pairs
+
+    @property
+    def flat(self) -> tuple[Place, ...]:
+        """The place and the complex points it holds."""
+        return (self, *self.pairs)
 
 
 @dataclass(frozen=True)
@@ -111,7 +128,7 @@ class Sites:
                 f"the result form is zero or infinite at y = {self.y[limit][0]:.6g}: limit rows arrive in M5,"
                 f" and an output_shift such as output_shift={self.other} moves the outputs off its points",
             )
-        self.reach = math.log(2 / eps) / (2 * math.pi) * grid.h  # in t: complex points nearer than this need M4
+        self.reach = math.log(2 / eps) / (2 * math.pi) * grid.h  # in t: on mapped grids, complex points nearer need M4c
         data_factors = [(p, False) for p in self.data.factors]
         self.declared = [[(p, True) for p in term.factors] + data_factors for term in kernel.terms]
         self.located = {p: self.locate(p) for p in dict.fromkeys(p for d in self.declared for p, _ in d)}
@@ -120,7 +137,8 @@ class Sites:
         self.left = [self.output(i) for i in range(grid.n)]
 
     def locate(self, power: Power) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-        """The point in r and in t at every output, and where it is far: off the real axis or at infinite t."""
+        """The point in r and in t at every output, and where it is far: at infinite t, or off the real axis at order 0
+        or on a mapped grid."""
         y = self.y
         sigma = power.point(y)
         bad = ~np.isfinite(sigma)
@@ -139,18 +157,21 @@ class Sites:
                 f"the grid's map cannot send the point r = {sigma[lost][0]:.6g} to t, at y = {y[lost][0]:.6g}",
             )
         lifted = np.imag(tau) != 0
+        uniform = isinstance(self.grid, Uniform)
         near = lifted & (np.abs(np.imag(tau)) < self.reach)
-        if near.any():
+        if self.order and not uniform and near.any():
             raise NotImplementedError(
-                f"complex points within reach arrive in M4: r = {sigma[near][0]:.6g} at y = {y[near][0]:.6g}",
+                f"complex points within reach of a mapped grid arrive in M4c: r = {sigma[near][0]:.6g} at y ="
+                f" {y[near][0]:.6g}",
             )
-        return sigma, tau, lifted | np.isinf(tau)
+        return sigma, tau, (lifted & (not self.order or not uniform)) | np.isinf(tau)
 
-    def positions(self, i: int) -> dict[Power, Fraction | None]:
-        """The exact positions in steps of the points at output i, and None for far ones (spec 10, step 5)."""
+    def positions(self, i: int) -> dict[Power, Point | None]:
+        """The exact positions in steps of the points at output i with their lifts, and None for far ones (spec 10,
+        step 5)."""
         h, t0 = self.grid.h, self.grid.t0
         known = [i + self.shift]
-        out: dict[Power, Fraction | None] = {}
+        out: dict[Power, Point | None] = {}
         for power, (_, tau, far) in self.located.items():
             if far[i]:
                 out[power] = None
@@ -162,18 +183,22 @@ class Sites:
             at = on if abs(x - on) <= tol else next((p for p in known if abs(x - p) <= tol), Fraction(x))
             if at not in known:
                 known.append(at)
-            out[power] = at
+            out[power] = (at, Fraction(abs(float(np.imag(tau[i]))) / h))
         return out
 
     def output(self, i: int) -> set[int]:
         """Finds the sites of output i, and returns the nodes that T leaves out for it (spec 10, steps 5 and 7)."""
         n, x_y = self.grid.n, i + self.shift
         at = self.positions(i)
-        left = {0, n - 1} | {int(x) for x in at.values() if x is not None and x.denominator == 1 and 0 <= x < n}
+        real = [x for x, lift in filter(None, at.values()) if not lift]
+        left = {0, n - 1} | {int(x) for x in real if x.denominator == 1 and 0 <= x < n}
         if x_y.denominator == 1 and x_y < n and any(self.kernel.support_of(t) != "all" for t in self.kernel.terms):
             left.add(int(x_y))
         groups = [grouped(d, at)[0] for d in self.declared]
-        kinks = {x for g in groups for x, group in g.items() if kinked(*kernel_power(group))}
+        for term, g in zip(self.kernel.terms, groups, strict=True):
+            lo, hi = self.span(term, x_y)
+            left |= {anchor(x, lo, hi) for x, lift in g if lift and lo <= x <= hi and lo < hi}
+        kinks = {x for g in groups for (x, lift), group in g.items() if not lift and kinked(*kernel_power(group))}
         start = len(self.sites)
         for index in range(len(self.declared)):
             self.term(i, index, at, kinks, left)
@@ -190,14 +215,24 @@ class Sites:
             return Fraction(0), min(end, x_y)
         return Fraction(0), end
 
-    def place(self, i: int, x: Fraction, group: list[Declared], *, kink: bool = False) -> Place:
-        """The place of the factors in group at x, or a range end if group is empty.
+    def place(
+        self,
+        i: int,
+        x: Fraction,
+        group: list[Declared],
+        *,
+        kink: bool = False,
+        lift: Fraction = Fraction(0),
+    ) -> Place:
+        """The place of the factors in group at x and lift steps off the axis, or a range end if group is empty.
 
         Data points rank with kinks where a term has a kink, so that every term orders its sites alike (spec 9.1).
         """
         if group:
             sigma, tau, _ = self.located[group[0][0]]
-            where, r = float(np.real(tau[i])), float(np.real(sigma[i]))
+            where, r = (
+                (complex(tau[i]), complex(sigma[i])) if lift else (float(np.real(tau[i])), float(np.real(sigma[i])))
+            )
         else:
             where = self.grid.t0 + float(x) * self.grid.h
             r = float(self.grid.map.phi(np.array(where)))
@@ -207,7 +242,7 @@ class Sites:
                 f"the log factors at r = {r:.6g} (y = {self.y[i]:.6g}) add up to {logs}, but a point takes at most"
                 f" {MAX_LOGS}",
             )
-        place = Place(x, where, r, product(group, x), product(group, x, data=True), DATA)
+        place = Place(x, where, r, product(group, x, lift=lift), product(group, x, data=True, lift=lift), DATA)
         if place.factor.trivial:
             return replace(place, rank=END)
         if any(kernel for _, kernel in group):
@@ -218,18 +253,31 @@ class Sites:
         self,
         i: int,
         index: int,
-        at: dict[Power, Fraction | None],
+        at: dict[Power, Point | None],
         kinks: set[Fraction],
         left: set[int],
     ) -> None:
-        """The sites of one term at output i, and the left-out nodes where C adds the plain rule (spec 10, step 7)."""
+        """The sites of one term at output i, and the left-out nodes where C adds the plain rule (spec 10, step 7).
+
+        A complex point in the range takes the node nearest Re tau as its site, which T leaves out (spec 10, step 5).
+        """
         lo, hi = self.span(self.kernel.terms[index], i + self.shift)
         if lo >= hi:
             return
         groups, far = grouped(self.declared[index], at)
-        places = {x: self.place(i, x, group, kink=x in kinks) for x, group in groups.items()}
-        if self.skips(i, index, groups, places, (lo, hi)):
+        real = {x: group for (x, lift), group in groups.items() if not lift}
+        places = {x: self.place(i, x, group, kink=x in kinks) for x, group in real.items()}
+        if self.skips(i, index, real, places, (lo, hi)):
             return
+        pairs = [self.place(i, x, group, lift=lift) for (x, lift), group in groups.items() if lift]
+        outer: list[Place] = []
+        for pair in (p for p in pairs if not p.factor.trivial):
+            if not lo <= pair.x <= hi:
+                outer.append(pair)
+                continue
+            j = Fraction(anchor(pair.x, lo, hi))
+            host = places[j] if j in places else self.place(i, j, [])
+            places[j] = replace(host, rank=min(host.rank, pair.rank), pairs=(*host.pairs, pair))
         for j in sorted(left):
             if j in places or not lo <= j <= hi:
                 continue
@@ -238,21 +286,27 @@ class Sites:
             elif lo < j < hi:
                 self.nodes.append((i, j, index, 1.0))
         if self.order:
-            self.correct(i, index, (lo, hi), places, tuple(far))
+            self.correct(i, index, (lo, hi), places, lifted=tuple(outer), far=tuple(far))
 
-    def correct(
+    def correct(  # noqa: PLR0913
         self,
         i: int,
         index: int,
         span: tuple[Fraction, Fraction],
         places: dict[Fraction, Place],
+        *,
+        lifted: tuple[Place, ...],
         far: tuple[Declared, ...],
     ) -> None:
-        """The sites of one term in the order of spec 9.1, each with its problem, stencil and split of the factors."""
+        """The sites of one term in the order of spec 9.1, each with its problem, stencil and split of the factors.
+
+        lifted holds the complex points outside the range, which act as outside points.
+        """
         lo, hi = span
         inner = [p for x, p in places.items() if lo <= x <= hi]
         inner += [self.place(i, x, []) for x in span if x not in places]
-        outer = [p for x, p in places.items() if not lo <= x <= hi]
+        outer = [p for x, p in places.items() if not lo <= x <= hi] + list(lifted)
+        every = [q for p in (*places.values(), *lifted) for q in p.flat]
         ordered = sorted(inner, key=lambda p: (p.rank, p.x))
         crossed = self.crossed(i, ordered, outer, span)
         done: list[tuple[Place, tuple[int, ...], tuple[int, ...]]] = []  # place, sides and stencil offsets
@@ -260,7 +314,7 @@ class Sites:
         into: list[tuple[Place, tuple[int, int]]] = []  # outside points that a range end puts into u, with its stencil
         for number, place in enumerate(ordered):
             on = sides(place.x, lo, hi)
-            earlier = [d for d in done if not d[0].factor.trivial]
+            earlier = [d for d in done if not d[0].trivial]
             if place.rank != END:
                 held = [q for q in outer if q not in crossed]
             elif earlier:
@@ -268,7 +322,7 @@ class Sites:
             else:
                 a, b = summed(on, [])
                 held = [q for q in outer if not a <= q.x - place.x <= b]
-            loose = [q for q in outer if q not in held] + [q for q in ordered[number + 1 :] if not q.factor.trivial]
+            loose = [q for q in outer if q not in held] + [q for q in ordered[number + 1 :] if not q.trivial]
             bad = {int(q.x) for q in loose if q.x.denominator == 1 and q.factor.singular}
             base, offsets = self.stencil(i, place, bad)
             hull = (base + offsets[0], base + offsets[-1])
@@ -276,14 +330,14 @@ class Sites:
             kept: dict[Place, Place] = {}  # places whose kink goes into u, and their data factors, which stay in W
             if place.rank == END:  # a range end is no earlier site of any other, so kinks off its stencil go into u
                 into += [(q, hull) for q in outer if q not in held]
-                pairs = (*(d[0] for d in earlier), *held)
-                kept = {q: replace(q, factor=q.data) for q in pairs if q.kink and not hull[0] <= q.x <= hull[1]}
-                earlier = [(kept.get(q, q), s, o) for q, s, o in earlier if not kept.get(q, q).factor.trivial]
-                held = [kept.get(q, q) for q in held if not kept.get(q, q).factor.trivial]
-                loose += [replace(q, factor=q.kernel, data=Factor(0, q.x)) for q in kept]
-            before = [Earlier(q.factor.moved(place.x), s, o) for q, s, o in earlier]
-            own = place.factor.moved(place.x)
-            problem = Problem(own, (-place.x) % 1, on, before, [q.factor.moved(place.x) for q in held])
+                taken = (*(d[0] for d in earlier), *held)
+                kept = {q: replace(q, factor=q.data) for q in taken if q.kink and not hull[0] <= q.x <= hull[1]}
+                earlier = [(kept.get(q, q), s, o) for q, s, o in earlier if not kept.get(q, q).trivial]
+                held = [kept.get(q, q) for q in held if not kept.get(q, q).trivial]
+                loose += [replace(q, factor=q.kernel, data=Factor(0, q.x), pairs=()) for q in kept]
+            before = [Earlier(q.factor.moved(place.x), s, o, lifted=moved(q.pairs, place.x)) for q, s, o in earlier]
+            own, pairs = place.factor.moved(place.x), moved(place.pairs, place.x)
+            problem = Problem(own, (-place.x) % 1, on, before, moved(held, place.x), lifted=pairs)
             sets = math.prod(f.logs + 1 for f in problem.logged)
             if sets > MAX_LOG_SETS:
                 raise ValueError(
@@ -292,13 +346,13 @@ class Sites:
                     f" takes at most {MAX_LOG_SETS}",
                 )
             done.append((place, on, offsets))
-            mine = (place, *(q for q, _, _ in earlier), *held)
-            data = [q.power(q.data) for q in places.values() if q not in (*mine, *kept) and not q.data.trivial]
+            mine = (*place.flat, *(p for q, _, _ in earlier for p in q.flat), *held)
+            data = [q.power(q.data) for q in every if q not in (*mine, *kept) and not q.data.trivial]
             data += [p for p, kernel in far if not kernel]
-            loose_powers = (*(q.power() for q in loose), *(p for p, _ in far))
+            loose_powers = (*(p.power() for q in loose for p in q.flat if not p.factor.trivial), *(p for p, _ in far))
             self.sites.append(Site(i, index, problem, base, offsets, mine, loose_powers, tuple(data)))
         for q, (a, b) in [*((q, hull) for q in crossed for hull in hulls), *into]:
-            kink = kinked(q.factor.alpha, q.factor.logs)
+            kink = not q.factor.lift and kinked(q.factor.alpha, q.factor.logs)
             if a < q.x < b or (not kink and a <= q.x <= b):
                 raise NotImplementedError(
                     f"the {'kink at' if kink else 'point'} r = {q.sigma:.6g} lies outside the range of the integral"
@@ -326,7 +380,7 @@ class Sites:
                 a, b = summed(on, [(x - place.x, s) for x, s in cuts])
                 for q in outer:
                     if a <= q.x - place.x <= b and q not in out:
-                        if not kinked(q.factor.alpha, q.factor.logs):
+                        if q.factor.lift or not kinked(q.factor.alpha, q.factor.logs):
                             end = next((p.factor for p in ordered if p.x == i), Factor(0))  # output_shift=0 puts y here
                             meet = Factor(q.kernel.alpha + end.alpha, odd=q.kernel.odd != end.odd)
                             lands = q.x == i + self.shift and converges(meet, (-1,))
@@ -337,7 +391,7 @@ class Sites:
                                 f" points arrive in M4{hint}",
                             )
                         out.append(q)
-            if not place.factor.trivial:
+            if not place.trivial:
                 cuts.append((place.x, on))
         return out
 
@@ -472,9 +526,9 @@ class Sites:
         log|r - sigma_c| = ell_c + log|xi - a_c|, with xi - a_c in steps, at each held point with logs.
         """
         t = self.grid.t[nodes]
-        tau = {q.x: q.tau for q in site.held}
+        tau = {(q.x, q.factor.lift): q.tau for q in site.held}
         ell = [
-            np.log(self.grid.h * self.grid.map.ratio(t, np.array(tau[site.held[0].x + f.at])))
+            np.log(self.grid.h * self.grid.map.ratio(t, np.array(tau[site.held[0].x + f.at, f.lift])))
             for f in site.problem.logged
         ]
         return sum(
@@ -694,10 +748,10 @@ def polynomial(p: Power) -> bool:
 
 def grouped(
     declared: list[Declared],
-    at: dict[Power, Fraction | None],
-) -> tuple[dict[Fraction, list[Declared]], list[Declared]]:
-    """The factors of a term by their position in steps, and the far ones."""
-    groups: dict[Fraction, list[Declared]] = {}
+    at: dict[Power, Point | None],
+) -> tuple[dict[Point, list[Declared]], list[Declared]]:
+    """The factors of a term by their position in steps and lift, and the far ones."""
+    groups: dict[Point, list[Declared]] = {}
     far: list[Declared] = []
     for d in declared:
         x = at[d[0]]
@@ -708,12 +762,22 @@ def grouped(
     return groups, far
 
 
-def product(group: list[Declared], x: Fraction, *, data: bool = False) -> Factor:
-    """The factors of group multiplied, as one factor at x, or only the data factors."""
+def product(group: list[Declared], x: Fraction, *, data: bool = False, lift: Fraction = Fraction(0)) -> Factor:
+    """The factors of group multiplied, as one factor at x and lift steps off the axis, or only the data factors."""
     group = [(p, kernel) for p, kernel in group if not (data and kernel)]
     alpha = sum((Fraction(p.alpha) for p, _ in group), Fraction(0))
     odd = sum(p.odd for p, _ in group) % 2 == 1
-    return Factor(alpha, x, sum(p.logs for p, _ in group), odd=odd)
+    return Factor(alpha, x, sum(p.logs for p, _ in group), odd=odd, lift=lift)
+
+
+def moved(places: Sequence[Place], x: Fraction) -> list[Factor]:
+    """The factors of the places with xi measured from x."""
+    return [q.factor.moved(x) for q in places]
+
+
+def anchor(x: Fraction, lo: Fraction, hi: Fraction) -> int:
+    """The node nearest x in the range from lo to hi, the site of a complex point at Re tau = x (spec 10, step 5)."""
+    return min(max(math.ceil(x - Fraction(1, 2)), math.ceil(lo)), math.floor(hi))
 
 
 def kernel_power(group: list[Declared]) -> tuple[Fraction, int]:
