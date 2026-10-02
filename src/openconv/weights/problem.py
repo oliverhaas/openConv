@@ -3,7 +3,7 @@
 import hashlib
 from dataclasses import dataclass
 from fractions import Fraction
-from numbers import Complex, Rational, Real
+from numbers import Rational, Real
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -29,8 +29,6 @@ def exact(x: object) -> Fraction:
         return Fraction(int(x.numerator), int(x.denominator))
     if isinstance(x, Real):
         return Fraction(float(x))
-    if isinstance(x, Complex):
-        raise NotImplementedError("complex points arrive in M4")
     raise TypeError(f"expected a real number, got {type(x).__name__}")
 
 
@@ -48,9 +46,9 @@ def canonical_sides(sides: Sequence[int]) -> tuple[int, ...]:
 
 @dataclass(frozen=True, init=False)
 class Factor:
-    """|xi - at|^alpha (log(|xi - at| / unit))^logs sign(xi - at)^odd, with xi in steps from the site.
+    """|xi - at - i lift|^alpha (log(|xi - at - i lift| / unit))^logs sign(xi - at)^odd, with xi in steps from the site.
 
-    The unit is 1 but in the rows in 1/n, whose far logs take the gap as unit so that they are smooth in 1/n.
+    A lift above 0 puts the point lift steps off the axis, as complex points lie. The unit is 1 but in the rows in 1/n.
     """
 
     alpha: Fraction
@@ -58,16 +56,29 @@ class Factor:
     logs: int
     odd: bool
     unit: Fraction
+    lift: Fraction
 
-    def __init__(self, alpha: Number, at: Number = 0, logs: int = 0, *, odd: bool = False, unit: Number = 1) -> None:
+    def __init__(  # noqa: PLR0913
+        self,
+        alpha: Number,
+        at: Number = 0,
+        logs: int = 0,
+        *,
+        odd: bool = False,
+        unit: Number = 1,
+        lift: Number = 0,
+    ) -> None:
         object.__setattr__(self, "alpha", exact(alpha))
         object.__setattr__(self, "at", exact(at))
         object.__setattr__(self, "logs", count("logs", logs, 0, MAX_LOGS))
         object.__setattr__(self, "odd", bool(odd))
-        unit = exact(unit)
+        unit, lift = exact(unit), exact(lift)
         if unit <= 0:
             raise ValueError(f"the unit of a log must be positive, got {unit}")
+        if lift < 0 or (lift and odd):
+            raise ValueError(f"a lift must be 0 or more, and 0 for an odd factor, got {lift}")
         object.__setattr__(self, "unit", unit if self.logs else Fraction(1))
+        object.__setattr__(self, "lift", lift)
 
     @property
     def trivial(self) -> bool:
@@ -76,42 +87,57 @@ class Factor:
     @property
     def singular(self) -> bool:
         """No finite value at its point: a negative exponent, a jump or a log without a power that cancels it."""
-        return self.alpha < 0 or (self.alpha == 0 and (self.odd or self.logs > 0))
+        return not self.lift and (self.alpha < 0 or (self.alpha == 0 and (self.odd or self.logs > 0)))
+
+    @property
+    def point(self) -> tuple[Fraction, Fraction]:
+        return self.at, self.lift
 
     def moved(self, shift: Fraction) -> Factor:
         """The same factor with xi measured from shift."""
-        return Factor(self.alpha, self.at - shift, self.logs, odd=self.odd, unit=self.unit)
+        return Factor(self.alpha, self.at - shift, self.logs, odd=self.odd, unit=self.unit, lift=self.lift)
 
     def merged(self, other: Factor) -> Factor:
         """The product with a factor at the same point, whose logs have the same unit."""
         if self.logs and other.logs and self.unit != other.unit:
             raise ValueError(f"logs with the units {self.unit} and {other.unit} at one point do not merge")
         unit = self.unit if self.logs else other.unit
-        return Factor(self.alpha + other.alpha, self.at, self.logs + other.logs, odd=self.odd != other.odd, unit=unit)
+        alpha, logs = self.alpha + other.alpha, self.logs + other.logs
+        return Factor(alpha, self.at, logs, odd=self.odd != other.odd, unit=unit, lift=self.lift)
 
     def canon(self) -> tuple[object, ...]:
-        """The parts the moments depend on; the unit only where it is not 1, so that older keys stay."""
+        """The parts the moments depend on; the unit and the lift only where they are not 1 and 0, so older keys stay."""
         out: tuple[object, ...] = (str(self.alpha), str(self.at), self.logs, self.odd)
-        return out if self.unit == 1 else (*out, str(self.unit))
+        out = out if self.unit == 1 else (*out, str(self.unit))
+        return out if not self.lift else (*out, ("lift", str(self.lift)))
 
 
 def check_convergent(factor: Factor, sides: tuple[int, ...]) -> None:
     """The integral near the factor's point must exist, as a principal value for odd factors on both sides."""
-    if factor.alpha > -1 or (factor.alpha == -1 and factor.odd and len(sides) == 2):  # noqa: PLR2004
+    if factor.lift or factor.alpha > -1 or (factor.alpha == -1 and factor.odd and len(sides) == 2):  # noqa: PLR2004
         return
     raise ValueError(f"the local problem diverges: exponent {factor.alpha} at {factor.at} on sides {sides}")
 
 
 @dataclass(frozen=True, init=False)
 class Earlier:
-    """An earlier site within reach: its factor (at its position), sides, stencil and order (0: the stencil size)."""
+    """An earlier site within reach: its factor (at its position), sides, stencil, order (0: the stencil size) and the
+    factors of its complex points, lifted off the axis."""
 
     factor: Factor
     sides: tuple[int, ...]
     stencil: tuple[int, ...]
     k: int
+    lifted: tuple[Factor, ...]
 
-    def __init__(self, factor: Factor, sides: Sequence[int], stencil: Sequence[int], k: int = 0) -> None:
+    def __init__(
+        self,
+        factor: Factor,
+        sides: Sequence[int],
+        stencil: Sequence[int],
+        k: int = 0,
+        lifted: Sequence[Factor] = (),
+    ) -> None:
         stencil = tuple(int(j) for j in stencil)
         k = k or len(stencil)
         if not 1 <= k <= len(stencil) or len(set(stencil)) != len(stencil):
@@ -120,10 +146,23 @@ class Earlier:
         object.__setattr__(self, "sides", canonical_sides(sides))
         object.__setattr__(self, "stencil", stencil)
         object.__setattr__(self, "k", k)
+        object.__setattr__(self, "lifted", check_lifted(lifted))
         check_convergent(factor, self.sides)
 
     def moved(self, shift: Fraction) -> Earlier:
-        return Earlier(self.factor.moved(shift), self.sides, self.stencil, self.k)
+        lifted = tuple(f.moved(shift) for f in self.lifted)
+        return Earlier(self.factor.moved(shift), self.sides, self.stencil, self.k, lifted)
+
+    def canon(self) -> tuple[object, ...]:
+        out = (self.factor.canon(), self.sides, self.stencil, self.k)
+        return (*out, tuple(f.canon() for f in self.lifted)) if self.lifted else out
+
+
+def check_lifted(factors: Sequence[Factor]) -> tuple[Factor, ...]:
+    """The factors of a site's complex points, merged: each must lie off the axis."""
+    if any(not f.lift for f in factors):
+        raise ValueError("the factors of complex points need a lift above 0")
+    return merge(factors)
 
 
 def summed(
@@ -141,47 +180,50 @@ def summed(
 
 def merge(factors: Sequence[Factor]) -> tuple[Factor, ...]:
     """Factors at the same point multiplied, trivial ones dropped, sorted by position."""
-    at: dict[Fraction, Factor] = {}
+    at: dict[tuple[Fraction, Fraction], Factor] = {}
     for f in factors:
-        at[f.at] = at[f.at].merged(f) if f.at in at else f
+        at[f.point] = at[f.point].merged(f) if f.point in at else f
     return tuple(at[p] for p in sorted(at) if not at[p].trivial)
 
 
 @dataclass(frozen=True, init=False)
 class Problem:
-    """One site's problem (spec Section 9.1): its factor, node offset theta, sides, earlier sites and outside points.
-
-    Positions are in steps from the site, and the earlier sites are listed in the order they are corrected.
-    """
+    """One site's problem (spec Section 9.1): its factor, node offset theta, sides, earlier sites, outside points and
+    the factors of its own complex points. Positions are in steps from the site, and the earlier sites are listed in
+    the order they are corrected."""
 
     factor: Factor
     theta: Fraction
     sides: tuple[int, ...]
     earlier: tuple[Earlier, ...]
     outside: tuple[Factor, ...]
+    lifted: tuple[Factor, ...]
 
-    def __init__(
+    def __init__(  # noqa: PLR0913
         self,
         factor: Factor | None = None,
         theta: Number = 0,
         sides: Sequence[int] = (1, -1),
         earlier: Sequence[Earlier] = (),
         outside: Sequence[Factor] = (),
+        *,
+        lifted: Sequence[Factor] = (),
     ) -> None:
         own = Factor(0) if factor is None else factor
-        if own.at != 0:
-            raise ValueError("the site's own factor must be at 0")
+        if own.point != (0, 0):
+            raise ValueError("the site's own factor must be at 0, on the axis")
         theta = exact(theta)
         if not 0 <= theta < 1:
             raise ValueError(f"theta must lie in [0, 1), got {theta}")
         merged = merge(outside)
-        for f in (f for f in merged if f.at == 0):
+        for f in (f for f in merged if f.point == (0, 0)):
             own = own.merged(f)
         object.__setattr__(self, "factor", own)
         object.__setattr__(self, "theta", theta)
         object.__setattr__(self, "sides", canonical_sides(sides))
         object.__setattr__(self, "earlier", tuple(earlier))
-        object.__setattr__(self, "outside", tuple(f for f in merged if f.at != 0))
+        object.__setattr__(self, "outside", tuple(f for f in merged if f.point != (0, 0)))
+        object.__setattr__(self, "lifted", check_lifted(lifted))
         check_convergent(own, self.sides)
         self.check_positions()
         if self.kind == "later":
@@ -208,7 +250,7 @@ class Problem:
         lo, hi = self.range
         if any(not lo <= p <= hi for p in points):
             raise ValueError("an earlier site lies outside the summed range")
-        if any(lo <= f.at <= hi for f in self.outside):
+        if any(lo <= f.at <= hi for f in self.outside if not f.lift):
             raise ValueError("an outside point lies in the summed range: it is a site of its own")
 
     @property
@@ -217,44 +259,51 @@ class Problem:
         return summed(self.sides, [(e.factor.at, e.sides) for e in self.earlier])
 
     @property
+    def product(self) -> tuple[Factor, ...]:
+        """The factors of the earlier sites and their complex points, merged: all that a grid end after them holds."""
+        return merge([f for e in self.earlier for f in (e.factor, *e.lifted)])
+
+    @property
     def logged(self) -> tuple[Factor, ...]:
         """The factors with logs in the order of the canon, which orders the tuples of log powers of the weights."""
         if self.kind == "boundary":
-            factors = sorted((e.factor for e in self.earlier), key=lambda f: f.at)
+            factors = list(self.product)
         else:
             factors = [self.factor, *(e.factor for e in self.earlier), *self.outside]
+            factors += [*self.lifted, *(f for e in self.earlier for f in e.lifted)]
         return tuple(f for f in factors if f.logs)
 
     def reduced(self, logs: Sequence[int]) -> Problem:
         """The problem with the log powers of its logged factors set to logs, in the order of logged."""
         if len(logs) != len(self.logged):
             raise ValueError(f"expected {len(self.logged)} log powers, got {len(logs)}")
-        power = {f.at: q for f, q in zip(self.logged, logs, strict=True)}
+        power = {f.point: q for f, q in zip(self.logged, logs, strict=True)}
 
         def put(f: Factor) -> Factor:
-            return Factor(f.alpha, f.at, power[f.at], odd=f.odd, unit=f.unit) if f.logs else f
+            return Factor(f.alpha, f.at, power[f.point], odd=f.odd, unit=f.unit, lift=f.lift) if f.logs else f
 
-        own = put(self.factor)
-        earlier = tuple(Earlier(put(e.factor), e.sides, e.stencil, e.k) for e in self.earlier)
-        return Problem(own, self.theta, self.sides, earlier, tuple(put(f) for f in self.outside))
+        earlier = [Earlier(put(e.factor), e.sides, e.stencil, e.k, [put(f) for f in e.lifted]) for e in self.earlier]
+        outside, lifted = [put(f) for f in self.outside], [put(f) for f in self.lifted]
+        return Problem(put(self.factor), self.theta, self.sides, earlier, outside, lifted=lifted)
 
     @property
     def kind(self) -> str:
-        """universal, outside (outside points only), boundary (a grid end after earlier sites) or later."""
+        """universal, outside (outside points or complex points only), boundary (a grid end after earlier sites) or
+        later."""
         if not self.earlier:
-            return "outside" if self.outside else "universal"
-        if self.factor.trivial and len(self.sides) == 1 and not self.outside:
+            return "outside" if self.outside or self.lifted else "universal"
+        if self.factor.trivial and len(self.sides) == 1 and not self.outside and not self.lifted:
             return "boundary"
         return "later"
 
     def canon(self) -> tuple[object, ...]:
         """The parts the moments depend on. A grid end depends only on the product of the earlier factors."""
         if self.kind == "boundary":
-            product = merge([e.factor for e in self.earlier])
-            return ("boundary", str(self.theta), self.sides, tuple(f.canon() for f in product))
-        earlier = tuple((e.factor.canon(), e.sides, e.stencil, e.k) for e in self.earlier)
+            return ("boundary", str(self.theta), self.sides, tuple(f.canon() for f in self.product))
+        earlier = tuple(e.canon() for e in self.earlier)
         outside = tuple(f.canon() for f in self.outside)
-        return (self.kind, self.factor.canon(), str(self.theta), self.sides, earlier, outside)
+        out = (self.kind, self.factor.canon(), str(self.theta), self.sides, earlier, outside)
+        return (*out, tuple(f.canon() for f in self.lifted)) if self.lifted else out
 
     @property
     def key(self) -> str:

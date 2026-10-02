@@ -1,4 +1,5 @@
-"""The routes against each other (spec Sections 9.2 and 14): Hurwitz, Abel-Plana, the series, and 80 digits."""
+"""The routes against each other (spec Sections 9.2 and 14): Hurwitz, Abel-Plana, the series, Euler-Maclaurin against
+the Lorentzian's closed form and Abel-Plana, and 80 digits."""
 
 import math
 from fractions import Fraction
@@ -62,9 +63,55 @@ def test_series_matches_abel_plana_where_it_takes_over(family, theta, monkeypatc
     assert worst(series, compute(problem)) < 1e-36
 
 
+def lorentzian(c, lam, a):
+    """Z_m of one side for 1/((x - c)^2 + lam^2), nodes x = a + i, i >= 0: that is Im(1/(x - z))/lam for
+    z = c + i lam, where x^m/(x - z) is a polynomial plus z^m/(x - z), whose sum less the integral is a digamma.
+    The two parts cancel about m log10|z| digits, so the reference takes 100."""
+    with CTX.workdps(100):
+        z, aa, la = num(c) + 1j * num(lam), num(a), num(lam)
+        tail = CTX.log(-z) - CTX.digamma(aa - z)
+        poly = [CTX.fsum(z ** (m - 1 - i) * CTX.zeta(-i, aa) for i in range(m)) for m in range(COUNT)]
+        return [CTX.im(p + z**m * tail) / la for m, p in enumerate(poly)]
+
+
+@pytest.mark.parametrize("lam", [Fraction(1, 10**4), Fraction(3, 10), 3])
+@pytest.mark.parametrize("delta", [Fraction(-37, 100), HALF])
+def test_complex_site_matches_the_lorentzian_closed_form(delta, lam):
+    """The site at the node nearest the pole, delta steps along and lam steps off the axis (check P). The
+    sides cancel about 6 digits of Z_1 at lam = 3."""
+    right, left = lorentzian(delta, lam, 1), lorentzian(-delta, lam, 1)
+    with CTX.workdps(100):
+        reference = [r + (-1) ** m * x for m, (r, x) in enumerate(zip(right, left, strict=True))]
+    assert worst(compute(Problem(lifted=(Factor(-2, delta, lift=lam),))), reference) < 1e-34
+
+
+@pytest.mark.parametrize(
+    ("c", "lam", "theta"),
+    [(Fraction(-61, 2), 3, 0), (Fraction(23, 10), 1, HALF), (Fraction(-61, 2), Fraction(1, 10**4), HALF)],
+)
+def test_one_side_matches_the_lorentzian_closed_form(c, lam, theta):
+    """A pole far behind the site or ahead of it on the summed side, where the sums run past it."""
+    problem = Problem(Factor(0), theta, (1,), outside=(Factor(-2, c, lift=lam),))
+    assert worst(compute(problem), lorentzian(c, lam, first_node(theta, 1))) < 1e-36
+
+
+@pytest.mark.parametrize(("c", "lam", "theta"), both((Fraction(-5, 2), 1, HALF), (Fraction(-3, 2), Fraction(1, 10), 0)))
+def test_one_side_matches_abel_plana_at_branch_points(c, lam, theta):
+    """The soft Coulomb factor, whose branch points lie behind the first node, where Abel-Plana holds."""
+    cc, la = num(c), num(lam)
+    reference = [
+        abel_plana(lambda x, m=m: ((x - cc) ** 2 + la**2) ** CTX.mpf(-0.5) * x**m, first_node(theta, 1), Fraction(0))
+        for m in range(COUNT)
+    ]
+    problem = Problem(Factor(0), theta, (1,), outside=(Factor(-1, c, lift=lam),))
+    assert worst(compute(problem), reference) < 1e-36
+
+
 def test_value_holds_the_logs():
-    """W at a node: the power times its logs, 0 on a point with a positive exponent, refused on a bare log."""
+    """W at a node: the power times its logs, 0 on a point with a positive exponent, refused on a bare log, and
+    finite at the real part of a point off the axis."""
     assert routes.value([Factor(HALF, logs=2)], num(4)) == 2 * CTX.log(4) ** 2
+    assert routes.value([Factor(-2, logs=1, lift=2)], CTX.zero) == CTX.log(2) / 4
     assert routes.value([Factor(HALF, logs=2)], CTX.zero) == 0
     with pytest.raises(ValueError, match="lies on a point with exponent 0, where the weight is infinite"):
         routes.value([Factor(0, logs=1)], CTX.zero)
@@ -78,6 +125,14 @@ SAMPLES = {
     "Abel-Plana": FAMILIES["lin"](5, HALF),
     "grid end, Abel-Plana": FAMILIES["end"](5, 0),
     "later site": Problem(Factor(HALF), 0, (1, -1), earlier=(Earlier(Factor(-HALF, -6), (1, -1), s_plus(6)),)),
+    "complex site": Problem(lifted=(Factor(-1, Fraction(-37, 100), lift=Fraction(3, 10)),)),
+    "later site with a complex point": Problem(
+        Factor(-HALF),
+        HALF,
+        (1, -1),
+        earlier=(Earlier(Factor(-HALF, -6), (1, -1), s_plus(6)),),
+        lifted=(Factor(-2, HALF, lift=1),),
+    ),
 }
 
 

@@ -9,6 +9,7 @@ from openconv.weights import Earlier, Factor, Problem
 
 HALF = Fraction(1, 2)
 EARLIER = (Earlier(Factor(-HALF, -3), (1, -1), [0]),)
+LIFTED = (Factor(-2, Fraction(-13, 5), lift=HALF),)
 
 
 def test_floats_and_numpy_scalars_name_the_same_problem():
@@ -20,7 +21,7 @@ def test_a_decimal_float_is_its_binary_value():
     assert Factor(0.1).alpha == Fraction(0.1) != Fraction(1, 10)
 
 
-@pytest.mark.parametrize(("alpha", "error"), [(True, TypeError), ("1/2", TypeError), (1j, NotImplementedError)])
+@pytest.mark.parametrize(("alpha", "error"), [(True, TypeError), ("1/2", TypeError), (1j, TypeError)])
 def test_factor_takes_real_exponents_only(alpha, error):
     with pytest.raises(error):
         Factor(alpha)
@@ -45,8 +46,23 @@ def test_logs_merge_only_with_the_same_unit():
 
 
 def test_a_unit_of_1_keeps_the_keys_of_m3():
-    assert Factor(-HALF, 2, logs=1).canon() == ("-1/2", "2", 1, False)
+    assert Factor(-HALF, 2, logs=1, lift=0).canon() == ("-1/2", "2", 1, False)
     assert Factor(-HALF, 2, logs=1, unit=3).canon() == ("-1/2", "2", 1, False, "3")
+
+
+@pytest.mark.parametrize(("lift", "odd"), [(-1, False), (1, True)])
+def test_a_lift_is_0_or_more_and_0_for_an_odd_factor(lift, odd):
+    with pytest.raises(ValueError, match="a lift must be 0 or more, and 0 for an odd factor"):
+        Factor(-1, lift=lift, odd=odd)
+
+
+def test_complex_points_merge_by_position_and_lift():
+    """A complex point does not merge with a real point at its real part, nor with another lift there."""
+    p = Problem(lifted=(Factor(-1, HALF, lift=1), Factor(-1, HALF, lift=1), Factor(-2, HALF, lift=2)))
+    assert p.lifted == (Factor(-2, HALF, lift=1), Factor(-2, HALF, lift=2))
+    q = Problem(Factor(-HALF), 0, (1,), outside=(Factor(-HALF, -2), Factor(-2, -2, lift=1)))
+    assert q.outside == (Factor(-HALF, -2), Factor(-2, -2, lift=1))
+    assert Problem(lifted=(Factor(-2, HALF, lift=1),)).key != Problem(lifted=(Factor(-2, HALF, lift=2),)).key
 
 
 def test_logged_orders_the_log_powers_of_the_weights():
@@ -65,6 +81,8 @@ def test_logged_orders_the_log_powers_of_the_weights():
     ("kwargs", "message"),
     [
         ({"factor": Factor(-HALF, 1)}, "own factor must be at 0"),
+        ({"factor": Factor(-HALF, lift=1)}, "own factor must be at 0, on the axis"),
+        ({"lifted": (Factor(-2, HALF),)}, "the factors of complex points need a lift above 0"),
         ({"theta": 1}, "theta must lie in"),
         ({"sides": (1, 1)}, "sides must be"),
         ({"factor": Factor(-1)}, "diverges"),
@@ -78,6 +96,11 @@ def test_logged_orders_the_log_powers_of_the_weights():
 def test_problem_rejects(kwargs, message):
     with pytest.raises(ValueError, match=message):
         Problem(**kwargs)
+
+
+def test_an_earlier_site_takes_complex_points_off_the_axis_only():
+    with pytest.raises(ValueError, match="the factors of complex points need a lift above 0"):
+        Earlier(Factor(-HALF, -3), (1, -1), [0], lifted=(Factor(-2, -3),))
 
 
 @pytest.mark.parametrize(("stencil", "k"), [([0, 0, 1], 0), ([0, 1], 3), ([0, 1], -1)])
@@ -101,6 +124,10 @@ def test_outside_factors_at_the_site_merge_into_its_own():
         (Problem(Factor(HALF), 0, (-1,), earlier=EARLIER), "later"),
         (Problem(Factor(0), 0, (1, -1), earlier=EARLIER), "later"),
         (Problem(Factor(0), 0, (-1,), earlier=EARLIER, outside=(Factor(-HALF, 2),)), "later"),
+        (Problem(lifted=(Factor(-2, HALF, lift=1),)), "outside"),
+        (Problem(Factor(-HALF), 0, (1, -1), outside=(Factor(-1, 3, lift=2),)), "outside"),
+        (Problem(Factor(0), 0, (-1,), earlier=(Earlier(Factor(0, -3), (1, -1), [0], lifted=LIFTED),)), "boundary"),
+        (Problem(Factor(HALF), 0, (1, -1), earlier=EARLIER, lifted=LIFTED), "later"),
     ],
 )
 def test_kinds(problem, kind):
@@ -114,6 +141,8 @@ def test_a_grid_end_key_depends_on_the_product_of_the_earlier_factors_only():
     a, b = Earlier(Factor(-HALF, -3), (1, -1), [0, 1]), Earlier(Factor(HALF, -5), (1,), [-1, 0, 1])
     assert end(a, b) == end(b, a) == end(Earlier(a.factor, a.sides, [2]), b)
     assert end(a, b) != end(a)
+    c = Earlier(Factor(0, -3), (1, -1), [0], lifted=(Factor(-HALF, -3, lift=1),))
+    assert end(c) == end(Earlier(Factor(0, -4), (1, -1), [0, 1], lifted=c.lifted)) != end(a)
 
 
 def test_a_later_site_key_holds_the_earlier_stencils():

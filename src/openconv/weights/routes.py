@@ -2,7 +2,9 @@
 
 import math
 import threading
+from dataclasses import replace
 from fractions import Fraction
+from itertools import pairwise
 from typing import TYPE_CHECKING, Any
 
 from mpmath.ctx_mp import MPContext
@@ -19,9 +21,10 @@ CTX: Any = MPContext()
 CTX.dps = DPS
 LOCK = threading.RLock()  # held by whatever sets CTX's precision, which all threads share
 COUNT = 20  # moments m < 20 serve every k <= 19
-SERIES_GAP = 30  # the large-gap series serves when every other point is at least this many steps away
+SERIES_GAP = 30  # the large-gap series serves when every other point lies on the axis at least this many steps away
 SERIES_TERMS = 200
 MIN_TERMS = 4
+EM_GAP = 20  # the Euler-Maclaurin route sums about 2 dps / 5 steps past every point, which costs extra_digits of that
 
 
 def num(x: Fraction | int) -> Mp:
@@ -54,6 +57,12 @@ def value(factors: Sequence[Factor], x: Mp) -> Mp:
     v = CTX.one
     for f in factors:
         d = x - num(f.at)
+        if f.lift:
+            r2 = d * d + num(f.lift) ** 2
+            v *= r2 ** (num(f.alpha) / 2)
+            if f.logs:
+                v *= (CTX.log(r2) / 2 - CTX.log(num(f.unit))) ** f.logs
+            continue
         if d == 0:
             if f.singular:
                 raise ValueError(f"a node at {x} lies on a point with exponent {f.alpha}, where the weight is infinite")
@@ -88,20 +97,34 @@ def cut_sum(terms: Callable[[int], Mp], length: int = SERIES_TERMS) -> Mp:
     return total
 
 
-def product(a: Sequence[Mp], b: Sequence[Mp]) -> list[Mp]:
-    """The first SERIES_TERMS coefficients of the product of two power series."""
-    return [CTX.fsum(a[i] * b[r - i] for i in range(r + 1)) for r in range(SERIES_TERMS)]
+def product(a: Sequence[Mp], b: Sequence[Mp], count: int = SERIES_TERMS) -> list[Mp]:
+    """The first count coefficients of the product of two power series."""
+    return [CTX.fsum(a[i] * b[r - i] for i in range(r + 1)) for r in range(count)]
 
 
-def expansion(f: Factor, d: Fraction) -> list[Mp]:
-    """The Taylor coefficients in x of (x + d)^alpha (log((x + d) / unit))^logs / d^alpha, d > 0."""
-    dd, al = num(d), num(f.alpha)
-    c = [CTX.binomial(al, r) for r in range(SERIES_TERMS)]
-    if f.logs:
-        log = [CTX.log(dd / num(f.unit))] + [CTX.mpf((-1) ** (r + 1)) / r for r in range(1, SERIES_TERMS)]
-        for _ in range(f.logs):
-            c = product(c, log)
-    return [x / dd**r for r, x in enumerate(c)]
+def size(f: Factor, d: Mp) -> Mp:
+    """|d + i lift|^alpha: the factor at the distance d from its point, without its logs."""
+    return (d * d + num(f.lift) ** 2) ** (num(f.alpha) / 2)
+
+
+def expansion(f: Factor, d: Mp, count: int = SERIES_TERMS) -> list[Mp]:
+    """The Taylor coefficients in x of |x + d + i lift|^alpha (log(|x + d + i lift| / unit))^logs / |d + i lift|^alpha,
+    d > 0 on the axis: binomials there, off it Gegenbauer polynomials C_r^(-alpha/2)(cos phi), phi = arg(d + i lift)."""
+    dd, al = d, num(f.alpha)
+    rho = CTX.hypot(dd, num(f.lift))
+    if not f.lift:
+        c = [CTX.binomial(al, r) for r in range(count)]
+        log = [CTX.mpf((-1) ** (r + 1)) / r for r in range(1, count)]
+    else:
+        cos, mu, phi = dd / rho, -al / 2, CTX.atan2(num(f.lift), dd)
+        c = [CTX.one, -2 * mu * cos]
+        for r in range(2, count):
+            c.append(-(2 * cos * (r + mu - 1) * c[r - 1] + (r + 2 * mu - 2) * c[r - 2]) / r)
+        log = [(-1) ** (r + 1) * CTX.cos(r * phi) / r for r in range(1, count)]
+    log = [CTX.log(rho / num(f.unit)), *log]
+    for _ in range(f.logs):
+        c = product(c, log, count)
+    return [x / rho**r for r, x in enumerate(c[:count])]
 
 
 def series(own: Factor, far: Sequence[tuple[Fraction, Factor]], a: Fraction, sgn: int) -> list[Mp]:
@@ -109,8 +132,8 @@ def series(own: Factor, far: Sequence[tuple[Fraction, Factor]], a: Fraction, sgn
     c = [CTX.one] + [CTX.zero] * (SERIES_TERMS - 1)
     scale = CTX.one
     for d, f in far:
-        c = product(c, expansion(f, d))
-        scale *= num(d) ** num(f.alpha)
+        c = product(c, expansion(f, num(d)))
+        scale *= size(f, num(d))
     aa, al = num(a), num(own.alpha)
     lead = next(r for r, x in enumerate(c) if x != 0)  # far logs with their gap as unit start at x^logs
     zeta: dict[int, Mp] = {}
@@ -145,21 +168,165 @@ def abel_plana(g: Callable[[Mp], Mp], a: Fraction, alpha: Fraction, logs: int = 
     return f(aa) / 2 - 2 * tail - head
 
 
+def quad(f: Callable[[Mp], tuple[Mp, Mp]], points: Sequence[Mp], count: int = COUNT) -> list[Mp]:
+    """int y x^l dv, l < count, over the intervals between points, for (x, y) = f(v): tanh-sinh on nodes all l share.
+
+    An interval stops at the degree where mpmath's error estimate is below eps of int |y x^l| for every l.
+    """
+    rule, prec = CTX._tanh_sinh, CTX.prec  # noqa: SLF001
+    total = [CTX.zero] * count
+    with CTX.extraprec(20):
+        for lo, hi in pairwise(points):
+            half, mid = (hi - lo) / 2, (hi + lo) / 2
+            raw, mass, results = [CTX.zero] * count, [CTX.zero] * count, []
+            for degree in range(1, rule.guess_degree(prec) + 3):
+                for t, w in rule.get_nodes(-1, 1, degree, prec):
+                    x, y = f(mid + half * t)
+                    y *= w
+                    for i in range(count):
+                        raw[i] += y
+                        mass[i] += abs(y)
+                        y *= x
+                step = CTX.ldexp(half, -degree)
+                results.append([step * r for r in raw])
+                if degree > 2 and all(converged(results, i, step * mass[i]) for i in range(count)):  # noqa: PLR2004
+                    break
+            total = [a + b for a, b in zip(total, results[-1], strict=True)]
+    return [+x for x in total]
+
+
+def converged(results: list[list[Mp]], i: int, size: Mp) -> bool:
+    """mpmath's estimate from the last three degrees, relative to size."""
+    d1, d2 = (abs(results[-1][i] - results[j][i]) for j in (-2, -3))
+    if d1 <= CTX.eps * size:
+        return True
+    if not d2:
+        return False
+    e1, e2 = CTX.log10(d1 / size), CTX.log10(d2 / size)
+    return min(0, max(e1 * e1 / e2, 2 * e1)) <= CTX.log10(CTX.eps)
+
+
+def head(own: Factor, rest: Sequence[Factor], end: Mp, sgn: int) -> list[Mp]:
+    """int_0^end W x^l, l < COUNT, for W = sgn own rest, own at 0 and the rest behind it or off the axis.
+
+    One factor off the axis alone takes its closed form; else tanh-sinh, with the intervals graded towards the points
+    off the axis, and x = v^q or the finite part at alpha = -1 near 0 as in abel_plana.
+    """
+    if own.trivial and len(rest) == 1 and rest[0].lift and not rest[0].logs:
+        return [sgn * x for x in lifted_integral(rest[0], end)]
+    cuts = {CTX.zero, end}
+    for f in (f for f in rest if f.lift):
+        c, lam = num(f.at), num(f.lift)
+        cuts |= {c} | {c + sg * lam * 10**i for i in range(int(CTX.log10(end / lam)) + 2) for sg in (1, -1)}
+    points = sorted(x for x in cuts if 0 <= x <= end)
+
+    def g(x: Mp) -> Mp:
+        return sgn * value(rest, x)
+
+    if own.trivial:
+        return quad(lambda x: (x, g(x)), points)
+    first, al, logs, unit = points[1], num(own.alpha), own.logs, CTX.log(num(own.unit))
+    tail = quad(lambda x: (x, g(x) * x**al * (CTX.log(x) - unit) ** logs), points[1:])
+    if own.alpha == -1:
+        g0 = g(CTX.zero)
+        near = [g0 * (CTX.log(first) - unit) ** (logs + 1) / (logs + 1)]
+        near[0] += CTX.quad(lambda x: (CTX.log(x) - unit) ** logs * (g(x) - g0) / x, [0, first])
+        near += quad(lambda x: (x, g(x) * (CTX.log(x) - unit) ** logs), [CTX.zero, first], COUNT - 1)
+    else:
+        q = 1 / (1 + min(al, 0))
+        near = quad(
+            lambda v: (v**q, q * v ** (q * (1 + al) - 1) * g(v**q) * (q * CTX.log(v) - unit) ** logs),
+            [0, first ** (1 / q)],
+        )
+    return [a + b for a, b in zip(near, tail, strict=True)]
+
+
+def lifted_integral(f: Factor, end: Mp) -> list[Mp]:
+    """int_0^end x^l ((x - c)^2 + lam^2)^(alpha/2), l < COUNT: hypergeometric functions, then a recurrence in l."""
+    c, lam, al = num(f.at), num(f.lift), num(f.alpha)
+
+    def moments(b: Mp) -> list[Mp]:
+        """int_0^b v^l (v^2 + lam^2)^(alpha/2), l < COUNT; the recurrence only where |b| > lam, where it is stable."""
+        if not b:
+            return [CTX.zero] * COUNT
+
+        def direct(i: int) -> Mp:
+            return (
+                b ** (i + 1)
+                / (i + 1)
+                * lam**al
+                * CTX.hyp2f1((i + 1) / CTX.mpf(2), -al / 2, (i + 3) / CTX.mpf(2), -((b / lam) ** 2))
+            )
+
+        if abs(b) <= lam:
+            return [direct(i) for i in range(COUNT)]
+        big, out = (b * b + lam * lam) ** (al / 2 + 1), [direct(0), direct(1)]
+        for i in range(2, COUNT):
+            k = i + al + 1
+            out.append(direct(i) if k == 0 else (b ** (i - 1) * big - (i - 1) * lam**2 * out[i - 2]) / k)
+        return out
+
+    top, bottom = moments(end - c), moments(-c)
+    return [CTX.fsum(math.comb(m, i) * c ** (m - i) * (top[i] - bottom[i]) for i in range(m + 1)) for m in range(COUNT)]
+
+
+def euler_maclaurin(own: Factor, far: Sequence[tuple[Fraction, Factor]], a: Fraction, sgn: int) -> list[Mp]:
+    """T_l, l < COUNT, of sgn x^alpha (log x)^logs prod F_d(x) x^l over the nodes x = a + i: the nodes up to X, the
+    Euler-Maclaurin series beyond, less the integral up to X. X lies far enough from every point for 10^-dps."""
+    own = replace(own, at=Fraction(0), odd=False)
+    rest = [replace(f, at=-d, odd=False) for d, f in far if not f.trivial]
+    local = rest if own.trivial else [own, *rest]
+    reach = CTX.dps * math.log(10) / (2 * math.pi) + 2
+    start = max([0 if own.trivial else reach] + [reach + float(f.at) for f in rest if f.lift])
+    nodes = max(0, math.ceil(start - a))
+    x0 = num(a + nodes)
+    rho = min(CTX.hypot(x0 - num(f.at), num(f.lift)) for f in local)
+    terms = int(math.pi * min(float(rho), reach)) + 1  # past reach the terms fall below eps sooner
+    w = [CTX.mpf(sgn)] + [CTX.zero] * (2 * terms + COUNT)
+    for f in local:
+        w = product(w, [size(f, x0 - num(f.at)) * x for x in expansion(f, x0 - num(f.at), len(w))], len(w))
+    bernoulli = [CTX.bernoulli(2 * k) / (2 * k) for k in range(1, terms + 1)]
+    tol = CTX.eps * max(abs(w[0]), 1)
+    tail = []
+    for i in range(COUNT):
+        total, last = w[0] / 2 if i == 0 else CTX.zero, CTX.inf
+        for k in range(max(1, (i + 2) // 2), terms + 1):
+            t = bernoulli[k - 1] * w[2 * k - 1 - i]
+            total -= t
+            if max(abs(t), last) < tol:
+                break
+            last = abs(t)
+        tail.append(total)
+    out = [CTX.fsum(math.comb(m, i) * x0 ** (m - i) * tail[i] for i in range(m + 1)) for m in range(COUNT)]
+    for j in range(nodes):
+        x = num(a + j)
+        y = sgn * value(local, x)
+        for m in range(COUNT):
+            out[m] += y
+            y *= x
+    return [p - q for p, q in zip(out, head(own, rest, x0, sgn), strict=True)]
+
+
 def side(origin: Fraction, s: int, a: Fraction, own: Factor, others: Sequence[Factor]) -> list[Mp]:
     """Z_m, m < COUNT, of one side: reg[sum - integral] of W(xi) xi^m over xi = origin + s x, x >= 0, nodes x = a + i.
 
-    own is the factor at origin, and the others lie behind it: s (origin - at) > 0.
+    own is the factor at origin, and the others lie behind it, s (origin - at) > 0, or off the axis anywhere.
     """
     far = [(s * (origin - f.at), f) for f in others]
-    if any(d <= 0 for d, _ in far):
+    if any(d <= 0 for d, f in far if not f.lift):
         raise ValueError("a point lies in the summed range: it is a site of its own")
     sgn = s ** (own.odd + sum(f.odd for _, f in far))
     if not far:
         t = [sgn * s**i * hurwitz(-num(own.alpha) - i, num(a), own.logs) for i in range(COUNT)]
         return shifted(t, origin)
-    if min(d for d, _ in far) >= SERIES_GAP:
+    if min(d for d, _ in far) >= SERIES_GAP and not any(f.lift for _, f in far):
         t = series(own, far, a, sgn)
         return shifted([s**i * x for i, x in enumerate(t)], origin)
+    if any(f.lift for _, f in far):
+        ahead = max(0, *(-d for d, f in far if f.lift))  # the sums run past the points ahead
+        with CTX.extradps(extra_digits(math.ceil(ahead) + EM_GAP)):
+            t = euler_maclaurin(own, far, a, sgn)
+        return shifted([s**i * +x for i, x in enumerate(t)], origin)
     o = num(origin)
     parts = [(num(d), num(f.alpha), f.logs, num(f.unit)) for d, f in far]
 
