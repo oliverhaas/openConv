@@ -31,18 +31,20 @@ class Map:
     def ratio(self, t: np.ndarray, tau: np.ndarray) -> np.ndarray:
         """(phi(t) - phi(tau)) / (t - tau) for real t and real or complex tau, and phi'(tau) where they meet.
 
-        Without a quotient, within a unit of tau it is the mean of phi' on the segment by Gauss-Legendre.
+        Without a quotient, where the difference cancels within a unit of tau, it is the mean of phi' by Gauss-Legendre.
         """
         if self.quotient is not None:
             return self.quotient(t, tau)
         t, tau = np.broadcast_arrays(np.asarray(t, float), np.asarray(tau))
         d = t - tau
-        near = np.abs(d) <= 1
         s, w = GAUSS
         with np.errstate(all="ignore"):
-            q = (self.phi(t) - self.phi(tau)) / np.where(near, 1.0, d)
+            a, b = self.phi(t), self.phi(tau)
+            # Gauss-Legendre loses digits on a segment that nears a pole of phi.
+            cancels = ((np.abs(a - b) < np.maximum(np.abs(a), np.abs(b)) / 2) & (np.abs(d) <= 1)) | (d == 0)
+            q = (a - b) / np.where(cancels, 1.0, d)
             mean = (self.dphi(tau[..., None] + d[..., None] * s) * w).sum(axis=-1)
-        return np.where(near, mean, q)
+        return np.where(cancels, mean, q)
 
 
 def _frozen(x: np.ndarray) -> np.ndarray:

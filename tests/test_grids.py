@@ -90,6 +90,27 @@ def test_ratio_takes_complex_points(grid, phi):
     assert worst < 1e-14
 
 
+POLES = [  # the poles lie 0.36 and 0.22 steps past the last node
+    grids.Mapped(lambda t: t / (1 - t), lambda t: 1 / (1 - t) ** 2, lambda r: r / (1 + r), h=0.088, n=12),
+    grids.Mapped(np.tan, lambda t: 1 / np.cos(t) ** 2, np.arctan, h=0.14, n=12),
+]
+
+
+@pytest.mark.parametrize(("grid", "phi"), list(zip(POLES, [lambda t: t / (1 - t), mp.tan], strict=True)))
+def test_ratio_of_a_user_map_keeps_full_precision_next_to_a_pole(grid, phi):
+    """Gauss-Legendre takes the differences that cancel digits, and only those: on a segment that nears the pole it
+    loses them (spec 7)."""
+    worst = 0.0
+    for lift in (0.0, 1e-6, 0.02):
+        got = grid.map.ratio(grid.t[:, None], grid.t[None, :] + 1j * lift if lift else grid.t[None, :])
+        with mp.workdps(40):
+            for (j, i), q in np.ndenumerate(got):
+                t, tau = mp.mpf(grid.t[j]), mp.mpc(grid.t[i], lift)
+                if t != tau:
+                    worst = max(worst, abs(complex(q) / complex((phi(t) - phi(tau)) / (t - tau)) - 1))
+    assert worst < 1e-14
+
+
 @pytest.mark.parametrize("grid", GRIDS, ids=IDS)
 def test_output_grid_sits_theta_steps_on(grid):
     out = grid.shifted(0.5)
