@@ -129,7 +129,7 @@ class Sites:
                 f"the result form is zero or infinite at y = {self.y[limit][0]:.6g}: limit rows arrive in M5,"
                 f" and an output_shift such as output_shift={self.other} moves the outputs off its points",
             )
-        self.reach = math.log(2 / eps) / (2 * math.pi) * grid.h  # in t: on mapped grids, complex points nearer need M4c
+        self.reach = math.log(2 / eps) / (2 * math.pi) * grid.h  # in t: mapped grids take farther complex points in u
         data_factors = [(p, False) for p in self.data.factors]
         self.declared = [[(p, True) for p in term.factors] + data_factors for term in kernel.terms]
         self.located = {p: self.locate(p) for p in dict.fromkeys(p for d in self.declared for p, _ in d)}
@@ -139,7 +139,8 @@ class Sites:
 
     def locate(self, power: Power) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         """The point in r and in t at every output, and where it is far: at infinite t, or off the real axis at order 0
-        or on a mapped grid."""
+        or beyond reach of a mapped grid, where the trapezoidal rule takes it in u (spec 10). A real point that the map
+        sends off the axis is always far, and raises within reach."""
         y = self.y
         sigma = power.point(y)
         bad = ~np.isfinite(sigma)
@@ -158,14 +159,17 @@ class Sites:
                 f"the grid's map cannot send the point r = {sigma[lost][0]:.6g} to t, at y = {y[lost][0]:.6g}",
             )
         lifted = np.imag(tau) != 0
-        uniform = isinstance(self.grid, Uniform)
-        near = lifted & (np.abs(np.imag(tau)) < self.reach)
-        if self.order and not uniform and near.any():
+        sent = lifted & ~pair  # singular at tau and its conjugate with the whole exponent, of which a pair holds half
+        mapped = not isinstance(self.grid, Uniform)
+        beyond = mapped & (np.abs(np.imag(tau)) >= self.reach)
+        near = sent & ~beyond
+        if self.order and near.any():
             raise NotImplementedError(
-                f"complex points within reach of a mapped grid arrive in M4c: r = {sigma[near][0]:.6g} at y ="
-                f" {y[near][0]:.6g}",
+                f"the grid's map sends the real point r = {sigma[near][0]:.6g} off the axis within reach, at y ="
+                f" {y[near][0]:.6g}: a step h below {abs(np.imag(tau[near][0])) * self.grid.h / self.reach:.3g} moves"
+                " it beyond reach",
             )
-        return sigma, tau, (lifted & (not self.order or not uniform)) | np.isinf(tau)
+        return sigma, tau, (lifted & (not self.order or beyond | sent)) | np.isinf(tau)
 
     def positions(self, i: int) -> dict[Power, Point | None]:
         """The exact positions in steps of the points at output i with their lifts, and None for far ones (spec 10,
@@ -528,7 +532,7 @@ class Sites:
         with np.errstate(divide="ignore", invalid="ignore"):
             for q in site.held:
                 if q.factor.alpha:
-                    u = u * grid.map.ratio(t, np.array(q.tau)) ** float(q.factor.alpha)
+                    u = u * np.abs(grid.map.ratio(t, np.array(q.tau))) ** float(q.factor.alpha)
             for power in site.loose:
                 u = u * power(y, r)
         bad = ~np.isfinite(u)
@@ -544,7 +548,7 @@ class Sites:
         t = self.grid.t[nodes]
         tau = {(q.x, q.factor.lift): q.tau for q in site.held}
         ell = [
-            np.log(self.grid.h * self.grid.map.ratio(t, np.array(tau[site.held[0].x + f.at, f.lift])))
+            np.log(self.grid.h * np.abs(self.grid.map.ratio(t, np.array(tau[site.held[0].x + f.at, f.lift]))))
             for f in site.problem.logged
         ]
         return sum(

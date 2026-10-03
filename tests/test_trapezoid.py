@@ -160,6 +160,38 @@ def test_outputs_next_to_the_ends_are_exact_with_a_far_complex_data_point(theta)
         assert abs(got[i] - exact) < 1e-13 * abs(exact)
 
 
+def exp_lorentzian(y, b, lo, hi):
+    """int_lo^hi e^r / ((r - y)^2 + b^2) dr = Im[e^z (Ei(hi - z) - Ei(lo - z))] / b at z = y + i b: r - z stays below
+    the axis, off the cut of Ei."""
+    with mp.workdps(30):
+        z = mp.mpc(y, b)
+        return float(mp.im(mp.exp(z) * (mp.ei(hi - z) - mp.ei(lo - z))) / b)
+
+
+MAPPED = [  # up to r = 1, where e^r changes by at most 7 % a step; Atomic is Log shifted by r0
+    grids.Log(r0=0.05, h=1 / 16, n=49),
+    grids.Sinh(r0=0.1, h=1 / 16, n=49),
+    grids.Mapped(lambda t: np.sinh(t) / 10, lambda t: np.cosh(t) / 10, lambda r: np.arcsinh(10 * r), h=1 / 16, n=49),
+]
+
+
+@pytest.mark.parametrize("theta", [0.0, 0.5])
+@pytest.mark.parametrize("lam", [1e-4, 0.3, 3.0])
+@pytest.mark.parametrize("grid", MAPPED, ids=["log", "sinh", "mapped"])
+def test_complex_point_within_reach_of_a_mapped_grid_is_a_site(grid, lam, theta):
+    """The pair y +- i b about lam steps off the axis in t takes a site, and u holds |Q|^-2 (spec 10): e^r against Ei."""
+
+    def width(y):
+        return lam * grid.h * grid.map.dphi(np.real(grid.map.inverse(y)))
+
+    kernel = Kernel(Term(1.0, power(-2, at=lambda y: y + 1j * width(y))))
+    got = apply(planned(kernel, grid, theta=theta), np.exp(grid.r))
+    y = grid.shifted(theta).r
+    inside = np.flatnonzero(y <= grid.r[-1])
+    exact = np.array([exp_lorentzian(y[i], width(y[i]), grid.r[0], grid.r[-1]) for i in inside])
+    assert np.max(np.abs(got[inside] / exact - 1)) < 1e-6  # 1.2e-7 at lam = 1e-4 and theta = 0.5, next to the end
+
+
 def test_data_point_is_a_site_of_every_output():
     kernel = Kernel(Term(lambda y, r: 1 + (y - r) ** 2))
     got = apply(planned(kernel, GRID, data=Form(power(0.5, at=0.4))), poly(GRID.r, POLY[:3]))
@@ -403,18 +435,18 @@ def infinite_beyond(y):
         (Kernel(Term(1.0, power(-0.5, at=10.0))), unmappable(), {}, ValueError, "cannot send the point r = 10"),
         (Kernel(Term(1.0, power(-0.5, at=infinite_beyond))), GRID, {}, ValueError, "not finite at y = 0.55"),
         (
-            Kernel(Term(1.0, power(-1, at=lambda y: y + 0.01j))),
-            grids.Sinh(r0=0.5, h=0.05, n=30),
-            {},
-            NotImplementedError,
-            r"complex points within reach of a mapped grid arrive in M4c: r = 0\+0\.01j at y = 0$",
-        ),
-        (
             Kernel(Term(1.0, power(-1, at=lambda y: y + 1j, odd=True))),
             GRID,
             {},
             ValueError,
             "the odd version needs a real point",
+        ),
+        (
+            Kernel(Term(1.0, power(-0.5, at=lambda y: -y))),
+            grids.Log(r0=0.1, h=1.0, n=10),
+            {},
+            NotImplementedError,
+            r"sends the real point r = -0\.1 off the axis within reach, at y = 0\.1: a step h below 0\.573 moves it",
         ),
         (
             Kernel(Term(1.0)),
@@ -448,8 +480,8 @@ def infinite_beyond(y):
     ids=[
         "unmappable",
         "not-finite",
-        "complex",
         "odd-complex",
+        "real-sent-off-the-axis",
         "data-extra",
         "limit-row",
         "limit-row-shifted",
