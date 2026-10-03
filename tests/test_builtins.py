@@ -1,4 +1,8 @@
-"""The built-in kernels 1 to 11 (spec Sections 3, 6.5 and 14): formulas, references and orders on Uniform."""
+"""The built-in kernels 1 to 11 (spec Sections 3, 6.5 and 14): formulas, references and orders on Uniform.
+
+In the slow job kernels 2 and 3 also run on a Sinh line and on Log and Atomic grids, where their complex points move
+with the output.
+"""
 
 import functools
 import math
@@ -24,14 +28,14 @@ L, D = 3.0, 0.5  # the grid runs from 0 to L, and outputs within D of an end are
 THETAS = (0.0, 0.5)
 A = 1e-4  # a and eps of kernels 2 and 3 where their orders are measured: below both steps, so near the axis
 LIFTS = (1e-4, 1.0, 10.0)  # the distances of the complex points from the axis in steps, at the step 1/16
-LIFTED = {  # the bounds for (k, theta) at the lifts 1e-4 and 1: 5 times the largest error, rounded up to a power of ten
-    (2, 0.0): 1e-3,
-    (2, 0.5): 1e-2,
-    (6, 0.0): 1e-8,
-    (6, 0.5): 1e-6,
-    (10, 0.0): 1e-12,
-    (10, 0.5): 1e-10,
+LIFTED = {  # the bounds per line for (k, theta) at the lifts 1e-4 and 1: 5 times the largest error, rounded up to a
+    # power of ten. The Sinh line's step in r grows to 1.41 h at |y| = 1. There its errors at order 10 reach 50 to 200
+    # times those of the uniform line.
+    "uniform": {(2, 0.0): 1e-3, (2, 0.5): 1e-2, (6, 0.0): 1e-8, (6, 0.5): 1e-6, (10, 0.0): 1e-12, (10, 0.5): 1e-10},
+    "sinh": {(2, 0.0): 1e-3, (2, 0.5): 1e-1, (6, 0.0): 1e-7, (6, 0.5): 1e-5, (10, 0.0): 1e-10, (10, 0.5): 1e-8},
 }
+A_RADIAL = 1e-3  # a and eps of kernels 2 and 3 on Log and Atomic grids, with the data f = 1
+RADIAL_10 = {0.0: 1e-11, 0.5: 1e-13}  # the bounds at order 10 and h = 1/16: 5 times the largest error, rounded up
 
 
 @dataclass(frozen=True)
@@ -197,13 +201,39 @@ def line(h):
     return oc.grids.Uniform(h=h, n=round(12 / h) + 1, start=-6.0)
 
 
+def sinh_line(h):
+    """The Sinh grid with r0 = 1 from about -22 to 22: its step in r grows from h at r = 0 to 22 h at the ends, so
+    exp(-r^2) lies below rounding over the end stencils of order 10 from h = 1/8."""
+    m = round(math.asinh(22) / h)
+    return oc.grids.Sinh(r0=1.0, h=h, n=2 * m + 1, t0=-m * h)
+
+
+def log_grid(h):
+    """The Log grid that ends at r = 0.8 and spans 8 in t."""
+    return oc.grids.Log(r0=0.8 * math.exp(-8), h=h, n=round(8 / h) + 1)
+
+
+def atomic_grid(h):
+    """The Atomic grid with r0 = 0.01 from r = 0 to about 0.8, which spans 4.375 in t."""
+    return oc.grids.Atomic(r0=0.01, h=h, n=round(4.375 / h) + 1)
+
+
+LINES = {"uniform": line, "sinh": sinh_line}
+RADIAL = {"log": (log_grid, 1.0), "atomic": (atomic_grid, 0.5)}  # and the distance in t that counts as near an end
+ONE = {  # the integral of kernel 2 or 3 at a times f = 1 over r from lo to hi
+    "lorentzian": lambda y, a, lo, hi: (np.arctan((hi - y) / a) + np.arctan((y - lo) / a)) / np.pi,
+    "soft_coulomb": lambda y, a, lo, hi: np.arcsinh((hi - y) / a) + np.arcsinh((y - lo) / a),
+}
+
+
 LINE = {2: 1 / 16, 6: 1 / 16}  # the coarse steps of kernel 4 on the line
 POINT = oc.Form(oc.power(0.5, at=0))  # the data sqrt(r) exp(-r^2)
 
 
 @pytest.fixture(autouse=True, scope="module")
 def _moments():
-    """The moments of every plan below, computed in parallel: Conv computes what is missing one by one."""
+    """The moments of the plans below, computed in parallel: Conv computes what is missing one by one. Those of
+    kernels 2 and 3 come with their grids."""
     plans = [
         (case.kernel, uniform(case, step), k, theta, None)
         for case in CASES.values()
@@ -215,14 +245,6 @@ def _moments():
         (CASES["exponential"].kernel, line(s), k, t, None) for k, h in LINE.items() for s in (h, h / 2) for t in THETAS
     ]
     plans += [(CASES["exponential"].kernel, uniform(CASES["exponential"], 1 / 64), 6, 0.0, POINT)]
-    near = [(A, 1 / 8), (A, 1 / 16)] + [(lift / 16, 1 / 16) for lift in LIFTS]
-    plans += [
-        (make(a), line(h), k, t, None)
-        for make, _, _ in NEAR.values()
-        for a, h in near
-        for k in (2, 6, 10)
-        for t in THETAS
-    ]
     prefetch(
         [
             p
@@ -421,29 +443,99 @@ def line_exact(name, y, a):
         return float(NEAR[name][2](mp.mpf(y), mp.mpf(a)))
 
 
-def line_error(name, a, h, k, theta):
+def line_error(name, a, h, k, theta, *, line="uniform"):  # noqa: PLR0913
     """The largest error of kernel 2 or 3 over the outputs |y| <= 1 on the line, relative to |exact|."""
-    grid = line(h)
+    grid = LINES[line](h)
     conv = oc.Conv(NEAR[name][0](a), grid, order=k, output_shift=theta)
     near = np.abs(conv.y) <= 1
     exact = np.array([line_exact(name, float(v), a) for v in conv.y[near]])
     return np.max(np.abs(conv.execute(np.exp(-(grid.r**2)))[near] / exact - 1))
 
 
+@pytest.fixture(scope="module", params=["uniform", pytest.param("sinh", marks=pytest.mark.slow)])
+def line_name(request):
+    """A line for kernels 2 and 3, after their moments on it are computed in parallel. The uniform line is their
+    natural grid, and the Sinh line runs in the slow job (spec Section 14)."""
+    near = [(A, 1 / 8), (A, 1 / 16)] + [(lift / 16, 1 / 16) for lift in LIFTS]
+    prefetch(
+        [
+            p
+            for make, _, _ in NEAR.values()
+            for a, h in near
+            for k in (2, 6, 10)
+            for theta in THETAS
+            for p in Sites(make(a), LINES[request.param](h), order=k, theta=theta).needed()
+        ],
+    )
+    return request.param
+
+
 @pytest.mark.parametrize("theta", THETAS)
 @pytest.mark.parametrize("k", [2, 6, 10])
 @pytest.mark.parametrize("name", NEAR)
-def test_complex_points_near_the_axis_reach_order_k(name, k, theta):
+def test_complex_points_near_the_axis_reach_order_k(name, k, theta, line_name):
     """Criterion 3 at a = 1e-4, below both steps. With the outputs on nodes the Lorentzian reaches k - 1 (check L)."""
     expected = k - 1 if name == "lorentzian" and theta == 0 else k
-    assert order(line_error(name, A, 1 / 8, k, theta), line_error(name, A, 1 / 16, k, theta)) >= expected - 0.3
+    coarse, fine = (line_error(name, A, h, k, theta, line=line_name) for h in (1 / 8, 1 / 16))
+    assert order(coarse, fine) >= expected - 0.3
 
 
 @pytest.mark.parametrize("lift", LIFTS)
 @pytest.mark.parametrize("theta", THETAS)
 @pytest.mark.parametrize("k", [2, 6, 10])
 @pytest.mark.parametrize("name", NEAR)
-def test_complex_points_hold_from_1e_4_to_10_steps_from_the_axis(name, k, theta, lift):
+def test_complex_points_hold_from_1e_4_to_10_steps_from_the_axis(name, k, theta, lift, line_name):
     """Spec Section 14. At 10 steps from the axis the kernels are smooth on the grid, so only rounding remains."""
-    tolerance = 1e-14 if lift == 10 else LIFTED[k, theta]
-    assert line_error(name, lift / 16, 1 / 16, k, theta) < tolerance
+    tolerance = 1e-14 if lift == 10 else LIFTED[line_name][k, theta]
+    assert line_error(name, lift / 16, 1 / 16, k, theta, line=line_name) < tolerance
+
+
+def radial_errors(name, grid, h, k, theta):
+    """The largest errors of kernel 2 or 3 with f = 1 near the start, near the end and away, relative to |exact|."""
+    make, d = RADIAL[grid]
+    grid = make(h)
+    conv = oc.Conv(NEAR[name][0](A_RADIAL), grid, order=k, output_shift=theta)
+    inside = conv.y <= grid.r[-1]
+    exact = ONE[name](conv.y[inside], A_RADIAL, grid.r[0], grid.r[-1])
+    error = np.abs(conv.execute(np.ones(grid.n))[inside] / exact - 1)
+    t = (grid.t + theta * h)[inside]
+    start, end = t <= grid.t[0] + d, t >= grid.t[-1] - d
+    return error[start].max(), error[end].max(), error[~(start | end)].max()
+
+
+@pytest.fixture(scope="module", params=[pytest.param(name, marks=pytest.mark.slow) for name in RADIAL])
+def radial_name(request):
+    """A Log or Atomic grid for kernels 2 and 3, after their moments on it are computed in parallel. Both run in the
+    slow job (spec Section 14)."""
+    steps = [(1 / 8, 2), (1 / 16, 2), (1 / 8, 6), (1 / 16, 6), (1 / 16, 10)]
+    prefetch(
+        [
+            p
+            for make, _, _ in NEAR.values()
+            for h, k in steps
+            for theta in THETAS
+            for p in Sites(make(A_RADIAL), RADIAL[request.param][0](h), order=k, theta=theta).needed()
+        ],
+    )
+    return request.param
+
+
+@pytest.mark.parametrize("theta", THETAS)
+@pytest.mark.parametrize("k", [2, 6])
+@pytest.mark.parametrize("name", NEAR)
+def test_complex_points_on_radial_grids_reach_order_k(name, radial_name, k, theta):
+    """Criterion 3 near both ends and away from them, between h = 1/8 and 1/16, with the Lorentzian's exception.
+
+    The data f = 1 is phi'(t) in t, so the orders settle at coarse steps, as exp(-r^2) does not near the grid end.
+    """
+    expected = k - 1 if name == "lorentzian" and theta == 0 else k
+    coarse, fine = (radial_errors(name, radial_name, h, k, theta) for h in (1 / 8, 1 / 16))
+    assert all(order(c, f) >= expected - 0.3 for c, f in zip(coarse, fine, strict=True))
+
+
+@pytest.mark.parametrize("theta", THETAS)
+@pytest.mark.parametrize("name", NEAR)
+def test_complex_points_on_radial_grids_are_held_to_tolerances_at_order_10(name, radial_name, theta):
+    """With the outputs on nodes the last output lies on the grid end, where rounding t costs 2/pi ulp(t) phi'(t) / 2a
+    of the result."""
+    assert max(radial_errors(name, radial_name, 1 / 16, 10, theta)) < RADIAL_10[theta]
