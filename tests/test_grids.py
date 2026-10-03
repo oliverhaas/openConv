@@ -2,6 +2,7 @@
 
 from fractions import Fraction
 
+import mpmath as mp
 import numpy as np
 import pytest
 
@@ -15,6 +16,13 @@ GRIDS = [
     grids.Mapped(np.sinh, np.cosh, np.arcsinh, h=0.2, n=12, t0=-1.0),
 ]
 IDS = ["uniform", "log", "sinh", "atomic", "mapped"]
+PHI = [  # the maps of GRIDS in mpmath
+    lambda t: t,
+    lambda t: 1e-3 * mp.exp(t),
+    lambda t: 0.05 * mp.sinh(t),
+    lambda t: 0.05 * mp.expm1(t),
+    mp.sinh,
+]
 
 
 @pytest.mark.parametrize("grid", GRIDS, ids=IDS)
@@ -61,12 +69,25 @@ def test_ratio_is_the_difference_quotient_and_the_derivative_where_points_meet(g
     assert np.allclose(grid.map.ratio(grid.t, grid.t), grid.map.dphi(grid.t), rtol=1e-15, atol=0)
 
 
-@pytest.mark.parametrize("grid", GRIDS[:4], ids=IDS[:4])
+@pytest.mark.parametrize("grid", GRIDS, ids=IDS)
 def test_ratio_keeps_full_precision_for_close_points(grid):
-    tau = grid.t[5]
+    tau = grid.t[7]  # where the map of Mapped is not nearly linear
     t = tau + 1e-9
     exact = grid.map.dphi(tau + 0.5e-9)  # the quotient of an analytic map, to O(d^2)
     assert abs(grid.map.ratio(np.array([t]), np.array([tau]))[0] / exact - 1) < 1e-15
+
+
+@pytest.mark.parametrize(("grid", "phi"), list(zip(GRIDS, PHI, strict=True)), ids=IDS)
+def test_ratio_takes_complex_points(grid, phi):
+    """u holds |Q(t, tau)|^alpha for a complex point tau (spec Section 10): 1e-7 to 1.5 off the axis, 1e-7 to 2 away."""
+    worst = 0.0
+    with mp.workdps(40):
+        for tau in (1.0 + 1e-6j, 1.0 + 3e-3j, 0.3 + 1.5j, 2.0 + 0.01j, 1e-7j):
+            for d in (1e-7, 1e-4, 0.1, 2.0, -3e-6):
+                t = tau.real + d
+                exact = complex((phi(mp.mpf(t)) - phi(mp.mpc(tau))) / (mp.mpf(t) - mp.mpc(tau)))
+                worst = max(worst, abs(grid.map.ratio(np.array([t]), np.array([tau]))[0] / exact - 1))
+    assert worst < 1e-14
 
 
 @pytest.mark.parametrize("grid", GRIDS, ids=IDS)

@@ -15,6 +15,8 @@ type Function = Callable[..., np.ndarray]
 
 MIN_NODES = 2
 MAX_NODES = 10**11  # 800 GB for the nodes alone
+_NODES, _WEIGHTS = np.polynomial.legendre.leggauss(20)
+GAUSS = ((_NODES + 1) / 2, _WEIGHTS / 2)  # Gauss-Legendre on [0, 1], for the ratio of a user map
 
 
 @dataclass(frozen=True)
@@ -27,15 +29,20 @@ class Map:
     quotient: Function | None = None
 
     def ratio(self, t: np.ndarray, tau: np.ndarray) -> np.ndarray:
-        """(phi(t) - phi(tau)) / (t - tau) for real t and tau, and phi'(tau) where they meet."""
+        """(phi(t) - phi(tau)) / (t - tau) for real t and real or complex tau, and phi'(tau) where they meet.
+
+        Without a quotient, within a unit of tau it is the mean of phi' on the segment by Gauss-Legendre.
+        """
         if self.quotient is not None:
             return self.quotient(t, tau)
-        t, tau = np.broadcast_arrays(np.asarray(t, float), np.asarray(tau, float))
+        t, tau = np.broadcast_arrays(np.asarray(t, float), np.asarray(tau))
         d = t - tau
-        meet = np.abs(d) <= 1e-12 * np.maximum(1.0, np.abs(tau))
+        near = np.abs(d) <= 1
+        s, w = GAUSS
         with np.errstate(all="ignore"):
-            q = (self.phi(t) - self.phi(tau)) / np.where(meet, 1.0, d)
-        return np.where(meet, self.dphi(tau), q)
+            q = (self.phi(t) - self.phi(tau)) / np.where(near, 1.0, d)
+            mean = (self.dphi(tau[..., None] + d[..., None] * s) * w).sum(axis=-1)
+        return np.where(near, mean, q)
 
 
 def _frozen(x: np.ndarray) -> np.ndarray:
@@ -44,12 +51,22 @@ def _frozen(x: np.ndarray) -> np.ndarray:
     return a
 
 
-def _real(x: np.ndarray) -> np.ndarray:
-    return np.asarray(x, float)
+def _exprel(z: np.ndarray) -> np.ndarray:
+    """(e^z - 1) / z, and 1 at z = 0, for real or complex z."""
+    z = np.asarray(z)
+    if not np.iscomplexobj(z):
+        return exprel(z)
+    zero = z == 0
+    return np.where(zero, 1.0, np.expm1(z) / np.where(zero, 1.0, z))
 
 
-def _sinhc(x: np.ndarray) -> np.ndarray:
-    return (exprel(x) + exprel(-x)) / 2
+def _sinhc(z: np.ndarray) -> np.ndarray:
+    """sinh(z) / z, and 1 at z = 0, for real or complex z."""
+    z = np.asarray(z)
+    if not np.iscomplexobj(z):
+        return (exprel(z) + exprel(-z)) / 2
+    zero = z == 0
+    return np.where(zero, 1.0, np.sinh(z) / np.where(zero, 1.0, z))
 
 
 def _log(z: np.ndarray) -> np.ndarray:
@@ -79,7 +96,7 @@ def exponential(r0: float) -> Map:
         phi=lambda t: r0 * np.exp(t),
         dphi=lambda t: r0 * np.exp(t),
         inverse=lambda r: _log(np.asarray(r) / r0),
-        quotient=lambda t, tau: r0 * np.exp(_real(tau)) * exprel(_real(t) - _real(tau)),
+        quotient=lambda t, tau: r0 * np.exp(tau) * _exprel(np.asarray(t) - tau),
     )
 
 
@@ -89,7 +106,7 @@ def hyperbolic(r0: float) -> Map:
         phi=lambda t: r0 * np.sinh(t),
         dphi=lambda t: r0 * np.cosh(t),
         inverse=lambda r: np.arcsinh(np.asarray(r) / r0),
-        quotient=lambda t, tau: r0 * np.cosh((_real(t) + _real(tau)) / 2) * _sinhc((_real(t) - _real(tau)) / 2),
+        quotient=lambda t, tau: r0 * np.cosh((np.asarray(t) + tau) / 2) * _sinhc((np.asarray(t) - tau) / 2),
     )
 
 
@@ -99,7 +116,7 @@ def shifted_exponential(r0: float) -> Map:
         phi=lambda t: r0 * np.expm1(t),
         dphi=lambda t: r0 * np.exp(t),
         inverse=lambda r: _log1p(np.asarray(r) / r0),
-        quotient=lambda t, tau: r0 * np.exp(_real(tau)) * exprel(_real(t) - _real(tau)),
+        quotient=lambda t, tau: r0 * np.exp(tau) * _exprel(np.asarray(t) - tau),
     )
 
 
