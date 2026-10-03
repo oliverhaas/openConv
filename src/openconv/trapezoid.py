@@ -788,9 +788,8 @@ class Sites:
         return out
 
     def check_value(self, i: np.ndarray, j: np.ndarray) -> None:
-        """The terms must add up to value wherever the rule takes them one by one (spec 6.2, rule 3).
-
-        Where a support ends, at r = y, each term counts from its own side, and value can jump there.
+        """The terms must add up to value, to the output's digits, wherever the rule takes them one by one (spec 6.2,
+        rule 3). Where a support ends, at r = y, each term counts from its own side, and value can jump there.
         The errors of the rule grow with the terms, so at the nodes of an output they reach at most MAX_GROWTH times value.
         """
         y, r = self.y[i], self.grid.r[j]
@@ -801,8 +800,12 @@ class Sites:
             parts = [np.where(inside(self.kernel.support_of(t), y, r), t(y, r), 0.0) for t in self.kernel.terms]
             total = np.sum(parts, axis=0)
             terms = np.sum(np.abs(parts), axis=0)
-            size = np.maximum(np.abs(k), terms)
-            bad = np.isfinite(k) & np.isfinite(size) & (np.abs(k - total) > TOLERANCE * size) & ~ends
+        finite = np.isfinite(k) & np.isfinite(terms)
+        top = np.zeros(len(self.y)), np.zeros(len(self.y))
+        np.maximum.at(top[0], i[finite], terms[finite])
+        np.maximum.at(top[1], i[finite], np.abs(k[finite]))
+        with np.errstate(all="ignore"):
+            bad = finite & (np.abs(k - total) > TOLERANCE * np.maximum(*top)[i]) & ~ends
         if bad.any():
             m = int(np.flatnonzero(bad)[0])
             raise ValueError(
@@ -810,10 +813,6 @@ class Sites:
                 " the terms must add up to value near their points and at the ends of the range, where the rule"
                 " takes them one by one (rule 3)",
             )
-        finite = np.isfinite(k) & np.isfinite(size)
-        top = np.zeros(len(self.y)), np.zeros(len(self.y))
-        np.maximum.at(top[0], i[finite], terms[finite])
-        np.maximum.at(top[1], i[finite], np.abs(k[finite]))
         with np.errstate(all="ignore"):
             growth = top[0] / top[1]
         grown = np.flatnonzero(growth > MAX_GROWTH)

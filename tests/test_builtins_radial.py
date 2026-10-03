@@ -478,6 +478,17 @@ def test_multipole_errors_grow_with_l_h(h, bound):
     assert max(errors(multipole_case(10, {}, {}), "log", h, 6, 0.0)) < bound
 
 
+def test_multipole_plans_large_l_where_its_pieces_underflow():
+    """At l = 600 on [0.5, 2] the pieces lose their digits below 1e-308, far below the kernel at r = y (l h = 0.29).
+    For f = 1 the outputs meet (1 - (a / y)^(l + 1)) / (l + 1) + (1 - (y / b)^l) / l."""
+    l, h = 600, 1 / 2048  # noqa: E741
+    grid = oc.grids.Log(r0=0.5, h=h, n=round(math.log(4) / h) + 1)
+    conv = oc.Conv(oc.kernels.multipole(l), grid, order=6)
+    a, b = grid.r[0], grid.r[-1]
+    exact = (1 - (a / conv.y) ** (l + 1)) / (l + 1) + (1 - (conv.y / b) ** l) / l
+    assert np.allclose(conv.execute(np.ones(grid.n)), exact, rtol=1e-5, atol=0)
+
+
 @pytest.mark.parametrize(("name", "grid", "theta"), runs(), indirect=["grid"], scope="module")
 def test_order_10_is_held_to_tolerances(name, grid, theta):
     """At order 10 the errors approach their order so slowly that rounding sets in first (criterion 3)."""
