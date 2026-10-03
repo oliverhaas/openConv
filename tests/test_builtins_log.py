@@ -1,4 +1,4 @@
-"""The built-in kernels 12 to 15 (spec Sections 3, 6.5 and 14): formulas, references and orders on Log."""
+"""The built-in kernels 12 to 15 (spec Sections 3, 6.5 and 14): formulas, references and orders on Log and Atomic."""
 
 import math
 from dataclasses import dataclass
@@ -18,7 +18,7 @@ if TYPE_CHECKING:
 Y = np.array([[0.3], [1.1], [2.0]])
 R = np.array([[0.1, 0.7, 1.1, 1.6, 2.4]])
 NU, N = 0.25, 3
-TOP, SPAN, D = 0.8, 8.0, 1.0  # the grid ends at r = TOP and spans SPAN in t, and near means within D in t of an end
+TOP = 0.8  # the grids end at r = TOP or near it
 THETAS = (0.0, 0.5)
 STEP_10 = 1 / 32  # at order 10 the errors reach rounding before they settle to their order: they are held to tolerances
 ORIGIN = oc.grids.Uniform(h=0.1, n=13)  # a grid from r = 0, where cormack's pole and the points +-y meet at y = 0
@@ -26,15 +26,16 @@ ORIGIN = oc.grids.Uniform(h=0.1, n=13)  # a grid from r = 0, where cormack's pol
 
 @dataclass(frozen=True)
 class Case:
-    """A built-in with smooth data, K f and its integral from y to top in mpmath, and the steps its orders need."""
+    """A built-in with the data r^zero exp(-r^2), K f and its integral from y to top in mpmath, and per grid the steps
+    its orders need."""
 
     kernel: oc.Kernel
-    data: Callable[[np.ndarray], np.ndarray]
+    zero: int  # the order of the data's zero at r = 0, which Atomic grids reach and declare
     smooth: Callable  # K(y, r) f(r) / (r - y)^alpha for r > y, smooth up to r = y
     reference: Callable  # of y and top
     alpha: float  # the exponent of the site at y: criterion 2 predicts the order k + 1 + alpha
-    steps: dict[int, float]  # the coarse step for the orders 2 and 6, past the data resolution and above rounding
-    tolerances: tuple[float, float]  # of the largest errors near the ends and away from them at order 10 and STEP_10
+    steps: dict[str, dict[int, float]]  # the coarse steps for the orders 2 and 6, past the data resolution
+    tolerances: dict[str, tuple[float, float]]  # of the largest errors near the ends and away at order 10 and STEP_10
 
 
 def gaussian(y, top):
@@ -54,60 +55,65 @@ def hermite(y, top):
 CASES = {
     "abel": Case(
         oc.kernels.abel(),
-        lambda r: np.exp(-(r**2)),
+        0,
         lambda y, r: 2 * r * (r + y) ** -0.5 * mp.exp(-(r**2)),
         gaussian,
         -0.5,
-        {2: 1 / 64, 6: 1 / 32},
-        (1e-10, 1e-12),
+        {"log": {2: 1 / 64, 6: 1 / 32}, "atomic": {2: 1 / 16, 6: 1 / 32}},
+        {"log": (1e-10, 1e-12), "atomic": (1e-10, 1e-12)},
     ),
     "abel_inverse_kernel": Case(
         oc.kernels.abel_inverse_kernel(),
-        lambda r: r * np.exp(-(r**2)),
+        1,
         lambda y, r: (r + y) ** -0.5 * r * mp.exp(-(r**2)),
         lambda y, top: gaussian(y, top) / 2,
         -0.5,
-        {2: 1 / 64, 6: 1 / 32},
-        (1e-10, 1e-12),
+        {"log": {2: 1 / 64, 6: 1 / 32}, "atomic": {2: 1 / 16, 6: 1 / 32}},
+        {"log": (1e-10, 1e-12), "atomic": (1e-10, 1e-12)},
     ),
     "cormack": Case(
         oc.kernels.cormack(N),
-        lambda r: r**N * np.exp(-(r**2)),
+        N,
         lambda y, r: 2 * r * mp.chebyt(N, y / r) * (r + y) ** -0.5 * r**N * mp.exp(-(r**2)),
         hermite,
         -0.5,
-        {2: 1 / 32, 6: 1 / 64},
-        (1e-10, 1e-11),
+        {"log": {2: 1 / 32, 6: 1 / 64}, "atomic": {2: 1 / 16, 6: 1 / 64}},
+        {"log": (1e-10, 1e-11), "atomic": (1e-10, 1e-12)},
     ),
     "erdelyi_kober": Case(
         oc.kernels.erdelyi_kober(NU),
-        lambda r: np.exp(-(r**2)),
+        0,
         lambda y, r: 2 * r * (r + y) ** (NU - 1) / mp.gamma(NU) * mp.exp(-(r**2)),
         lambda y, top: mp.exp(-(y**2)) * mp.gammainc(NU, 0, top**2 - y**2, regularized=True),
         NU - 1,
-        {2: 1 / 32, 6: 1 / 32},
-        (1e-10, 1e-13),
+        {"log": {2: 1 / 32, 6: 1 / 32}, "atomic": {2: 1 / 16, 6: 1 / 32}},
+        {"log": (1e-10, 1e-13), "atomic": (1e-11, 1e-13)},
     ),
 }
 
 
 def log_grid(h):
-    return oc.grids.Log(r0=TOP * math.exp(-SPAN), h=h, n=round(SPAN / h) + 1)
+    """The Log grid that ends at r = TOP and spans 8 in t."""
+    return oc.grids.Log(r0=TOP * math.exp(-8), h=h, n=round(8 / h) + 1)
+
+
+def atomic_grid(h):
+    """The Atomic grid with r0 = 0.01 from r = 0 to about TOP, which spans 4.375 in t."""
+    return oc.grids.Atomic(r0=0.01, h=h, n=round(4.375 / h) + 1)
+
+
+GRIDS = {"log": (log_grid, 1.0), "atomic": (atomic_grid, 0.5)}  # and the distance in t that counts as near an end
+
+
+def declared(case, grid):
+    """The data's zero at r = 0 as a form on Atomic grids, which reach r = 0, and no form on Log grids."""
+    return oc.Form(oc.power(case.zero, at=0)) if grid == "atomic" and case.zero else None
 
 
 @pytest.fixture(autouse=True, scope="module")
 def _moments():
-    """The moments of the plans below, computed in parallel: they count positions in steps, so h/2 needs those of h."""
-    prefetch(
-        [
-            p
-            for case in CASES.values()
-            for k, step in [*case.steps.items(), (10, STEP_10)]
-            for theta in THETAS
-            for p in Sites(case.kernel, log_grid(step), order=k, theta=theta).needed()
-        ]
-        + [p for n in range(5) for p in Sites(oc.kernels.cormack(n), ORIGIN).needed()],
-    )
+    """The moments of cormack on the grid from r = 0, computed in parallel: Conv computes what is missing one by one."""
+    prefetch([p for n in range(5) for p in Sites(oc.kernels.cormack(n), ORIGIN).needed()])
 
 
 def order(coarse, fine):
@@ -200,31 +206,53 @@ def test_reference_agrees_with_quadrature(name, y):
         assert abs(case.reference(v, top) / quad - 1) < 1e-31
 
 
-def errors(case, h, k, theta):
-    """The largest errors near the grid start, near its end and away from both, relative to the output or to sum |K f|."""
-    grid = log_grid(h)
-    conv = oc.Conv(case.kernel, grid, order=k, output_shift=theta)
-    inside = conv.y < grid.r[-1]
-    y, f = conv.y[inside], case.data(grid.r)
+def errors(case, grid, h, k, theta):
+    """The largest errors near the grid start, near its end and away from both, relative to the output or to sum |K f|.
+
+    The outputs run from r > 0, where the exact result of cormack is 0, to the grid end.
+    """
+    make, d = GRIDS[grid]
+    form, grid = declared(case, grid), make(h)
+    conv = oc.Conv(case.kernel, grid, order=k, output_shift=theta, data=form)
+    inside = (conv.y > 0) & (conv.y < grid.r[-1])
+    y, f = conv.y[inside], grid.r**case.zero * np.exp(-(grid.r**2))
     with mp.workdps(30):
         top = mp.mpf(grid.r[-1])
         exact = np.array([float(case.reference(mp.mpf(v), top)) for v in y])
-    size = np.abs(case.kernel(y[:, None], grid.r[None, :]) * f) @ (grid.h * grid.r)
-    error = np.abs(conv.execute(f)[inside] - exact) / np.maximum(np.abs(exact), size)
-    t = np.log(y / grid.r0)
-    start, end = t <= D, t >= SPAN - D
+    size = np.abs(case.kernel(y[:, None], grid.r[None, :]) * f) @ (grid.h * grid.map.dphi(grid.t))
+    got = conv.execute(np.exp(-(grid.r**2)) if form else f)[inside]
+    error = np.abs(got - exact) / np.maximum(np.abs(exact), size)
+    t = np.real(grid.map.inverse(y))
+    start, end = t <= grid.t[0] + d, t >= grid.t[-1] - d
     return error[start].max(), error[end].max(), error[~(start | end)].max()
+
+
+@pytest.fixture(scope="module", params=["log", pytest.param("atomic", marks=pytest.mark.slow)])
+def grid(request):
+    """A grid for kernels 12 to 15, after their moments on it are computed in parallel. Log is their natural grid, and
+    Atomic runs in the slow job (spec Section 14)."""
+    make, _ = GRIDS[request.param]
+    plans = [(case, k, s) for case in CASES.values() for k, h in case.steps[request.param].items() for s in (h, h / 2)]
+    plans += [(case, 10, STEP_10) for case in CASES.values()]
+    prefetch(
+        [
+            p
+            for case, k, h in plans
+            for theta in THETAS
+            for p in Sites(case.kernel, make(h), order=k, theta=theta, data=declared(case, request.param)).needed()
+        ],
+    )
+    return request.param
 
 
 @pytest.mark.parametrize("theta", THETAS)
 @pytest.mark.parametrize("k", [2, 6])
 @pytest.mark.parametrize("name", CASES)
-def test_orders_on_the_natural_grid(name, k, theta):
-    """Criterion 3 within D of each grid end and criterion 2 away from them, between the steps h and h/2."""
+def test_orders_on_the_supported_grids(name, grid, k, theta):
+    """Criterion 3 near each grid end and criterion 2 away from them, between the steps h and h/2."""
     case = CASES[name]
-    (start, end, far), (start_fine, end_fine, far_fine) = (
-        errors(case, h, k, theta) for h in (case.steps[k], case.steps[k] / 2)
-    )
+    h = case.steps[grid][k]
+    (start, end, far), (start_fine, end_fine, far_fine) = (errors(case, grid, s, k, theta) for s in (h, h / 2))
     assert order(start, start_fine) >= k - 0.3
     assert order(end, end_fine) >= k - 0.3
     assert order(far, far_fine) >= k + 1 + case.alpha - 0.3
@@ -232,9 +260,10 @@ def test_orders_on_the_natural_grid(name, k, theta):
 
 @pytest.mark.parametrize("theta", THETAS)
 @pytest.mark.parametrize("name", CASES)
-def test_order_10_is_held_to_tolerances(name, theta):
-    """At order 10 on Log the errors approach their order so slowly that rounding sets in first (criterion 3)."""
-    start, end, far = errors(CASES[name], STEP_10, 10, theta)
-    assert start < CASES[name].tolerances[0]
-    assert end < CASES[name].tolerances[0]
-    assert far < CASES[name].tolerances[1]
+def test_order_10_is_held_to_tolerances(name, grid, theta):
+    """At order 10 the errors approach their order so slowly that rounding sets in first (criterion 3)."""
+    start, end, far = errors(CASES[name], grid, STEP_10, 10, theta)
+    near, away = CASES[name].tolerances[grid]
+    assert start < near
+    assert end < near
+    assert far < away
