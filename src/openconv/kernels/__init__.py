@@ -17,6 +17,7 @@ from openconv.kernels.builtin import (
     riemann_liouville,
     riesz,
     running_integral,
+    screened_multipole,
     soft_coulomb,
     stieltjes,
 )
@@ -44,6 +45,7 @@ __all__ = [
     "riemann_liouville",
     "riesz",
     "running_integral",
+    "screened_multipole",
     "soft_coulomb",
     "stieltjes",
 ]

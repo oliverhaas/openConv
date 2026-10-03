@@ -3,13 +3,14 @@
 import math
 
 import numpy as np
-from scipy.special import rgamma
+from scipy.special import gammaln, hyp0f1, ive, rgamma
 
 from openconv.checks import as_float, count, positive, real
 from openconv.kernels.terms import Kernel, Term, log, power
 
 MAX_CORMACK = 1000  # past about 1000, r^n or r^(1 - n) overflows on every grid that spans a factor of 4 in r
 MAX_MULTIPOLE = 1000  # past about 1000, y^l or r^-(l + 1) overflows on every grid that spans a factor of 4 in r
+RESCALE = 1e200  # the polynomial of k_l rescales past this, a step before it could overflow
 
 
 def gaussian(sigma: float) -> Kernel:
@@ -179,4 +180,65 @@ def multipole(l: int) -> Kernel:  # noqa: E741
         Term(lambda y, _: y**m, power(-(m + 1), at=0), support="r > y"),
         value=value,
         homogeneous=-1,
+    )
+
+
+def _log_i(m: int, x: np.ndarray) -> np.ndarray:
+    """The log of (2m + 1)!! i_m(x) e^-x / x^m, which is e^-x 0F1(; m + 3/2; x^2 / 4), 0 at x = 0.
+
+    Past x = 500, or past the order m + 1/2 if that is larger, 0F1 would overflow, and I_(m + 1/2) scaled by e^-x
+    takes over: there it stays above about e^(-m / 2).
+    """
+    near = x <= max(500.0, m + 0.5)
+    far = np.where(near, 1.0, x)
+    with np.errstate(divide="ignore"):
+        series = np.log(hyp0f1(m + 1.5, np.where(near, x, 0.0) ** 2 / 4)) - x
+        bessel = gammaln(m + 1.5) - (m + 0.5) * np.log(far / 2) + np.log(ive(m + 0.5, far))
+    return np.where(near, series, bessel)
+
+
+def _log_k(m: int, x: np.ndarray) -> np.ndarray:
+    """The log of x^(m + 1) k_m(x) e^x / (2m - 1)!!, a polynomial of degree m with positive coefficients, 0 at x = 0.
+
+    Its recursion runs on values rescaled past 1e200, whose logs it keeps apart: near x = m the polynomial overflows.
+    """
+    before, now, scale = np.ones_like(x), 1 + x, np.zeros_like(x)
+    for j in range(1, m):
+        before, now = now, now + x * x * before / ((2 * j + 1) * (2 * j - 1))
+        big = now > RESCALE
+        if big.any():
+            s = np.where(big, now, 1.0)
+            before, now, scale = before / s, now / s, scale + np.log(s)
+    return np.log(now if m else before) + scale
+
+
+def screened_multipole(l: int, kappa: float) -> Kernel:  # noqa: E741
+    """Kernel 19: (2l + 1) kappa i_l(kappa r_<) k_l(kappa r_>), a kink at y, as two pieces with their own support.
+
+    i_l(x) is x^l and k_l(x) is e^-x / x^(l + 1) times a series, which the pieces declare at r = 0 as kernel 18 does.
+    The Bessel functions meet in logs, since each alone overflows where kappa r passes about 700 or l.
+    """
+    m, k = count("l", l, 0, MAX_MULTIPOLE), positive("kappa", kappa)
+    zero = (power(m, at=0),) if m else ()
+
+    def bessels(lo: np.ndarray, hi: np.ndarray) -> np.ndarray:
+        """(2l + 1) kappa i_l(kappa lo) k_l(kappa hi) without the powers (lo / hi)^l / hi."""
+        return np.exp(_log_i(m, k * lo) + _log_k(m, k * hi) - k * (hi - lo))
+
+    def value(y: np.ndarray, r: np.ndarray) -> np.ndarray:
+        lo, hi = np.minimum(y, r), np.maximum(y, r)
+        with np.errstate(divide="ignore", invalid="ignore"):
+            return (lo / hi) ** m / hi * bessels(lo, hi)
+
+    def inner(y: np.ndarray, r: np.ndarray) -> np.ndarray:
+        with np.errstate(divide="ignore", invalid="ignore"):
+            return bessels(r, y) / y ** (m + 1)
+
+    def outer(y: np.ndarray, r: np.ndarray) -> np.ndarray:
+        return y**m * bessels(y, r)
+
+    return Kernel(
+        Term(inner, *zero, support="r < y"),
+        Term(outer, power(-(m + 1), at=0), support="r > y"),
+        value=value,
     )

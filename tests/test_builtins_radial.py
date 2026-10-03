@@ -2,11 +2,13 @@
 
 import math
 from dataclasses import dataclass
+from functools import partial
 from typing import TYPE_CHECKING
 
 import mpmath as mp
 import numpy as np
 import pytest
+from scipy.special import spherical_in, spherical_kn
 
 import openconv as oc
 from openconv.trapezoid import Sites
@@ -37,6 +39,20 @@ class Case:
     steps: dict[str, dict[int, float]]  # the coarse steps for the orders 2 and 6, past the data resolution
     tolerances: dict[str, tuple[float, float]]  # of the largest errors near the ends and away at order 10 and STEP_10
     thetas: tuple[float, ...] = THETAS
+
+
+def sph_i(n, x):
+    return mp.sqrt(mp.pi / (2 * x)) * mp.besseli(n + mp.mpf(1) / 2, x) if x else mp.mpf(n == 0)
+
+
+def coefficients(n):
+    """c_j = (n + j)! / (j! (n - j)! 2^j): x^(n + 1) e^x k_n(x) is the sum of c_j x^(n - j)."""
+    return [mp.factorial(n + j) / (mp.factorial(j) * mp.factorial(n - j) * 2**j) for j in range(n + 1)]
+
+
+def sph_k(n, x):
+    """k_n(x) = sqrt(2 / (pi x)) K_(n + 1/2)(x) as its finite sum: mpmath's besselk fails near x = 2000 at n = 1000."""
+    return mp.exp(-x) / x * mp.fsum(c / x**j for j, c in enumerate(coefficients(n)))
 
 
 def stieltjes(y, a, b):
@@ -72,6 +88,41 @@ def multipole(n):
     return reference
 
 
+def moments(top, beta, p, q):
+    """The integrals of r^m exp(-r^2 + beta r) from p to q, for m = 0 to top."""
+    g = lambda r: mp.exp(-(r**2) + beta * r)  # noqa: E731
+    out = [mp.exp(beta**2 / 4) * mp.sqrt(mp.pi) / 2 * (mp.erf(q - beta / 2) - mp.erf(p - beta / 2))]
+    out.append((beta * out[0] + g(p) - g(q)) / 2)
+    for m in range(1, top):
+        out.append((beta * out[m] + m * out[m - 1] - (q**m * g(q) - p**m * g(p))) / 2)
+    return out
+
+
+def screened(n, kappa):
+    """The integral of (2n + 1) kappa i_n(kappa r_<) k_n(kappa r_>) r^(n + 2) e^-r^2 from a to b, by moments: i_n and
+    k_n are e^(+-x) / x^(n + 1) times polynomials with the coefficients c_j."""
+    c = coefficients(n)
+
+    def reference(y, a, b):
+        with mp.workdps(mp.mp.dps + 40):
+            y, a, b, k = mp.mpf(y), mp.mpf(a), mp.mpf(b), mp.mpf(kappa)
+            lo, hi = min(max(y, a), b), max(min(y, b), a)
+            total = 0
+            if lo > a:
+                plus, minus = moments(n + 1, k, a, lo), moments(n + 1, -k, a, lo)
+                s = mp.fsum(
+                    c[j] * k ** (-1 - j) / 2 * ((-1) ** j * plus[n + 1 - j] - (-1) ** n * minus[n + 1 - j])
+                    for j in range(n + 1)
+                )
+                total += s * sph_k(n, k * y)
+            if hi < b:
+                minus = moments(n + 1, -k, hi, b)
+                total += mp.fsum(c[j] * k ** (-1 - j) * minus[n + 1 - j] for j in range(n + 1)) * sph_i(n, k * y)
+            return (2 * n + 1) * k * total
+
+    return reference
+
+
 def exp_data(r):
     return np.exp(-r)
 
@@ -88,6 +139,29 @@ def multipole_case(n, steps, tolerances):
         multipole(n),
         lambda y, a, b: mp.quad(
             lambda r: min(y, r) ** n / max(y, r) ** (n + 1) * r ** (n + 2) * mp.exp(-(r**2)),
+            [a, y, b],
+        ),
+        0.0,
+        steps,
+        tolerances,
+    )
+
+
+def screened_case(n, kappa, steps, tolerances):
+    return Case(
+        oc.kernels.screened_multipole(n, kappa),
+        n + 2,
+        gauss_data,
+        screened(n, kappa),
+        lambda y, a, b: mp.quad(
+            lambda r: (
+                (2 * n + 1)
+                * kappa
+                * sph_i(n, kappa * min(y, r))
+                * sph_k(n, kappa * max(y, r))
+                * r ** (n + 2)
+                * mp.exp(-(r**2))
+            ),
             [a, y, b],
         ),
         0.0,
@@ -132,6 +206,18 @@ CASES = {
         2,
         {"log": {2: 1 / 8, 6: 1 / 32}, "atomic": {2: 1 / 8, 6: 1 / 32}, "atomic_half": {2: 1 / 8, 6: 1 / 32}},
         {"log": (1e-10, 1e-11), "atomic": (1e-10, 1e-11), "atomic_half": (1e-10, 1e-11)},
+    ),
+    "screened-0": screened_case(
+        0,
+        3.0,
+        {"atomic": {2: 1 / 8, 6: 1 / 32}, "log": {2: 1 / 8, 6: 1 / 32}, "atomic_half": {2: 1 / 8, 6: 1 / 16}},
+        {"atomic": (1e-11, 1e-12), "log": (1e-11, 1e-12), "atomic_half": (1e-11, 1e-12)},
+    ),
+    "screened-1": screened_case(
+        1,
+        1.0,
+        {"atomic": {2: 1 / 8, 6: 1 / 32}, "log": {2: 1 / 8, 6: 1 / 16}, "atomic_half": {2: 1 / 8, 6: 1 / 16}},
+        {"atomic": (1e-10, 1e-11), "log": (1e-10, 1e-12), "atomic_half": (1e-10, 1e-11)},
     ),
 }
 
@@ -217,11 +303,26 @@ def order(coarse, fine):
         (oc.kernels.kramers_kronig(), lambda y, r: 2 / math.pi * r / (r**2 - y**2), -1),
         (oc.kernels.multipole(0), lambda y, r: 1 / np.maximum(y, r), -1),
         (oc.kernels.multipole(3), lambda y, r: np.minimum(y, r) ** 3 / np.maximum(y, r) ** 4, -1),
+        (
+            oc.kernels.screened_multipole(0, 2.0),
+            lambda y, r: (
+                2 * spherical_in(0, 2 * np.minimum(y, r)) * spherical_kn(0, 2 * np.maximum(y, r)) * 2 / math.pi
+            ),
+            None,
+        ),
+        (
+            oc.kernels.screened_multipole(3, 0.5),
+            lambda y, r: (
+                3.5 * spherical_in(3, np.minimum(y, r) / 2) * spherical_kn(3, np.maximum(y, r) / 2) * 2 / math.pi
+            ),
+            None,
+        ),
     ],
-    ids=["stieltjes", "kramers_kronig", "multipole-0", "multipole-3"],
+    ids=["stieltjes", "kramers_kronig", "multipole-0", "multipole-3", "screened-0", "screened-3"],
 )
 def test_builtins_are_their_formulas(kernel, formula, q):
-    """kernel() gives value where the built-in has one, and by_terms the sum of the terms, which the sites use."""
+    """kernel() gives value where the built-in has one, and by_terms the sum of the terms, which the sites use. k_l(x)
+    is sqrt(2 / (pi x)) K_(l + 1/2)(x), which is 2 / pi times scipy's spherical_kn (spec 6.5)."""
     assert np.allclose(kernel(Y, R), formula(Y, R), rtol=1e-14, atol=0)
     assert np.allclose(kernel.by_terms(Y, R), formula(Y, R), rtol=1e-14, atol=0)
     assert kernel.homogeneous == q
@@ -243,6 +344,11 @@ def test_kramers_kronig_points_to_output_shift_at_the_grid_ends(grid):
         (oc.kernels.multipole, 1.5, "l must be an integer from 0 to 1,000, got 1.5"),
         (oc.kernels.multipole, True, "l must be an integer from 0 to 1,000, got True"),
         (oc.kernels.multipole, 1001, "l must be an integer from 0 to 1,000, got 1001"),
+        (partial(oc.kernels.screened_multipole, kappa=1.0), -1, "l must be an integer from 0 to 1,000, got -1"),
+        (partial(oc.kernels.screened_multipole, kappa=1.0), 1001, "l must be an integer from 0 to 1,000, got 1001"),
+        (partial(oc.kernels.screened_multipole, 0), 0.0, "kappa must be a positive finite number, got 0.0"),
+        (partial(oc.kernels.screened_multipole, 0), -1.0, "kappa must be a positive finite number, got -1.0"),
+        (partial(oc.kernels.screened_multipole, 0), np.inf, "kappa must be a positive finite number, got inf"),
     ],
 )
 def test_builtins_reject(make, value, message):
@@ -256,6 +362,20 @@ def test_multipole_declares_its_powers_at_0(l):  # noqa: E741
     inner, outer = oc.kernels.multipole(l).terms
     assert [f for f in inner.factors if f.at == 0] == ([oc.power(l, at=0)] if l else [])
     assert [f for f in outer.factors if f.at == 0] == [oc.power(-(l + 1), at=0)]
+
+
+@pytest.mark.parametrize("l", [0, 3, 1000])
+def test_screened_multipole_keeps_its_digits_where_the_bessels_overflow(l):  # noqa: E741
+    """i_l(kappa r) alone overflows past kappa r = 710: the kernel and its pieces meet the Bessel functions in logs."""
+    kappa, y, r = 2000.0, np.array([[0.9], [1.0]]), np.array([[0.85, 0.95, 1.05, 1.1]])
+    kernel = oc.kernels.screened_multipole(l, kappa)
+    with mp.workdps(40):
+        k = mp.mpf(kappa)  # so that the Bessel functions get mpf arguments
+        exact = [
+            [float((2 * l + 1) * k * sph_i(l, k * min(v, x)) * sph_k(l, k * max(v, x))) for x in r[0]] for v in y[:, 0]
+        ]
+    assert np.allclose(kernel(y, r), exact, rtol=1e-11, atol=0)
+    assert np.allclose(kernel.by_terms(y, r), exact, rtol=1e-11, atol=0)
 
 
 @pytest.mark.parametrize("y", [0.3, 1.7])
