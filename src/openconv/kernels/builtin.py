@@ -150,3 +150,11 @@ def erdelyi_kober(nu: float) -> Kernel:
 def stieltjes() -> Kernel:
     """Kernel 16: 1 / (y + r), a pole at -y that meets the grid start r = 0 at y = 0."""
     return Kernel(Term(1.0, power(-1, at=lambda y: -y)), homogeneous=-1)
+
+
+def kramers_kronig() -> Kernel:
+    """Kernel 17: (2 / pi) r / (r^2 - y^2), a principal value at y and a pole at -y, with the zero of r at 0 declared."""
+    return Kernel(
+        Term(2 / math.pi, power(1, at=0), power(-1, at=lambda y: y, odd=True), power(-1, at=lambda y: -y)),
+        homogeneous=-1,
+    )

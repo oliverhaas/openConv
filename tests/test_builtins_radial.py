@@ -46,6 +46,20 @@ def stieltjes(y, a, b):
     return mp.exp(-a) - mp.exp(-b) - y * mp.exp(y) * (mp.e1(a + y) - mp.e1(b + y))
 
 
+def kramers_kronig(y, a, b):
+    """The principal value of the integral of (2 / pi) r^2 e^-r / (r^2 - y^2) from a to b, for a < y < b."""
+    pole = mp.exp(-y) * (mp.ei(y - b) - mp.ei(y - a))
+    mirror = mp.exp(y) * (mp.e1(a + y) - mp.e1(b + y))
+    return (2 * (mp.exp(-a) - mp.exp(-b)) + y * (pole - mirror)) / mp.pi
+
+
+def principal(g, y, a, b):
+    """The principal value of the integral of g(r) / (r - y) from a to b: symmetric pairs about y, the rest plain."""
+    d = min(y - a, b - y)
+    pairs = mp.quad(lambda u: (g(y + u) - g(y - u)) / u, [0, d])
+    return pairs + mp.quad(lambda r: g(r) / (r - y), [a, y - d]) + mp.quad(lambda r: g(r) / (r - y), [y + d, b])
+
+
 def exp_data(r):
     return np.exp(-r)
 
@@ -61,6 +75,22 @@ CASES = {
         {"log": {2: 1 / 8, 6: 1 / 16}, "atomic": {2: 1 / 8, 6: 1 / 16}, "atomic_half": {2: 1 / 8, 6: 1 / 16}},
         {"log": (1e-14, 1e-14), "atomic": (1e-14, 1e-14), "atomic_half": (1e-14, 1e-14)},
     ),
+    "kramers_kronig": Case(
+        oc.kernels.kramers_kronig(),
+        1,
+        exp_data,
+        kramers_kronig,
+        lambda y, a, b: principal(lambda r: 2 / mp.pi * r**2 * mp.exp(-r) / (r + y), y, a, b),
+        -1.0,
+        {
+            "log": {2: 1 / 8, 6: 1 / 32},
+            "uniform": {2: 1 / 8, 6: 1 / 8},
+            "sinh": {2: 1 / 8, 6: 1 / 8},
+            "sinh_half": {2: 1 / 8, 6: 1 / 16},
+        },
+        {"log": (1e-13, 1e-14), "uniform": (1e-14, 1e-14), "sinh": (1e-13, 1e-13), "sinh_half": (1e-12, 1e-13)},
+        thetas=(0.5,),  # at output_shift = 0 an output lies on a grid end, where the principal value has one side
+    ),
 }
 
 
@@ -74,10 +104,23 @@ def atomic_grid(h, t0=0.0):
     return oc.grids.Atomic(r0=0.01, h=h, n=round(4.375 / h) + 1, t0=t0)
 
 
+def uniform_grid(h):
+    """The Uniform grid from r = 0 to 2."""
+    return oc.grids.Uniform(h=h, n=round(2 / h) + 1)
+
+
+def sinh_grid(h, t0=0.0):
+    """The Sinh grid with r0 = 0.1 from r = 0, or half a step from it, to about 1: 3 in t."""
+    return oc.grids.Sinh(r0=0.1, h=h, n=round(3 / h) + 1, t0=t0)
+
+
 GRIDS = {  # and the distance in t that counts as near an end
     "log": (log_grid, 1.0),
     "atomic": (atomic_grid, 0.5),
     "atomic_half": (lambda h: atomic_grid(h, h / 2), 0.5),
+    "uniform": (uniform_grid, 0.5),
+    "sinh": (sinh_grid, 0.5),
+    "sinh_half": (lambda h: sinh_grid(h, h / 2), 0.5),
 }
 
 
@@ -129,8 +172,9 @@ def order(coarse, fine):
     ("kernel", "formula", "q"),
     [
         (oc.kernels.stieltjes(), lambda y, r: 1 / (y + r), -1),
+        (oc.kernels.kramers_kronig(), lambda y, r: 2 / math.pi * r / (r**2 - y**2), -1),
     ],
-    ids=["stieltjes"],
+    ids=["stieltjes", "kramers_kronig"],
 )
 def test_builtins_are_their_formulas(kernel, formula, q):
     """kernel() gives value where the built-in has one, and by_terms the sum of the terms, which the sites use."""
@@ -138,6 +182,14 @@ def test_builtins_are_their_formulas(kernel, formula, q):
     assert np.allclose(kernel.by_terms(Y, R), formula(Y, R), rtol=1e-14, atol=0)
     assert kernel.homogeneous == q
     kernel.check_flags(np.linspace(0.05, 2.0, 9), np.linspace(0.02, 2.5, 11))
+
+
+@pytest.mark.parametrize("grid", ["log", "uniform"])
+def test_kramers_kronig_points_to_output_shift_at_the_grid_ends(grid):
+    """At output_shift = 0 the first or last output lies on a grid end, where its principal value has one side."""
+    case, (make, _) = CASES["kramers_kronig"], GRIDS[grid]
+    with pytest.raises(ValueError, match="a principal value needs both sides of its point, and an output_shift such"):
+        oc.Conv(case.kernel, make(1 / 8), order=6, data=declared(case, grid))
 
 
 @pytest.mark.parametrize("y", [0.3, 1.7])
