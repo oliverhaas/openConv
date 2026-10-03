@@ -1,0 +1,194 @@
+"""The built-in kernels 16 to 20 (spec Sections 3, 6.5 and 14): formulas, references and orders on their grids."""
+
+import math
+from dataclasses import dataclass
+from typing import TYPE_CHECKING
+
+import mpmath as mp
+import numpy as np
+import pytest
+
+import openconv as oc
+from openconv.trapezoid import Sites
+from openconv.weights import prefetch
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+Y = np.array([[0.3], [1.1], [2.0]])
+R = np.array([[0.1, 0.7, 1.3, 1.6, 2.4]])
+TOP = 0.8  # the grids end at r = TOP or near it
+THETAS = (0.0, 0.5)
+STEP_10 = 1 / 32  # at order 10 the errors reach rounding before they settle to their order: they are held to tolerances
+A, B = 0.05, 2.5  # the range of the quadrature checks
+
+
+@dataclass(frozen=True)
+class Case:
+    """A built-in with the data r^zero rest(r), the integral of K f over a range in mpmath, and per grid the steps its
+    orders need: the first grid is its natural grid, and the others run in the slow job."""
+
+    kernel: oc.Kernel
+    zero: int  # the order of the data's zero at r = 0, declared on every grid but Log
+    rest: Callable  # the data over r^zero, in NumPy
+    reference: Callable  # of y, a and b: the integral of K f from a to b
+    quadrature: Callable  # the same by mpmath quadrature, of y, a and b
+    alpha: float  # the exponent of the site at y: criterion 2 predicts the order k + 1 + alpha
+    steps: dict[str, dict[int, float]]  # the coarse steps for the orders 2 and 6, past the data resolution
+    tolerances: dict[str, tuple[float, float]]  # of the largest errors near the ends and away at order 10 and STEP_10
+    thetas: tuple[float, ...] = THETAS
+
+
+def stieltjes(y, a, b):
+    """The integral of r e^-r / (y + r) from a to b."""
+    if y == 0:
+        return mp.exp(-a) - mp.exp(-b)
+    return mp.exp(-a) - mp.exp(-b) - y * mp.exp(y) * (mp.e1(a + y) - mp.e1(b + y))
+
+
+def exp_data(r):
+    return np.exp(-r)
+
+
+CASES = {
+    "stieltjes": Case(
+        oc.kernels.stieltjes(),
+        1,
+        exp_data,
+        stieltjes,
+        lambda y, a, b: mp.quad(lambda r: r * mp.exp(-r) / (y + r), [a, b]),
+        0.0,
+        {"log": {2: 1 / 8, 6: 1 / 16}, "atomic": {2: 1 / 8, 6: 1 / 16}, "atomic_half": {2: 1 / 8, 6: 1 / 16}},
+        {"log": (1e-14, 1e-14), "atomic": (1e-14, 1e-14), "atomic_half": (1e-14, 1e-14)},
+    ),
+}
+
+
+def log_grid(h):
+    """The Log grid that ends at r = TOP and spans 8 in t."""
+    return oc.grids.Log(r0=TOP * math.exp(-8), h=h, n=round(8 / h) + 1)
+
+
+def atomic_grid(h, t0=0.0):
+    """The Atomic grid with r0 = 0.01 from r = 0, or half a step from it, to about TOP: 4.375 in t."""
+    return oc.grids.Atomic(r0=0.01, h=h, n=round(4.375 / h) + 1, t0=t0)
+
+
+GRIDS = {  # and the distance in t that counts as near an end
+    "log": (log_grid, 1.0),
+    "atomic": (atomic_grid, 0.5),
+    "atomic_half": (lambda h: atomic_grid(h, h / 2), 0.5),
+}
+
+
+def declared(case, grid):
+    """The data's zero at r = 0 as a form on the grids that start at r = 0 or half a step from it, and no form on Log."""
+    return oc.Form(oc.power(case.zero, at=0)) if grid != "log" and case.zero else None
+
+
+def runs():
+    """Each case on each grid it supports at each output shift it takes: its natural grid in the fast job, the others in
+    the slow job."""
+    out = []
+    for grid in GRIDS:
+        for natural in (True, False):
+            for name, case in CASES.items():
+                if grid in case.steps and (next(iter(case.steps)) == grid) == natural:
+                    marks = () if natural else pytest.mark.slow
+                    out += [
+                        pytest.param(name, (grid, natural), theta, marks=marks, id=f"{name}-{grid}-{theta}")
+                        for theta in case.thetas
+                    ]
+    return out
+
+
+@pytest.fixture(scope="module")
+def grid(request):
+    """A grid, after the moments of the cases that run on it in this job are computed in parallel."""
+    grid, natural = request.param
+    make, _ = GRIDS[grid]
+    cases = [c for c in CASES.values() if grid in c.steps and (next(iter(c.steps)) == grid) == natural]
+    plans = [(c, k, s) for c in cases for k, h in c.steps[grid].items() for s in (h, h / 2)]
+    plans += [(c, 10, STEP_10) for c in cases]
+    prefetch(
+        [
+            p
+            for case, k, h in plans
+            for theta in case.thetas
+            for p in Sites(case.kernel, make(h), order=k, theta=theta, data=declared(case, grid)).needed()
+        ],
+    )
+    return grid
+
+
+def order(coarse, fine):
+    return math.log2(coarse / fine)
+
+
+@pytest.mark.parametrize(
+    ("kernel", "formula", "q"),
+    [
+        (oc.kernels.stieltjes(), lambda y, r: 1 / (y + r), -1),
+    ],
+    ids=["stieltjes"],
+)
+def test_builtins_are_their_formulas(kernel, formula, q):
+    """kernel() gives value where the built-in has one, and by_terms the sum of the terms, which the sites use."""
+    assert np.allclose(kernel(Y, R), formula(Y, R), rtol=1e-14, atol=0)
+    assert np.allclose(kernel.by_terms(Y, R), formula(Y, R), rtol=1e-14, atol=0)
+    assert kernel.homogeneous == q
+    kernel.check_flags(np.linspace(0.05, 2.0, 9), np.linspace(0.02, 2.5, 11))
+
+
+@pytest.mark.parametrize("y", [0.3, 1.7])
+@pytest.mark.parametrize("name", CASES)
+def test_reference_agrees_with_quadrature(name, y):
+    case = CASES[name]
+    with mp.workdps(60):
+        v, a, b = mp.mpf(y), mp.mpf(A), mp.mpf(B)
+        assert abs(case.reference(v, a, b) / case.quadrature(v, a, b) - 1) < 1e-31
+
+
+def errors(case, grid, h, k, theta):
+    """The largest errors near the grid start, near its end and away from both, relative to the output or to sum |K f|.
+
+    The outputs run from the grid start, y = 0 on the grids that reach it, to the grid end.
+    """
+    make, d = GRIDS[grid]
+    form, grid = declared(case, grid), make(h)
+    conv = oc.Conv(case.kernel, grid, order=k, output_shift=theta, data=form)
+    inside = conv.y <= grid.r[-1]
+    y, rest = conv.y[inside], case.rest(grid.r)
+    with mp.workdps(30):
+        a, b = mp.mpf(grid.r[0]), mp.mpf(grid.r[-1])
+        exact = np.array([float(case.reference(mp.mpf(v), a, b)) for v in y])
+    with np.errstate(divide="ignore", invalid="ignore"):
+        terms = np.abs(case.kernel(y[:, None], grid.r[None, :]) * grid.r**case.zero * rest)
+    size = np.where(np.isfinite(terms), terms, 0.0) @ (grid.h * grid.map.dphi(grid.t))
+    got = conv.execute(rest if form else grid.r**case.zero * rest)[inside]
+    error = np.abs(got - exact) / np.maximum(np.maximum(np.abs(exact), size), np.finfo(float).tiny)
+    t = np.real(grid.map.inverse(y))
+    start, end = t <= grid.t[0] + d, t >= grid.t[-1] - d
+    return error[start].max(), error[end].max(), error[~(start | end)].max()
+
+
+@pytest.mark.parametrize("k", [2, 6])
+@pytest.mark.parametrize(("name", "grid", "theta"), runs(), indirect=["grid"], scope="module")
+def test_orders_on_the_supported_grids(name, grid, k, theta):
+    """Criterion 3 near each grid end and criterion 2 away from them, between the steps h and h/2."""
+    case = CASES[name]
+    h = case.steps[grid][k]
+    (start, end, far), (start_fine, end_fine, far_fine) = (errors(case, grid, s, k, theta) for s in (h, h / 2))
+    assert order(start, start_fine) >= k - 0.3
+    assert order(end, end_fine) >= k - 0.3
+    assert order(far, far_fine) >= k + 1 + case.alpha - 0.3
+
+
+@pytest.mark.parametrize(("name", "grid", "theta"), runs(), indirect=["grid"], scope="module")
+def test_order_10_is_held_to_tolerances(name, grid, theta):
+    """At order 10 the errors approach their order so slowly that rounding sets in first (criterion 3)."""
+    start, end, far = errors(CASES[name], grid, STEP_10, 10, theta)
+    near, away = CASES[name].tolerances[grid]
+    assert start < near
+    assert end < near
+    assert far < away

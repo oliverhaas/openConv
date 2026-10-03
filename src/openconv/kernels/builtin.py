@@ -145,3 +145,8 @@ def erdelyi_kober(nu: float) -> Kernel:
         support="r > y",
         homogeneous=2 * v - 1,
     )
+
+
+def stieltjes() -> Kernel:
+    """Kernel 16: 1 / (y + r), a pole at -y that meets the grid start r = 0 at y = 0."""
+    return Kernel(Term(1.0, power(-1, at=lambda y: -y)), homogeneous=-1)

@@ -16,6 +16,7 @@ from openconv.kernels.builtin import (
     riesz,
     running_integral,
     soft_coulomb,
+    stieltjes,
 )
 from openconv.kernels.terms import Kernel, Power, Term, log, power
 
@@ -40,4 +41,5 @@ __all__ = [
     "riesz",
     "running_integral",
     "soft_coulomb",
+    "stieltjes",
 ]
