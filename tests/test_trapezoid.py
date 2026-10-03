@@ -13,7 +13,7 @@ from openconv.backends import Layout
 from openconv.backends.dense import Dense
 from openconv.forms import Form
 from openconv.kernels import Kernel, Term, builtin, log, power
-from openconv.trapezoid import EPS, Sites, end_reach
+from openconv.trapezoid import EPS, KINK_REACH, Sites, end_reach
 from openconv.weights import cache, prefetch, tables
 
 K = 6
@@ -320,6 +320,32 @@ def test_kink_on_the_last_node_of_a_grid_end_stencil_stays_in_u():
     for i, v in enumerate(GRID.r[1:], 1):
         exact = quad(lambda r: abs(r - 0.25) * poly(r, POLY[:5]), *sorted({0.0, min(v, 0.25), v}))
         assert abs(got[i] - exact) < 1e-14
+
+
+@pytest.mark.parametrize(("t0", "theta"), [(0.0, 0.0), (1 / 32, 0.5)])
+def test_kinks_at_r_0_stay_in_w_on_mapped_grids(t0, theta):
+    """On an Atomic grid r^4 is no polynomial in t, so the sites near the kink at r = 0 hold it in W, whether it lies on
+    the first node or half a step before it (spec 9.1)."""
+    grid = grids.Atomic(r0=0.01, h=1 / 16, n=33, t0=t0)
+    kernel = Kernel(Term(lambda y, _: y**-5.0, power(4, at=0), support="r < y"))
+    got = apply(planned(kernel, grid, theta=theta), np.ones(grid.n))
+    y = grid.shifted(theta).r
+    inside = y > 0  # at y = 0 the support is empty
+    exact = (np.minimum(y[inside], grid.r[-1]) ** 5 - grid.r[0] ** 5) / (5 * y[inside] ** 5)
+    assert np.abs(got[inside] - exact).max() < 1e-6
+
+
+@pytest.mark.parametrize("length", [0.75, 1.5])
+def test_grid_ends_hold_kinks_on_mapped_grids_only_within_kink_reach(length):
+    """ABEL's kink at r = 0 lies length kink reaches below the end of an Atomic grid. Within reach it bends u at the end
+    like t - t_q, so the end holds it for every output that keeps it (at y = 0 the factors cancel). Beyond, the map
+    bends u more, and holding the kink only adds an O(h^k) term with a large constant (spec 9.1)."""
+    h = 1 / 16
+    grid = grids.Atomic(r0=0.01, h=h, n=round(length * KINK_REACH / h) + 1)
+    end = grid.n - 1
+    sites = [s for s in Sites(ABEL, grid, order=K).sites if s.held[0].x == end]
+    holding = {s.output for s in sites if any(q.x == 0 and not q.factor.lift for q in s.held)}
+    assert holding == (set(range(1, end)) if length < 1 else set())
 
 
 @pytest.mark.parametrize("start", [0.0, 0.05])

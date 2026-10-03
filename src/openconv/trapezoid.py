@@ -27,6 +27,7 @@ SNAP = 1e-12  # in steps: points and nodes closer than this coincide (spec 10, s
 NOISE = 4 * np.finfo(float).eps  # in steps, like SNAP: complex points move only by rounding, a move s costs s / lift
 DENOMINATOR = 1000  # an output shift within SNAP of a fraction with this denominator or less is that fraction
 MAX_GROWTH = 100  # terms over value at the nodes of an output: past 150, kernel 4 at order 6 loses to order 0
+KINK_REACH = 1.0  # in t: nearer a range end, a kink bends u like (t - t_q)^alpha; farther, the map dominates
 KERNEL, DATA, KINK, END = 0, 1, 2, 3  # the ranks of sites: kernel points, data points, kinks, range ends (spec 9.1)
 
 type Declared = tuple[Power, bool]  # a factor, and whether the kernel declares it (else the data form)
@@ -132,6 +133,7 @@ class Sites:
             )
         self.reach = math.log(2 / eps) / (2 * math.pi) * grid.h  # in t: mapped grids take farther complex points in u
         self.end_reach = end_reach(order, eps)  # in steps: range ends hold the farther ones nearer than this
+        self.affine = isinstance(grid, Uniform)  # where r is affine in t, a kink is a polynomial in t too
         data_factors = [(p, False) for p in self.data.factors]
         self.declared = [[(p, True) for p in term.factors] + data_factors for term in kernel.terms]
         self.located = {p: self.locate(p) for p in dict.fromkeys(p for d in self.declared for p, _ in d)}
@@ -330,14 +332,14 @@ class Sites:
         """The sites of one term in the order of spec 9.1, each with its problem, stencil and split of the factors.
 
         lifted holds the complex points outside the range, which act as outside points, and distant the far ones. A
-        range end with outside points beyond it that are no kinks is a guard: its site comes first and holds them.
+        range end with outside points beyond it that are no kinks in t is a guard: its site comes first and holds them.
         """
         lo, hi = span
         inner = [p for x, p in places.items() if lo <= x <= hi]
         inner += [self.place(i, x, []) for x in span if x not in places]
         outer = [p for x, p in places.items() if not lo <= x <= hi and not p.factor.trivial] + list(lifted)
         every = [q for p in (*places.values(), *lifted, *distant) for q in p.flat]
-        guards = {x for x in span if any(not bends(q) and (q.x < lo) == (x == lo) for q in outer)}
+        guards = {x for x in span if any(not (self.affine and bends(q)) and (q.x < lo) == (x == lo) for q in outer)}
         while True:  # a kink within a stencil makes the range end beyond it a guard, and the sites start over
             found = self.layout(i, index, span, (inner, outer, every), guards=guards, far=far, distant=distant)
             if isinstance(found, Fraction):
@@ -397,7 +399,11 @@ class Sites:
             kept: dict[Place, Place] = {}  # places whose kink goes into u, and their data factors, which stay in W
             if end and not late:  # no site takes this range end as an earlier one, so kinks off its stencil go into u
                 taken = (*(d[0] for d in earlier), *held)
-                kept = {q: replace(q, factor=q.data) for q in taken if q.kink and not hull[0] <= q.x <= hull[1]}
+                kept = {  # on Uniform grids: on the others a kink is no polynomial in t (spec 9.1)
+                    q: replace(q, factor=q.data)
+                    for q in taken
+                    if q.kink and self.affine and not hull[0] <= q.x <= hull[1]
+                }
                 earlier = [
                     (kept.get(q, q), s, o, h) for q, s, o, h in earlier if not kept.get(q, q).trivial or q.x in guards
                 ]
@@ -451,14 +457,15 @@ class Sites:
         points: tuple[list[Place], list[Place], list[Place], list[Place]],
     ) -> list[Place]:
         """The outside points that a range end other than a guard holds: without earlier sites those off its summed
-        side, those beyond its summed range that lie within its stencil (spec 9.1), and the distant points near it
-        (spec 10). points: outer, beyond, later, near."""
+        side, those beyond its summed range within its stencil or, on mapped grids, kinks within KINK_REACH (spec 9.1),
+        and the distant points near it (spec 10). points: outer, beyond, later, near."""
         outer, beyond, later, near = points
         a, b = summed(on, [])
         plain = [] if any(not q.trivial for q, *_ in earlier) else [q for q in outer if not a <= q.x - place.x <= b]
         base, offsets = self.stencil(i, place, singular([q for q in outer if q not in plain] + later))
         hull = (base + offsets[0], base + offsets[-1])
-        held = plain + [q for q in beyond if q not in plain and spoils(q, hull)] + near
+        kinks = [] if self.affine else [q for q in beyond if bends(q) and abs(q.x - place.x) * self.grid.h < KINK_REACH]
+        held = plain + [q for q in beyond if q not in plain and (spoils(q, hull) or q in kinks)] + near
         if earlier and any(on[0] * (q.x - place.x) < 0 for q in held):  # a later problem holds what earlier ones hold
             held += [q for *_, h in earlier for q in h if q not in held]
         return held
@@ -866,8 +873,8 @@ def kinked(alpha: Fraction, logs: int) -> bool:
 
 
 def bends(q: Place) -> bool:
-    """Whether the factors at an outside point are a polynomial on each side of it: a kink, which u takes where no
-    stencil straddles it."""
+    """Whether the factors at an outside point are a polynomial in r on each side of it: a kink, which u takes where
+    no stencil straddles it on Uniform grids (Sites.affine)."""
     return not q.factor.lift and kinked(q.factor.alpha, q.factor.logs)
 
 
