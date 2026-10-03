@@ -9,6 +9,7 @@ from openconv.checks import as_float, count, positive, real
 from openconv.kernels.terms import Kernel, Term, log, power
 
 MAX_CORMACK = 1000  # past about 1000, r^n or r^(1 - n) overflows on every grid that spans a factor of 4 in r
+MAX_MULTIPOLE = 1000  # past about 1000, y^l or r^-(l + 1) overflows on every grid that spans a factor of 4 in r
 
 
 def gaussian(sigma: float) -> Kernel:
@@ -156,5 +157,26 @@ def kramers_kronig() -> Kernel:
     """Kernel 17: (2 / pi) r / (r^2 - y^2), a principal value at y and a pole at -y, with the zero of r at 0 declared."""
     return Kernel(
         Term(2 / math.pi, power(1, at=0), power(-1, at=lambda y: y, odd=True), power(-1, at=lambda y: -y)),
+        homogeneous=-1,
+    )
+
+
+def multipole(l: int) -> Kernel:  # noqa: E741
+    """Kernel 18: r_<^l / r_>^(l + 1), a kink at y, as two pieces with their own support (spec 6.2, rule 5).
+
+    The piece for r < y declares its zero of order l at r = 0 and the piece for r > y its pole of order l + 1 there.
+    The steps must resolve (r / y)^l: at order 6 on Log grids the errors reach about 2e-4 at l h = 0.31, 3e-6 at 0.16.
+    """
+    m = count("l", l, 0, MAX_MULTIPOLE)
+    zero = (power(m, at=0),) if m else ()
+
+    def value(y: np.ndarray, r: np.ndarray) -> np.ndarray:
+        lo, hi = np.minimum(y, r), np.maximum(y, r)
+        return (lo / hi) ** m / hi
+
+    return Kernel(
+        Term(lambda y, _: y ** -(m + 1), *zero, support="r < y"),
+        Term(lambda y, _: y**m, power(-(m + 1), at=0), support="r > y"),
+        value=value,
         homogeneous=-1,
     )

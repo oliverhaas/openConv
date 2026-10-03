@@ -60,8 +60,40 @@ def principal(g, y, a, b):
     return pairs + mp.quad(lambda r: g(r) / (r - y), [a, y - d]) + mp.quad(lambda r: g(r) / (r - y), [y + d, b])
 
 
+def multipole(n):
+    """The integral of r_<^n / r_>^(n + 1) r^(n + 2) e^-r^2 from a to b."""
+
+    def reference(y, a, b):
+        lo, hi = min(max(y, a), b), max(min(y, b), a)
+        inner = mp.gammainc(n + mp.mpf(3) / 2, a**2, lo**2) / 2 / y ** (n + 1) if lo > a else 0
+        outer = y**n * (mp.exp(-(hi**2)) - mp.exp(-(b**2))) / 2 if hi < b else 0
+        return inner + outer
+
+    return reference
+
+
 def exp_data(r):
     return np.exp(-r)
+
+
+def gauss_data(r):
+    return np.exp(-(r**2))
+
+
+def multipole_case(n, steps, tolerances):
+    return Case(
+        oc.kernels.multipole(n),
+        n + 2,
+        gauss_data,
+        multipole(n),
+        lambda y, a, b: mp.quad(
+            lambda r: min(y, r) ** n / max(y, r) ** (n + 1) * r ** (n + 2) * mp.exp(-(r**2)),
+            [a, y, b],
+        ),
+        0.0,
+        steps,
+        tolerances,
+    )
 
 
 CASES = {
@@ -90,6 +122,16 @@ CASES = {
         },
         {"log": (1e-13, 1e-14), "uniform": (1e-14, 1e-14), "sinh": (1e-13, 1e-13), "sinh_half": (1e-12, 1e-13)},
         thetas=(0.5,),  # at output_shift = 0 an output lies on a grid end, where the principal value has one side
+    ),
+    "multipole-0": multipole_case(
+        0,
+        {"log": {2: 1 / 16, 6: 1 / 32}, "atomic": {2: 1 / 16, 6: 1 / 32}, "atomic_half": {2: 1 / 8, 6: 1 / 32}},
+        {"log": (1e-11, 1e-12), "atomic": (1e-11, 1e-11), "atomic_half": (1e-11, 1e-11)},
+    ),
+    "multipole-2": multipole_case(
+        2,
+        {"log": {2: 1 / 8, 6: 1 / 32}, "atomic": {2: 1 / 8, 6: 1 / 32}, "atomic_half": {2: 1 / 8, 6: 1 / 32}},
+        {"log": (1e-10, 1e-11), "atomic": (1e-10, 1e-11), "atomic_half": (1e-10, 1e-11)},
     ),
 }
 
@@ -173,8 +215,10 @@ def order(coarse, fine):
     [
         (oc.kernels.stieltjes(), lambda y, r: 1 / (y + r), -1),
         (oc.kernels.kramers_kronig(), lambda y, r: 2 / math.pi * r / (r**2 - y**2), -1),
+        (oc.kernels.multipole(0), lambda y, r: 1 / np.maximum(y, r), -1),
+        (oc.kernels.multipole(3), lambda y, r: np.minimum(y, r) ** 3 / np.maximum(y, r) ** 4, -1),
     ],
-    ids=["stieltjes", "kramers_kronig"],
+    ids=["stieltjes", "kramers_kronig", "multipole-0", "multipole-3"],
 )
 def test_builtins_are_their_formulas(kernel, formula, q):
     """kernel() gives value where the built-in has one, and by_terms the sum of the terms, which the sites use."""
@@ -190,6 +234,28 @@ def test_kramers_kronig_points_to_output_shift_at_the_grid_ends(grid):
     case, (make, _) = CASES["kramers_kronig"], GRIDS[grid]
     with pytest.raises(ValueError, match="a principal value needs both sides of its point, and an output_shift such"):
         oc.Conv(case.kernel, make(1 / 8), order=6, data=declared(case, grid))
+
+
+@pytest.mark.parametrize(
+    ("make", "value", "message"),
+    [
+        (oc.kernels.multipole, -1, "l must be an integer from 0 to 1,000, got -1"),
+        (oc.kernels.multipole, 1.5, "l must be an integer from 0 to 1,000, got 1.5"),
+        (oc.kernels.multipole, True, "l must be an integer from 0 to 1,000, got True"),
+        (oc.kernels.multipole, 1001, "l must be an integer from 0 to 1,000, got 1001"),
+    ],
+)
+def test_builtins_reject(make, value, message):
+    with pytest.raises(ValueError, match=message):
+        make(value)
+
+
+@pytest.mark.parametrize("l", [0, 1, 1000])
+def test_multipole_declares_its_powers_at_0(l):  # noqa: E741
+    """The zero r^l of the piece for r < y and the pole r^-(l + 1) of the piece for r > y, up to l = 1000 (spec 6.5)."""
+    inner, outer = oc.kernels.multipole(l).terms
+    assert [f for f in inner.factors if f.at == 0] == ([oc.power(l, at=0)] if l else [])
+    assert [f for f in outer.factors if f.at == 0] == [oc.power(-(l + 1), at=0)]
 
 
 @pytest.mark.parametrize("y", [0.3, 1.7])
@@ -234,6 +300,13 @@ def test_orders_on_the_supported_grids(name, grid, k, theta):
     assert order(start, start_fine) >= k - 0.3
     assert order(end, end_fine) >= k - 0.3
     assert order(far, far_fine) >= k + 1 + case.alpha - 0.3
+
+
+@pytest.mark.parametrize(("h", "bound"), [(1 / 32, 3e-4), (1 / 64, 5e-6)])
+def test_multipole_errors_grow_with_l_h(h, bound):
+    """The steps resolve (r / y)^l, which changes by e^(l h) per step on Log grids: l = 10 at l h = 0.31 and 0.16."""
+    prefetch(Sites(oc.kernels.multipole(10), log_grid(h), order=6).needed())
+    assert max(errors(multipole_case(10, {}, {}), "log", h, 6, 0.0)) < bound
 
 
 @pytest.mark.parametrize(("name", "grid", "theta"), runs(), indirect=["grid"], scope="module")
