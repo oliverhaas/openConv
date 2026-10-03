@@ -90,9 +90,11 @@ def test_complex_site_matches_the_lorentzian_closed_form(delta, lam):
     [(Fraction(-61, 2), 3, 0), (Fraction(23, 10), 1, HALF), (Fraction(-61, 2), Fraction(1, 10**4), HALF)],
 )
 def test_one_side_matches_the_lorentzian_closed_form(c, lam, theta):
-    """A pole far behind the site or ahead of it on the summed side, where the sums run past it."""
-    problem = Problem(Factor(0), theta, (1,), outside=(Factor(-2, c, lift=lam),))
-    assert worst(compute(problem), lorentzian(c, lam, first_node(theta, 1))) < 1e-36
+    """A pole far behind the site or ahead of it on the summed side, where the sums run past it. A grid end that holds
+    complex points alone takes the sums beyond it instead (spec 10), so the route is called directly."""
+    first = first_node(theta, 1)
+    got = routes.side(Fraction(0), 1, first, Factor(0), (Factor(-2, c, lift=lam),))
+    assert worst(got, lorentzian(c, lam, first)) < 1e-36
 
 
 @pytest.mark.parametrize(("c", "lam", "theta"), both((Fraction(-5, 2), 1, HALF), (Fraction(-3, 2), Fraction(1, 10), 0)))

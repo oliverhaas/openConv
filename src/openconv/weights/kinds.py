@@ -25,7 +25,8 @@ def compute(problem: Problem) -> list[Mp]:
 
 
 def boundary(problem: Problem) -> list[Mp]:
-    """A grid end after earlier sites: minus the moments of the complement, less the end's node (spec 9.1)."""
+    """A grid end after earlier sites or of far complex points alone: minus the moments of the complement, less the
+    end's node (spec 9.1 and 10)."""
     product = problem.product
     s = -problem.sides[0]
     z = [-t for t in side(Fraction(0), s, first_node(problem.theta, s), Factor(0), product)]

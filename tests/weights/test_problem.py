@@ -131,6 +131,11 @@ def test_outside_factors_at_the_site_merge_into_its_own():
         (Problem(Factor(-HALF), 0, (1, -1), outside=(Factor(-1, 3, lift=2),)), "outside"),
         (Problem(Factor(0), 0, (-1,), earlier=(Earlier(Factor(0, -3), (1, -1), [0], lifted=LIFTED),)), "boundary"),
         (Problem(Factor(HALF), 0, (1, -1), earlier=EARLIER, lifted=LIFTED), "later"),
+        (Problem(Factor(0), 0, (-1,), earlier=EARLIER, outside=(Factor(-2, 0, lift=6),)), "boundary"),
+        (Problem(Factor(0), 0, (1,), outside=(Factor(-2, 0, lift=12),)), "boundary"),
+        (Problem(Factor(0), HALF, (-1,), outside=(Factor(-1, -9, lift=8), Factor(-2, -30, lift=6))), "boundary"),
+        (Problem(Factor(0), 0, (1,), outside=(Factor(-2, -1, lift=12),)), "outside"),
+        (Problem(Factor(0), 0, (1,), outside=(Factor(-2, 3, lift=12), Factor(-HALF, -2))), "outside"),
     ],
 )
 def test_kinds(problem, kind):

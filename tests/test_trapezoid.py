@@ -13,7 +13,7 @@ from openconv.backends import Layout
 from openconv.backends.dense import Dense
 from openconv.forms import Form
 from openconv.kernels import Kernel, Term, builtin, log, power
-from openconv.trapezoid import Sites
+from openconv.trapezoid import EPS, Sites, end_reach
 from openconv.weights import cache, prefetch, tables
 
 K = 6
@@ -175,11 +175,8 @@ MAPPED = [  # up to r = 1, where e^r changes by at most 7 % a step; Atomic is Lo
 ]
 
 
-@pytest.mark.parametrize("theta", [0.0, 0.5])
-@pytest.mark.parametrize("lam", [1e-4, 0.3, 3.0])
-@pytest.mark.parametrize("grid", MAPPED, ids=["log", "sinh", "mapped"])
-def test_complex_point_within_reach_of_a_mapped_grid_is_a_site(grid, lam, theta):
-    """The pair y +- i b about lam steps off the axis in t takes a site, and u holds |Q|^-2 (spec 10): e^r against Ei."""
+def pair_error(grid, lam, theta):
+    """The largest relative error of e^r against the pair y +- i b about lam steps off the axis in t: Ei."""
 
     def width(y):
         return lam * grid.h * grid.map.dphi(np.real(grid.map.inverse(y)))
@@ -189,7 +186,53 @@ def test_complex_point_within_reach_of_a_mapped_grid_is_a_site(grid, lam, theta)
     y = grid.shifted(theta).r
     inside = np.flatnonzero(y <= grid.r[-1])
     exact = np.array([exp_lorentzian(y[i], width(y[i]), grid.r[0], grid.r[-1]) for i in inside])
-    assert np.max(np.abs(got[inside] / exact - 1)) < 1e-6  # 1.2e-7 at lam = 1e-4 and theta = 0.5, next to the end
+    return np.max(np.abs(got[inside] / exact - 1))
+
+
+@pytest.mark.parametrize("theta", [0.0, 0.5])
+@pytest.mark.parametrize("lam", [1e-4, 0.3, 3.0])
+@pytest.mark.parametrize("grid", MAPPED, ids=["log", "sinh", "mapped"])
+def test_complex_point_within_reach_of_a_mapped_grid_is_a_site(grid, lam, theta):
+    """The pair takes a site, and u holds |Q|^-2 (spec 10)."""
+    assert pair_error(grid, lam, theta) < 1e-6  # 1.2e-7 at lam = 1e-4 and theta = 0.5, next to the end
+
+
+@pytest.mark.parametrize("theta", [0.0, 0.5])
+@pytest.mark.parametrize("grid", MAPPED, ids=["log", "sinh", "mapped"])
+def test_range_ends_hold_far_complex_points_within_end_reach(grid, theta):
+    """The pair 9 steps off the axis lies beyond reach, in u, but within end reach of both ends, which hold it in W
+    (spec 10)."""
+    assert pair_error(grid, 10.0, theta) < 1e-7  # 9.8e-9, and 1.2e-6 when the ends leave it in u
+
+
+@pytest.mark.parametrize(("k", "steps"), [(2, 7.66e4), (6, 172.3), (10, 61.2)])
+def test_end_reach_is_where_a_complex_point_costs_eps_at_an_end(k, steps):
+    """A complex point rho steps from a range end that leaves it in u costs about 10^max(0, k - 5) rho^-(k + 1)."""
+    assert end_reach(k, EPS) == pytest.approx(steps, rel=1e-3)
+
+
+ROTATED = Kernel(Term(1.0, power(-2, at=lambda y: y * np.exp(3j))))  # on a Log grid 3 / h steps above the output
+
+
+def held(kernel, h, k, n):
+    """The outputs with a site that holds a point off the axis, on a Log grid of n nodes."""
+    sites = Sites(kernel, grids.Log(r0=0.01, h=h, n=n), order=k).sites
+    return {s.output for s in sites if any(q.factor.lift for q in s.held)}
+
+
+def test_only_range_ends_within_end_reach_hold_far_complex_points():
+    """On a Log grid the pair y e^(+-3i) lies 3 / h steps above the output in t, beyond reach. At order 6 the grid
+    ends hold it within end reach, 172 steps: at h = 1/32 it lies 96 steps off the axis, and hypot(143, 96) = 172.2.
+    At h = 1/64 it lies 192 steps off and stays in u (spec 10)."""
+    assert held(ROTATED, 1 / 32, 6, 513) == set(range(144)) | set(range(369, 513))
+    assert held(ROTATED, 1 / 64, 6, 513) == set()
+
+
+def test_range_ends_leave_real_points_off_the_axis_in_u():
+    """Abel's -y lies pi / h steps above y on a Log grid. A real point is singular at tau and at its conjugate with its
+    whole exponent, of which a pair would hold half. So no range end holds it, even at order 2, where end reach is
+    7.7e4 steps, and like a real point outside the range it costs order k + 1 there (spec 9.1 and 10)."""
+    assert held(ABEL, 1 / 32, 2, 257) == set()
 
 
 def test_data_point_is_a_site_of_every_output():

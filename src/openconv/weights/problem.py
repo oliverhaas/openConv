@@ -308,13 +308,14 @@ class Problem:
 
     @property
     def kind(self) -> str:
-        """universal, outside (outside points or complex points only), boundary (a grid end after earlier sites,
-        holding outside points on its summed side only) or later."""
+        """universal, outside (outside points or complex points only), boundary (a grid end holding outside points on
+        its summed side only, after earlier sites or complex ones far off the axis alone) or later."""
+        ahead = all(self.sides[0] * f.at >= 0 for f in self.outside)  # a complex point can lie straight above the end
+        alone = bool(self.outside) and all(f.lift for f in self.outside)
+        if self.factor.trivial and len(self.sides) == 1 and ahead and not self.lifted and (self.earlier or alone):
+            return "boundary"
         if not self.earlier:
             return "outside" if self.outside or self.lifted else "universal"
-        ahead = all(self.sides[0] * f.at > 0 for f in self.outside)
-        if self.factor.trivial and len(self.sides) == 1 and ahead and not self.lifted:
-            return "boundary"
         return "later"
 
     def canon(self) -> tuple[object, ...]:

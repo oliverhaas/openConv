@@ -7,7 +7,7 @@ from fractions import Fraction
 import pytest
 
 from openconv.weights import Earlier, Factor, Problem, cache, compute, moments, prefetch, solve, tables, weights
-from openconv.weights.routes import CTX, value
+from openconv.weights.routes import CTX, first_node, side, value
 from openconv.weights.tables import REFERENCE, ROWS, by_powers, far_points, interpolated, needed, powers, row
 
 HALF = Fraction(1, 2)
@@ -161,6 +161,8 @@ FOLDED = {
     "logs": after(HALF, Factor(-1, 13, logs=2, lift=HALF)),
     "with a data site": after(HALF, Factor(-2, 20, lift=2), Factor(-HALF, 14)),
     "right end": after(0, Factor(-2, 12, lift=Fraction(1, 3)), side=-1),
+    "far pair over the end": Problem(Factor(0), 0, (1,), outside=(Factor(-2, 0, lift=12),)),
+    "far pairs, right end": Problem(Factor(0), HALF, (-1,), outside=(Factor(-1, -9, lift=8), Factor(-2, -30, lift=6))),
 }
 
 
@@ -186,6 +188,31 @@ def test_a_grid_end_that_folds_needs_no_moments(tmp_path, monkeypatch):
     problem = FOLDED["Lorentzian at the fold gap"]
     assert needed(problem) == []
     weights(problem, range(6))
+
+
+def poisson(m, at, lift, theta, terms=40):
+    """sum_n g(n + theta) - int g for g = x^m / ((x - at)^2 + lift^2), from the transform of x^m P, (i d/dw)^m P^,
+    at w = 2 pi k, k != 0."""
+    a, b, c = (CTX.mpf(v.numerator) / v.denominator for v in map(Fraction, (at, lift, theta)))
+    total = CTX.zero
+    for k in range(1, terms):
+        w = 2 * CTX.pi * k
+        total += (-1j * (b + 1j * a)) ** m * CTX.exp(-(b + 1j * a) * w) * CTX.expj(w * c)
+        total += (1j * (b - 1j * a)) ** m * CTX.exp(-(b - 1j * a) * w) * CTX.expj(-w * c)
+    return CTX.re(total) * CTX.pi / b
+
+
+@pytest.mark.parametrize(("theta", "at", "lift"), [(0, 0, 6), (HALF, -9, 8), (HALF, -30, 6)])
+def test_a_grid_end_of_far_complex_points_corrects_its_own_terms(theta, at, lift):
+    """Without earlier sites, a grid end that holds a far complex point takes minus the sums beyond it. These moments
+    differ from the sums on its side by the point's terms of the Poisson sum, which the trapezoidal rule keeps and
+    leaves below eps at least R steps off the axis (spec 9.1 and 10)."""
+    s = 1 if at >= 0 else -1
+    problem = Problem(Factor(0), theta, (s,), outside=(Factor(-2, at, lift=lift),))
+    direct = side(Fraction(0), s, first_node(problem.theta, s), Factor(0), problem.outside)
+    for m, (d, z) in enumerate(zip(direct, compute(problem), strict=True)):
+        want = poisson(m, at, lift, theta)
+        assert abs(d - z - want) < 1e-36 * max(abs(d), abs(want))  # 6e-38
 
 
 def test_complex_points_take_no_rows():

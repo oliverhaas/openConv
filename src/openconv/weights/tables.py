@@ -23,7 +23,7 @@ ROWS = 35  # rows at x = 1/n = i/1024, i = 0, ..., 34
 REFERENCE = 1024
 DEGREE = 5
 FIRST_ROW_GAP = 32  # tables in n run up to n = 31
-FOLD_GAP = 12  # a grid end whose earlier points all lie this many steps behind it or more folds their series
+FOLD_GAP = 12  # a grid end whose points all lie this many steps away or more on its summed side folds their series
 FOLD_TERMS = 40  # the terms fall like (m + r)! / (2 pi rho)^(m + r): 2e-21 of the weights at rho = 12, k = 19
 _ROWS: dict[tuple[str, tuple[int, ...], int], list[list[Mp]]] = {}
 _BASES: dict[tuple[Fraction, int, tuple[int, ...], int], list[list[Mp]]] = {}
@@ -98,12 +98,12 @@ def interpolated(problem: Problem, stencil: tuple[int, ...], k: int) -> list[Mp]
 
 
 def folds(problem: Problem) -> bool:
-    """Whether a grid end after complex points takes the folded series: its earlier points all lie behind it, at
-    least FOLD_GAP steps away."""
+    """Whether a grid end that holds complex points takes the folded series: every point it holds lies on its summed
+    side or straight above it, at least FOLD_GAP steps away."""
     if problem.kind != "boundary" or not any(f.lift for f in problem.product):
         return False
     s = -problem.sides[0]
-    return all(-s * f.at > 0 and math.hypot(-s * f.at, f.lift) >= FOLD_GAP for f in problem.product)
+    return all(-s * f.at >= 0 and math.hypot(-s * f.at, f.lift) >= FOLD_GAP for f in problem.product)
 
 
 def bases(theta: Fraction, s: int, stencil: tuple[int, ...], k: int) -> list[list[Mp]]:

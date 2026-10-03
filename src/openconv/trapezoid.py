@@ -130,6 +130,7 @@ class Sites:
                 f" and an output_shift such as output_shift={self.other} moves the outputs off its points",
             )
         self.reach = math.log(2 / eps) / (2 * math.pi) * grid.h  # in t: mapped grids take farther complex points in u
+        self.end_reach = end_reach(order, eps)  # in steps: range ends hold the farther ones nearer than this
         data_factors = [(p, False) for p in self.data.factors]
         self.declared = [[(p, True) for p in term.factors] + data_factors for term in kernel.terms]
         self.located = {p: self.locate(p) for p in dict.fromkeys(p for d in self.declared for p, _ in d)}
@@ -171,15 +172,16 @@ class Sites:
             )
         return sigma, tau, (lifted & (not self.order or beyond | sent)) | np.isinf(tau)
 
-    def positions(self, i: int) -> dict[Power, Point | None]:
-        """The exact positions in steps of the points at output i with their lifts, and None for far ones (spec 10,
-        step 5)."""
+    def positions(self, i: int) -> tuple[dict[Power, Point | None], dict[Power, Point]]:
+        """The exact positions in steps of the points at output i with their lifts, None for far ones, and those of the
+        far complex points, which range ends hold within end reach (spec 10, step 5)."""
         h, t0 = self.grid.h, self.grid.t0
         known = [i + self.shift]
         out: dict[Power, Point | None] = {}
-        for power, (_, tau, far) in self.located.items():
-            if far[i]:
-                out[power] = None
+        distant: dict[Power, Point] = {}
+        for power, (sigma, tau, far) in self.located.items():
+            out[power] = None
+            if not np.isfinite(tau[i]):
                 continue
             t = float(np.real(tau[i]))
             x = (t - t0) / h
@@ -188,13 +190,17 @@ class Sites:
             at = on if abs(x - on) <= tol else next((p for p in known if abs(x - p) <= tol), Fraction(x))
             if at not in known:
                 known.append(at)
-            out[power] = (at, Fraction(abs(float(np.imag(tau[i]))) / h))
-        return out
+            point = (at, Fraction(abs(float(np.imag(tau[i]))) / h))
+            if not far[i]:
+                out[power] = point
+            elif point[1] and np.imag(sigma[i]):  # a real point off the axis stays in u (locate)
+                distant[power] = point
+        return out, distant
 
     def output(self, i: int) -> set[int]:
         """Finds the sites of output i, and returns the nodes that T leaves out for it (spec 10, steps 5 and 7)."""
         n, x_y = self.grid.n, i + self.shift
-        at = self.positions(i)
+        at, distant = self.positions(i)
         real = [x for x, lift in filter(None, at.values()) if not lift]
         left = {0, n - 1} | {int(x) for x in real if x.denominator == 1 and 0 <= x < n}
         if x_y.denominator == 1 and x_y < n and any(self.kernel.support_of(t) != "all" for t in self.kernel.terms):
@@ -206,7 +212,7 @@ class Sites:
         kinks = {x for g in groups for (x, lift), group in g.items() if not lift and kinked(*kernel_power(group))}
         start = len(self.sites)
         for index in range(len(self.declared)):
-            self.term(i, index, at, kinks, left)
+            self.term(i, index, (at, distant), kinks, left)
         self.merge(i, start)
         return left
 
@@ -258,18 +264,21 @@ class Sites:
         self,
         i: int,
         index: int,
-        at: dict[Power, Point | None],
+        points: tuple[dict[Power, Point | None], dict[Power, Point]],
         kinks: set[Fraction],
         left: set[int],
     ) -> None:
         """The sites of one term at output i, and the left-out nodes where C adds the plain rule (spec 10, step 7).
 
         A complex point in the range takes the node nearest Re tau as its site, which T leaves out (spec 10, step 5).
+        A far one is distant: range ends hold it within end reach, and u takes it elsewhere.
         """
         lo, hi = self.span(self.kernel.terms[index], i + self.shift)
         if lo >= hi:
             return
+        at, distant = points
         groups, far = grouped(self.declared[index], at)
+        far, remote = self.remote(i, far, distant)
         real = {x: group for (x, lift), group in groups.items() if not lift}
         places = {x: self.place(i, x, group, kink=x in kinks) for x, group in real.items()}
         if self.skips(i, index, real, places, (lo, hi)):
@@ -291,7 +300,20 @@ class Sites:
             elif lo < j < hi:
                 self.nodes.append((i, j, index, 1.0))
         if self.order:
-            self.correct(i, index, (lo, hi), places, lifted=tuple(outer), far=tuple(far))
+            self.correct(i, index, (lo, hi), places, lifted=tuple(outer), far=tuple(far), distant=remote)
+
+    def remote(
+        self,
+        i: int,
+        far: list[Declared],
+        distant: dict[Power, Point],
+    ) -> tuple[list[Declared], tuple[Place, ...]]:
+        """The far points that u takes, and the places of the distant ones, which range ends can hold (spec 10)."""
+        apart: dict[Point, list[Declared]] = {}
+        for d in (d for d in far if d[0] in distant):
+            apart.setdefault(distant[d[0]], []).append(d)
+        places = tuple(self.place(i, x, group, lift=lift) for (x, lift), group in apart.items())
+        return [d for d in far if d[0] not in distant], places
 
     def correct(  # noqa: PLR0913
         self,
@@ -302,20 +324,21 @@ class Sites:
         *,
         lifted: tuple[Place, ...],
         far: tuple[Declared, ...],
+        distant: tuple[Place, ...],
     ) -> None:
         """The sites of one term in the order of spec 9.1, each with its problem, stencil and split of the factors.
 
-        lifted holds the complex points outside the range, which act as outside points. A range end with outside
-        points beyond it that are no kinks is a guard: its site comes first and holds them (spec 9.1).
+        lifted holds the complex points outside the range, which act as outside points, and distant the far ones. A
+        range end with outside points beyond it that are no kinks is a guard: its site comes first and holds them.
         """
         lo, hi = span
         inner = [p for x, p in places.items() if lo <= x <= hi]
         inner += [self.place(i, x, []) for x in span if x not in places]
         outer = [p for x, p in places.items() if not lo <= x <= hi and not p.factor.trivial] + list(lifted)
-        every = [q for p in (*places.values(), *lifted) for q in p.flat]
+        every = [q for p in (*places.values(), *lifted, *distant) for q in p.flat]
         guards = {x for x in span if any(not bends(q) and (q.x < lo) == (x == lo) for q in outer)}
         while True:  # a kink within a stencil makes the range end beyond it a guard, and the sites start over
-            found = self.layout(i, index, span, (inner, outer, every), guards=guards, far=far)
+            found = self.layout(i, index, span, (inner, outer, every), guards=guards, far=far, distant=distant)
             if isinstance(found, Fraction):
                 guards.add(found)
                 continue
@@ -331,10 +354,12 @@ class Sites:
         *,
         guards: set[Fraction],
         far: tuple[Declared, ...],
+        distant: tuple[Place, ...],
     ) -> list[Site] | Fraction:
         """The sites of one term with the guards first, or the range end that must guard a kink within a stencil.
 
-        A site holds the outside points beyond its summed range, which the earlier one-sided sites cut (spec 9.1).
+        A site holds the outside points beyond its summed range, which the earlier one-sided sites cut (spec 9.1). A
+        range end other than a guard holds the distant points near it, and u takes them elsewhere (spec 10).
         """
         lo, hi = span
         inner, outer, every = points
@@ -349,8 +374,9 @@ class Sites:
             a, b = summed(on, [(q.x - place.x, s) for q, s, *_ in earlier])
             beyond = [q for q in outer if not a <= q.x - place.x <= b]
             end = place.rank == END and place.x not in guards
-            held = self.end_held(i, place, on, earlier, (outer, beyond, later)) if end else beyond
-            loose = [q for q in outer if q not in held] + later
+            near = self.near(place, on, span, distant) if end else []
+            held = self.end_held(i, place, on, earlier, (outer, beyond, later, near)) if end else beyond
+            loose = [q for q in outer if q not in held] + later + [q for q in distant if q not in held]
             base, offsets = self.stencil(i, place, singular(loose))
             hull = (base + offsets[0], base + offsets[-1])
             for q in (q for q in outer if q not in held and spoils(q, hull)):
@@ -395,22 +421,39 @@ class Sites:
             out.append(Site(i, index, problem, base, offsets, mine, loose_powers, tuple(data)))
         return out
 
+    def near(
+        self,
+        place: Place,
+        on: tuple[int, ...],
+        span: tuple[Fraction, Fraction],
+        distant: tuple[Place, ...],
+    ) -> list[Place]:
+        """The distant points that a range end holds: within end reach, in the range or past the end. The end corrects
+        its own terms of the trapezoidal sum, and those of a point in the range stay with the sum (spec 10)."""
+        lo, hi = span
+        return [
+            q
+            for q in distant
+            if on[0] * (q.x - place.x) <= hi - lo and math.hypot(q.x - place.x, q.factor.lift) < self.end_reach
+        ]
+
     def end_held(
         self,
         i: int,
         place: Place,
         on: tuple[int, ...],
         earlier: list[Done],
-        points: tuple[list[Place], list[Place], list[Place]],
+        points: tuple[list[Place], list[Place], list[Place], list[Place]],
     ) -> list[Place]:
         """The outside points that a range end other than a guard holds: without earlier sites those off its summed
-        side, and those beyond its summed range that lie within its stencil (spec 9.1). points: outer, beyond, later."""
-        outer, beyond, later = points
+        side, those beyond its summed range that lie within its stencil (spec 9.1), and the distant points near it
+        (spec 10). points: outer, beyond, later, near."""
+        outer, beyond, later, near = points
         a, b = summed(on, [])
         plain = [] if any(not q.trivial for q, *_ in earlier) else [q for q in outer if not a <= q.x - place.x <= b]
         base, offsets = self.stencil(i, place, singular([q for q in outer if q not in plain] + later))
         hull = (base + offsets[0], base + offsets[-1])
-        held = plain + [q for q in beyond if q not in plain and spoils(q, hull)]
+        held = plain + [q for q in beyond if q not in plain and spoils(q, hull)] + near
         if earlier and any(on[0] * (q.x - place.x) < 0 for q in held):  # a later problem holds what earlier ones hold
             held += [q for *_, h in earlier for q in h if q not in held]
         return held
@@ -759,6 +802,12 @@ class Sites:
                 f" them one by one (rule 3), but at most {MAX_GROWTH} times keeps the errors of the rule small: a finer"
                 " grid or a lower order makes the terms smaller",
             )
+
+
+def end_reach(k: int, eps: float) -> float:
+    """The steps within which a range end of order k holds a far complex point: one rho steps away that u takes costs
+    about 10^max(0, k - 5) rho^-(k + 1) there, as measured at k up to 10 (spec 9.1)."""
+    return (10 ** max(0, k - 5) / eps) ** (1 / (k + 1))
 
 
 def polynomial(p: Power) -> bool:
