@@ -696,9 +696,18 @@ class Sites:
     def rule(self) -> Rule:
         """C from the weights of every site and the plain rule at left-out nodes, and T as points (spec 10)."""
         grid, h, n = self.grid, self.grid.h, self.grid.n
+        plain = self.plain()
+        if self.kernel.value is not None:  # before the weights, which a rejected plan would compute in vain
+            used = [(np.zeros(0, int), np.zeros(0, int))]  # the outputs and nodes where the terms count one by one
+            used += [
+                (np.full(len(s.offsets), s.output), s.base + np.array(s.offsets))
+                for s in self.sites
+                if s.term is not None
+            ]
+            used += [(i, j) for term, (i, j, _) in plain if term is not None]
+            self.check_value(np.concatenate([u[0] for u in used]), np.concatenate([u[1] for u in used]))
         rows, cols, vals = [np.zeros(0, int)], [np.zeros(0, int)], [np.zeros(0)]
         solved: dict[tuple[str, tuple[int, ...]], dict[tuple[int, ...], np.ndarray]] = {}
-        used = [(np.zeros(0, int), np.zeros(0, int))]  # the outputs and nodes where the terms count one by one
         for site in self.sites:
             key = (site.problem.key, site.offsets)
             if key not in solved:
@@ -708,9 +717,7 @@ class Sites:
             rows.append(np.full(len(nodes), site.output))
             cols.append(nodes)
             vals.append(h ** (1 + p) * self.logs(site, solved[key], nodes) * self.smooth(site, nodes))
-            if site.term is not None:
-                used.append((np.full(len(nodes), site.output), nodes))
-        for term, (i, j, share) in self.plain():
+        for term, (i, j, share) in plain:
             y, r = self.y[i], grid.r[j]
             with np.errstate(divide="ignore", over="ignore", invalid="ignore"):
                 v = (self.kernel(y, r) if term is None else term(y, r)) * self.data(r) * grid.map.dphi(grid.t[j])
@@ -721,10 +728,6 @@ class Sites:
             rows.append(i)
             cols.append(j)
             vals.append(h * share * v)
-            if term is not None:
-                used.append((i, j))
-        if self.kernel.value is not None:
-            self.check_value(np.concatenate([u[0] for u in used]), np.concatenate([u[1] for u in used]))
         corrections = sparse.coo_array(
             (np.concatenate(vals), (np.concatenate(rows), np.concatenate(cols))),
             shape=(n, n),
@@ -809,10 +812,15 @@ class Sites:
         grown = np.flatnonzero(growth > MAX_GROWTH)
         if grown.size:
             o = int(grown[0])
+            logs = self.kernel.homogeneous is not None and any(p.logs for t in self.kernel.terms for p in t.factors)
+            hint = (
+                "the kernel is homogeneous, so units in which the grid ends near r = 1 make its log terms smaller"
+                if logs
+                else "a finer grid or a lower order makes the terms smaller"
+            )
             raise ValueError(
                 f"at y = {self.y[o]:.6g} the terms reach {growth[o]:.3g} times value where the rule takes"
-                f" them one by one (rule 3), but at most {MAX_GROWTH} times keeps the errors of the rule small: a finer"
-                " grid or a lower order makes the terms smaller",
+                f" them one by one (rule 3), but at most {MAX_GROWTH} times keeps the errors of the rule small: {hint}",
             )
 
 

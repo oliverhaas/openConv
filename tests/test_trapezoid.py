@@ -494,6 +494,20 @@ def test_needed_lists_every_moment_rule_loads(monkeypatch, tmp_path):
     sites.rule()
 
 
+def test_rule_checks_value_before_it_computes_a_moment(monkeypatch, tmp_path):
+    """With the memory, the files and the rows emptied, terms that outgrow value fail before any moment is computed."""
+    monkeypatch.setenv("OPENCONV_CACHE_DIR", str(tmp_path))
+    monkeypatch.setattr(cache, "_MEMO", {})
+    monkeypatch.setattr(tables, "_ROWS", {})
+
+    def fail(problem):
+        raise AssertionError(f"computed before the check: {problem}")
+
+    monkeypatch.setattr(cache, "work", fail)
+    with pytest.raises(ValueError, match="times value"):
+        Sites(builtin.thin_disc(), grids.Log(r0=1e-6, h=1 / 4, n=112)).rule()
+
+
 @pytest.mark.parametrize("order", [0, K])
 @pytest.mark.parametrize(
     ("kernel", "options", "message"),

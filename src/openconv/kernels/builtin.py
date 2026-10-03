@@ -3,7 +3,7 @@
 import math
 
 import numpy as np
-from scipy.special import gammaln, hyp0f1, ive, rgamma
+from scipy.special import ellipkm1, gammaln, hyp0f1, ive, rgamma
 
 from openconv.checks import as_float, count, positive, real
 from openconv.kernels.terms import Kernel, Term, log, power
@@ -242,3 +242,32 @@ def screened_multipole(l: int, kappa: float) -> Kernel:  # noqa: E741
         Term(outer, power(-(m + 1), at=0), support="r > y"),
         value=value,
     )
+
+
+def thin_disc() -> Kernel:
+    """Kernel 20: 4r / (r + y) K(4ry / (r + y)^2), a log at y, with -(8r / (pi (r + y))) K(m1) as its coefficient.
+
+    Here m1 = ((r - y) / (r + y))^2 and K(m) = K(1 - m1). The rest is smooth at y, and value gives the kernel.
+    Its terms grow with log r, so units in which the grid ends near r = 1 keep them small (spec 13).
+    """
+
+    def moduli(y: np.ndarray, r: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """m1 and 1 - m1 = 4ry / (r + y)^2, each without the rounding of the other."""
+        s = r + y
+        return ((r - y) / s) ** 2, 4 * r * y / s**2
+
+    def coefficient(y: np.ndarray, r: np.ndarray) -> np.ndarray:
+        _, p = moduli(y, r)
+        return -8 * r / (math.pi * (r + y)) * ellipkm1(p)
+
+    def rest(y: np.ndarray, r: np.ndarray) -> np.ndarray:
+        m1, p = moduli(y, r)
+        with np.errstate(divide="ignore", invalid="ignore"):
+            smooth = np.where(m1 == 0, math.log(4), ellipkm1(m1) + ellipkm1(p) * np.log(m1) / math.pi)
+            return 4 * r / (r + y) * (smooth + 2 / math.pi * ellipkm1(p) * np.log(r + y))
+
+    def value(y: np.ndarray, r: np.ndarray) -> np.ndarray:
+        m1, _ = moduli(y, r)
+        return 4 * r / (r + y) * ellipkm1(m1)
+
+    return Kernel(Term(coefficient, log(at=lambda y: y)), Term(rest), value=value, homogeneous=0)

@@ -20,6 +20,7 @@ from openconv.kernels.builtin import (
     screened_multipole,
     soft_coulomb,
     stieltjes,
+    thin_disc,
 )
 from openconv.kernels.terms import Kernel, Power, Term, log, power
 
@@ -48,4 +49,5 @@ __all__ = [
     "screened_multipole",
     "soft_coulomb",
     "stieltjes",
+    "thin_disc",
 ]

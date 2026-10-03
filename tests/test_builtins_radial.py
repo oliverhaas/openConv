@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 import mpmath as mp
 import numpy as np
 import pytest
-from scipy.special import spherical_in, spherical_kn
+from scipy.special import ellipk, spherical_in, spherical_kn
 
 import openconv as oc
 from openconv.trapezoid import Sites
@@ -39,6 +39,7 @@ class Case:
     steps: dict[str, dict[int, float]]  # the coarse steps for the orders 2 and 6, past the data resolution
     tolerances: dict[str, tuple[float, float]]  # of the largest errors near the ends and away at order 10 and STEP_10
     thetas: tuple[float, ...] = THETAS
+    logs: int = 0  # log factors at y: the errors are divided by |log h|^logs (spec 14)
 
 
 def sph_i(n, x):
@@ -123,12 +124,35 @@ def screened(n, kappa):
     return reference
 
 
+def disc(c, y):
+    """The integral of 4r / (r + y) K(4ry / (r + y)^2) from 0 to c: the potential of a uniform disc of radius c."""
+    if y <= c:
+        return 4 * c * mp.ellipe((y / c) ** 2)
+    m = (c / y) ** 2
+    return 4 * y * (mp.ellipe(m) - (1 - m) * mp.ellipk(m))
+
+
+def across(f, y, a, b):
+    """The integral of f(y, d) over r = y + d from a to b, in d on each side of y, so that no node rounds onto y."""
+    return mp.quad(lambda d: f(y, -d), [0, y - a]) + mp.quad(lambda d: f(y, d), [0, b - y])
+
+
+def thin_disc_in_d(y, d):
+    """Kernel 20 at r = y + d, with K(m) = (pi / 2) / agm(1, sqrt(1 - m)) and sqrt(1 - m) = |d| / (r + y) exactly."""
+    r = y + d
+    return 4 * r / (r + y) * (mp.pi / 2) / mp.agm(1, abs(d) / (r + y))
+
+
 def exp_data(r):
     return np.exp(-r)
 
 
 def gauss_data(r):
     return np.exp(-(r**2))
+
+
+def ones(r):
+    return np.ones_like(r)
 
 
 def multipole_case(n, steps, tolerances):
@@ -218,6 +242,17 @@ CASES = {
         1.0,
         {"atomic": {2: 1 / 8, 6: 1 / 32}, "log": {2: 1 / 8, 6: 1 / 16}, "atomic_half": {2: 1 / 8, 6: 1 / 16}},
         {"atomic": (1e-10, 1e-11), "log": (1e-10, 1e-12), "atomic_half": (1e-10, 1e-11)},
+    ),
+    "thin_disc": Case(
+        oc.kernels.thin_disc(),
+        0,
+        ones,
+        lambda y, a, b: disc(b, y) - disc(a, y),
+        lambda y, a, b: across(thin_disc_in_d, y, a, b),
+        0.0,
+        {"log": {2: 1 / 8, 6: 1 / 8}},
+        {"log": (1e-14, 1e-14)},
+        logs=1,
     ),
 }
 
@@ -317,8 +352,9 @@ def order(coarse, fine):
             ),
             None,
         ),
+        (oc.kernels.thin_disc(), lambda y, r: 4 * r / (r + y) * ellipk(4 * r * y / (r + y) ** 2), 0),
     ],
-    ids=["stieltjes", "kramers_kronig", "multipole-0", "multipole-3", "screened-0", "screened-3"],
+    ids=["stieltjes", "kramers_kronig", "multipole-0", "multipole-3", "screened-0", "screened-3", "thin_disc"],
 )
 def test_builtins_are_their_formulas(kernel, formula, q):
     """kernel() gives value where the built-in has one, and by_terms the sum of the terms, which the sites use. k_l(x)
@@ -378,6 +414,17 @@ def test_screened_multipole_keeps_its_digits_where_the_bessels_overflow(l):  # n
     assert np.allclose(kernel.by_terms(y, r), exact, rtol=1e-11, atol=0)
 
 
+@pytest.mark.parametrize(("y", "r"), [(1.0, 1e16), (1e16, 1.0)])
+def test_thin_disc_stays_finite_where_its_modulus_rounds_to_1(y, r):
+    """At r / y = 1e+-16 the parameter ((r - y) / (r + y))^2 of the log's coefficient rounds to 1, where K is infinite.
+    The terms take K(1 - p) with p = 4ry / (r + y)^2 computed apart, so they stay finite and add up to the kernel."""
+    kernel = oc.kernels.thin_disc()
+    with mp.workdps(40):
+        exact = float(4 * r / (r + y) * mp.ellipk(4 * mp.mpf(r) * y / (mp.mpf(r) + y) ** 2))
+    assert abs(kernel(y, r) / exact - 1) < 1e-14
+    assert abs(kernel.by_terms(y, r) / exact - 1) < 1e-12
+
+
 @pytest.mark.parametrize("y", [0.3, 1.7])
 @pytest.mark.parametrize("name", CASES)
 def test_reference_agrees_with_quadrature(name, y):
@@ -388,7 +435,8 @@ def test_reference_agrees_with_quadrature(name, y):
 
 
 def errors(case, grid, h, k, theta):
-    """The largest errors near the grid start, near its end and away from both, relative to the output or to sum |K f|.
+    """The largest errors near the grid start, near its end and away from both, relative to the output or to sum |K f|
+    and divided by |log h|^logs (criterion 2).
 
     The outputs run from the grid start, y = 0 on the grids that reach it, to the grid end.
     """
@@ -405,6 +453,7 @@ def errors(case, grid, h, k, theta):
     size = np.where(np.isfinite(terms), terms, 0.0) @ (grid.h * grid.map.dphi(grid.t))
     got = conv.execute(rest if form else grid.r**case.zero * rest)[inside]
     error = np.abs(got - exact) / np.maximum(np.maximum(np.abs(exact), size), np.finfo(float).tiny)
+    error /= abs(math.log(h)) ** case.logs
     t = np.real(grid.map.inverse(y))
     start, end = t <= grid.t[0] + d, t >= grid.t[-1] - d
     return error[start].max(), error[end].max(), error[~(start | end)].max()

@@ -255,6 +255,12 @@ def twice_the_pole(y, r):
             r"at y = 0 the terms reach \S+ times value where the rule takes them one by one .* a finer grid or a lower order",
         ),
         (
+            (oc.kernels.thin_disc(), oc.grids.Log(r0=1e-6, h=1 / 4, n=112)),
+            {},
+            ValueError,
+            r"the terms reach \S+ times value .* the kernel is homogeneous, so units in which the grid ends near r = 1",
+        ),
+        (
             (oc.Kernel(oc.Term(lambda y, r: np.exp(-(y**2) - r**2)), difference=True), GRID),
             {},
             ValueError,
@@ -330,6 +336,7 @@ def twice_the_pole(y, r):
         "logs",
         "value",
         "value-growth",
+        "value-growth-units",
         "flags",
         "not-finite",
         "value-not-finite",
