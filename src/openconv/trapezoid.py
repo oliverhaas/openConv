@@ -360,7 +360,7 @@ class Sites:
         """The sites of one term with the guards first, or the range end that must guard a kink within a stencil.
 
         A site holds the outside points beyond its summed range, which the earlier one-sided sites cut (spec 9.1). A
-        range end other than a guard holds the distant points near it, and u takes them elsewhere (spec 10).
+        site at a range end holds the distant points near it, and a later problem those that its earlier sites hold.
         """
         lo, hi = span
         inner, outer, every = points
@@ -375,8 +375,12 @@ class Sites:
             a, b = summed(on, [(q.x - place.x, s) for q, s, *_ in earlier])
             beyond = [q for q in outer if not a <= q.x - place.x <= b]
             end = place.rank == END and place.x not in guards
-            near = self.near(place, on, span, distant) if end else []
-            held = self.end_held(i, place, on, earlier, (outer, beyond, later, near)) if end else beyond
+            near = self.near(place, on, span, distant) if len(on) == 1 else []
+            if end:
+                held = self.end_held(i, place, on, earlier, (outer, beyond, later, near))
+            else:
+                held = [*beyond, *near]
+                held += [q for *_, h in earlier for q in h if q in distant and q not in held]
             loose = [q for q in outer if q not in held] + later + [q for q in distant if q not in held]
             base, offsets = self.stencil(i, place, singular(loose))
             hull = (base + offsets[0], base + offsets[-1])

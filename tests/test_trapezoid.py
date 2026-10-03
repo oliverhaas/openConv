@@ -205,6 +205,48 @@ def test_range_ends_hold_far_complex_points_within_end_reach(grid, theta):
     assert pair_error(grid, 10.0, theta) < 1e-7  # 9.8e-9, and 1.2e-6 when the ends leave it in u
 
 
+def test_a_support_boundary_holds_far_complex_points_within_end_reach():
+    """Abel's y is a range end. The data pair +- i a lies 5.6 steps above the start of the Sinh line, beyond reach, and
+    the site at y holds it as grid ends do (spec 10)."""
+    grid = MAPPED[1]
+    a = 0.1 * np.sin(5.6 * grid.h)
+    got = apply(planned(ABEL, grid, theta=0.5, data=Form(power(-2, at=1j * a))), np.ones(grid.n))
+    y = grid.shifted(0.5).r
+    y, got = y[y < grid.r[-1]], got[y < grid.r[-1]]
+    s = np.hypot(y, a)
+    exact = 2 / s * np.arctan(np.sqrt(grid.r[-1] ** 2 - y**2) / s)
+    assert np.max(np.abs(got / exact - 1)) < 1e-8  # 4.1e-10, and 8.0e-6 when y leaves the pair in u
+
+
+@pytest.mark.parametrize(
+    ("data", "weight"),
+    [
+        (Form(power(1, at=0)), lambda r: r),
+        (Form(power(0.5, at=-0.05)), lambda r: mp.sqrt(r + 0.05)),
+        (Form(power(1, at=0), power(0.5, at=0.5)), lambda r: r * mp.sqrt(abs(r - 0.5))),
+    ],
+    ids=["data-point", "guard", "later-site"],
+)
+def test_data_points_and_guards_at_range_ends_hold_far_complex_points(data, weight):
+    """The start of the Sinh line holds a data point, or guards the one below it. The pair y +- i b lies 5.7 steps off
+    the axis, beyond reach, and the start holds it as plain range ends do, and so do the sites after it (spec 10)."""
+    grid = MAPPED[1]
+
+    def width(y):
+        return 5.7 * grid.h * grid.map.dphi(np.real(grid.map.inverse(y)))
+
+    kernel = Kernel(Term(1.0, power(-2, at=lambda y: y + 1j * width(y))))
+    got = apply(planned(kernel, grid, order=10, theta=0.5, data=data), np.exp(grid.r))
+    y = grid.shifted(0.5).r
+    inside = y < grid.r[-1]
+    worst = 0.0
+    for v, g in zip(y[inside], got[inside], strict=True):
+        b, breaks = width(v), sorted((grid.r[0], v, 0.5, grid.r[-1]))
+        exact = quad(lambda r, v=v, b=b: weight(r) * mp.exp(r) / ((r - v) ** 2 + b**2), *breaks)
+        worst = max(worst, abs(g / exact - 1))
+    assert worst < 1e-8  # at most 7.0e-10, and 1.8e-7 to 6.3e-6 when the start leaves the pair in u
+
+
 @pytest.mark.parametrize(("k", "steps"), [(2, 7.66e4), (6, 172.3), (10, 61.2)])
 def test_end_reach_is_where_a_complex_point_costs_eps_at_an_end(k, steps):
     """A complex point rho steps from a range end that leaves it in u costs about 10^max(0, k - 5) rho^-(k + 1)."""
