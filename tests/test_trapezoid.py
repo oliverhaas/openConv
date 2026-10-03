@@ -515,12 +515,16 @@ def test_rule_checks_value_before_it_computes_a_moment(monkeypatch, tmp_path):
         (
             Kernel(Term(1.0, power(-0.5, at=lambda y: y), power(-0.5, at=lambda y: -y)), support="r > y"),
             {},
-            r"diverges at y = 0: the exponents at r = 0 add up to -1: an output_shift such as output_shift=0\.5 moves",
+            (
+                r"diverges at y = 0: the exponents at r = 0 add up to -1: an output_shift such as output_shift=0\.5"
+                r" moves the outputs off the points, or, if the data vanish there, a declared zero such as"
+                r" data=oc\.Form\(oc\.power\(1, at=0\)\) makes it converge$"
+            ),
         ),
         (
             Kernel(Term(1.0, power(-0.6, at=lambda y: y))),
             {"theta": 0.5, "data": Form(power(-0.6, at=0.525))},
-            r"diverges at y = 0\.525: the exponents at r = 0\.525 add up to -1\.2: .* output_shift=0 moves",
+            r"diverges at y = 0\.525: the exponents at r = 0\.525 add up to -1\.2: .* moves the outputs off the points$",
         ),
         (
             Kernel(Term(1.0, power(-1.5, at=lambda y: y))),
@@ -531,8 +535,9 @@ def test_rule_checks_value_before_it_computes_a_moment(monkeypatch, tmp_path):
     ],
     ids=["meet-at-the-end", "meet-at-a-data-point", "alone", "constant-point"],
 )
-def test_divergent_output_suggests_a_shift_where_one_helps(kernel, options, message, order):
-    """A shift helps where the points that meet converge alone: kernel 13 at y = 0 as in spec 13, not a lone -3/2."""
+def test_divergent_output_suggests_a_shift_and_a_zero_of_the_data_where_they_help(kernel, options, message, order):
+    """A shift helps where the points that meet converge alone: kernel 13 at y = 0 as in spec 13, not a lone -3/2.
+    A zero of the data helps where only points of the kernel meet, not at a data point (spec 6.5)."""
     with pytest.raises(ValueError, match=message):
         Sites(kernel, GRID, order=order, **options)
 

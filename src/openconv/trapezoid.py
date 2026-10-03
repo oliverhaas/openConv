@@ -440,7 +440,8 @@ class Sites:
         distant: tuple[Place, ...],
     ) -> list[Place]:
         """The distant points that a range end holds: within end reach, in the range or past the end. The end corrects
-        its own terms of the trapezoidal sum, and those of a point in the range stay with the sum (spec 10)."""
+        its own terms of the trapezoidal sum, and those of a point in the range stay with the sum (spec 10). Distant
+        points lie beyond reach (positions()), so Problem.kind counts a held one at an end as a boundary."""
         lo, hi = span
         return [
             q
@@ -525,6 +526,12 @@ class Sites:
             alone = all(converges(Factor(p.alpha, odd=p.odd), on) for p, _ in groups[x])
             if x == i + self.shift and len(groups[x]) > 1 and alone:  # the points meet only at the output
                 hint = f": an output_shift such as output_shift={self.other} moves the outputs off the points"
+                if all(kernel for _, kernel in groups[x]):
+                    m = math.floor(-1 - place.factor.alpha) + 1
+                    hint += (
+                        ", or, if the data vanish there, a declared zero such as"
+                        f" data=oc.Form(oc.power({m}, at={place.sigma:.6g})) makes it converge"
+                    )
             elif (
                 x == i + self.shift
                 and x in (0, self.grid.n - 1)
