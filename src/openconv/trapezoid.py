@@ -24,6 +24,7 @@ if TYPE_CHECKING:
 EPS = 10 * np.finfo(float).eps
 MAX_EXP = math.log(np.finfo(float).max)  # e^u is finite below this
 SNAP = 1e-12  # in steps: points and nodes closer than this coincide (spec 10, step 7)
+NOISE = 4 * np.finfo(float).eps  # in steps, like SNAP: complex points move only by rounding, a move s costs s / lift
 DENOMINATOR = 1000  # an output shift within SNAP of a fraction with this denominator or less is that fraction
 MAX_GROWTH = 100  # terms over value at the nodes of an output: past 150, kernel 4 at order 6 loses to order 0
 KERNEL, DATA, KINK, END = 0, 1, 2, 3  # the ranks of sites: kernel points, data points, kinks, range ends (spec 9.1)
@@ -183,14 +184,14 @@ class Sites:
             out[power] = None
             if not np.isfinite(tau[i]):
                 continue
-            t = float(np.real(tau[i]))
+            t, lift = float(np.real(tau[i])), abs(float(np.imag(tau[i]))) / h
             x = (t - t0) / h
-            tol = SNAP * max(1.0, (abs(t) + abs(t0)) / h)
+            tol = (NOISE if lift else SNAP) * max(1.0, (abs(t) + abs(t0)) / h)
             on = Fraction(round(x * self.lattice), self.lattice)
             at = on if abs(x - on) <= tol else next((p for p in known if abs(x - p) <= tol), Fraction(x))
             if at not in known:
                 known.append(at)
-            point = (at, Fraction(abs(float(np.imag(tau[i]))) / h))
+            point = (at, Fraction(lift))
             if not far[i]:
                 out[power] = point
             elif point[1] and np.imag(sigma[i]):  # a real point off the axis stays in u (locate)

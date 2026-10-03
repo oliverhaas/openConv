@@ -235,6 +235,15 @@ def test_range_ends_leave_real_points_off_the_axis_in_u():
     assert held(ABEL, 1 / 32, 2, 257) == set()
 
 
+def test_a_complex_point_moves_to_a_node_only_by_rounding():
+    """On Log the Lorentzian's pair at the end node lies a^2 / 2 past it in t, 8e-12 steps at a = 1e-6, beyond rounding.
+    Moving it to the node would cost a / pi (spec 10, step 7)."""
+    grid = grids.Log(r0=math.exp(-6), h=1 / 16, n=97)
+    got = apply(planned(builtin.lorentzian(1e-6), grid), np.exp(grid.r))[-1]
+    exact = exp_lorentzian(grid.r[-1], 1e-6, grid.r[0], grid.r[-1]) * 1e-6 / math.pi
+    assert abs(got / exact - 1) < 1e-9  # 6.6e-11, and 3.2e-7 at the node
+
+
 def test_data_point_is_a_site_of_every_output():
     kernel = Kernel(Term(lambda y, r: 1 + (y - r) ** 2))
     got = apply(planned(kernel, GRID, data=Form(power(0.5, at=0.4))), poly(GRID.r, POLY[:3]))
