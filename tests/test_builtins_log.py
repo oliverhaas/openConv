@@ -1,4 +1,4 @@
-"""The built-in kernels 12 to 15 (spec Sections 3, 6.5 and 14): formulas, references and orders on Log and Atomic."""
+"""The built-in kernels 12 to 15 (spec Sections 3, 6.5 and 14): formulas, references and orders on their grids."""
 
 import math
 from dataclasses import dataclass
@@ -18,7 +18,7 @@ if TYPE_CHECKING:
 Y = np.array([[0.3], [1.1], [2.0]])
 R = np.array([[0.1, 0.7, 1.1, 1.6, 2.4]])
 NU, N = 0.25, 3
-TOP = 0.8  # the grids end at r = TOP or near it
+TOP = 0.8  # the Log and Atomic grids end at r = TOP or near it
 THETAS = (0.0, 0.5)
 STEP_10 = 1 / 32  # at order 10 the errors reach rounding before they settle to their order: they are held to tolerances
 ORIGIN = oc.grids.Uniform(h=0.1, n=13)  # a grid from r = 0, where cormack's pole and the points +-y meet at y = 0
@@ -59,8 +59,20 @@ CASES = {
         lambda y, r: 2 * r * (r + y) ** -0.5 * mp.exp(-(r**2)),
         gaussian,
         -0.5,
-        {"log": {2: 1 / 64, 6: 1 / 32}, "atomic": {2: 1 / 16, 6: 1 / 32}},
-        {"log": (1e-10, 1e-12), "atomic": (1e-10, 1e-12)},
+        {
+            "log": {2: 1 / 64, 6: 1 / 32},
+            "atomic": {2: 1 / 16, 6: 1 / 32},
+            "uniform": {2: 1 / 8, 6: 1 / 16},
+            "uniform_half": {2: 1 / 8, 6: 1 / 8},
+            "atomic_half": {2: 1 / 8, 6: 1 / 16},
+        },
+        {
+            "log": (1e-10, 1e-12),
+            "atomic": (1e-10, 1e-12),
+            "uniform": (1e-11, 1e-13),
+            "uniform_half": (1e-11, 1e-13),
+            "atomic_half": (1e-10, 1e-12),
+        },
     ),
     "abel_inverse_kernel": Case(
         oc.kernels.abel_inverse_kernel(),
@@ -68,8 +80,20 @@ CASES = {
         lambda y, r: (r + y) ** -0.5 * r * mp.exp(-(r**2)),
         lambda y, top: gaussian(y, top) / 2,
         -0.5,
-        {"log": {2: 1 / 64, 6: 1 / 32}, "atomic": {2: 1 / 16, 6: 1 / 32}},
-        {"log": (1e-10, 1e-12), "atomic": (1e-10, 1e-12)},
+        {
+            "log": {2: 1 / 64, 6: 1 / 32},
+            "atomic": {2: 1 / 16, 6: 1 / 32},
+            "uniform": {2: 1 / 8, 6: 1 / 16},
+            "uniform_half": {2: 1 / 8, 6: 1 / 8},
+            "atomic_half": {2: 1 / 8, 6: 1 / 16},
+        },
+        {
+            "log": (1e-10, 1e-12),
+            "atomic": (1e-10, 1e-12),
+            "uniform": (1e-11, 1e-13),
+            "uniform_half": (1e-11, 1e-13),
+            "atomic_half": (1e-10, 1e-12),
+        },
     ),
     "cormack": Case(
         oc.kernels.cormack(N),
@@ -77,8 +101,20 @@ CASES = {
         lambda y, r: 2 * r * mp.chebyt(N, y / r) * (r + y) ** -0.5 * r**N * mp.exp(-(r**2)),
         hermite,
         -0.5,
-        {"log": {2: 1 / 32, 6: 1 / 64}, "atomic": {2: 1 / 16, 6: 1 / 64}},
-        {"log": (1e-10, 1e-11), "atomic": (1e-10, 1e-12)},
+        {
+            "log": {2: 1 / 32, 6: 1 / 64},
+            "atomic": {2: 1 / 16, 6: 1 / 64},
+            "uniform": {2: 1 / 8, 6: 1 / 32},
+            "uniform_half": {2: 1 / 8, 6: 1 / 32},
+            "atomic_half": {2: 1 / 16, 6: 1 / 64},
+        },
+        {
+            "log": (1e-10, 1e-11),
+            "atomic": (1e-10, 1e-12),
+            "uniform": (1e-10, 1e-12),
+            "uniform_half": (1e-10, 1e-12),
+            "atomic_half": (1e-10, 1e-11),
+        },
     ),
     "erdelyi_kober": Case(
         oc.kernels.erdelyi_kober(NU),
@@ -86,8 +122,20 @@ CASES = {
         lambda y, r: 2 * r * (r + y) ** (NU - 1) / mp.gamma(NU) * mp.exp(-(r**2)),
         lambda y, top: mp.exp(-(y**2)) * mp.gammainc(NU, 0, top**2 - y**2, regularized=True),
         NU - 1,
-        {"log": {2: 1 / 32, 6: 1 / 32}, "atomic": {2: 1 / 16, 6: 1 / 32}},
-        {"log": (1e-10, 1e-13), "atomic": (1e-11, 1e-13)},
+        {
+            "log": {2: 1 / 32, 6: 1 / 32},
+            "atomic": {2: 1 / 16, 6: 1 / 32},
+            "uniform": {2: 1 / 8, 6: 1 / 16},
+            "uniform_half": {2: 1 / 8, 6: 1 / 16},
+            "atomic_half": {2: 1 / 8, 6: 1 / 8},
+        },
+        {
+            "log": (1e-10, 1e-13),
+            "atomic": (1e-11, 1e-13),
+            "uniform": (1e-11, 1e-13),
+            "uniform_half": (1e-11, 1e-13),
+            "atomic_half": (1e-11, 1e-13),
+        },
     ),
 }
 
@@ -97,17 +145,28 @@ def log_grid(h):
     return oc.grids.Log(r0=TOP * math.exp(-8), h=h, n=round(8 / h) + 1)
 
 
-def atomic_grid(h):
-    """The Atomic grid with r0 = 0.01 from r = 0 to about TOP, which spans 4.375 in t."""
-    return oc.grids.Atomic(r0=0.01, h=h, n=round(4.375 / h) + 1)
+def atomic_grid(h, t0=0.0):
+    """The Atomic grid with r0 = 0.01 from r = 0, or half a step from it, to about TOP: 4.375 in t."""
+    return oc.grids.Atomic(r0=0.01, h=h, n=round(4.375 / h) + 1, t0=t0)
 
 
-GRIDS = {"log": (log_grid, 1.0), "atomic": (atomic_grid, 0.5)}  # and the distance in t that counts as near an end
+def uniform_grid(h, start=0.0):
+    """The Uniform grid from r = 0, or half a step from it, over 2 in r."""
+    return oc.grids.Uniform(h=h, n=round(2 / h) + 1, start=start)
+
+
+GRIDS = {  # and the distance in t that counts as near an end
+    "log": (log_grid, 1.0),
+    "atomic": (atomic_grid, 0.5),
+    "uniform": (uniform_grid, 0.5),
+    "uniform_half": (lambda h: uniform_grid(h, h / 2), 0.5),
+    "atomic_half": (lambda h: atomic_grid(h, h / 2), 0.5),
+}
 
 
 def declared(case, grid):
-    """The data's zero at r = 0 as a form on Atomic grids, which reach r = 0, and no form on Log grids."""
-    return oc.Form(oc.power(case.zero, at=0)) if grid == "atomic" and case.zero else None
+    """The data's zero at r = 0 as a form on the grids that start at r = 0 or half a step from it, and no form on Log."""
+    return oc.Form(oc.power(case.zero, at=0)) if grid != "log" and case.zero else None
 
 
 @pytest.fixture(autouse=True, scope="module")
@@ -209,28 +268,32 @@ def test_reference_agrees_with_quadrature(name, y):
 def errors(case, grid, h, k, theta):
     """The largest errors near the grid start, near its end and away from both, relative to the output or to sum |K f|.
 
-    The outputs run from r > 0, where the exact result of cormack is 0, to the grid end.
+    The outputs run from the grid start, y = 0 on the grids that reach it, to the last one before the grid end. At y = 0
+    the result of cormack(3) is 0, and so is the rule's (spec 6.5).
     """
     make, d = GRIDS[grid]
     form, grid = declared(case, grid), make(h)
     conv = oc.Conv(case.kernel, grid, order=k, output_shift=theta, data=form)
-    inside = (conv.y > 0) & (conv.y < grid.r[-1])
+    inside = conv.y < grid.r[-1]
     y, f = conv.y[inside], grid.r**case.zero * np.exp(-(grid.r**2))
     with mp.workdps(30):
         top = mp.mpf(grid.r[-1])
         exact = np.array([float(case.reference(mp.mpf(v), top)) for v in y])
     size = np.abs(case.kernel(y[:, None], grid.r[None, :]) * f) @ (grid.h * grid.map.dphi(grid.t))
     got = conv.execute(np.exp(-(grid.r**2)) if form else f)[inside]
-    error = np.abs(got - exact) / np.maximum(np.abs(exact), size)
+    error = np.abs(got - exact) / np.maximum(np.maximum(np.abs(exact), size), np.finfo(float).tiny)
     t = np.real(grid.map.inverse(y))
     start, end = t <= grid.t[0] + d, t >= grid.t[-1] - d
     return error[start].max(), error[end].max(), error[~(start | end)].max()
 
 
-@pytest.fixture(scope="module", params=["log", pytest.param("atomic", marks=pytest.mark.slow)])
+@pytest.fixture(
+    scope="module",
+    params=["log", *(pytest.param(name, marks=pytest.mark.slow) for name in list(GRIDS)[1:])],
+)
 def grid(request):
     """A grid for kernels 12 to 15, after their moments on it are computed in parallel. Log is their natural grid, and
-    Atomic runs in the slow job (spec Section 14)."""
+    the others run in the slow job (spec Section 14)."""
     make, _ = GRIDS[request.param]
     plans = [(case, k, s) for case in CASES.values() for k, h in case.steps[request.param].items() for s in (h, h / 2)]
     plans += [(case, 10, STEP_10) for case in CASES.values()]

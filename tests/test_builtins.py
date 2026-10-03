@@ -1,7 +1,7 @@
 """The built-in kernels 1 to 11 (spec Sections 3, 6.5 and 14): formulas, references and orders on Uniform.
 
-In the slow job kernels 2 and 3 also run on a Sinh line and on Log and Atomic grids, where their complex points move
-with the output.
+In the slow job kernels 2 and 3 also run on a Sinh line and on radial Log, Atomic and Sinh grids, where their complex
+points move with the output.
 """
 
 import functools
@@ -35,7 +35,14 @@ LIFTED = {  # the bounds per line for (k, theta) at the lifts 1e-4 and 1: 5 time
     "sinh": {(2, 0.0): 1e-3, (2, 0.5): 1e-1, (6, 0.0): 1e-7, (6, 0.5): 1e-5, (10, 0.0): 1e-10, (10, 0.5): 1e-8},
 }
 A_RADIAL = 1e-3  # a and eps of kernels 2 and 3 on Log and Atomic grids, with the data f = 1
-RADIAL_10 = {0.0: 1e-11, 0.5: 1e-13}  # the bounds at order 10 and h = 1/16: 5 times the largest error, rounded up
+RADIAL_10 = {  # the bounds at order 10 and h = 1/16 per theta: 5 times the largest error, rounded up. On Sinh grids
+    # the Lorentzian's errors near the start reach 7.5e-13 with the outputs on nodes and 5.6e-13 between them.
+    "log": {0.0: 1e-11, 0.5: 1e-13},
+    "atomic": {0.0: 1e-11, 0.5: 1e-13},
+    "atomic_half": {0.0: 1e-11, 0.5: 1e-13},
+    "sinh": {0.0: 1e-11, 0.5: 1e-11},
+    "sinh_half": {0.0: 1e-11, 0.5: 1e-11},
+}
 
 
 @dataclass(frozen=True)
@@ -213,13 +220,25 @@ def log_grid(h):
     return oc.grids.Log(r0=0.8 * math.exp(-8), h=h, n=round(8 / h) + 1)
 
 
-def atomic_grid(h):
-    """The Atomic grid with r0 = 0.01 from r = 0 to about 0.8, which spans 4.375 in t."""
-    return oc.grids.Atomic(r0=0.01, h=h, n=round(4.375 / h) + 1)
+def atomic_grid(h, t0=0.0):
+    """The Atomic grid with r0 = 0.01 from r = 0, or half a step from it, to about 0.8: 4.375 in t."""
+    return oc.grids.Atomic(r0=0.01, h=h, n=round(4.375 / h) + 1, t0=t0)
+
+
+def sinh_grid(h, t0=0.0):
+    """The Sinh grid with r0 = 0.01 from r = 0, or half a step from it, to about 1: 5.3 in t. Its step in r grows from
+    0.01 h to about h, where the complex points lie 1e-3 / h steps from the axis."""
+    return oc.grids.Sinh(r0=0.01, h=h, n=round(5.3 / h) + 1, t0=t0)
 
 
 LINES = {"uniform": line, "sinh": sinh_line}
-RADIAL = {"log": (log_grid, 1.0), "atomic": (atomic_grid, 0.5)}  # and the distance in t that counts as near an end
+RADIAL = {  # and the distance in t that counts as near an end
+    "log": (log_grid, 1.0),
+    "atomic": (atomic_grid, 0.5),
+    "atomic_half": (lambda h: atomic_grid(h, h / 2), 0.5),
+    "sinh": (sinh_grid, 0.5),
+    "sinh_half": (lambda h: sinh_grid(h, h / 2), 0.5),
+}
 ONE = {  # the integral of kernel 2 or 3 at a times f = 1 over r from lo to hi
     "lorentzian": lambda y, a, lo, hi: (np.arctan((hi - y) / a) + np.arctan((y - lo) / a)) / np.pi,
     "soft_coulomb": lambda y, a, lo, hi: np.arcsinh((hi - y) / a) + np.arcsinh((y - lo) / a),
@@ -505,8 +524,8 @@ def radial_errors(name, grid, h, k, theta):
 
 @pytest.fixture(scope="module", params=[pytest.param(name, marks=pytest.mark.slow) for name in RADIAL])
 def radial_name(request):
-    """A Log or Atomic grid for kernels 2 and 3, after their moments on it are computed in parallel. Both run in the
-    slow job (spec Section 14)."""
+    """A radial grid for kernels 2 and 3, after their moments on it are computed in parallel. All run in the slow job
+    (spec Section 14)."""
     steps = [(1 / 8, 2), (1 / 16, 2), (1 / 8, 6), (1 / 16, 6), (1 / 16, 10)]
     prefetch(
         [
@@ -538,4 +557,4 @@ def test_complex_points_on_radial_grids_reach_order_k(name, radial_name, k, thet
 def test_complex_points_on_radial_grids_are_held_to_tolerances_at_order_10(name, radial_name, theta):
     """With the outputs on nodes the last output lies on the grid end, where rounding t costs 2/pi ulp(t) phi'(t) / 2a
     of the result."""
-    assert max(radial_errors(name, radial_name, 1 / 16, 10, theta)) < RADIAL_10[theta]
+    assert max(radial_errors(name, radial_name, 1 / 16, 10, theta)) < RADIAL_10[radial_name][theta]
