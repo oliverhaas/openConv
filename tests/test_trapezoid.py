@@ -532,8 +532,13 @@ def test_rule_checks_value_before_it_computes_a_moment(monkeypatch, tmp_path):
             r"diverges at y = 0\.025: .* add up to -1\.5$",
         ),
         (Kernel(Term(1.0, power(-1, at=0.5))), {}, r"diverges at y = 0: the exponents at r = 0\.5 add up to -1$"),
+        (
+            Kernel(Term(1.0, power(-1, at=lambda y: y)), support="r > y"),
+            {},
+            r"diverges at y = 0: the exponents at r = 0 add up to -1$",
+        ),
     ],
-    ids=["meet-at-the-end", "meet-at-a-data-point", "alone", "constant-point"],
+    ids=["meet-at-the-end", "meet-at-a-data-point", "alone", "constant-point", "range-end-at-every-output"],
 )
 def test_divergent_output_suggests_a_shift_and_a_zero_of_the_data_where_they_help(kernel, options, message, order):
     """A shift helps where the points that meet converge alone: kernel 13 at y = 0 as in spec 13, not a lone -3/2.

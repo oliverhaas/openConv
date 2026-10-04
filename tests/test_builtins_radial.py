@@ -373,6 +373,21 @@ def test_kramers_kronig_points_to_output_shift_at_the_grid_ends(grid):
         oc.Conv(case.kernel, make(1 / 8), order=6, data=declared(case, grid))
 
 
+@pytest.mark.parametrize("name", ["stieltjes", "multipole-0", "screened-0"])
+def test_point_at_r_0_points_to_output_shift_and_the_zero_at_y_0(name):
+    """From r = 0 at output_shift = 0, the kernel's point at r = 0 diverges alone at y = 0 where the data's zero is
+    undeclared: the other shift leaves it out of the summed range, and the zero makes it converge (spec 13)."""
+    with pytest.raises(
+        ValueError,
+        match=(
+            r"diverges at y = 0: the exponents at r = 0 add up to -1: an output_shift such as output_shift=0\.5 moves"
+            r" the outputs off the points, or, if the data vanish there, a declared zero such as"
+            r" data=oc\.Form\(oc\.power\(1, at=0\)\) makes it converge$"
+        ),
+    ):
+        oc.Conv(CASES[name].kernel, atomic_grid(1 / 8), order=6)
+
+
 @pytest.mark.parametrize(
     ("make", "value", "message"),
     [

@@ -524,14 +524,15 @@ class Sites:
                 return True
             hint = ""
             alone = all(converges(Factor(p.alpha, odd=p.odd), on) for p, _ in groups[x])
+            move = f": an output_shift such as output_shift={self.other} moves the outputs off the points"
+            if all(kernel for _, kernel in groups[x]):
+                m = math.floor(-1 - place.factor.alpha) + 1
+                move += (
+                    ", or, if the data vanish there, a declared zero such as"
+                    f" data=oc.Form(oc.power({m}, at={place.sigma + 0.0:.6g})) makes it converge"
+                )
             if x == i + self.shift and len(groups[x]) > 1 and alone:  # the points meet only at the output
-                hint = f": an output_shift such as output_shift={self.other} moves the outputs off the points"
-                if all(kernel for _, kernel in groups[x]):
-                    m = math.floor(-1 - place.factor.alpha) + 1
-                    hint += (
-                        ", or, if the data vanish there, a declared zero such as"
-                        f" data=oc.Form(oc.power({m}, at={place.sigma:.6g})) makes it converge"
-                    )
+                hint = move
             elif (
                 x == i + self.shift
                 and x in (0, self.grid.n - 1)
@@ -542,11 +543,32 @@ class Sites:
                     ": a principal value needs both sides of its point, and an output_shift such as"
                     f" output_shift={self.other} moves the outputs off the grid ends"
                 )
+            elif x == i + self.shift and self.leaves(i, index, groups[x]):
+                hint = move
             raise ValueError(
-                f"the integral diverges at y = {self.y[i]:.6g}: the exponents at r = {place.sigma:.6g}"
+                f"the integral diverges at y = {self.y[i]:.6g}: the exponents at r = {place.sigma + 0.0:.6g}"
                 f" add up to {float(place.factor.alpha):g}{hint}",
             )
         return False
+
+    def leaves(self, i: int, index: int, group: list[Declared]) -> bool:
+        """Whether, at the other output shift, no point of group lies on the summed range of term index at output i."""
+        x_y = i + Fraction(self.other)
+        lo, hi = self.span(self.kernel.terms[index], x_y)
+        h, t0 = self.grid.h, self.grid.t0
+        y = self.grid.map.phi(np.asarray(t0 + float(x_y) * h))
+        for p, _ in group:
+            sigma = complex(p.point(y))
+            with np.errstate(all="ignore"):
+                tau = complex(self.grid.map.inverse(np.asarray(sigma if sigma.imag else sigma.real)))
+            if np.isnan(tau):
+                return False
+            if sigma.imag or tau.imag or np.isinf(tau):
+                continue
+            x, tol = (tau.real - t0) / h, SNAP * max(1.0, (abs(tau.real) + abs(t0)) / h)
+            if lo - tol <= x <= hi + tol:
+                return False
+        return True
 
     def vanishes(self, i: int, index: int, span: tuple[Fraction, Fraction]) -> bool:
         """Whether the coefficient of a term is zero at output i on the ends, nodes and midpoints of its range."""
