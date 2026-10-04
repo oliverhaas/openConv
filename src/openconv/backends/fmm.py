@@ -74,16 +74,27 @@ class Tree:
         return self.start + (np.asarray(boxes) + 0.5) * self.w(level)
 
 
+def shape(n: int, p: int) -> tuple[int, int]:
+    """The depth of the tree for n points, about p per leaf, and the points per leaf on a layout."""
+    depth = int(math.log2(n / p)) if n > p else 0
+    return depth, -(-n // 2**depth)
+
+
+def root(layout: Layout, n: int, p: int) -> tuple[float, float]:
+    """Where the root box starts in t on a layout of n points, and its width: the kernel is taken within it."""
+    depth, size = shape(n, p)
+    return layout.t0 - (1 - layout.theta) / 2 * layout.h, 2**depth * size * layout.h
+
+
 def tree(points: Points, p: int) -> Tree:
     """About p points per leaf; on a layout the leaves hold whole steps, so that they share their pattern of points."""
     s, t = np.asarray(points.targets, float), np.asarray(points.sources, float)
     n = max(s.size, t.size)
-    depth = int(math.log2(n / p)) if n > p else 0
+    depth, size = shape(n, p)
     lay = points.layout
     if lay is not None:
-        size = -(-n // 2**depth)
         k = np.arange(n) // size
-        return Tree(depth, lay.t0 - (1 - lay.theta) / 2 * lay.h, 2**depth * size * lay.h, k, k, size)
+        return Tree(depth, *root(lay, n, p), k, k, size)
     lo, hi = min(s.min(), t.min()), max(s.max(), t.max())
     span = hi - lo if hi > lo else 1.0
     start, width = lo - 1e-9 * span, span * (1 + 2e-9)

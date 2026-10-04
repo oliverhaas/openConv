@@ -5,11 +5,12 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
-from openconv.backends import check, choose
+from openconv.backends import Layout, check, choose, fmm
 from openconv.backends.dense import NotFiniteError
 from openconv.checks import as_float, count, real
 from openconv.forms import Form
-from openconv.grids import Grid
+from openconv.grids import Grid, Log
+from openconv.kernels.fitted import Fitted
 from openconv.kernels.terms import Kernel
 from openconv.trapezoid import EPS, Sites
 
@@ -50,6 +51,8 @@ class Conv:
         _parity(parity)
         check(backend)
         self.output_grid = grid.shifted(theta)
+        if isinstance(kernel, Fitted):
+            kernel = _fit(kernel, grid, theta, order, eps)
         kernel.check_flags(_sample(self.output_grid.r, SAMPLES[0]), _sample(grid.r, SAMPLES[1]))
         sites = Sites(kernel, grid, order=order, theta=theta, eps=eps, data=data, result=result)
         rule = sites.rule()
@@ -67,6 +70,19 @@ class Conv:
         if f.ndim not in (1, 2) or f.shape[0] != self._n:
             raise ValueError(f"f must have shape (n,) or (n, m) with n = {self._n}, got shape {f.shape}")
         return self._backend.apply(f) + self._corrections @ f
+
+
+def _fit(kernel: Fitted, grid: Grid, theta: float, order: int, eps: float) -> Kernel:
+    """The kernel with s fitted between the ends of the FMM's root box, which holds every pair that the plan takes."""
+    if kernel.homogeneous is not None and not isinstance(grid, Log):
+        raise ValueError(
+            f"a homogeneous Fitted kernel needs a Log grid, got {type(grid).__name__}: s(log(r / y)) hides the point"
+            " r = 0 from the corrections, and other grids can come near it (spec 6.3). Declare the kernel with Kernel"
+            " and Term instead",
+        )
+    start, width = fmm.root(Layout(grid.t0, grid.h, theta), grid.n, fmm.order(eps))
+    ends = grid.map.phi(np.array([start, start + width]))
+    return kernel.fit(grid.r, (float(ends[0]), float(ends[1])), order)
 
 
 def _order(order: int, n: int) -> int:

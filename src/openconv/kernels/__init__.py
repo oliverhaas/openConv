@@ -22,9 +22,11 @@ from openconv.kernels.builtin import (
     stieltjes,
     thin_disc,
 )
+from openconv.kernels.fitted import Fitted
 from openconv.kernels.terms import Kernel, Power, Term, log, power
 
 __all__ = [
+    "Fitted",
     "Kernel",
     "Power",
     "Term",
