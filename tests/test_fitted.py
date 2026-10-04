@@ -2,6 +2,7 @@
 
 import math
 
+import mpmath as mp
 import numpy as np
 import pytest
 
@@ -17,6 +18,11 @@ ORDER = 10
 UNIFORM = oc.grids.Uniform(h=L / 300, n=301)
 SINH = oc.grids.Sinh(r0=0.01, h=1 / 16, n=86, t0=1 / 32)
 LOG = oc.grids.Log(r0=TOP * math.exp(-8), h=1 / 16, n=129)
+
+
+def multipole(l):  # noqa: E741
+    """s of r_<^l / r_>^(l + 1) = s(log(r / y)) / y: e^(-(l + 1/2) |x|) times the smooth e^(-x / 2)."""
+    return lambda x: np.exp(l * np.minimum(x, 0) - (l + 1) * np.maximum(x, 0))
 
 
 def abel():
@@ -39,17 +45,24 @@ CASES = {  # a built-in, the same kernel as a Fitted one, its grid and its outpu
         UNIFORM,
         (0.0, 0.5),
     ),
+    "causal_exponential_tail": (
+        oc.kernels.causal_exponential(0.5),
+        Fitted(lambda x: np.exp(-2 * x), difference=True, support="r < y", tail=2.0),
+        UNIFORM,
+        (0.0, 0.5),
+    ),
     "hilbert": (
         oc.kernels.hilbert(),
         Fitted(lambda x: np.full_like(x, -1 / math.pi), oc.power(-1, at=lambda y: y, odd=True), difference=True),
         UNIFORM,
         (0.5,),
     ),
+    "multipole": (oc.kernels.multipole(2), Fitted(multipole(2), homogeneous=-1, tail=2.5), LOG, (0.0, 0.5)),
     "abel": (oc.kernels.abel(), abel(), LOG, (0.0, 0.5)),
 }
 
 
-@pytest.mark.parametrize("name", ["gaussian", "causal_exponential", "abel"])
+@pytest.mark.parametrize("name", ["gaussian", "causal_exponential", "multipole", "abel"])
 def test_fitted_is_the_kernel_of_spec_6_3(name):
     builtin, kernel, _, _ = CASES[name]
     with np.errstate(divide="ignore", invalid="ignore"):
@@ -64,6 +77,8 @@ def test_fitted_is_the_kernel_of_spec_6_3(name):
         ((np.exp,), {}, ValueError, "a Fitted kernel needs difference=True or homogeneous=q, and not both"),
         ((np.exp,), {"difference": True, "homogeneous": 0}, ValueError, "needs difference=True or homogeneous=q"),
         ((np.exp, np.exp), {"difference": True}, TypeError, "factors of a term must come from power"),
+        ((np.exp,), {"difference": True, "tail": 0.0}, ValueError, "tail must be a positive finite number, got 0.0"),
+        ((np.exp,), {"difference": True, "tail": np.inf}, ValueError, "tail must be a positive finite number, got inf"),
         ((np.exp,), {"difference": True, "tol": 1e-17}, ValueError, "tol must be between machine epsilon"),
         ((np.exp,), {"difference": True, "tol": 0.1}, ValueError, "tol must be between machine epsilon .* got 0.1"),
         ((np.exp,), {"difference": True, "tol": "1e-10"}, ValueError, "tol must be between machine epsilon"),
@@ -109,6 +124,25 @@ def test_fitted_takes_a_numpy_chebyshev_series(theta):
     assert np.max(np.abs(got - expected)) / np.max(np.abs(expected)) < 1e-14
 
 
+def exponential_reference(y, kappa):
+    """The integral of exp(-kappa |y - r| - r^2) over r from 0 to L, in erfc, which keeps its digits at large kappa."""
+    below = mp.exp(-kappa * y) * (mp.erfc(kappa / 2 - min(y, L)) - mp.erfc(kappa / 2)) if y > 0 else 0
+    above = mp.exp(kappa * y) * (mp.erfc(max(y, 0) + kappa / 2) - mp.erfc(L + kappa / 2)) if y < L else 0
+    return mp.sqrt(mp.pi) / 2 * mp.exp(kappa**2 / 4) * (below + above)
+
+
+@pytest.mark.parametrize("theta", [0.0, 0.5])
+def test_fitted_with_a_tail_meets_the_exponential_reference(theta):
+    """s = e^(-2 |x|) has a kink at 0, which tail=2 takes out: the fit is of G = 1, and each side is a term."""
+    kernel = Fitted(lambda x: np.exp(-2 * np.abs(x)), difference=True, tail=2.0)
+    conv = oc.Conv(kernel, UNIFORM, order=ORDER, output_shift=theta)
+    inside = conv.y <= L
+    with mp.workdps(30):
+        exact = np.array([float(exponential_reference(mp.mpf(v), 2.0)) for v in conv.y[inside]])
+    got = conv.execute(np.exp(-(UNIFORM.r**2)))[inside]
+    assert np.max(np.abs(got / exact - 1)) < 1e-14
+
+
 FMM_GRID = oc.grids.Uniform(h=L / 999, n=1000)
 FMM_LOG = oc.grids.Log(r0=TOP * math.exp(-8), h=8 / 999, n=1000)
 
@@ -118,8 +152,11 @@ FMM_LOG = oc.grids.Log(r0=TOP * math.exp(-8), h=8 / 999, n=1000)
     [
         (Fitted(lambda x: np.exp(-2 * x**2), difference=True), FMM_GRID),
         (Fitted(lambda x: np.exp(-(x**2)), homogeneous=-1), FMM_LOG),
+        (Fitted(lambda x: np.exp(-2 * np.abs(x)), difference=True, tail=2.0), FMM_GRID),
+        (Fitted(lambda x: np.exp(-np.abs(x)) * np.cos(5 * x), difference=True, tail=1.0), FMM_GRID),
+        (Fitted(multipole(2), homogeneous=-1, tail=2.5), FMM_LOG),
     ],
-    ids=["gaussian", "log_gaussian"],
+    ids=["gaussian", "log_gaussian", "exponential", "oscillating", "multipole"],
 )
 def test_fitted_on_the_fmm_matches_dense(kernel, grid):
     expected, got = outputs(kernel, grid, 0.0, "dense"), outputs(kernel, grid, 0.0, "fmm")
@@ -161,7 +198,12 @@ def test_homogeneous_fitted_needs_a_log_grid():
         (
             Fitted(lambda x: np.exp(-2 * np.abs(x)), difference=True),
             UNIFORM,
-            "s is not smooth across x = 0 .* declare its kink at 0 with Kernel and Term",
+            "s is not smooth across x = 0 .* pass tail=kappa for a kink",
+        ),
+        (
+            Fitted(lambda x: 1 / np.cosh(x), difference=True, tail=1.0),
+            UNIFORM,
+            "is not smooth across x = 0 .* drop it for a smooth s",
         ),
         (
             Fitted(lambda x: np.where(x > 0, np.exp(-2 * x), 0.0), difference=True, support="r < y"),
@@ -173,6 +215,11 @@ def test_homogeneous_fitted_needs_a_log_grid():
         (Fitted(lambda x: np.exp(-np.abs(x - 1)), difference=True), UNIFORM, "s is not smooth near x = (1|0.99999)"),
         (Fitted(lambda x: np.exp(1j * x), difference=True), UNIFORM, "smooth returned complex values"),
         (Fitted(lambda _: np.ones(3), difference=True), UNIFORM, "smooth must return values of the shape of x"),
+        (
+            Fitted(lambda x: np.exp(-2 * np.abs(x)), oc.power(-1, at=lambda y: y, odd=True), difference=True, tail=2.0),
+            UNIFORM,
+            "the factor with exponent -1 at r = y diverges on each side alone",
+        ),
         (
             Fitted(lambda x: np.exp(-(x**2)), oc.power(1, at=0), difference=True),
             UNIFORM,
@@ -186,12 +233,14 @@ def test_homogeneous_fitted_needs_a_log_grid():
     ],
     ids=[
         "kink_at_0",
+        "smooth_with_tail",
         "cut_off",
         "not_finite",
         "jump",
         "kink",
         "complex",
         "shape",
+        "principal_value_with_tail",
         "flags",
         "float64",
     ],

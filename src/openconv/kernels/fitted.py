@@ -7,7 +7,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from openconv.checks import as_float, real
+from openconv.checks import as_float, positive, real
 from openconv.kernels.terms import Kernel, Power, Term
 
 DEGREE = 24  # Chebyshev coefficients that a panel keeps
@@ -98,19 +98,21 @@ class Declared:
 class Fitted(Kernel):
     """s(y - r) prod F_c, or y^(q - sum alpha_c) s(log(r / y)) prod F_c, with s from a vectorized black box (spec 6.3).
 
-    The plan fits s at plan time and never calls it again.
+    The plan fits s at plan time and never calls it again; tail=kappa declares a kink s = G(x) e^(-kappa |x|).
     """
 
     smooth: Smooth
+    tail: float | None
     tol: float
 
-    def __init__(
+    def __init__(  # noqa: PLR0913
         self,
         smooth: Smooth,
         *factors: Power,
         difference: bool = False,
         homogeneous: float | None = None,
         support: str = "all",
+        tail: float | None = None,
         tol: float = 1e-14,
     ) -> None:
         if not callable(smooth):
@@ -118,11 +120,13 @@ class Fitted(Kernel):
         super().__init__(Term(0.0, *factors), support=support, difference=difference, homogeneous=homogeneous)
         if self.difference == (self.homogeneous is not None):
             raise ValueError("a Fitted kernel needs difference=True or homogeneous=q, and not both (spec 6.3)")
+        kappa = None if tail is None else positive("tail", tail)
         if not (real(tol) and MACHINE <= as_float("tol", tol) <= MAX_TOL):
             raise ValueError(f"tol must be between machine epsilon ({MACHINE:.3g}) and {MAX_TOL:g}, got {tol!r}")
         power = None if self.homogeneous is None else self.homogeneous - sum(p.alpha for p in factors)
         object.__setattr__(self, "terms", (Term(Declared(smooth, power), *factors),))
         object.__setattr__(self, "smooth", smooth)
+        object.__setattr__(self, "tail", kappa)
         object.__setattr__(self, "tol", float(tol))
 
     def fit(self, r: np.ndarray, ends: tuple[float, float], order: int) -> Kernel:
@@ -143,10 +147,19 @@ class Fitted(Kernel):
         step, reach = float(steps.min()), (order + 1) * float(steps.max())
         wide = max(extent, reach)
         lo, hi = -wide if inner[-1] else -reach, wide if inner[1] else reach
-        _check_across(self.smooth, reach, step, (0.0, 0.0), self.tol, _hint(both=inner[1] and inner[-1]))
-        panels = fit_panels(self.smooth, (lo, hi), step, (0.0, 0.0), self.tol)
-        term = Term(Piece(panels, 0.0, lo, hi, power), *factors)
-        return Kernel(term, support=self.support, difference=self.difference, homogeneous=self.homogeneous)
+        kappa = self.tail or 0.0
+        if kappa and inner[1] and inner[-1]:
+            _check_pieces(factors, r)
+        # g = s e^(kappa |x|) on the sides in the support; on a side outside it, the other side's e^(kappa |x|) goes on
+        rates = (kappa if inner[1] else -kappa, kappa if inner[-1] else -kappa)
+        _check_across(self.smooth, reach, step, rates, self.tol, _hint(kappa, both=inner[1] and inner[-1]))
+        panels = fit_panels(self.smooth, (lo, hi), step, rates, self.tol)
+        if not kappa:
+            terms = [Term(Piece(panels, 0.0, lo, hi, power), *factors)]
+        else:
+            terms = [Term(Piece(panels, kappa, -reach, hi, power), *factors, support=plus)] if inner[1] else []
+            terms += [Term(Piece(panels, -kappa, lo, reach, power), *factors, support=minus)] if inner[-1] else []
+        return Kernel(*terms, support=self.support, difference=self.difference, homogeneous=self.homogeneous)
 
 
 def _power(term: Term) -> float | None:
@@ -157,11 +170,25 @@ def _power(term: Term) -> float | None:
     return declared.power
 
 
-def _hint(*, both: bool) -> str:
+def _hint(kappa: float, *, both: bool) -> str:
     """What makes s smooth across 0, for a support with both sides of 0 or one."""
     if not both:
         return "pass s with its smooth continuation past 0, outside the support"
-    return "declare its kink at 0 with Kernel and Term (spec 6.2, rule 5)"
+    if kappa:
+        return "tail=kappa needs s = G(x) e^(-kappa |x|) with G smooth across 0, so drop it for a smooth s"
+    return "pass tail=kappa for a kink e^(-kappa |x|) there"
+
+
+def _check_pieces(factors: tuple[Power, ...], r: np.ndarray) -> None:
+    """With a tail, each side of r = y is a term of its own, on which a factor at y must be integrable."""
+    for p in factors:
+        with np.errstate(all="ignore"):
+            at_y = bool(np.all(p.point(r) == r))
+        if at_y and p.alpha <= -1:
+            raise ValueError(
+                f"with tail, a Fitted kernel fits each side of r = y as a term of its own, and the factor with exponent"
+                f" {p.alpha:g} at r = y diverges on each side alone: declare the kernel with Kernel and Term instead",
+            )
 
 
 def _values(smooth: Smooth, x: np.ndarray) -> np.ndarray:
@@ -247,9 +274,11 @@ def _check_across(  # noqa: PLR0913, PLR0917
         if _resolved(g, np.array([-w]), np.array([w]), tol, step / FINE, least)[1][0]:
             return
         w /= 2
+    weight = {(True, True): " e^(tail |x|)", (True, False): " e^(tail x)", (False, True): " e^(-tail x)"}
     raise ValueError(
-        "s is not smooth across x = 0 on the scale of the grid steps, where the stencils at r = y take each side's fit"
-        f" past 0 (spec 6.2, rule 4): {hint}, or refine the grid for features narrower than a step",
+        f"s{weight.get((rates[0] > 0, rates[1] > 0), '')} is not smooth across x = 0 on the scale of the grid steps,"
+        f" where the stencils at r = y take each side's fit past 0 (spec 6.2, rule 4): {hint}, or refine the grid for"
+        " features narrower than a step",
     )
 
 
