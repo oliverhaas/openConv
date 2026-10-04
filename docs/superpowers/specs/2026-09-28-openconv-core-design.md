@@ -373,9 +373,12 @@ A black-box smooth part times declared factors, for the case "singular factor ti
 
 Here $F_c$ are the declared factors, with their points in $r$ as for `Kernel`.
 
-- **The fit.** At plan time, the plan fits $s$ with piecewise Chebyshev series on the range of offsets its grid needs, to relative accuracy `tol`, and keeps the fit. It fits each side of $0$ separately. After the fit, the black box is not called again.
-- **`smooth`.** Any vectorized callable, including a `numpy.polynomial.Chebyshev` series.
-- **`tail=kappa`.** States that $s$ decays like $e^{-\kappa \lvert x \rvert}$. The fit is then of $s(x)\, e^{\kappa \lvert x \rvert}$, which keeps its relative accuracy in the tail, and $\kappa$ is the FMM's exact shift rate.
+- **The fit.** At plan time, before it checks the declarations (Section 10, step 1), the plan fits $s$ with piecewise Chebyshev series on the offsets between points of the FMM's root box, which holds every point where the plan takes the kernel (Section 11), to relative accuracy `tol`, and keeps the fit. Each panel keeps 24 coefficients of the series through 48 samples at the Chebyshev points of the first kind. It is resolved when the other 24 fall below `tol` times its smallest sample, or its largest where the samples change sign, or below the rounding of the samples. The panels start $32 \sqrt{2}$ grid steps wide at $0$ and double outward, and the plan halves them until they are resolved. It fits each side of $0$ separately. The stencils at $r = y$ take each side's fit past $0$ (rule 4 of Section 6.2), so $s$ must be smooth across $0$ on the scale of the grid steps. After the fit, the black box is not called again.
+- **What the fit raises for** (Section 13). A panel that is not resolved at $1/1024$ of the smallest grid step raises, naming the point. Such a jump or kink of $s$ is a point the rule does not correct (rule 1 of Section 6.2), so it is declared as a factor, or the kernel with `Kernel` and `Term`. Features narrower than a step that the panels resolve pass, and a warning where the grid does not resolve $s$ comes with the other warnings of M4. The fit also raises where $s$ is not smooth across $0$, where the black box is not finite or returns complex values or another shape, and past $10^6$ panels.
+- **`smooth`.** Any vectorized callable, including a `numpy.polynomial.Chebyshev` series. It takes an array of offsets and returns real values of its shape, or a scalar. With a support on one side of $0$, $s$ comes with its smooth continuation past $0$, which the stencils at $r = y$ take.
+- **`tail=kappa`.** Declares a kink at $0$: $s(x) = G(x)\, e^{-\kappa \lvert x \rvert}$ with $G$ smooth across $0$, as for $e^{-\kappa \lvert x \rvert}$ and for $r_<^l / r_>^{l+1}$. The fit is of $G = s(x)\, e^{\kappa \lvert x \rvert}$, and each side of $0$ becomes a term with its own support (rule 5 of Section 6.2), whose coefficient continues past $0$ as $G(x)\, e^{\mp \kappa x}$. With a support on one side, $G$ continues past $0$ in the same way. A smooth $s$ with `tail` raises, since $G$ then has the kink, and so does a factor at $r = y$ with $\alpha \le -1$, which diverges on each side alone. The panels hold $s$ to `tol` relative to their smallest sample, so a smooth $s$ keeps its relative accuracy in the tail without `tail`. The FMM estimates its rates from samples, as for every kernel (Section 11).
+- **Grids.** Difference kernels plan on every grid. Homogeneous kernels plan on Log grids only, since $s\bigl(\log(r/y)\bigr)$ hides the behavior of the kernel at $r = 0$ from the corrections, and the other grids can come near it. From $r = 0$ the root box reaches $r \le 0$, where $\log(r/y)$ is not defined. With the fit on the offsets between grid points alone, `multipole(2)` declared as a `Fitted` kernel with `tail` on an Atomic grid from half a step has errors near the start of $1.2 \times 10^{-5}$ and $6.7 \times 10^{-5}$ at $k = 10$ and $h = 1/16$ ($\theta = 0$ and $\tfrac12$), and $5.7 \times 10^{-8}$ and $3.1 \times 10^{-7}$ at $h = 1/32$, against $1.4 \times 10^{-8}$, $6.1 \times 10^{-8}$, $2.3 \times 10^{-11}$ and $9.2 \times 10^{-11}$ for the built-in, which declares the zero $r^l$ at $r = 0$.
+- **Measured** (M4e, $k = 10$). Declared as `Fitted` kernels, the Gaussian on a Uniform and a Sinh grid, the causal exponential with and without `tail` and the Hilbert kernel on a Uniform grid, and kernel 18 with `tail` and the Abel kernel on a Log grid give the outputs of the built-ins to $1.7 \times 10^{-15}$. The exponential with `tail` meets an erfc reference to $1.6 \times 10^{-15}$, and the built-in to $1.0 \times 10^{-15}$. A `numpy.polynomial.Chebyshev` series gives the outputs of the kernel it stands for to $9.6 \times 10^{-16}$, and the FMM those of the dense sum to $1.9 \times 10^{-15}$ at $n = 1000$. The fits take 4 to 106 panels and at most 2 ms on the grids of the tests, and the Gaussian matches its built-in to $1.2 \times 10^{-15}$ on Sinh, Atomic and Log grids too.
 
 ### 6.4 Sampled kernels
 
@@ -630,7 +633,7 @@ Two parts of these tables come from other constructions, which the tests reprodu
 
 The planner runs in Python, once per `Conv`. It takes these steps:
 
-1. **Check** the inputs and declarations (Section 13).
+1. **Check** the inputs and declarations (Section 13). A `Fitted` kernel is fitted between the two, and the plan takes the fit from then on (Section 6.3).
 2. **Fold** the kernel if `parity` is set, and declare the mirrored points.
 3. **Apply the forms.** Data factors join every term, and the result factor divides every coefficient.
 4. **Map** every declared point of every output to $t$: $\tau = \varphi^{-1}(\sigma(y_i))$.
@@ -746,7 +749,8 @@ The merged FMM works as follows:
   - a kernel that is not finite where the rule evaluates it, with the message naming the $(y, r)$ and the cause: an undeclared point, an overflow of the coefficient or of a declared factor, a NaN, or a coefficient past its support where stencils reach (rule 4 of Section 6.2);
   - odd factors at complex points;
   - parity on a grid that does not allow it;
-  - for `Sampled`, the length of `values` and $\theta$ against parity.
+  - for `Sampled`, the length of `values` and $\theta$ against parity;
+  - for `Fitted`, at the fit (Section 6.3): a black box that is not finite on the offsets of the fit, or returns complex values or another shape; a point where the panels do not resolve $s$ at $1/1024$ of the smallest grid step, with the message naming the $x$; an $s$ that is not smooth across $0$ on the scale of the grid steps, with a hint for each case: a kink at $0$, which `tail` declares, a smooth $s$ with `tail`, and an $s$ cut off at $0$ with a support on one side; a factor at $r = y$ with $\alpha \le -1$ with `tail`; a homogeneous kernel on a grid other than Log.
 - **Divergent outputs.** An example is the inverse Abel kernel at $y = 0$ with $\theta = 0$, where the message suggests `output_shift=0.5`, or, if the data vanish there, a declared zero such as `data=oc.Form(oc.power(1, at=0))`. The message suggests another shift only where a shift helps: where points that converge alone meet at the output; where a principal value meets a grid end there, since it needs both sides of its point (kernels 10, 11 and 17 with $\theta = 0$); where the other shift leaves the points there out of the summed range (kernels 16, 18 and 19 at $y = 0$ on grids from $r = 0$). Where only kernel points meet the output, it also suggests the zero of the lowest order that makes the exponents there add up to more than $-1$, except at a principal value.
 - **Unmappable points:** a declared point that the map cannot send to $t$, and, outside v1, a real point that it sends off the axis within $R$ (Section 9.1).
 
@@ -759,6 +763,7 @@ Grids and kernels check their own parameters when they are made, and every count
 - at most 121 sets of weights at one site, one for each tuple of log powers of the site and the points it holds: two points with 10 log factors. Each further such point takes 11 times the weight problems (4125 for three points on 41 nodes);
 - $n \le 1000$ for `cormack`. Past about 1000, $r^n$ or $r^{1 - n}$ overflows on every grid that spans a factor of 4 in $r$.
 - $l \le 1000$ for `multipole` and `screened_multipole`. Past about 1000, $y^l$ or $r^{-(l + 1)}$ overflows on every grid that spans a factor of 4 in $r$.
+- at most $10^6$ panels in the fit of a `Fitted` kernel, 200 MB of coefficients.
 
 **Warnings.** Built-in kernels with a length scale that the corrections do not handle warn when the grid does not resolve it: the Gaussian, the exponentials and the screened multipole. The Lorentzian and the soft Coulomb kernel do not warn: math item 2 sets no bound on the distance of their points from the axis (check L). The accuracy tests set the thresholds. Kernel 4 at $k = 6$ needs $\kappa h \le 1/2$ for errors below $10^{-3}$ at the end outputs (Section 6.5), and the planner raises where its terms grow past 100 times the kernel. Kernel 18 at $k = 6$ on Log grids needs $l h \le 0.3$, since $(r/y)^l$ changes by $e^{l h}$ per step: its errors near the grid end reach $1.1$ to $1.7 \times 10^{-4}$ at $l h = 0.31$ and $1.9$ to $3.0 \times 10^{-6}$ at $0.16$ with $\theta = 0$, for $l = 5$, $10$ and $20$ alike (M4d). So it warns past $l h = 0.3$ as well.
 
@@ -784,7 +789,7 @@ Grids and kernels check their own parameters when they are made, and every count
 **Layer tests:**
 
 - grids: maps, inverses including complex ones, outputs, mirrored nodes;
-- kernels: flags, terms against `value`, built-in formulas against the references, and one kernel object in plans on two grids, unchanged by planning;
+- kernels: flags, terms against `value`, built-in formulas against the references, and one kernel object in plans on two grids, unchanged by planning; `Fitted` kernels against the built-ins they stand for, on the dense backend and the FMM, and with `tail` against a reference;
 - forms;
 - weight engine:
   - checks A to E and J as regression tests, with a sample in the default run and the full set in the slow job;
