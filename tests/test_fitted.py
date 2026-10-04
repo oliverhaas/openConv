@@ -115,6 +115,24 @@ def test_fitted_matches_the_builtin(name, theta):
     assert np.max(np.abs(got - expected)) / np.max(np.abs(expected)) < 1e-14
 
 
+@pytest.mark.parametrize(
+    ("builtin", "kernel", "grid"),
+    [
+        (
+            oc.kernels.causal_exponential(0.5),
+            Fitted(lambda x: np.exp(-2 * x), difference=True, support="r < y"),
+            oc.grids.Uniform(h=1.0, n=60),
+        ),
+        (oc.kernels.gaussian(0.5), Fitted(lambda x: np.exp(-2 * x**2), difference=True, tol=fitted.MACHINE), UNIFORM),
+    ],
+    ids=["steep", "machine_tol"],
+)
+def test_fitted_holds_s_to_rounding(builtin, kernel, grid):
+    """s steep across a coarse step, and tol at machine epsilon: the fit and its checks stop at the rounding of s."""
+    expected, got = outputs(builtin, grid, 0.0), outputs(kernel, grid, 0.0)
+    assert np.max(np.abs(got - expected)) / np.max(np.abs(expected)) < 1e-14
+
+
 @pytest.mark.parametrize("theta", [0.0, 0.5])
 def test_fitted_takes_a_numpy_chebyshev_series(theta):
     """Spec 6.3 names a numpy.polynomial.Chebyshev series as a black box: it plans as the kernel it stands for."""
@@ -201,6 +219,11 @@ def test_homogeneous_fitted_needs_a_log_grid():
             "s is not smooth across x = 0 .* pass tail=kappa for a kink",
         ),
         (
+            Fitted(lambda x: np.exp(-2 * np.abs(x)), difference=True),
+            oc.grids.Log(),
+            "s is not smooth across x = 0 .* pass tail=kappa for a kink",
+        ),
+        (
             Fitted(lambda x: 1 / np.cosh(x), difference=True, tail=1.0),
             UNIFORM,
             "is not smooth across x = 0 .* drop it for a smooth s",
@@ -230,9 +253,15 @@ def test_homogeneous_fitted_needs_a_log_grid():
             oc.grids.Uniform(h=6e306, n=30, start=-8.9e307),
             "the offsets x that the plan takes reach inf, beyond float64",
         ),
+        (
+            Fitted(lambda x: np.exp(-(x**2)), difference=True),
+            oc.grids.Uniform(h=1.0, n=30, start=1e17),
+            "steps of the grid round to 0 in float64 at r = 1e\\+17",
+        ),
     ],
     ids=[
         "kink_at_0",
+        "kink_at_0_underflow",
         "smooth_with_tail",
         "cut_off",
         "not_finite",
@@ -243,11 +272,21 @@ def test_homogeneous_fitted_needs_a_log_grid():
         "principal_value_with_tail",
         "flags",
         "float64",
+        "coinciding",
     ],
 )
 def test_conv_rejects_fitted(kernel, grid, message):
     with pytest.raises(ValueError, match=message):
         oc.Conv(kernel, grid)
+
+
+def test_fitted_plans_a_delay_that_vanishes_near_0():
+    """The check across 0 sees the bump at x = 50 on its wide panels, and s underflows on its narrow ones."""
+    s = lambda x: np.exp(-(((x - 50) / 1.5) ** 2))  # noqa: E731
+    grid = oc.grids.Sinh(r0=0.5, h=0.04, n=200)
+    declared = oc.Kernel(oc.Term(lambda y, r: s(y - r)), difference=True)
+    expected, got = outputs(declared, grid, 0.0), outputs(Fitted(s, difference=True), grid, 0.0)
+    assert np.max(np.abs(got - expected)) / np.max(np.abs(expected)) < 1e-14
 
 
 def test_fit_stops_at_max_panels(monkeypatch):

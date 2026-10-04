@@ -28,7 +28,8 @@ type Smooth = Callable[[np.ndarray], np.ndarray]
 def _transform() -> np.ndarray:
     """Values at the SAMPLES Chebyshev points of the first kind to the coefficients of T_0 to T_(SAMPLES - 1)."""
     k = np.arange(SAMPLES)
-    c = 2 / SAMPLES * np.cos(np.outer(k, (2 * k + 1) * np.pi / (2 * SAMPLES)))
+    angles = np.outer(k, 2 * k + 1) % (4 * SAMPLES)  # reduced as integers: cos of the large angles loses digits
+    c = 2 / SAMPLES * np.cos(angles * np.pi / (2 * SAMPLES))
     c[0] /= 2
     return c
 
@@ -145,6 +146,11 @@ class Fitted(Kernel):
         inner = {1: self.support in ("all", plus), -1: self.support in ("all", minus)}  # the sides in the support
         steps = np.diff(u)
         step, reach = float(steps.min()), (order + 1) * float(steps.max())
+        if not step > 0:
+            raise ValueError(
+                f"steps of the grid round to 0 in float64 at r = {r[np.argmin(steps)]:.6g}, and the fit of s takes its"
+                " scale from the smallest step: shift or rescale the grid so that its points stay apart",
+            )
         wide = max(extent, reach)
         lo, hi = -wide if inner[-1] else -reach, wide if inner[1] else reach
         kappa = self.tail or 0.0
@@ -263,17 +269,23 @@ def _check_across(  # noqa: PLR0913, PLR0917
     tol: float,
     hint: str,
 ) -> None:
-    """Raises unless g is smooth across 0: resolved on one panel from -w to w, for some w from reach down to a step."""
-    w = reach
+    """Raises unless g is smooth across 0: resolved, or smooth to the rounding of its largest sample, on one panel from
+    -w to w for some w from reach down to a step, or vanishing on the narrowest. A panel whose samples lie below the
+    float64 range to tol says nothing, since a kink can hide between them."""
+    w, vanishes = reach, False
     while w >= step:
         x = w * NODES[None, :]
         exponent = np.where(x > 0, rates[0] * x, -rates[1] * x)
         g = _samples(smooth, x, exponent)
         with np.errstate(under="ignore"):
             least = TINY * np.exp(exponent.min(1))
-        if _resolved(g, np.array([-w]), np.array([w]), tol, step / FINE, least)[1][0]:
+        vanishes = bool(np.abs(g).max() * tol <= least[0])
+        rounding = np.abs((g @ TRANSFORM.T)[0, DEGREE:]).max() <= 8 * MACHINE * np.abs(g).max()
+        if not vanishes and (rounding or _resolved(g, np.array([-w]), np.array([w]), tol, step / FINE, least)[1][0]):
             return
         w /= 2
+    if vanishes:  # s vanishes around 0 on the scale of a step
+        return
     weight = {(True, True): " e^(tail |x|)", (True, False): " e^(tail x)", (False, True): " e^(-tail x)"}
     raise ValueError(
         f"s{weight.get((rates[0] > 0, rates[1] > 0), '')} is not smooth across x = 0 on the scale of the grid steps,"
