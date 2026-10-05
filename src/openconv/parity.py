@@ -1,20 +1,41 @@
-"""Parity (spec Section 7): data even or odd about r = 0, with the kernel folded onto the grid."""
+"""Parity (spec Section 7): data even or odd about r = 0, on the full line where the map is odd, else by a fold."""
 
+from collections import Counter
+from dataclasses import dataclass, replace
 from fractions import Fraction
 from typing import TYPE_CHECKING
 
 import numpy as np
+from scipy import sparse
 
-from openconv.grids import Grid, Log
+from openconv.grids import MAX_NODES, Grid, Log, Sinh, Uniform
 from openconv.kernels.terms import Kernel, Power, Term, inside
 from openconv.trapezoid import SNAP
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
+    from openconv.forms import Form
     from openconv.kernels.terms import Coefficient, Point
 
 PARITIES = {"even": 1, "odd": -1}
+
+
+@dataclass(frozen=True)
+class Parity:
+    """How a plan takes parity (spec 7): the grid it sums over, from node first for the outputs and from start in steps
+    for the range, the samples on it as mirror @ f, and the sign that folds the kernel."""
+
+    grid: Grid
+    first: int = 0
+    start: Fraction = Fraction(0)
+    mirror: sparse.csr_array | None = None
+    sign: int | None = None
+
+    @property
+    def negative(self) -> bool:
+        """Whether the plan evaluates the kernel at r < 0: on the full line, or at -r for the images of the fold."""
+        return self.mirror is not None or self.sign is not None
 
 
 def sign(parity: str | None) -> int | None:
@@ -24,6 +45,20 @@ def sign(parity: str | None) -> int | None:
     if not isinstance(parity, str) or parity not in PARITIES:
         raise ValueError(f"parity must be None, 'even' or 'odd', got {parity!r}")
     return PARITIES[parity]
+
+
+def resolve(kernel: Kernel, grid: Grid, parity: str | None, data: Form | None) -> Parity:
+    """The full line where the map is odd about r = 0 (Uniform and Sinh), else the kernel folded onto the grid. A kernel
+    on r > y only never reaches r < 0, and parity leaves it as it is."""
+    p = sign(parity)
+    if p is None:
+        return Parity(grid)
+    x0 = start(grid)
+    if not reaches(kernel):
+        return Parity(grid)
+    if isinstance(grid, (Uniform, Sinh)):
+        return mirrored(grid, x0, p, data)
+    return Parity(grid, start=x0, sign=p)
 
 
 def start(grid: Grid) -> Fraction:
@@ -42,6 +77,49 @@ def start(grid: Grid) -> Fraction:
     )
 
 
+def reaches(kernel: Kernel) -> bool:
+    """Whether the kernel reaches r < 0 from outputs y >= 0: a term on r > y only never does."""
+    return any(kernel.support_of(t) != "r > y" for t in kernel.terms)
+
+
+def mirrored(grid: Grid, x0: Fraction, parity: int, data: Form | None) -> Parity:
+    """The grid mirrored about r = 0, with its node first at the first node of the grid, and f on it as mirror @ f."""
+    epsilon = samples(parity, data)
+    n = grid.n
+    first = n - 1 if x0 == 0 else n
+    size = first + n
+    if size > MAX_NODES:
+        raise ValueError(f"parity on this grid doubles its nodes, to {size}, but a grid takes at most {MAX_NODES}")
+    t0 = float(-(first + x0) * grid.h)
+    full = replace(grid, n=size, start=t0) if isinstance(grid, Uniform) else replace(grid, n=size, t0=t0)
+    j = np.arange(n)
+    image = first - j if x0 == 0 else first - 1 - j
+    own = image == first + j  # the node at r = 0: even samples count once there, odd ones are zero
+    rows = np.concatenate([first + j, image[~own]])
+    cols = np.concatenate([j, j[~own]])
+    values = np.concatenate([np.where(own, (1 + epsilon) / 2, 1.0), np.full(np.count_nonzero(~own), float(epsilon))])
+    return Parity(full, first=first, mirror=sparse.csr_array((values, (rows, cols)), shape=(size, n)))
+
+
+def samples(parity: int, data: Form | None) -> int:
+    """The parity of the samples f / S: that of the data, times -1 per odd factor of the form at r = 0 (spec 8)."""
+    factors = () if data is None else data.factors
+    have, need = Counter(_key(p, 1) for p in factors), Counter(_key(p, -1) for p in factors)
+    if have != need:
+        p = next(p for p in factors if have[_key(p, -1)] < need[_key(p, -1)])
+        raise ValueError(
+            "with parity on a Uniform or Sinh grid the plan sums over the full line, so the data form must be even or"
+            f" odd too: its factor at r = {p.at} needs an equal factor at r = {_negative(p.at)}",
+        )
+    return -parity if sum(p.odd for p in factors if p.at == 0) % 2 else parity
+
+
+def _key(p: Power, side: int) -> tuple[float, bool, int, float, float]:
+    """The factor with its point at side times sigma, a complex pair by its real part and |imaginary part|."""
+    z = complex(p.point(np.zeros(())))  # a form's points are constant
+    return p.alpha, p.odd, p.logs, side * z.real + 0.0, abs(z.imag)
+
+
 def folded(kernel: Kernel, parity: int) -> Kernel:
     """K(y, r) + parity K(y, -r) on r >= 0 as terms: each term and its image, whose points lie at -sigma (spec 7).
 
@@ -49,8 +127,6 @@ def folded(kernel: Kernel, parity: int) -> Kernel:
     """
     terms = [Term(t.coefficient, *t.factors, support=kernel.support_of(t)) for t in kernel.terms]
     images = [image(t, parity) for t in kernel.terms if kernel.support_of(t) != "r > y"]
-    if not images:
-        return kernel
     value = None if kernel.value is None else _folded_value(kernel.value, kernel.support, parity)
     return Kernel(*terms, *images, value=value, homogeneous=kernel.homogeneous)
 

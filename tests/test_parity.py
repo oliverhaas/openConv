@@ -1,4 +1,5 @@
-"""Parity (spec Section 7): data even or odd about r = 0, with the kernel folded onto r > 0."""
+"""Parity (spec Section 7): data even or odd about r = 0, on the full line where the map is odd, else with the kernel
+folded onto r > 0."""
 
 import math
 
@@ -20,8 +21,12 @@ GRIDS = {  # grids that end past r = 6, where the data are below 1e-15
     "atomic_half": lambda h: oc.grids.Atomic(r0=1.0, h=h, n=round(2 / h) + 1, t0=h / 2),
     "mapped_half": lambda h: oc.grids.Mapped(np.sinh, np.cosh, np.arcsinh, h=h, n=round(2.5 / h) + 1, t0=h / 2),
     "log": lambda h: oc.grids.Log(r0=R0, h=h, n=round(9 / h) + 1),
+    "uniform": lambda h: oc.grids.Uniform(h=h, n=round(6.5 / h) + 1),
+    "uniform_half": lambda h: oc.grids.Uniform(h=h, n=round(6.5 / h) + 1, start=h / 2),
+    "sinh": lambda h: oc.grids.Sinh(r0=1.0, h=h, n=round(2.5 / h) + 1),
+    "sinh_half": lambda h: oc.grids.Sinh(r0=1.0, h=h, n=round(2.5 / h) + 1, t0=h / 2),
 }
-STEPS = {"atomic": 1 / 32, "atomic_half": 1 / 32, "mapped_half": 1 / 32, "log": 1 / 16}  # h; the tests also take h/2
+STEPS = dict.fromkeys(GRIDS, 1 / 32) | {"log": 1 / 16}  # h; the tests also take h/2
 
 
 def data(sign, r):
@@ -56,6 +61,12 @@ CASES = {  # the kernel, its output shift, its value and the reference
         causal,
     ),
 }
+FULL_LINE = ["hilbert", "lorentzian"]  # the full line has no images, so the causal case adds nothing there
+
+
+def relative(got, exact):
+    """The largest error, relative to the largest exact value."""
+    return np.max(np.abs(got - exact)) / np.max(np.abs(exact))
 
 
 def gap(name, sign, y):
@@ -70,27 +81,44 @@ def gap(name, sign, y):
 
 def sites(kernel, grid, sign, **options):
     """The sites of a plan with parity, set up as Conv sets them up, for prefetch."""
-    return Sites(parity.folded(kernel, sign), grid, start=parity.start(grid), images=len(kernel.terms), **options)
+    line = parity.resolve(kernel, grid, NAMES[sign], None)
+    if line.sign is None:  # the full line
+        return Sites(kernel, line.grid, first=line.first, **options)
+    return Sites(parity.folded(kernel, line.sign), grid, start=line.start, images=len(kernel.terms), **options)
+
+
+def prefetched(grid, plans, names):
+    """The grid name, after the moments of the named cases on it are computed in parallel for the plans (k, h)."""
+    prefetch(
+        [
+            p
+            for kernel, theta, _, _ in (CASES[name] for name in names)
+            for k, h in plans
+            for p in sites(kernel, GRIDS[grid](h), 1, order=k, theta=theta).needed()
+        ],
+    )
+    return grid
 
 
 @pytest.fixture(
     scope="module",
     params=["atomic", "atomic_half", "log", pytest.param("mapped_half", marks=pytest.mark.slow)],
 )
-def grid(request):
-    """A grid of the accuracy tests, after the moments of their plans on it are computed in parallel. The default run
-    takes the Atomic and Log grids, the slow job also a Mapped one (spec Section 14)."""
+def fold(request):
+    """A grid where parity folds the kernel, at the steps h and h/2. The default run takes each kind of grid, the slow
+    job also a Mapped one (spec Section 14)."""
     h = STEPS[request.param]
-    plans = [(k, s) for k in (2, 6) for s in (h, h / 2)] + [(10, h / 2)]
-    prefetch(
-        [
-            p
-            for kernel, theta, _, _ in CASES.values()
-            for k, s in plans
-            for p in sites(kernel, GRIDS[request.param](s), 1, order=k, theta=theta).needed()
-        ],
-    )
-    return request.param
+    return prefetched(request.param, [(k, s) for k in (2, 6) for s in (h, h / 2)] + [(10, h / 2)], CASES)
+
+
+@pytest.fixture(
+    scope="module",
+    params=["uniform", "sinh_half", *(pytest.param(name, marks=pytest.mark.slow) for name in ("uniform_half", "sinh"))],
+)
+def full_line(request):
+    """A grid that parity takes onto the full line, at the step h/2. The default run takes one start of each kind of
+    grid, the slow job also the other one (spec Section 14)."""
+    return prefetched(request.param, [(k, STEPS[request.param] / 2) for k in (2, 6, 10)], FULL_LINE)
 
 
 def error(name, grid, sign, k, h):
@@ -101,26 +129,56 @@ def error(name, grid, sign, k, h):
     exact = reference(sign, conv.y)
     if grid == "log":
         exact -= [gap(name, sign, y) for y in conv.y]
-    return np.max(np.abs(conv.execute(data(sign, g.r)) - exact)) / np.max(np.abs(exact))
+    return relative(conv.execute(data(sign, g.r)), exact)
 
 
 @pytest.mark.parametrize("k", [2, 6])
 @pytest.mark.parametrize("sign", [1, -1], ids=["even", "odd"])
 @pytest.mark.parametrize("name", CASES)
-def test_fold_converges_at_order_k(name, grid, sign, k):
-    """Criterion 3: the order between the steps h and h/2, which the start sets, where the fold's mirrored points lie."""
-    h = STEPS[grid]
-    coarse, fine = error(name, grid, sign, k, h), error(name, grid, sign, k, h / 2)
+def test_parity_converges_at_order_k(name, fold, sign, k):
+    """Criterion 3: the order between the steps h and h/2, with the fold's mirrored points."""
+    h = STEPS[fold]
+    coarse, fine = error(name, fold, sign, k, h), error(name, fold, sign, k, h / 2)
     assert math.log2(coarse / fine) >= k - 0.3
 
 
 @pytest.mark.parametrize("sign", [1, -1], ids=["even", "odd"])
 @pytest.mark.parametrize("name", CASES)
-def test_fold_at_order_10(name, grid, sign):
-    assert error(name, grid, sign, 10, STEPS[grid] / 2) < 1e-11  # 5 times the largest error, up to a power of ten
+def test_parity_at_order_10(name, fold, sign):
+    assert error(name, fold, sign, 10, STEPS[fold] / 2) < 1e-11  # 5 times the largest error, up to a power of ten
 
 
-@pytest.mark.parametrize("grid", [GRIDS["atomic"](1 / 32), GRIDS["log"](1 / 16)], ids=["atomic", "log"])
+TOLERANCES = {2: 1e-8, 6: 1e-12, 10: 1e-12}  # 5 times the largest error at h/2, up to a power of ten
+
+
+@pytest.mark.parametrize("k", [2, 6, 10])
+@pytest.mark.parametrize("sign", [1, -1], ids=["even", "odd"])
+@pytest.mark.parametrize("name", FULL_LINE)
+def test_the_full_line_meets_its_tolerances(name, full_line, sign, k):
+    """Criterion 3 on the full line, which has no end at r = 0: the errors fall faster than order k, to rounding, so
+    they are held to tolerances at the step h/2 instead (spec Section 14)."""
+    assert error(name, full_line, sign, k, STEPS[full_line] / 2) < TOLERANCES[k]
+
+
+@pytest.mark.parametrize("sign", [1, -1], ids=["even", "odd"])
+@pytest.mark.parametrize("grid", ["uniform", "sinh"])
+def test_the_full_line_takes_the_principal_value_at_r_0(grid, sign):
+    """On the full line the output y = 0 has nodes on both sides of its point r = y, where a fold raises (spec 7). The
+    data F (R^2 - r^2) vanish at the ends r = -R and r = R, where a principal value has one side only."""
+    g = GRIDS[grid](1 / 16)
+    big = g.r[-1]
+    form = oc.Form(oc.power(1, at=big), oc.power(1, at=-big))
+    prefetch(sites(oc.kernels.hilbert(), g, sign, data=form).needed())  # a moment problem per output at each end
+    conv = oc.Conv(oc.kernels.hilbert(), g, parity=NAMES[sign], data=form)
+    y = conv.y
+    exact = (big**2 - y**2) * hilbert(sign, y) + (y if sign > 0 else 0.5) / math.sqrt(math.pi)
+    assert relative(conv.execute(data(sign, g.r)), exact) < 1e-5
+
+
+GRIDS_ABOVE = ["log", "uniform_half"]  # the fold, and openAbel's shift=0.5 on the full line
+
+
+@pytest.mark.parametrize("grid", [GRIDS[name](STEPS[name]) for name in GRIDS_ABOVE], ids=GRIDS_ABOVE)
 def test_parity_leaves_kernels_on_r_above_y_as_they_are(grid):
     """The mirror image of a term with support r > y is zero, since -r > y >= 0 holds nowhere."""
     f = np.exp(-(grid.r**2))
@@ -151,16 +209,63 @@ ATOMIC = oc.grids.Atomic(r0=1.0, h=0.05, n=61)
         ),
         ((oc.grids.Atomic(r0=1.0, h=0.05, n=61, t0=0.015),), {"parity": "odd"}, r"got Atomic with its first node at"),
         (
+            (oc.grids.Uniform(h=0.1, n=61),),
+            {"parity": "even", "data": oc.Form(oc.power(0.5, at=1.0))},
+            (
+                r"with parity on a Uniform or Sinh grid the plan sums over the full line, so the data form must be even"
+                r" or odd too: its factor at r = 1\.0 needs an equal factor at r = -1\.0$"
+            ),
+        ),
+        (
             (ATOMIC,),
             {"parity": "odd"},
             r"the integral diverges at y = 0: the exponents at r = 0 add up to -1: a principal value needs both sides",
         ),
     ],
-    ids=["name", "type", "uniform-start", "sinh-start", "atomic-start", "principal-value-at-the-start"],
+    ids=[
+        "name",
+        "type",
+        "uniform-start",
+        "sinh-start",
+        "atomic-start",
+        "unpaired-data-form",
+        "principal-value-at-the-start",
+    ],
 )
 def test_conv_rejects_parity(args, kwargs, message):
     with pytest.raises(ValueError, match=message):
         oc.Conv(oc.kernels.hilbert(), *args, output_shift=0.0, **kwargs)
+
+
+def test_parity_keeps_the_full_line_within_the_node_limit(monkeypatch):
+    """The full line of a grid with n nodes has 2n - 1 or 2n of them (spec 7)."""
+    monkeypatch.setattr(parity, "MAX_NODES", 100)
+    message = r"parity on this grid doubles its nodes, to 121, but a grid takes at most 100$"
+    with pytest.raises(ValueError, match=message):
+        oc.Conv(oc.kernels.lorentzian(A), oc.grids.Uniform(h=0.1, n=61), parity="even")
+
+
+@pytest.mark.parametrize(
+    ("grid", "far"),
+    [(oc.grids.Uniform(h=0.1, n=66), r"-6\.5"), (ATOMIC, r"-19\.0855")],
+    ids=["full-line", "fold"],
+)
+def test_parity_checks_the_kernel_flags_at_r_below_0(grid, far):
+    """Parity evaluates the kernel at r < 0 too, so its flags must hold there (spec 13). This one is a difference kernel
+    on r >= 0 only."""
+    kernel = oc.Kernel(oc.Term(lambda y, r: np.exp(-((y - np.abs(r)) ** 2))), difference=True)
+    with pytest.raises(ValueError, match=rf"difference=True does not hold: K\(0, {far}\) = "):
+        oc.Conv(kernel, grid, parity="even")
+
+
+@pytest.mark.parametrize("grid", ["uniform", "sinh"])
+def test_an_odd_factor_at_r_0_takes_even_samples_of_odd_data(grid):
+    """The data r e^{-r^2} as the form r, odd at r = 0, times the even samples e^{-r^2} (spec 8). With the Gaussian of
+    sigma = 1/2, g(y) = (2 y / 3) sqrt(pi / 3) e^{-2 y^2 / 3}."""
+    g = GRIDS[grid](STEPS[grid])
+    conv = oc.Conv(oc.kernels.gaussian(0.5), g, parity="odd", data=oc.Form(oc.power(1, at=0.0, odd=True)))
+    exact = 2 * conv.y / 3 * math.sqrt(math.pi / 3) * np.exp(-2 * conv.y**2 / 3)
+    assert relative(conv.execute(np.exp(-(g.r**2))), exact) < 1e-12
 
 
 @pytest.mark.parametrize(
@@ -183,8 +288,13 @@ def test_conv_rejects_parity(args, kwargs, message):
                 r" the kernel's point at r = -0\.001 there$"
             ),
         ),
+        (
+            oc.grids.Uniform(h=0.05, n=61),
+            0.5,
+            r"the integral diverges at y = 0\.025: the exponents at r = -0\.025 add up to -1$",
+        ),
     ],
-    ids=["atomic-from-0", "atomic", "log"],
+    ids=["atomic-from-0", "atomic", "log", "uniform"],
 )
 def test_parity_mirrors_points_at_minus_y_into_the_range(grid, theta, message):
     """Parity brings Stieltjes' point at r = -y into the range: the integral diverges at every output, at any shift."""
@@ -199,11 +309,12 @@ def test_homogeneous_fitted_rejects_parity():
 
 
 @pytest.mark.parametrize("sign", [1, -1], ids=["even", "odd"])
-def test_fitted_kernels_fold_like_the_built_ins(sign):
-    """The image of a Fitted term takes s(y + r), which the fit covers up to twice the far end (spec 6.3)."""
-    grid = GRIDS["atomic"](1 / 32)
+@pytest.mark.parametrize("name", ["atomic", "uniform", "sinh"])
+def test_fitted_kernels_take_parity_like_the_built_ins(name, sign):
+    """The fit covers the full line, or s(y + r) up to twice the far end for the fold's images (spec 6.3)."""
+    grid = GRIDS[name](1 / 32)
     f = data(sign, grid.r)
     fitted = oc.kernels.Fitted(lambda x: np.exp(-2 * x**2), difference=True)
     ours = oc.Conv(fitted, grid, parity=NAMES[sign]).execute(f)
     theirs = oc.Conv(oc.kernels.gaussian(0.5), grid, parity=NAMES[sign]).execute(f)
-    assert np.max(np.abs(ours - theirs)) / np.max(np.abs(theirs)) < 1e-14
+    assert relative(ours, theirs) < 1e-14

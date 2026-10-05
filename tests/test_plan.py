@@ -36,6 +36,12 @@ def conv():
 
 
 @pytest.fixture(scope="module")
+def mirror_conv():
+    """A plan with parity on a Uniform grid, which takes the samples onto the full line (spec 7)."""
+    return oc.Conv(RL, GRID, parity="even")
+
+
+@pytest.fixture(scope="module")
 def fmm_conv():
     """A plan above the dense limit of 2000 nodes, where "auto" takes the FMM."""
     return oc.Conv(RL, BIG)
@@ -89,7 +95,9 @@ def test_execute_reads_object_arrays_of_complex_numbers_as_complex128(conv, f):
     assert np.array_equal(got, conv.execute(np.asarray(f, complex)))
 
 
-def test_execute_takes_complex_data_and_columns(conv):
+@pytest.mark.parametrize("plan", ["conv", "mirror_conv"])
+def test_execute_takes_complex_data_and_columns(plan, request):
+    conv = request.getfixturevalue(plan)
     a, b = np.exp(GRID.r), np.cos(3 * GRID.r)
     z = conv.execute(a + 1j * b)
     assert z.dtype == np.complex128

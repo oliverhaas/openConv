@@ -1,7 +1,6 @@
 """The plan (spec Sections 5.3, 12 and 13): Conv checks its inputs and builds T and C once, and execute applies them."""
 
 import numbers
-from fractions import Fraction
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -49,25 +48,28 @@ class Conv:
             if form is not None and not isinstance(form, Form):
                 raise TypeError(f"{name} must be a Form or None, got {form!r}")
         order, theta, eps = _order(order, grid.n), _shift(output_shift), _eps(eps)
-        sign = mirrors.sign(parity)
         check(backend)
         self.output_grid = grid.shifted(theta)
-        start = Fraction(0) if sign is None else mirrors.start(grid)
+        line = mirrors.resolve(kernel, grid, parity, data)
         if isinstance(kernel, Fitted):
-            kernel = _fit(kernel, grid, theta, order, eps, folded=sign is not None)
-        kernel.check_flags(_sample(self.output_grid.r, SAMPLES[0]), _sample(grid.r, SAMPLES[1]))
+            kernel = _fit(kernel, line.grid, theta, order, eps, folded=line.sign is not None)
+        sources = _sample(grid.r, SAMPLES[1])
+        if line.negative:  # the flags must hold wherever the plan evaluates the kernel
+            sources = np.concatenate([-sources[::-1], sources])
+        kernel.check_flags(_sample(self.output_grid.r, SAMPLES[0]), sources)
         images = None
-        if sign is not None:  # the kernel folded onto the grid: each term and its mirror image (spec 7)
-            images, kernel = len(kernel.terms), mirrors.folded(kernel, sign)
+        if line.sign is not None:  # the kernel folded onto the grid: each term and its mirror image (spec 7)
+            images, kernel = len(kernel.terms), mirrors.folded(kernel, line.sign)
         sites = Sites(
             kernel,
-            grid,
+            line.grid,
             order=order,
             theta=theta,
             eps=eps,
             data=data,
             result=result,
-            start=start,
+            first=line.first,
+            start=line.start,
             images=images,
         )
         rule = sites.rule()
@@ -75,16 +77,17 @@ class Conv:
             self._backend = choose(backend, rule.points, eps)
         except NotFiniteError as err:
             raise sites.not_finite(err.target, err.source) from err
-        self._corrections = rule.corrections
+        self._mirror = line.mirror
+        self._corrections = rule.corrections if line.mirror is None else (rule.corrections @ line.mirror).tocsr()
         self._n = grid.n
         self.y = sites.y
 
     def execute(self, f: ArrayLike) -> np.ndarray:
-        """T f + C f for samples f of shape (n,) or (n, m), real or complex (spec Section 12)."""
+        """T f + C f for samples f of shape (n,) or (n, m), real or complex; parity takes f onto the full line first."""
         f = _samples(f)
         if f.ndim not in (1, 2) or f.shape[0] != self._n:
             raise ValueError(f"f must have shape (n,) or (n, m) with n = {self._n}, got shape {f.shape}")
-        return self._backend.apply(f) + self._corrections @ f
+        return self._backend.apply(f if self._mirror is None else self._mirror @ f) + self._corrections @ f
 
 
 def _fit(kernel: Fitted, grid: Grid, theta: float, order: int, eps: float, *, folded: bool) -> Kernel:  # noqa: PLR0913
