@@ -186,11 +186,12 @@ class Kernel:
         k = self(y, r)
         if self.difference:
             c = 0.25 * (max(y.max(), r.max()) - min(y.min(), r.min())) + 0.1
-            moved = self(y + c, r + c)
-            if (at := _mismatch(k, moved)) is not None:
+            ym, rm = y + c, r + c
+            here, moved = self(ym - c, rm - c), self(ym, rm)  # not K(y, r): y + c rounds, which moves y - r
+            if (at := _mismatch(here, moved)) is not None:
                 yi, rj = y[at[0], 0], r[0, at[1]]
                 raise ValueError(
-                    f"difference=True does not hold: K({yi:.6g}, {rj:.6g}) = {k[at]:.6g} "
+                    f"difference=True does not hold: K({yi:.6g}, {rj:.6g}) = {here[at]:.6g} "
                     f"but K({yi + c:.6g}, {rj + c:.6g}) = {moved[at]:.6g}",
                 )
         if self.homogeneous is not None:

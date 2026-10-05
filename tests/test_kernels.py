@@ -97,6 +97,14 @@ def test_flags_pass_where_rounding_moves_a_zero_of_the_kernel():
     Kernel(Term(1.0, log(at=lambda y: y)), difference=True).check_flags(r, r)
 
 
+@pytest.mark.parametrize("factor", [power(-1, at=lambda y: y, odd=True), log(at=lambda y: y)], ids=["pole", "log"])
+def test_difference_flag_passes_where_the_move_rounds_y_minus_r(factor):
+    """A true difference kernel passes on samples ten decades apart, mirrored to r < 0 as parity's are."""
+    r = np.array([1.0, 1e10])
+    y = np.exp(5 * np.log(10) / 799) * r  # half a step of h = 10 ln 10 / 799
+    Kernel(Term(1.0, factor), difference=True).check_flags(y, np.concatenate([-r[::-1], r]))
+
+
 @pytest.mark.parametrize(
     ("kernel", "message"),
     [
