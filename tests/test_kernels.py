@@ -91,6 +91,12 @@ def test_true_flags_pass_on_samples():
     abel.check_flags(y, r)
 
 
+def test_flags_pass_where_rounding_moves_a_zero_of_the_kernel():
+    """Near a zero of the kernel, rounding y - r moves its value by more than the value: that is no mismatch."""
+    r = np.arange(61) * 0.1
+    Kernel(Term(1.0, log(at=lambda y: y)), difference=True).check_flags(r, r)
+
+
 @pytest.mark.parametrize(
     ("kernel", "message"),
     [

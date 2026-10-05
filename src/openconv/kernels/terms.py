@@ -205,8 +205,11 @@ class Kernel:
 
 
 def _mismatch(a: np.ndarray, b: np.ndarray) -> tuple[int, int] | None:
-    """The first index where a and b are both finite and differ by more than the tolerance."""
+    """The first index where a and b are both finite and differ by more than the tolerance of their size."""
+    finite = np.isfinite(a) & np.isfinite(b)
+    size = np.abs(a[finite & (a != 0)])
+    floor = np.median(size) if size.size else 0.0  # near a zero of K, rounding moves K by more than its value
     with np.errstate(invalid="ignore"):
-        bad = np.isfinite(a) & np.isfinite(b) & (np.abs(a - b) > TOLERANCE * np.maximum(np.abs(a), np.abs(b)))
+        bad = finite & (np.abs(a - b) > TOLERANCE * np.maximum(np.maximum(np.abs(a), np.abs(b)), floor))
     where = np.argwhere(bad)
     return (int(where[0][0]), int(where[0][1])) if len(where) else None
