@@ -44,7 +44,8 @@ def terms(points: Points, rows: np.ndarray | None = None) -> np.ndarray:
     z, lay = points.toeplitz, points.layout
     if z is not None and lay is not None:
         j = np.arange(len(z.right))
-        return z.left[i, None] * np.asarray(z.core((j[None, :] - i[:, None] - lay.theta) * lay.h), float) * z.right
+        u = (j[None, :] - i[:, None] - lay.first - lay.theta) * lay.h
+        return z.left[i, None] * np.asarray(z.core(u), float) * z.right
     s, t = np.asarray(points.targets, float)[i], np.asarray(points.sources, float)
     scale = np.ones(s.size) if points.scale is None else np.asarray(points.scale, float)[i]
     return scale[:, None] * np.asarray(points.kernel(s[:, None], t[None, :]), float) * np.asarray(points.weights, float)

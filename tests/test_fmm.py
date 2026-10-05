@@ -157,7 +157,7 @@ def kept(points, rows):
         k = terms(points, rows)
         z, lay = points.toeplitz, points.layout
         if z is not None and lay is not None:
-            u = (np.arange(len(z.right))[None, :] - rows[:, None] - lay.theta) * lay.h
+            u = (np.arange(len(z.right))[None, :] - rows[:, None] - lay.first - lay.theta) * lay.h
             d = np.abs(z.core(u * (1 + delta)) - z.core(u * (1 - delta)))
             outer = np.abs(z.left[rows])[:, None] * np.abs(z.right)
         else:
@@ -414,6 +414,21 @@ def test_every_output_meets_criterion_4_on_the_built_ins(kernel, grid, theta):
     reference = Reference(points, f)
     for eps in (MACHINE, 1e-8):
         reference.check(FMM(points, eps).apply(f), eps)
+
+
+FIRST = {
+    "gaussian": (builtin.gaussian(0.05), UNIFORM, 0.25),
+    "hilbert": (builtin.hilbert(), UNIFORM, 0.5),
+    "abel": (builtin.abel(), LOG, 0.25),
+    "abel-sinh": (builtin.abel(), SINH, 0.25),
+}
+
+
+@pytest.mark.parametrize(("kernel", "grid", "theta"), FIRST.values(), ids=FIRST.keys())
+def test_outputs_from_a_later_node_meet_criterion_4(kernel, grid, theta):
+    """Parity takes the outputs from the right half of a mirrored grid (spec 7): the targets start at node first."""
+    points = Sites(kernel, grid, order=0, theta=theta, result=RESULT, first=N // 3).rule().points
+    assert_close(points, FMM(points, EPS), data(N))
 
 
 def test_pairs_outside_the_support_drop_out():

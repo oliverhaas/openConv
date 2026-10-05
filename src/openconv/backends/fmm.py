@@ -89,12 +89,11 @@ def root(layout: Layout, n: int, p: int) -> tuple[float, float]:
 def tree(points: Points, p: int) -> Tree:
     """About p points per leaf; on a layout the leaves hold whole steps, so that they share their pattern of points."""
     s, t = np.asarray(points.targets, float), np.asarray(points.sources, float)
-    n = max(s.size, t.size)
-    depth, size = shape(n, p)
     lay = points.layout
+    n = max(s.size + (0 if lay is None else lay.first), t.size)
+    depth, size = shape(n, p)
     if lay is not None:
-        k = np.arange(n) // size
-        return Tree(depth, *root(lay, n, p), k, k, size)
+        return Tree(depth, *root(lay, n, p), (lay.first + np.arange(s.size)) // size, np.arange(t.size) // size, size)
     lo, hi = min(s.min(), t.min()), max(s.max(), t.max())
     span = hi - lo if hi > lo else 1.0
     start, width = lo - 1e-9 * span, span * (1 + 2e-9)
@@ -452,13 +451,14 @@ class Slots:
         up, down = chebyshev.basis(dt / half), chebyshev.basis(ds / half)
         self.up = [up * np.exp(-lam * dt)[:, None] for lam in rates]
         self.down = [down * np.exp(lam * ds)[:, None] for lam in rates]
-        self.n, self.size, self.leaves = len(tree.source_boxes), size, 2**tree.depth
+        self.targets = slice(layout.first, layout.first + len(tree.target_boxes))
+        self.size, self.leaves = size, 2**tree.depth
 
     def moments(self, r: int, g: np.ndarray) -> np.ndarray:
         return np.einsum("kl,bkm->blm", self.up[r], _pad(g, self.leaves, self.size))
 
     def values(self, r: int, loc: np.ndarray) -> np.ndarray:
-        return np.einsum("kl,blm->bkm", self.down[r], loc).reshape(self.leaves * self.size, -1)[: self.n]
+        return np.einsum("kl,blm->bkm", self.down[r], loc).reshape(self.leaves * self.size, -1)[self.targets]
 
 
 class Scattered:
@@ -510,6 +510,7 @@ class Blocks:
     b: np.ndarray
     values: np.ndarray  # (pairs, size, size)
     leaves: int
+    targets: slice  # the places of the targets in the leaves
 
     def apply(self, g: np.ndarray) -> np.ndarray:
         size = self.values.shape[1]
@@ -517,7 +518,7 @@ class Blocks:
         if len(self.b):
             y = np.matmul(self.values, _pad(g, self.leaves, size)[self.b])
             out[self.boxes] = np.add.reduceat(y, self.starts, axis=0)
-        return out.reshape(self.leaves * size, -1)[: len(g)]
+        return out.reshape(self.leaves * size, -1)[self.targets]
 
 
 def blocks(points: Points, tree: Tree, near: Pairs) -> tuple[Blocks, Pair | None]:
@@ -525,23 +526,25 @@ def blocks(points: Points, tree: Tree, near: Pairs) -> tuple[Blocks, Pair | None
     order = np.lexsort(near[::-1])
     a, b = near[0][order], near[1][order]
     size, n = tree.size or 1, len(points.sources)
+    first, m = (0 if points.layout is None else points.layout.first), len(points.targets)
     s, t, w = (np.asarray(x, float) for x in (points.targets, points.sources, points.weights))
     k = np.arange(size)
     values = np.empty((len(a), size, size))
     for lo in range(0, len(a), CHUNK):
-        i, j = a[lo : lo + CHUNK, None] * size + k, b[lo : lo + CHUNK, None] * size + k
-        keep = (i < n)[:, :, None] & ((j < n) & (w[np.minimum(j, n - 1)] != 0))[:, None, :]
-        i, j = np.minimum(i, n - 1), np.minimum(j, n - 1)
+        i, j = a[lo : lo + CHUNK, None] * size + k - first, b[lo : lo + CHUNK, None] * size + k
+        keep = ((i >= 0) & (i < m))[:, :, None] & ((j < n) & (w[np.minimum(j, n - 1)] != 0))[:, None, :]
+        i, j = np.clip(i, 0, m - 1), np.minimum(j, n - 1)
         with np.errstate(all="ignore"):
             v = points.kernel(s[i][:, :, None], t[j][:, None, :])
         values[lo : lo + CHUNK] = np.where(keep, v, 0.0)
     rows, cols = (np.asarray(x, int) for x in points.left_out)
-    keys, held = _key(tree.depth, a, b), _key(tree.depth, rows // size, cols // size)
+    keys, held = _key(tree.depth, a, b), _key(tree.depth, (rows + first) // size, cols // size)
     kept = np.isin(held, keys)  # a pair outside the support drops out, and its terms are zero already
-    values[np.searchsorted(keys, held[kept]), rows[kept] % size, cols[kept] % size] = 0.0
+    values[np.searchsorted(keys, held[kept]), (rows[kept] + first) % size, cols[kept] % size] = 0.0
     pair, ii, jj = np.nonzero(~np.isfinite(values))
     boxes, starts = np.unique(a, return_index=True)
-    return Blocks(boxes, starts, b, values, 2**tree.depth), _first(a[pair] * size + ii, b[pair] * size + jj)
+    field = Blocks(boxes, starts, b, values, 2**tree.depth, slice(first, first + m))
+    return field, _first(a[pair] * size + ii - first, b[pair] * size + jj)
 
 
 @dataclass(frozen=True)
@@ -554,13 +557,14 @@ class Diagonals:
     left_out: sparse.csr_array  # minus the terms at the left-out pairs
     leaves: int
     size: int
+    targets: slice  # the places of the targets in the leaves
 
     def apply(self, g: np.ndarray) -> np.ndarray:
         padded = _pad(g, self.leaves, self.size)
         out = np.zeros_like(padded)
         for d, a, v in zip(self.d, self.a, self.values, strict=True):
             out[a] += np.matmul(v, padded[a + d])
-        return out.reshape(self.leaves * self.size, -1)[: len(g)] + self.left_out @ g
+        return out.reshape(self.leaves * self.size, -1)[self.targets] + self.left_out @ g
 
 
 def diagonals(points: Points, tree: Tree, near: Pairs) -> tuple[Diagonals, Pair | None]:
@@ -569,6 +573,7 @@ def diagonals(points: Points, tree: Tree, near: Pairs) -> tuple[Diagonals, Pair 
     if z is None or lay is None:
         raise ValueError("diagonals needs a Toeplitz form and a layout")
     size, n = tree.size or 1, len(points.sources)
+    first, m = lay.first, len(points.targets)
     w = np.asarray(points.weights, float)
     left_out = np.unique(np.asarray(points.left_out[0], np.int64) * n + points.left_out[1])  # a pair listed twice once
     rows, cols = left_out // n, left_out % n
@@ -583,8 +588,9 @@ def diagonals(points: Points, tree: Tree, near: Pairs) -> tuple[Diagonals, Pair 
                 float,
             )
         for i0, j0 in np.argwhere(~np.isfinite(v)):
-            i, j = at * size + i0, (at + e) * size + j0
-            i, j = i[(i < n) & (j < n)], j[(i < n) & (j < n)]
+            i, j = at * size + i0 - first, (at + e) * size + j0
+            on = (i >= 0) & (i < m) & (j < n)
+            i, j = i[on], j[on]
             kept = (w[j] != 0) & ~np.isin(i.astype(np.int64) * n + j, left_out)
             found += [(int(i[kept][0]), int(j[kept][0]))] if kept.any() else []
             v[i0, j0] = 0.0
@@ -592,10 +598,11 @@ def diagonals(points: Points, tree: Tree, near: Pairs) -> tuple[Diagonals, Pair 
         targets.append(at)
     keep = w[cols] != 0
     with np.errstate(all="ignore"):
-        u = np.asarray(z.core((cols[keep] - rows[keep] - lay.theta) * lay.h), float)
+        u = np.asarray(z.core((cols[keep] - rows[keep] - first - lay.theta) * lay.h), float)
     fin = np.isfinite(u)
-    minus = sparse.csr_array((-u[fin], (rows[keep][fin], cols[keep][fin])), shape=(n, n))
-    field = Diagonals(tuple(int(e) for e in np.unique(d)), tuple(targets), tuple(values), minus, 2**tree.depth, size)
+    minus = sparse.csr_array((-u[fin], (rows[keep][fin], cols[keep][fin])), shape=(m, n))
+    offsets = tuple(int(e) for e in np.unique(d))
+    field = Diagonals(offsets, tuple(targets), tuple(values), minus, 2**tree.depth, size, slice(first, first + m))
     return field, min(found, default=None)
 
 

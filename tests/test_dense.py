@@ -48,18 +48,20 @@ def test_scale_multiplies_each_target_row():
     assert np.array_equal(Dense(Points(S, T, W, kernel, NONE, scale=scale)).matrix, expected)
 
 
-def test_toeplitz_form_gives_the_values_by_index_difference():
-    """With a Toeplitz form the terms are left[i] core((j - i - theta) h) right[j], as the FMM computes them."""
+@pytest.mark.parametrize("first", [0, 2])
+def test_toeplitz_form_gives_the_values_by_index_difference(first):
+    """With a Toeplitz form the terms are left[i] core((j - first - i - theta) h) right[j], as the FMM computes them."""
 
     def unused(_s, _t):
         raise AssertionError("the dense backend evaluates the Toeplitz form")
 
     n, h, theta = 6, 0.1, 0.25
-    i = np.arange(n)
-    left, right = np.linspace(1.0, 2.0, n), np.linspace(0.5, 1.5, n)
+    i, j = np.arange(n - first), np.arange(n)
+    left, right = np.linspace(1.0, 2.0, n - first), np.linspace(0.5, 1.5, n)
     toeplitz = Toeplitz(np.cos, left, right, ())
-    pts = Points((i + theta) * h, i * h, right, unused, NONE, layout=Layout(0.0, h, theta), toeplitz=toeplitz)
-    expected = left[:, None] * np.cos((i[None, :] - i[:, None] - theta) * h) * right
+    layout = Layout(0.0, h, theta, first)
+    pts = Points((first + i + theta) * h, j * h, right, unused, NONE, layout=layout, toeplitz=toeplitz)
+    expected = left[:, None] * np.cos((j[None, :] - first - i[:, None] - theta) * h) * right
     assert np.array_equal(Dense(pts).matrix, expected)
 
 

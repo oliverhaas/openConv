@@ -691,6 +691,22 @@ def test_points_split_the_forms_and_phi_prime_off_the_kernel():
 
 
 @pytest.mark.parametrize(
+    ("kernel", "grid", "theta"),
+    [
+        (builtin.hilbert(), GRID, 0.5),
+        (builtin.abel(), LOG, 0.25),
+        (builtin.abel(), grids.Sinh(r0=0.5, h=0.05, n=30), 0.0),
+    ],
+    ids=["hilbert-uniform", "abel-log", "abel-sinh"],
+)
+def test_outputs_from_a_later_node_are_those_rows_of_the_plan(kernel, grid, theta):
+    """Parity takes the outputs from the right half of a mirrored grid (spec 7): node first on, the same rows."""
+    whole, part = (planned(kernel, grid, theta=theta, first=first) for first in (0, 8))
+    assert np.array_equal(part.corrections.toarray(), whole.corrections.toarray()[8:])
+    assert np.array_equal(Dense(part.points).matrix, Dense(whole.points).matrix[8:])
+
+
+@pytest.mark.parametrize(
     ("kernel", "support"),
     [
         (builtin.abel(), "r > y"),

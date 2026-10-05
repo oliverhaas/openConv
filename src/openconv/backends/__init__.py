@@ -20,16 +20,20 @@ type Curve = Callable[[np.ndarray], np.ndarray]
 
 @dataclass(frozen=True)
 class Layout:
-    """Targets at t0 + (i + theta) h and sources at t0 + j h, for i and j below n: the boxes share one basis."""
+    """Targets at t0 + (first + i + theta) h and sources at t0 + j h: the boxes share one basis.
+
+    Parity puts the targets on the right half of a mirrored grid, from its node first (spec 7).
+    """
 
     t0: float
     h: float
     theta: float
+    first: int = 0
 
 
 @dataclass(frozen=True)
 class Toeplitz:
-    """The same sum as left[i] core((j - i - theta) h) right[j]: shared operators, needs a layout (spec 11)."""
+    """The same sum as left[i] core((j - first - i - theta) h) right[j]: shared operators, needs a layout (spec 11)."""
 
     core: Curve
     left: np.ndarray

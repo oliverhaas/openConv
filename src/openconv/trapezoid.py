@@ -112,10 +112,12 @@ class Sites:
         eps: float = EPS,
         data: Form | None = None,
         result: Form | None = None,
+        first: int = 0,
         start: Fraction = Fraction(0),
         images: int | None = None,
     ) -> None:
-        """start: where the summed range starts, in steps; images: the first image term of a folded kernel (spec 7)."""
+        """Parity (spec 7): the outputs from node first on, the summed range from start in steps, and the image terms
+        of a folded kernel from index images on."""
         self.data = Form() if data is None else data
         self.result = Form() if result is None else result
         if self.data.extra:
@@ -124,8 +126,8 @@ class Sites:
         self.theta = theta
         self.shift, self.lattice = exact_shift(theta)
         self.other = "0" if self.shift == Fraction(1, 2) else "0.5"  # the output shift that hints suggest
-        self.ends, self.images = (start, Fraction(grid.n - 1)), images
-        self.targets = grid.t0 + (np.arange(grid.n) + theta) * grid.h
+        self.first, self.ends, self.images = first, (start, Fraction(grid.n - 1)), images
+        self.targets = grid.t0 + (first + np.arange(grid.n - first) + theta) * grid.h
         self.y = grid.map.phi(self.targets)
         with np.errstate(divide="ignore", invalid="ignore"):
             self.scale = 1 / self.result(self.y)
@@ -143,7 +145,7 @@ class Sites:
         self.located = {p: self.locate(p) for p in dict.fromkeys(p for d in self.declared for p, _ in d)}
         self.sites: list[Site] = []
         self.nodes: list[tuple[int, int, int, float]] = []  # output, node, term and share where C adds the plain rule
-        self.left = [self.output(i) for i in range(grid.n)]
+        self.left = [self.output(i) for i in range(grid.n - first)]
 
     def locate(self, power: Power) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         """The point in r and in t at every output, and where it is far: at infinite t, or off the real axis at order 0
@@ -183,7 +185,7 @@ class Sites:
         """The exact positions in steps of the points at output i with their lifts, None for far ones, and those of the
         far complex points, which range ends hold within end reach (spec 10, step 5)."""
         h, t0 = self.grid.h, self.grid.t0
-        known = [i + self.shift]
+        known = [self.at(i)]
         out: dict[Power, Point | None] = {}
         distant: dict[Power, Point] = {}
         for power, (sigma, tau, far) in self.located.items():
@@ -204,9 +206,13 @@ class Sites:
                 distant[power] = point
         return out, distant
 
+    def at(self, i: int) -> Fraction:
+        """The position of output i in steps."""
+        return self.first + i + self.shift
+
     def output(self, i: int) -> set[int]:
         """Finds the sites of output i, and returns the nodes that T leaves out for it (spec 10, steps 5 and 7)."""
-        n, x_y = self.grid.n, i + self.shift
+        n, x_y = self.grid.n, self.at(i)
         at, distant = self.positions(i)
         real = [x for x, lift in filter(None, at.values()) if not lift]
         left = {int(x) for x in self.ends if x.denominator == 1}
@@ -281,7 +287,7 @@ class Sites:
         A complex point in the range takes the node nearest Re tau as its site, which T leaves out (spec 10, step 5).
         A far one is distant: range ends hold it within end reach, and u takes it elsewhere.
         """
-        lo, hi = self.span(self.kernel.terms[index], i + self.shift)
+        lo, hi = self.span(self.kernel.terms[index], self.at(i))
         if lo >= hi:
             return
         at, distant = points
@@ -536,10 +542,10 @@ class Sites:
                     ", or, if the data vanish there, a declared zero such as"
                     f" data=oc.Form(oc.power({m}, at={place.sigma + 0.0:.6g})) makes it converge"
                 )
-            if x == i + self.shift and len(groups[x]) > 1 and alone:  # the points meet only at the output
+            if x == self.at(i) and len(groups[x]) > 1 and alone:  # the points meet only at the output
                 hint = move
             elif (
-                x == i + self.shift
+                x == self.at(i)
                 and x in self.ends
                 and self.kernel.support_of(self.kernel.terms[index]) == "all"
                 and converges(place.factor, (1, -1))
@@ -548,7 +554,7 @@ class Sites:
                     ": a principal value needs both sides of its point, and an output_shift such as"
                     f" output_shift={self.other} moves the outputs off the grid ends"
                 )
-            elif x == i + self.shift and self.leaves(i, index, groups[x]):
+            elif x == self.at(i) and self.leaves(i, index, groups[x]):
                 hint = move
             note = ""
             if self.images is not None and index >= self.images:
@@ -562,7 +568,7 @@ class Sites:
     def leaves(self, i: int, index: int, group: list[Declared]) -> bool:
         """Whether, at the other output shift, no point of group lies on the summed range of term index at output i,
         nor, under parity, the mirror image of a kernel's point on the range of its image term (spec 7)."""
-        x_y = i + Fraction(self.other)
+        x_y = self.first + i + Fraction(self.other)
         lo, hi = self.span(self.kernel.terms[index], x_y)
         h, t0 = self.grid.h, self.grid.t0
         y = self.grid.map.phi(np.asarray(t0 + float(x_y) * h))
@@ -771,7 +777,7 @@ class Sites:
             vals.append(h * share * v)
         corrections = sparse.coo_array(
             (np.concatenate(vals), (np.concatenate(rows), np.concatenate(cols))),
-            shape=(n, n),
+            shape=(len(self.y), n),
         )
         everywhere = set(range(n)).intersection(*self.left)
         with np.errstate(all="ignore"):
@@ -791,7 +797,7 @@ class Sites:
             (pairs[:, 0], pairs[:, 1]),
             scale=self.scale,
             curves=curves,
-            layout=Layout(grid.t0, h, self.theta),
+            layout=Layout(grid.t0, h, self.theta, self.first),
             toeplitz=self.toeplitz(weights, curves),
             support=supports.pop() if len(supports) == 1 else "all",
         )
