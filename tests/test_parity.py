@@ -187,6 +187,7 @@ def test_parity_leaves_kernels_on_r_above_y_as_they_are(grid):
 
 
 ATOMIC = oc.grids.Atomic(r0=1.0, h=0.05, n=61)
+LOG = oc.grids.Log(r0=R0, h=0.1, n=61)
 
 
 @pytest.mark.parametrize(
@@ -281,7 +282,7 @@ def test_an_odd_factor_at_r_0_takes_even_samples_of_odd_data(grid):
             ),
         ),
         (
-            oc.grids.Log(r0=R0, h=0.1, n=61),
+            LOG,
             0.0,
             (
                 r"the integral diverges at y = 0\.001: the exponents at r = 0\.001 add up to -1: parity mirrors"
@@ -291,7 +292,10 @@ def test_an_odd_factor_at_r_0_takes_even_samples_of_odd_data(grid):
         (
             oc.grids.Uniform(h=0.05, n=61),
             0.5,
-            r"the integral diverges at y = 0\.025: the exponents at r = -0\.025 add up to -1$",
+            (
+                r"the integral diverges at y = 0\.025: the exponents at r = -0\.025 add up to -1: parity sums over"
+                r" the full line, r < 0 included$"
+            ),
         ),
     ],
     ids=["atomic-from-0", "atomic", "log", "uniform"],
@@ -305,7 +309,7 @@ def test_parity_mirrors_points_at_minus_y_into_the_range(grid, theta, message):
 def test_homogeneous_fitted_rejects_parity():
     fitted = oc.kernels.Fitted(lambda x: 1 / (1 + x**2), homogeneous=-1)
     with pytest.raises(ValueError, match=r"parity folds K\(y, -r\) into the kernel, but a homogeneous Fitted kernel"):
-        oc.Conv(fitted, oc.grids.Log(r0=R0, h=0.1, n=61), parity="even")
+        oc.Conv(fitted, LOG, parity="even")
 
 
 @pytest.mark.parametrize("sign", [1, -1], ids=["even", "odd"])
@@ -318,3 +322,99 @@ def test_fitted_kernels_take_parity_like_the_built_ins(name, sign):
     ours = oc.Conv(fitted, grid, parity=NAMES[sign]).execute(f)
     theirs = oc.Conv(oc.kernels.gaussian(0.5), grid, parity=NAMES[sign]).execute(f)
     assert relative(ours, theirs) < 1e-14
+
+
+@pytest.mark.parametrize(
+    ("kernel", "sign", "y"),
+    [(oc.kernels.exponential(1.0), -1, r"0\.001"), (oc.kernels.multipole(1), 1, r"0\.403429")],
+    ids=["exponential-odd", "multipole-1-even"],
+)
+def test_the_fold_points_to_the_full_line_where_the_image_cancels_the_kernel(kernel, sign, y):
+    """Near r = 0 the image cancels the kernel: the odd fold of exponential(1) is about 2y e^{-r}, and its terms reach
+    1.5e3 times it at y = 0.001; the even fold of multipole(1) is zero on r < y (spec 7)."""
+    with pytest.raises(
+        ValueError,
+        match=(
+            rf"at y = {y} the terms reach .*: parity adds the kernel at -r, which cancels it here; on a Uniform or"
+            r" Sinh grid that starts at r = 0 or half a step from it, parity sums over the full line instead$"
+        ),
+    ):
+        oc.Conv(kernel, LOG, parity=NAMES[sign])
+
+
+def overflowing_below_0(_y, r):
+    with np.errstate(over="ignore"):
+        return np.exp(-800 * r)
+
+
+@pytest.mark.parametrize(
+    ("kernel", "grid", "sign", "message"),
+    [
+        (
+            oc.kernels.thin_disc(),
+            LOG,
+            1,
+            (
+                r"the kernel is NaN at y = 0\.001, r = -0\.001: parity takes the kernel at r < 0, so its coefficient"
+                r" must have a finite value there$"
+            ),
+        ),
+        (
+            oc.kernels.thin_disc(),
+            oc.grids.Uniform(h=0.1, n=61, start=0.05),
+            1,
+            (
+                r"the kernel is NaN at y = 0\.05, r = -0\.15: parity takes the kernel at r < 0, so its coefficient"
+                r" must have a finite value there$"
+            ),
+        ),
+        (
+            oc.Kernel(oc.Term(1.0, oc.power(124.25, at=300.0))),
+            GRIDS["atomic"](1 / 32),
+            1,
+            r"the factor with exponent 124\.25 at r = 300 overflows at y = 0, r = -5\.32019: start the grid farther",
+        ),
+        (
+            oc.Kernel(oc.Term(overflowing_below_0)),
+            ATOMIC,
+            1,
+            r"the kernel overflows at y = 0, r = -14\.6426: scale it into the range of float64$",
+        ),
+        (
+            oc.kernels.multipole(1),
+            oc.grids.Uniform(h=0.1, n=61),
+            1,
+            (
+                r"the kernel is not finite at y = 0, r = -0\.2, but it is at y = 0\.025: an output_shift such as"
+                r" output_shift=0\.5 moves the outputs off y = 0$"
+            ),
+        ),
+        (
+            oc.kernels.multipole(1),
+            ATOMIC,
+            -1,
+            r"the kernel is not finite at y = 0, r = 0, but it is at y = 0\.0125785: an output_shift such as",
+        ),
+    ],
+    ids=["nan", "nan-full-line", "factor", "overflow", "y-0", "y-0-image"],
+)
+def test_parity_names_the_kernel_at_r_below_0_in_its_errors(kernel, grid, sign, message):
+    """Parity takes the kernel at r < 0, and its errors name that r: the thin disc has no value there, by the fold or on
+    the full line, |r - 300|^124.25 and e^{-800 r} overflow at r = -5.32 and -14.6 but not at 5.32 and 14.6, and
+    multipole(1), r / y^2 at r < 0, has no value at y = 0, also where the fold takes it at -r = 0 (spec 7)."""
+    with pytest.raises(ValueError, match=message):
+        oc.Conv(kernel, grid, parity=NAMES[sign])
+
+
+def test_the_fold_suggests_the_shift_for_a_pole_at_r_0():
+    """A term on r > y has no image, so under the fold the pole of multipole(0) at r = 0 gets the hint it gets without
+    parity (spec 13)."""
+    with pytest.raises(
+        ValueError,
+        match=(
+            r"diverges at y = 0: the exponents at r = 0 add up to -1: an output_shift such as output_shift=0\.5 moves"
+            r" the outputs off the points, or, if the data vanish there, a declared zero such as"
+            r" data=oc\.Form\(oc\.power\(1, at=0\)\) makes it converge$"
+        ),
+    ):
+        oc.Conv(oc.kernels.multipole(0), ATOMIC, parity="even")

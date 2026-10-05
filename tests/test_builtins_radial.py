@@ -365,6 +365,25 @@ def test_builtins_are_their_formulas(kernel, formula, q):
     kernel.check_flags(np.linspace(0.05, 2.0, 9), np.linspace(0.02, 2.5, 11))
 
 
+@pytest.mark.parametrize(
+    ("kernel", "formula"),
+    [
+        (oc.kernels.multipole(3), lambda y, r: np.minimum(y, r) ** 3 / np.maximum(y, r) ** 4),
+        (
+            oc.kernels.screened_multipole(3, 0.5),
+            lambda y, r: (
+                3.5 * spherical_in(3, np.minimum(y, r) / 2) * spherical_kn(3, np.maximum(y, r) / 2) * 2 / math.pi
+            ),
+        ),
+    ],
+    ids=["multipole-3", "screened-3"],
+)
+def test_multipoles_keep_their_formulas_at_r_below_0(kernel, formula):
+    """Parity takes the kernel at r < 0, where r_< is r: an odd l gives an odd power r^l there (spec 7)."""
+    assert np.allclose(kernel(Y, -R), formula(Y, -R), rtol=1e-14, atol=0)
+    assert np.allclose(kernel.by_terms(Y, -R), formula(Y, -R), rtol=1e-14, atol=0)
+
+
 @pytest.mark.parametrize("grid", ["log", "uniform"])
 def test_kramers_kronig_points_to_output_shift_at_the_grid_ends(grid):
     """At output_shift = 0 the first or last output lies on a grid end, where its principal value has one side."""
@@ -409,9 +428,10 @@ def test_builtins_reject(make, value, message):
 
 @pytest.mark.parametrize("l", [0, 1, 1000])
 def test_multipole_declares_its_powers_at_0(l):  # noqa: E741
-    """The zero r^l of the piece for r < y and the pole r^-(l + 1) of the piece for r > y, up to l = 1000 (spec 6.5)."""
+    """The zero r^l of the piece for r < y, odd for odd l, and the pole r^-(l + 1) of the piece for r > y, up to
+    l = 1000 (spec 6.5)."""
     inner, outer = oc.kernels.multipole(l).terms
-    assert [f for f in inner.factors if f.at == 0] == ([oc.power(l, at=0)] if l else [])
+    assert [f for f in inner.factors if f.at == 0] == ([oc.power(l, at=0, odd=l % 2 == 1)] if l else [])
     assert [f for f in outer.factors if f.at == 0] == [oc.power(-(l + 1), at=0)]
 
 

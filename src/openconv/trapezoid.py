@@ -559,6 +559,8 @@ class Sites:
             note = ""
             if self.images is not None and index >= self.images:
                 note = f": parity mirrors the kernel's point at r = {-place.sigma + 0.0:.6g} there"
+            elif self.first and place.sigma.real < 0:  # outputs from a later node: the full line of parity
+                note = ": parity sums over the full line, r < 0 included"
             raise ValueError(
                 f"the integral diverges at y = {self.y[i]:.6g}: the exponents at r = {place.sigma + 0.0:.6g}"
                 f" add up to {float(place.factor.alpha):g}{note}{hint}",
@@ -569,13 +571,15 @@ class Sites:
         """Whether, at the other output shift, no point of group lies on the summed range of term index at output i,
         nor, under parity, the mirror image of a kernel's point on the range of its image term (spec 7)."""
         x_y = self.first + i + Fraction(self.other)
-        lo, hi = self.span(self.kernel.terms[index], x_y)
+        term = self.kernel.terms[index]
+        lo, hi = self.span(term, x_y)
         h, t0 = self.grid.h, self.grid.t0
         y = self.grid.map.phi(np.asarray(t0 + float(x_y) * h))
         ends = self.grid.map.phi(t0 + np.array([float(x) for x in self.ends]) * h)
+        has_image = self.images is not None and index < self.images and self.kernel.support_of(term) != "r > y"
         for p, kernel in group:
             sigma = complex(p.point(y))
-            if self.images is not None and kernel and not sigma.imag and ends[0] <= -sigma.real <= ends[1]:
+            if has_image and kernel and not sigma.imag and ends[0] <= -sigma.real <= ends[1]:
                 return False
             with np.errstate(all="ignore"):
                 tau = complex(self.grid.map.inverse(np.asarray(sigma if sigma.imag else sigma.real)))
@@ -659,12 +663,21 @@ class Sites:
         )
 
     def not_finite(self, i: int, j: int, term: Term | None = None) -> ValueError:
-        """The error for a value at output i and node j that is not finite, by its cause (spec Section 13)."""
+        """The error for a value at output i and node j that is not finite, by its cause (spec Section 13). The image
+        terms of a folded kernel take it at -r, so their errors name that r and the kernel's own points (spec 7)."""
         y, t, r = self.y[i], self.grid.t[j], self.grid.r[j]
+        if term is None and self.images is not None:  # a folded kernel: the term that is not finite there
+            with np.errstate(all="ignore"):
+                found = (
+                    s for s in self.kernel.terms if inside(self.kernel.support_of(s), y, r) and not np.isfinite(s(y, r))
+                )
+                term = next(found, None)
+        image = self.images is not None and any(term is s for s in self.kernel.terms[self.images :])
+        side = -1 if image else 1
         value = self.kernel if term is None else term.coefficient_at
         with np.errstate(all="ignore"):
             here, *near = value(y, np.array([r, *self.grid.map.phi(t + np.array([-0.25, 0.25]) * self.grid.h)]))
-        where = f"y = {y:.6g}, r = {r:.6g}"
+        where = f"y = {y:.6g}, r = {side * r + 0.0:.6g}"  # + 0.0: the image of r = 0 is 0, not -0
         if term is None and self.kernel.value is not None and not np.isfinite(here):
             return ValueError(
                 f"value is not finite at {where}, away from the declared points: declare the point with power or"
@@ -683,13 +696,23 @@ class Sites:
             big = next((p for s in terms for p in s.factors if p.point(y) != r and not np.isfinite(p(y, r))), None)
         if big is not None:
             return ValueError(
-                f"the factor with exponent {big.alpha:g} at r = {big.point(y)[()]:.6g} overflows at {where}: start the"
-                " grid farther from that point, or lower the exponent",
+                f"the factor with exponent {big.alpha:g} at r = {side * big.point(y)[()] + 0.0:.6g} overflows at"
+                f" {where}: start the grid farther from that point, or lower the exponent",
             )
         if np.isnan(here):
-            return ValueError(f"the kernel is NaN at {where}: its coefficient must have a finite value there")
+            need = "parity takes the kernel at r < 0, so its" if image or r < 0 else "its"
+            return ValueError(f"the kernel is NaN at {where}: {need} coefficient must have a finite value there")
         if np.isinf(here) and not np.isfinite(near).all():
-            return ValueError(f"the kernel overflows at {where}: scale it into the range of float64")
+            off = self.grid.map.phi(self.targets[i] + self.grid.h / 4)
+            with np.errstate(all="ignore"):
+                moved = np.isfinite(value(off, np.array([r]))).all()
+            cause = (
+                f"is not finite at {where}, but it is at y = {off:.6g}: an output_shift such as"
+                f" output_shift={self.other} moves the outputs off y = {y:.6g}"
+                if moved
+                else f"overflows at {where}: scale it into the range of float64"
+            )
+            return ValueError(f"the kernel {cause}")
         return ValueError(
             f"the kernel is not finite at {where}, away from its declared points: declare the point with power or log",
         )
@@ -858,16 +881,26 @@ class Sites:
         grown = np.flatnonzero(growth > MAX_GROWTH)
         if grown.size:
             o = int(grown[0])
-            logs = self.kernel.homogeneous is not None and any(p.logs for t in self.kernel.terms for p in t.factors)
-            hint = (
-                "the kernel is homogeneous, so units in which the grid ends near r = 1 make its log terms smaller"
-                if logs
-                else "a finer grid or a lower order makes the terms smaller"
-            )
+            hint = self.smaller(np.array(parts)[:, finite & (i == o)])
             raise ValueError(
                 f"at y = {self.y[o]:.6g} the terms reach {growth[o]:.3g} times value where the rule takes"
                 f" them one by one (rule 3), but at most {MAX_GROWTH} times keeps the errors of the rule small: {hint}",
             )
+
+    def smaller(self, parts: np.ndarray) -> str:
+        """What makes the terms smaller, from their values at the nodes of an output. Under parity, where the kernel's
+        own terms stay within MAX_GROWTH of their sum, its image cancels it there (spec 7)."""
+        if self.images is not None:
+            own = parts[: self.images]
+            with np.errstate(all="ignore"):
+                if np.max(np.sum(np.abs(own), axis=0)) <= MAX_GROWTH * np.max(np.abs(np.sum(own, axis=0))):
+                    return (
+                        "parity adds the kernel at -r, which cancels it here; on a Uniform or Sinh grid that starts at"
+                        " r = 0 or half a step from it, parity sums over the full line instead"
+                    )
+        if self.kernel.homogeneous is not None and any(p.logs for t in self.kernel.terms for p in t.factors):
+            return "the kernel is homogeneous, so units in which the grid ends near r = 1 make its log terms smaller"
+        return "a finer grid or a lower order makes the terms smaller"
 
 
 def end_reach(k: int, eps: float) -> float:

@@ -165,11 +165,11 @@ def kramers_kronig() -> Kernel:
 def multipole(l: int) -> Kernel:  # noqa: E741
     """Kernel 18: r_<^l / r_>^(l + 1), a kink at y, as two pieces with their own support (spec 6.2, rule 5).
 
-    The piece for r < y declares its zero of order l at r = 0 and the piece for r > y its pole of order l + 1 there.
+    The piece for r < y declares its zero r^l at r = 0, odd for odd l, and the piece for r > y its pole r^-(l + 1).
     The steps must resolve (r / y)^l: at order 6 on Log grids the errors reach about 2e-4 at l h = 0.31, 3e-6 at 0.16.
     """
     m = count("l", l, 0, MAX_MULTIPOLE)
-    zero = (power(m, at=0),) if m else ()
+    zero = (power(m, at=0, odd=m % 2 == 1),) if m else ()
 
     def value(y: np.ndarray, r: np.ndarray) -> np.ndarray:
         lo, hi = np.minimum(y, r), np.maximum(y, r)
@@ -219,7 +219,7 @@ def screened_multipole(l: int, kappa: float) -> Kernel:  # noqa: E741
     The Bessel functions meet in logs, since each alone overflows where kappa r passes about 700 or l.
     """
     m, k = count("l", l, 0, MAX_MULTIPOLE), positive("kappa", kappa)
-    zero = (power(m, at=0),) if m else ()
+    zero = (power(m, at=0, odd=m % 2 == 1),) if m else ()
 
     def bessels(lo: np.ndarray, hi: np.ndarray) -> np.ndarray:
         """(2l + 1) kappa i_l(kappa lo) k_l(kappa hi) without the powers (lo / hi)^l / hi."""
