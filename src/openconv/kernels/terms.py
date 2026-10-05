@@ -205,6 +205,28 @@ class Kernel:
                 )
 
 
+@dataclass(frozen=True)
+class FoldedValue:
+    """value(y, r) + parity value(y, -r), each zero outside the support: the value of a kernel folded by parity (spec
+    7)."""
+
+    value: Callable[[np.ndarray, np.ndarray], np.ndarray | float]
+    support: str
+    parity: int
+
+    def __call__(self, y: np.ndarray, r: np.ndarray) -> np.ndarray:
+        own, image = self.sides(y, r)
+        return own + self.parity * image
+
+    def sides(self, y: np.ndarray, r: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """value at r and at -r, each zero outside the support."""
+        y, r = np.asarray(y, float), np.asarray(r, float)
+        with np.errstate(divide="ignore", over="ignore", invalid="ignore"):
+            own = np.where(inside(self.support, y, r), self.value(y, r), 0.0)
+            image = np.where(inside(self.support, y, -r), self.value(y, -r), 0.0)
+        return own, image
+
+
 def _mismatch(a: np.ndarray, b: np.ndarray) -> tuple[int, int] | None:
     """The first index where a and b are both finite and differ by more than the tolerance of their size."""
     finite = np.isfinite(a) & np.isfinite(b)

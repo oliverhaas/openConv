@@ -347,6 +347,15 @@ def overflowing_below_0(_y, r):
         return np.exp(-800 * r)
 
 
+def root_of_r(y, r):
+    """sqrt(r) e^{-(y - r)^2}, written for r >= 0 only."""
+    with np.errstate(invalid="ignore"):
+        return np.sqrt(r) * np.exp(-((y - r) ** 2))
+
+
+ROOT = oc.Kernel(oc.Term(lambda y, r: np.sqrt(np.abs(r)) * np.exp(-((y - r) ** 2))), value=root_of_r)
+
+
 @pytest.mark.parametrize(
     ("kernel", "grid", "sign", "message"),
     [
@@ -367,6 +376,21 @@ def overflowing_below_0(_y, r):
                 r"the kernel is NaN at y = 0\.05, r = -0\.15: parity takes the kernel at r < 0, so its coefficient"
                 r" must have a finite value there$"
             ),
+        ),
+        (
+            ROOT,
+            ATOMIC,
+            1,
+            (
+                r"value is not finite at y = 0, r = -0\.0512711: parity takes the kernel at r < 0, so value must be"
+                r" finite there$"
+            ),
+        ),
+        (
+            ROOT,
+            oc.grids.Uniform(h=0.05, n=101),
+            1,
+            r"value is not finite at y = 0, r = -5: parity takes the kernel at r < 0, so value must be finite there$",
         ),
         (
             oc.Kernel(oc.Term(1.0, oc.power(124.25, at=300.0))),
@@ -396,14 +420,23 @@ def overflowing_below_0(_y, r):
             r"the kernel is not finite at y = 0, r = 0, but it is at y = 0\.0125785: an output_shift such as",
         ),
     ],
-    ids=["nan", "nan-full-line", "factor", "overflow", "y-0", "y-0-image"],
+    ids=["nan", "nan-full-line", "value", "value-full-line", "factor", "overflow", "y-0", "y-0-image"],
 )
 def test_parity_names_the_kernel_at_r_below_0_in_its_errors(kernel, grid, sign, message):
-    """Parity takes the kernel at r < 0, and its errors name that r: the thin disc has no value there, by the fold or on
-    the full line, |r - 300|^124.25 and e^{-800 r} overflow at r = -5.32 and -14.6 but not at 5.32 and 14.6, and
+    """Parity takes the kernel at r < 0, and its errors name that r: there the thin disc and a value for r >= 0 only are
+    not finite, |r - 300|^124.25 and e^{-800 r} overflow at r = -5.32 and -14.6 but not at 5.32 and 14.6, and
     multipole(1), r / y^2 at r < 0, has no value at y = 0, also where the fold takes it at -r = 0 (spec 7)."""
     with pytest.raises(ValueError, match=message):
         oc.Conv(kernel, grid, parity=NAMES[sign])
+
+
+def test_errors_at_r_below_0_name_parity_only_under_parity():
+    """A Uniform grid can start below r = 0 without parity, and then its errors there say nothing of parity."""
+    with pytest.raises(
+        ValueError,
+        match=r"the kernel is NaN at y = -3, r = -3: its coefficient must have a finite value there$",
+    ):
+        oc.Conv(oc.Kernel(oc.Term(root_of_r)), oc.grids.Uniform(h=0.1, n=61, start=-3.0))
 
 
 def test_the_fold_suggests_the_shift_for_a_pole_at_r_0():

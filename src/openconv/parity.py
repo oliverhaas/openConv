@@ -9,12 +9,10 @@ import numpy as np
 from scipy import sparse
 
 from openconv.grids import MAX_NODES, Grid, Log, Sinh, Uniform
-from openconv.kernels.terms import Kernel, Power, Term, inside
+from openconv.kernels.terms import FoldedValue, Kernel, Power, Term
 from openconv.trapezoid import SNAP
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
-
     from openconv.forms import Form
     from openconv.kernels.terms import Coefficient, Point
 
@@ -127,7 +125,7 @@ def folded(kernel: Kernel, parity: int) -> Kernel:
     """
     terms = [Term(t.coefficient, *t.factors, support=kernel.support_of(t)) for t in kernel.terms]
     images = [image(t, parity) for t in kernel.terms if kernel.support_of(t) != "r > y"]
-    value = None if kernel.value is None else _folded_value(kernel.value, kernel.support, parity)
+    value = None if kernel.value is None else FoldedValue(kernel.value, kernel.support, parity)
     return Kernel(*terms, *images, value=value, homogeneous=kernel.homogeneous)
 
 
@@ -148,14 +146,3 @@ def _at_minus_r(c: Coefficient, flip: int) -> Coefficient:
     if callable(c):
         return lambda y, r: flip * np.asarray(c(y, -np.asarray(r)))
     return flip * c
-
-
-def _folded_value(value: Callable, support: str, parity: int) -> Callable:
-    def both(y: np.ndarray, r: np.ndarray) -> np.ndarray:
-        y, r = np.asarray(y, float), np.asarray(r, float)
-        with np.errstate(divide="ignore", over="ignore", invalid="ignore"):
-            here = np.where(inside(support, y, r), value(y, r), 0.0)
-            there = np.where(inside(support, y, -r), value(y, -r), 0.0)
-        return here + parity * there
-
-    return both

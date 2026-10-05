@@ -12,7 +12,7 @@ from scipy import sparse
 from openconv.backends import Curve, Layout, Points, Toeplitz
 from openconv.forms import Form
 from openconv.grids import Log, Uniform
-from openconv.kernels.terms import TOLERANCE, Kernel, Power, Term, inside
+from openconv.kernels.terms import TOLERANCE, FoldedValue, Kernel, Power, Term, inside
 from openconv.weights import tables
 from openconv.weights.problem import MAX_LOG_SETS, MAX_LOGS, Earlier, Factor, Problem, check_convergent, summed
 
@@ -664,7 +664,8 @@ class Sites:
 
     def not_finite(self, i: int, j: int, term: Term | None = None) -> ValueError:
         """The error for a value at output i and node j that is not finite, by its cause (spec Section 13). The image
-        terms of a folded kernel take it at -r, so their errors name that r and the kernel's own points (spec 7)."""
+        terms and the value of a folded kernel take it at -r, so their errors name that r and the kernel's own points
+        (spec 7)."""
         y, t, r = self.y[i], self.grid.t[j], self.grid.r[j]
         if term is None and self.images is not None:  # a folded kernel: the term that is not finite there
             with np.errstate(all="ignore"):
@@ -673,16 +674,22 @@ class Sites:
                 )
                 term = next(found, None)
         image = self.images is not None and any(term is s for s in self.kernel.terms[self.images :])
+        if term is None and isinstance(self.kernel.value, FoldedValue):  # the value the user wrote, at r or at -r
+            own, other = self.kernel.value.sides(y, r)
+            image = bool(np.isfinite(own)) and not np.isfinite(other)
         side = -1 if image else 1
+        mirrored = image or (self.first > 0 and r < 0)  # parity takes the kernel at r < 0 here
         value = self.kernel if term is None else term.coefficient_at
         with np.errstate(all="ignore"):
             here, *near = value(y, np.array([r, *self.grid.map.phi(t + np.array([-0.25, 0.25]) * self.grid.h)]))
         where = f"y = {y:.6g}, r = {side * r + 0.0:.6g}"  # + 0.0: the image of r = 0 is 0, not -0
         if term is None and self.kernel.value is not None and not np.isfinite(here):
-            return ValueError(
-                f"value is not finite at {where}, away from the declared points: declare the point with power or"
-                " log, or make value finite there",
+            cause = (
+                ": parity takes the kernel at r < 0, so value must be finite there"
+                if mirrored
+                else ", away from the declared points: declare the point with power or log, or make value finite there"
             )
+            return ValueError(f"value is not finite at {where}{cause}")
         support = "all" if term is None else self.kernel.support_of(term)
         if not np.isfinite(here) and r != y and not inside(support, y, r):
             return ValueError(
@@ -700,7 +707,7 @@ class Sites:
                 f" {where}: start the grid farther from that point, or lower the exponent",
             )
         if np.isnan(here):
-            need = "parity takes the kernel at r < 0, so its" if image or r < 0 else "its"
+            need = "parity takes the kernel at r < 0, so its" if mirrored else "its"
             return ValueError(f"the kernel is NaN at {where}: {need} coefficient must have a finite value there")
         if np.isinf(here) and not np.isfinite(near).all():
             off = self.grid.map.phi(self.targets[i] + self.grid.h / 4)
