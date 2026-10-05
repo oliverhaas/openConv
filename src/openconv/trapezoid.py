@@ -112,7 +112,10 @@ class Sites:
         eps: float = EPS,
         data: Form | None = None,
         result: Form | None = None,
+        start: Fraction = Fraction(0),
+        images: int | None = None,
     ) -> None:
+        """start: where the summed range starts, in steps; images: the first image term of a folded kernel (spec 7)."""
         self.data = Form() if data is None else data
         self.result = Form() if result is None else result
         if self.data.extra:
@@ -121,6 +124,7 @@ class Sites:
         self.theta = theta
         self.shift, self.lattice = exact_shift(theta)
         self.other = "0" if self.shift == Fraction(1, 2) else "0.5"  # the output shift that hints suggest
+        self.ends, self.images = (start, Fraction(grid.n - 1)), images
         self.targets = grid.t0 + (np.arange(grid.n) + theta) * grid.h
         self.y = grid.map.phi(self.targets)
         with np.errstate(divide="ignore", invalid="ignore"):
@@ -205,7 +209,8 @@ class Sites:
         n, x_y = self.grid.n, i + self.shift
         at, distant = self.positions(i)
         real = [x for x, lift in filter(None, at.values()) if not lift]
-        left = {0, n - 1} | {int(x) for x in real if x.denominator == 1 and 0 <= x < n}
+        left = {int(x) for x in self.ends if x.denominator == 1}
+        left |= {int(x) for x in real if x.denominator == 1 and 0 <= x < n}
         if x_y.denominator == 1 and x_y < n and any(self.kernel.support_of(t) != "all" for t in self.kernel.terms):
             left.add(int(x_y))
         groups = [grouped(d, at)[0] for d in self.declared]
@@ -221,13 +226,13 @@ class Sites:
 
     def span(self, term: Term, x_y: Fraction) -> tuple[Fraction, Fraction]:
         """The summed range of a term in steps: the grid, cut at the output by the term's support."""
-        end = Fraction(self.grid.n - 1)
+        start, end = self.ends
         support = self.kernel.support_of(term)
         if support == "r > y":
-            return max(Fraction(0), x_y), end
+            return max(start, x_y), end
         if support == "r < y":
-            return Fraction(0), min(end, x_y)
-        return Fraction(0), end
+            return start, min(end, x_y)
+        return start, end
 
     def place(
         self,
@@ -366,7 +371,7 @@ class Sites:
         """
         lo, hi = span
         inner, outer, every = points
-        ends = (0, self.grid.n - 1)  # of two guards, the one inside the grid comes first: no point crosses it on-grid
+        ends = self.ends  # of two guards, the one inside the grid comes first: no point crosses it on-grid
         ordered = sorted(inner, key=lambda p: (p.x not in guards, p.x in guards and p.x in ends, p.rank, p.x))
         done: list[Done] = []
         out: list[Site] = []
@@ -535,7 +540,7 @@ class Sites:
                 hint = move
             elif (
                 x == i + self.shift
-                and x in (0, self.grid.n - 1)
+                and x in self.ends
                 and self.kernel.support_of(self.kernel.terms[index]) == "all"
                 and converges(place.factor, (1, -1))
             ):
@@ -545,20 +550,27 @@ class Sites:
                 )
             elif x == i + self.shift and self.leaves(i, index, groups[x]):
                 hint = move
+            note = ""
+            if self.images is not None and index >= self.images:
+                note = f": parity mirrors the kernel's point at r = {-place.sigma + 0.0:.6g} there"
             raise ValueError(
                 f"the integral diverges at y = {self.y[i]:.6g}: the exponents at r = {place.sigma + 0.0:.6g}"
-                f" add up to {float(place.factor.alpha):g}{hint}",
+                f" add up to {float(place.factor.alpha):g}{note}{hint}",
             )
         return False
 
     def leaves(self, i: int, index: int, group: list[Declared]) -> bool:
-        """Whether, at the other output shift, no point of group lies on the summed range of term index at output i."""
+        """Whether, at the other output shift, no point of group lies on the summed range of term index at output i,
+        nor, under parity, the mirror image of a kernel's point on the range of its image term (spec 7)."""
         x_y = i + Fraction(self.other)
         lo, hi = self.span(self.kernel.terms[index], x_y)
         h, t0 = self.grid.h, self.grid.t0
         y = self.grid.map.phi(np.asarray(t0 + float(x_y) * h))
-        for p, _ in group:
+        ends = self.grid.map.phi(t0 + np.array([float(x) for x in self.ends]) * h)
+        for p, kernel in group:
             sigma = complex(p.point(y))
+            if self.images is not None and kernel and not sigma.imag and ends[0] <= -sigma.real <= ends[1]:
+                return False
             with np.errstate(all="ignore"):
                 tau = complex(self.grid.map.inverse(np.asarray(sigma if sigma.imag else sigma.real)))
             if np.isnan(tau):

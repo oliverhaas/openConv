@@ -1,0 +1,209 @@
+"""Parity (spec Section 7): data even or odd about r = 0, with the kernel folded onto r > 0."""
+
+import math
+
+import numpy as np
+import pytest
+from scipy.integrate import quad
+from scipy.special import dawsn, erfc, wofz
+
+import openconv as oc
+from openconv import parity
+from openconv.trapezoid import Sites
+from openconv.weights import prefetch
+
+A = 0.1  # the half width of the Lorentzian
+R0 = 1e-3  # the start of the Log grid, which leaves out [-R0, R0]
+NAMES = {1: "even", -1: "odd"}
+GRIDS = {  # grids that end past r = 6, where the data are below 1e-15
+    "atomic": lambda h: oc.grids.Atomic(r0=1.0, h=h, n=round(2 / h) + 1),
+    "atomic_half": lambda h: oc.grids.Atomic(r0=1.0, h=h, n=round(2 / h) + 1, t0=h / 2),
+    "mapped_half": lambda h: oc.grids.Mapped(np.sinh, np.cosh, np.arcsinh, h=h, n=round(2.5 / h) + 1, t0=h / 2),
+    "log": lambda h: oc.grids.Log(r0=R0, h=h, n=round(9 / h) + 1),
+}
+STEPS = {"atomic": 1 / 32, "atomic_half": 1 / 32, "mapped_half": 1 / 32, "log": 1 / 16}  # h; the tests also take h/2
+
+
+def data(sign, r):
+    return np.exp(-(r**2)) if sign > 0 else r * np.exp(-(r**2))
+
+
+def hilbert(sign, y):
+    """-(1/pi) PV int F(r) / (r - y) dr over the real line, from Dawson's function."""
+    d = 2 / math.sqrt(math.pi) * dawsn(y)
+    return d if sign > 0 else y * d - 1 / math.sqrt(math.pi)
+
+
+def lorentzian(sign, y):
+    """(a/pi) int F(r) / ((y - r)^2 + a^2) dr over the real line, from the Faddeeva function w."""
+    w = wofz(y + 1j * A)
+    return w.real if sign > 0 else y * w.real - A * w.imag
+
+
+def causal(sign, y):
+    """int F(r) e^{r - y} dr over r < y, from the complementary error function."""
+    e = math.sqrt(math.pi) / 2 * erfc(0.5 - y)
+    return np.exp(0.25 - y) * (e if sign > 0 else e / 2 - np.exp(-((y - 0.5) ** 2)) / 2)
+
+
+CASES = {  # the kernel, its output shift, its value and the reference
+    "hilbert": (oc.kernels.hilbert(), 0.5, lambda y, r: -1 / (math.pi * (r - y)), hilbert),
+    "lorentzian": (oc.kernels.lorentzian(A), 0.0, lambda y, r: A / (math.pi * ((y - r) ** 2 + A**2)), lorentzian),
+    "causal": (  # a term on r < y whose coefficient depends on r: its image takes c(y, -r)
+        oc.kernels.causal_exponential(1.0),
+        0.0,
+        lambda y, r: np.where(r < y, np.exp(np.minimum(r - y, 0.0)), 0.0),
+        causal,
+    ),
+}
+
+
+def gap(name, sign, y):
+    """The integral over [-R0, R0], which the Log grid leaves out."""
+    _, _, kernel, _ = CASES[name]
+
+    def integrand(r):
+        return (kernel(y, r) + sign * kernel(y, -r)) * data(sign, r)
+
+    return quad(integrand, 0, R0, epsabs=1e-16, epsrel=1e-12)[0]
+
+
+def sites(kernel, grid, sign, **options):
+    """The sites of a plan with parity, set up as Conv sets them up, for prefetch."""
+    return Sites(parity.folded(kernel, sign), grid, start=parity.start(grid), images=len(kernel.terms), **options)
+
+
+@pytest.fixture(
+    scope="module",
+    params=["atomic", "atomic_half", "log", pytest.param("mapped_half", marks=pytest.mark.slow)],
+)
+def grid(request):
+    """A grid of the accuracy tests, after the moments of their plans on it are computed in parallel. The default run
+    takes the Atomic and Log grids, the slow job also a Mapped one (spec Section 14)."""
+    h = STEPS[request.param]
+    plans = [(k, s) for k in (2, 6) for s in (h, h / 2)] + [(10, h / 2)]
+    prefetch(
+        [
+            p
+            for kernel, theta, _, _ in CASES.values()
+            for k, s in plans
+            for p in sites(kernel, GRIDS[request.param](s), 1, order=k, theta=theta).needed()
+        ],
+    )
+    return request.param
+
+
+def error(name, grid, sign, k, h):
+    """The largest error over the outputs, relative to the largest output."""
+    kernel, theta, _, reference = CASES[name]
+    g = GRIDS[grid](h)
+    conv = oc.Conv(kernel, g, order=k, output_shift=theta, parity=NAMES[sign])
+    exact = reference(sign, conv.y)
+    if grid == "log":
+        exact -= [gap(name, sign, y) for y in conv.y]
+    return np.max(np.abs(conv.execute(data(sign, g.r)) - exact)) / np.max(np.abs(exact))
+
+
+@pytest.mark.parametrize("k", [2, 6])
+@pytest.mark.parametrize("sign", [1, -1], ids=["even", "odd"])
+@pytest.mark.parametrize("name", CASES)
+def test_fold_converges_at_order_k(name, grid, sign, k):
+    """Criterion 3: the order between the steps h and h/2, which the start sets, where the fold's mirrored points lie."""
+    h = STEPS[grid]
+    coarse, fine = error(name, grid, sign, k, h), error(name, grid, sign, k, h / 2)
+    assert math.log2(coarse / fine) >= k - 0.3
+
+
+@pytest.mark.parametrize("sign", [1, -1], ids=["even", "odd"])
+@pytest.mark.parametrize("name", CASES)
+def test_fold_at_order_10(name, grid, sign):
+    assert error(name, grid, sign, 10, STEPS[grid] / 2) < 1e-11  # 5 times the largest error, up to a power of ten
+
+
+@pytest.mark.parametrize("grid", [GRIDS["atomic"](1 / 32), GRIDS["log"](1 / 16)], ids=["atomic", "log"])
+def test_parity_leaves_kernels_on_r_above_y_as_they_are(grid):
+    """The mirror image of a term with support r > y is zero, since -r > y >= 0 holds nowhere."""
+    f = np.exp(-(grid.r**2))
+    plain = oc.Conv(oc.kernels.abel(), grid).execute(f)
+    assert np.array_equal(oc.Conv(oc.kernels.abel(), grid, parity="even").execute(f), plain)
+
+
+ATOMIC = oc.grids.Atomic(r0=1.0, h=0.05, n=61)
+
+
+@pytest.mark.parametrize(
+    ("args", "kwargs", "message"),
+    [
+        ((ATOMIC,), {"parity": "Even"}, r"parity must be None, 'even' or 'odd', got 'Even'"),
+        ((ATOMIC,), {"parity": 1}, r"parity must be None, 'even' or 'odd', got 1"),
+        (
+            (oc.grids.Uniform(h=0.1, n=61, start=0.03),),
+            {"parity": "even"},
+            (
+                r"parity needs a grid that starts at r = 0 or half a step from it, or a Log grid, got Uniform with"
+                r" its first node at r = 0\.03$"
+            ),
+        ),
+        (
+            (oc.grids.Sinh(r0=1.0, h=0.05, n=61, t0=0.015),),
+            {"parity": "even"},
+            r"got Sinh with its first node at r = 0\.0150006$",
+        ),
+        ((oc.grids.Atomic(r0=1.0, h=0.05, n=61, t0=0.015),), {"parity": "odd"}, r"got Atomic with its first node at"),
+        (
+            (ATOMIC,),
+            {"parity": "odd"},
+            r"the integral diverges at y = 0: the exponents at r = 0 add up to -1: a principal value needs both sides",
+        ),
+    ],
+    ids=["name", "type", "uniform-start", "sinh-start", "atomic-start", "principal-value-at-the-start"],
+)
+def test_conv_rejects_parity(args, kwargs, message):
+    with pytest.raises(ValueError, match=message):
+        oc.Conv(oc.kernels.hilbert(), *args, output_shift=0.0, **kwargs)
+
+
+@pytest.mark.parametrize(
+    ("grid", "theta", "message"),
+    [
+        (ATOMIC, 0.0, r"the integral diverges at y = 0: the exponents at r = 0 add up to -1$"),
+        (
+            ATOMIC,
+            0.5,
+            (
+                r"the integral diverges at y = 0\.0253151: the exponents at r = 0\.0253151 add up to -1: parity"
+                r" mirrors the kernel's point at r = -0\.0253151 there$"
+            ),
+        ),
+        (
+            oc.grids.Log(r0=R0, h=0.1, n=61),
+            0.0,
+            (
+                r"the integral diverges at y = 0\.001: the exponents at r = 0\.001 add up to -1: parity mirrors"
+                r" the kernel's point at r = -0\.001 there$"
+            ),
+        ),
+    ],
+    ids=["atomic-from-0", "atomic", "log"],
+)
+def test_parity_mirrors_points_at_minus_y_into_the_range(grid, theta, message):
+    """Parity brings Stieltjes' point at r = -y into the range: the integral diverges at every output, at any shift."""
+    with pytest.raises(ValueError, match=message):
+        oc.Conv(oc.kernels.stieltjes(), grid, output_shift=theta, parity="even")
+
+
+def test_homogeneous_fitted_rejects_parity():
+    fitted = oc.kernels.Fitted(lambda x: 1 / (1 + x**2), homogeneous=-1)
+    with pytest.raises(ValueError, match=r"parity folds K\(y, -r\) into the kernel, but a homogeneous Fitted kernel"):
+        oc.Conv(fitted, oc.grids.Log(r0=R0, h=0.1, n=61), parity="even")
+
+
+@pytest.mark.parametrize("sign", [1, -1], ids=["even", "odd"])
+def test_fitted_kernels_fold_like_the_built_ins(sign):
+    """The image of a Fitted term takes s(y + r), which the fit covers up to twice the far end (spec 6.3)."""
+    grid = GRIDS["atomic"](1 / 32)
+    f = data(sign, grid.r)
+    fitted = oc.kernels.Fitted(lambda x: np.exp(-2 * x**2), difference=True)
+    ours = oc.Conv(fitted, grid, parity=NAMES[sign]).execute(f)
+    theirs = oc.Conv(oc.kernels.gaussian(0.5), grid, parity=NAMES[sign]).execute(f)
+    assert np.max(np.abs(ours - theirs)) / np.max(np.abs(theirs)) < 1e-14

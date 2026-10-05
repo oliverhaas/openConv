@@ -1,10 +1,12 @@
 """The plan (spec Sections 5.3, 12 and 13): Conv checks its inputs and builds T and C once, and execute applies them."""
 
 import numbers
+from fractions import Fraction
 from typing import TYPE_CHECKING
 
 import numpy as np
 
+from openconv import parity as mirrors
 from openconv.backends import Layout, check, choose, fmm
 from openconv.backends.dense import NotFiniteError
 from openconv.checks import as_float, count, real
@@ -20,7 +22,6 @@ if TYPE_CHECKING:
 MAX_ORDER = 19
 MACHINE = float(np.finfo(float).eps)
 MAX_EPS = 1e-2
-PARITIES = ("even", "odd")
 SAMPLES = (9, 11)  # the outputs and grid points on which the flags are checked (spec Section 13)
 
 
@@ -48,13 +49,27 @@ class Conv:
             if form is not None and not isinstance(form, Form):
                 raise TypeError(f"{name} must be a Form or None, got {form!r}")
         order, theta, eps = _order(order, grid.n), _shift(output_shift), _eps(eps)
-        _parity(parity)
+        sign = mirrors.sign(parity)
         check(backend)
         self.output_grid = grid.shifted(theta)
+        start = Fraction(0) if sign is None else mirrors.start(grid)
         if isinstance(kernel, Fitted):
-            kernel = _fit(kernel, grid, theta, order, eps)
+            kernel = _fit(kernel, grid, theta, order, eps, folded=sign is not None)
         kernel.check_flags(_sample(self.output_grid.r, SAMPLES[0]), _sample(grid.r, SAMPLES[1]))
-        sites = Sites(kernel, grid, order=order, theta=theta, eps=eps, data=data, result=result)
+        images = None
+        if sign is not None:  # the kernel folded onto the grid: each term and its mirror image (spec 7)
+            images, kernel = len(kernel.terms), mirrors.folded(kernel, sign)
+        sites = Sites(
+            kernel,
+            grid,
+            order=order,
+            theta=theta,
+            eps=eps,
+            data=data,
+            result=result,
+            start=start,
+            images=images,
+        )
         rule = sites.rule()
         try:
             self._backend = choose(backend, rule.points, eps)
@@ -72,17 +87,25 @@ class Conv:
         return self._backend.apply(f) + self._corrections @ f
 
 
-def _fit(kernel: Fitted, grid: Grid, theta: float, order: int, eps: float) -> Kernel:
-    """The kernel with s fitted between the ends of the FMM's root box, which holds every pair that the plan takes."""
+def _fit(kernel: Fitted, grid: Grid, theta: float, order: int, eps: float, *, folded: bool) -> Kernel:  # noqa: PLR0913
+    """The kernel with s fitted between the ends of the FMM's root box, which holds every pair that the plan takes.
+
+    Folded by parity, the kernel also takes s(y + r), up to twice the far end.
+    """
     if kernel.homogeneous is not None and not isinstance(grid, Log):
         raise ValueError(
             f"a homogeneous Fitted kernel needs a Log grid, got {type(grid).__name__}: s(log(r / y)) hides the point"
             " r = 0 from the corrections, and other grids can come near it (spec 6.3). Declare the kernel with Kernel"
             " and Term instead",
         )
+    if kernel.homogeneous is not None and folded:
+        raise ValueError(
+            "parity folds K(y, -r) into the kernel, but a homogeneous Fitted kernel takes s(log(r / y)), which r < 0"
+            " leaves undefined. Declare the kernel with Kernel and Term instead",
+        )
     start, width = fmm.root(Layout(grid.t0, grid.h, theta), grid.n, fmm.order(eps))
-    ends = grid.map.phi(np.array([start, start + width]))
-    return kernel.fit(grid.r, (float(ends[0]), float(ends[1])), order)
+    lo, hi = (float(x) for x in grid.map.phi(np.array([start, start + width])))
+    return kernel.fit(grid.r, (-hi, hi) if folded else (lo, hi), order)
 
 
 def _order(order: int, n: int) -> int:
@@ -102,14 +125,6 @@ def _eps(eps: float) -> float:
     if not (real(eps) and MACHINE <= as_float("eps", eps) <= MAX_EPS):
         raise ValueError(f"eps must be between machine epsilon ({MACHINE:.3g}) and {MAX_EPS:g}, got {eps!r}")
     return float(eps)
-
-
-def _parity(parity: str | None) -> None:
-    if parity is None:
-        return
-    if parity not in PARITIES:
-        raise ValueError(f"parity must be None, 'even' or 'odd', got {parity!r}")
-    raise NotImplementedError("parity arrives in M4")
 
 
 def _sample(x: np.ndarray, m: int) -> np.ndarray:
