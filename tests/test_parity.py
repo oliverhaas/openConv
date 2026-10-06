@@ -161,6 +161,20 @@ def test_the_full_line_meets_its_tolerances(name, full_line, sign, k):
 
 
 @pytest.mark.parametrize("sign", [1, -1], ids=["even", "odd"])
+def test_the_fmm_sums_the_full_line_like_the_dense_backend(full_line, sign):
+    """The full line starts at the mirrored first node, which the FMM's targets follow. eps = 1e-8 takes a lower order,
+    so that these few points fill several levels of far pairs."""
+    kernel, theta, _, _ = CASES["hilbert"]
+    g = GRIDS[full_line](STEPS[full_line] / 2)
+    f = data(sign, g.r)
+    fmm, dense = (
+        oc.Conv(kernel, g, order=6, output_shift=theta, parity=NAMES[sign], eps=1e-8, backend=b).execute(f)
+        for b in ("fmm", "dense")
+    )
+    assert relative(fmm, dense) < 1e-10
+
+
+@pytest.mark.parametrize("sign", [1, -1], ids=["even", "odd"])
 @pytest.mark.parametrize("grid", ["uniform", "sinh"])
 def test_the_full_line_takes_the_principal_value_at_r_0(grid, sign):
     """On the full line the output y = 0 has nodes on both sides of its point r = y, where a fold raises (spec 7). The
