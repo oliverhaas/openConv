@@ -14,6 +14,7 @@ from openconv.backends.dense import Dense, NotFiniteError, terms
 from openconv.backends.fmm import FMM, Blocks, Sparse, order
 from openconv.forms import Form
 from openconv.kernels import builtin, power
+from openconv.kernels.terms import inside
 from openconv.trapezoid import Sites
 
 MACHINE = float(np.finfo(float).eps)
@@ -169,6 +170,7 @@ def kept(points, rows):
     keep[:, np.asarray(points.weights) == 0] = False
     at = np.isin(points.left_out[0], rows)
     keep[np.searchsorted(rows, points.left_out[0][at]), points.left_out[1][at]] = False
+    keep &= inside(points.support, np.asarray(points.targets, float)[rows][:, None], np.asarray(points.sources, float))
     delta = 1e-6  # kappa by central differences in the log of each argument
     with np.errstate(all="ignore"):
         k = terms(points, rows)
@@ -470,6 +472,30 @@ def test_a_left_out_pair_outside_the_support_changes_no_kept_term():
     fmm = FMM(points, EPS)
     assert isinstance(fmm.close, Blocks)
     assert_close(points, fmm, data(N))
+
+
+def shifted_root(s, t):
+    """Finite a little past its support r > y, at t - s > -0.001, and without value further out."""
+    with np.errstate(invalid="ignore"):
+        return np.sqrt(t - s + 0.001)
+
+
+def one_sided(kind):
+    """Points of the shifted root at random, and on a layout, alone or as a Toeplitz form, there with the diagonal left
+    out: every pair (i, i) lies a little outside the support."""
+    curve = (lambda s: s + 0j,)
+    if kind == "random":
+        return random_points(shifted_root, curves=curve, support="r > y")
+    n, h = 3000, 1 / 3000
+    i, weights = np.arange(n), np.full(n, h)
+    form = Toeplitz(lambda u: shifted_root(0.0, u), np.ones(n), weights, (0j,)) if kind == "toeplitz" else None
+    return Points((i + 0.5) * h, i * h, weights, shifted_root, (i, i), None, curve, Layout(0.0, h, 0.5), form, "r > y")
+
+
+@pytest.mark.parametrize("kind", ["random", "layout", "toeplitz"])
+def test_terms_outside_the_support_are_zero_whatever_the_kernel_gives_there(kind):
+    points = one_sided(kind)
+    assert_close(points, FMM(points, EPS), data(3000))
 
 
 @pytest.mark.parametrize(

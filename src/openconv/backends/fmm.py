@@ -704,7 +704,7 @@ class Blocks:
 
 
 def blocks(points: Points, tree: Tree, near: Pairs) -> tuple[Blocks, Pair | None]:
-    """Kernel values on the near pairs of a layout, zero at padding, at zero weights and at left-out pairs."""
+    """Kernel values on a layout's near pairs, zero at padding, zero weights, left-out pairs and outside the support."""
     order = np.lexsort(near[::-1])
     a, b = near[0][order], near[1][order]
     size, n = tree.size or 1, len(points.sources)
@@ -716,6 +716,7 @@ def blocks(points: Points, tree: Tree, near: Pairs) -> tuple[Blocks, Pair | None
         i, j = a[lo : lo + CHUNK, None] * size + k - first, b[lo : lo + CHUNK, None] * size + k
         keep = ((i >= 0) & (i < m))[:, :, None] & ((j < n) & (w[np.minimum(j, n - 1)] != 0))[:, None, :]
         i, j = np.clip(i, 0, m - 1), np.minimum(j, n - 1)
+        keep &= inside(points.support, s[i][:, :, None], t[j][:, None, :])
         with np.errstate(all="ignore"):
             v = points.kernel(s[i][:, :, None], t[j][:, None, :])
         values[lo : lo + CHUNK] = np.where(keep, v, 0.0)
@@ -750,7 +751,8 @@ class Diagonals:
 
 
 def diagonals(points: Points, tree: Tree, near: Pairs) -> tuple[Diagonals, Pair | None]:
-    """Blocks of the Toeplitz form; a term that is not finite is zero, which needs every pair that has it left out."""
+    """Blocks of the Toeplitz form, zero outside the support; a term that is not finite is zero, which needs every pair
+    that has it left out."""
     z, lay = points.toeplitz, points.layout
     if z is None or lay is None:
         raise ValueError("diagonals needs a Toeplitz form and a layout")
@@ -764,11 +766,10 @@ def diagonals(points: Points, tree: Tree, near: Pairs) -> tuple[Diagonals, Pair 
     found, values, targets = [], [], []
     for e in np.unique(d):
         at = np.sort(a[d == e])
+        u = (e * size + k[None, :] - k[:, None] - lay.theta) * lay.h  # t - s, the same at every target leaf
         with np.errstate(all="ignore"):
-            v = np.array(
-                np.broadcast_to(z.core((e * size + k[None, :] - k[:, None] - lay.theta) * lay.h), (size, size)),
-                float,
-            )
+            v = np.array(np.broadcast_to(z.core(u), (size, size)), float)
+        v[~inside(points.support, np.zeros_like(u), u)] = 0.0
         for i0, j0 in np.argwhere(~np.isfinite(v)):
             i, j = at * size + i0 - first, (at + e) * size + j0
             on = (i >= 0) & (i < m) & (j < n)
@@ -778,9 +779,10 @@ def diagonals(points: Points, tree: Tree, near: Pairs) -> tuple[Diagonals, Pair 
             v[i0, j0] = 0.0
         values.append(v)
         targets.append(at)
-    keep = w[cols] != 0
+    u = (cols - rows - first - lay.theta) * lay.h
+    keep = (w[cols] != 0) & inside(points.support, np.zeros_like(u), u)
     with np.errstate(all="ignore"):
-        u = np.asarray(z.core((cols[keep] - rows[keep] - first - lay.theta) * lay.h), float)
+        u = np.asarray(z.core(u[keep]), float)
     fin = np.isfinite(u)
     minus = sparse.csr_array((-u[fin], (rows[keep][fin], cols[keep][fin])), shape=(m, n))
     offsets = tuple(int(e) for e in np.unique(d))

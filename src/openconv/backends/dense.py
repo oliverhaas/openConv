@@ -4,6 +4,8 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
+from openconv.kernels.terms import inside
+
 if TYPE_CHECKING:
     from openconv.backends import Points
 
@@ -26,6 +28,7 @@ class Dense:
         keep = np.ones((s.size, t.size), bool)
         keep[:, w == 0] = False
         keep[points.left_out] = False
+        keep &= inside(points.support, s[:, None], t[None, :])
         with np.errstate(all="ignore"):
             k = terms(points)
         bad = np.argwhere(keep & ~np.isfinite(k))

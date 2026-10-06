@@ -42,6 +42,20 @@ def test_non_finite_value_at_a_kept_pair_names_it():
     assert (err.value.target, err.value.source) == (1, 2)
 
 
+@pytest.mark.parametrize("support", ["r > y", "r < y"])
+def test_terms_outside_the_support_are_zero_whatever_the_kernel_gives_there(support):
+    """The kernel is finite a little past its support and has no value further out."""
+    sign = 1.0 if support == "r > y" else -1.0
+
+    def shifted_root(s, t):
+        with np.errstate(invalid="ignore"):
+            return np.sqrt(sign * (t - s) + 0.2)
+
+    dense = Dense(Points(S, T, W, shifted_root, NONE, support=support))
+    y, r = S[:, None], T[None, :]
+    assert np.array_equal(dense.matrix, np.where(sign * (r - y) > 0, shifted_root(y, r) * W, 0.0))
+
+
 def test_scale_multiplies_each_target_row():
     scale = np.array([1.0, -2.0, 0.5])
     expected = scale[:, None] * kernel(S[:, None], T[None, :]) * W
