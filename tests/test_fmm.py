@@ -46,12 +46,12 @@ def random_points(kernel, n=3000, seed=0, left_out=NONE, **fields):
 
 
 def leaf_cover(fmm):
-    """How many far and near pairs cover each pair of leaves."""
+    """How many far, own and near pairs cover each pair of leaves."""
     depth = fmm.tree.depth
     cover = np.zeros((2**depth, 2**depth), int)
-    for level, far in enumerate(fmm.far):
+    for level, pairs in [*enumerate(fmm.far), *enumerate(fmm.own)]:
         m = 2 ** (depth - level)
-        for a, b in zip(far.a, far.b, strict=True):
+        for a, b in zip(pairs.a, pairs.b, strict=True):
             cover[a * m : (a + 1) * m, b * m : (b + 1) * m] += 1
     a, b = fmm.near
     np.add.at(cover, (a, b), 1)
@@ -63,7 +63,7 @@ def test_order_follows_eps(eps, p):
     assert order(eps) == p
 
 
-def test_far_and_near_pairs_cover_every_pair_of_leaves_once():
+def test_far_own_and_near_pairs_cover_every_pair_of_leaves_once():
     fmm = FMM(random_points(gauss(0.3)), EPS)
     tree = fmm.tree
     targets = np.bincount(tree.target_boxes, minlength=2**tree.depth) > 0
@@ -71,6 +71,7 @@ def test_far_and_near_pairs_cover_every_pair_of_leaves_once():
     cover = leaf_cover(fmm)
     assert np.all(cover[np.ix_(targets, sources)] == 1)
     assert sum(len(far.a) for far in fmm.far) > 0
+    assert sum(len(own.a) for own in fmm.own) > 0
 
 
 def test_pairs_that_hold_a_left_out_pair_stay_near():
@@ -143,16 +144,21 @@ def smooth_toeplitz(n=3000):
 
 @pytest.mark.parametrize(
     "points",
-    [random_points(gauss(0.3), curves=(lambda s: s + 0.3 + 0j,)), smooth_toeplitz()],
-    ids=["points", "toeplitz"],
+    [
+        random_points(gauss(0.3), curves=(lambda s: s + 0.3 + 0j,)),
+        smooth_toeplitz(),
+        random_points(gauss(0.02), curves=(lambda s: s + 0.3 + 0j,)),
+    ],
+    ids=["points", "toeplitz", "narrow"],
 )
 def test_far_pairs_keep_clear_of_the_curves(points):
-    """The declared curve t = s + 0.3 decides, even on a smooth kernel: widened by w / 2, far boxes miss it."""
+    """The declared curve t = s + 0.3 decides, even on a smooth kernel: widened by w / 2, far boxes miss it. Most far
+    pairs of the narrow Gaussian take rates of their own."""
     fmm = FMM(points, EPS)
     tree = fmm.tree
-    for level, far in enumerate(fmm.far):
+    for level, pairs in [*enumerate(fmm.far), *enumerate(fmm.own)]:
         w = tree.w(level)
-        ca, cb = tree.centre(level, far.a), tree.centre(level, far.b)
+        ca, cb = tree.centre(level, pairs.a), tree.centre(level, pairs.b)
         assert np.all((ca + w + 0.3 < cb - w / 2) | (ca - w + 0.3 > cb + w / 2))
     assert sum(len(far.a) for far in fmm.far) > 0
 
@@ -476,6 +482,34 @@ def test_a_one_sided_support_takes_the_rate_of_its_side_only(kernel, grid):
     assert len(FMM(rule(kernel, grid, 0.25), EPS).rates) == 1
 
 
+def gabor(s, t):
+    """A Gaussian times a cosine: its sign changes leave it unresolved whatever rates tilt it."""
+    return np.exp(-((t - s) ** 2) / (2 * 0.01**2)) * np.cos((t - s) / 0.004)
+
+
+def test_a_kernel_that_changes_sign_splits_where_no_rates_flatten_it():
+    """Rates of their own only tilt the kernel, so pairs it leaves unresolved split down to the leaves."""
+    points = random_points(gabor)
+    assert_close(points, FMM(points, EPS), data(3000))
+
+
+OWN = {
+    "layout": lambda: rule(builtin.gaussian(0.05), SINH, 0.25),
+    "points": lambda: random_points(gauss(0.02)),
+}
+
+
+@pytest.mark.parametrize("budget", [2**10, 2**19])
+@pytest.mark.parametrize("kind", OWN)
+def test_pairs_with_rates_of_their_own_sum_alike_in_any_batches(kind, budget, monkeypatch):
+    """The pairs of a level that take their own rates go at most POINTS points times columns at a time."""
+    monkeypatch.setattr("openconv.backends.fmm.POINTS", budget)
+    points = OWN[kind]()
+    fmm = FMM(points, EPS)
+    assert sum(len(pairs.a) for pairs in fmm.own) > 0
+    assert_close(points, fmm, data(len(points.sources)))
+
+
 LARGE = 100_000
 AT_LARGE = {
     "abel-log": lambda: rule(builtin.abel(), grids.Log(r0=1e-4, h=12 / LARGE, n=LARGE), 0.25),
@@ -524,7 +558,7 @@ def cost(points):
         start = time.perf_counter()
         fmm.apply(f)
         times.append(time.perf_counter() - start)
-    ops = sum(far.ops.nbytes for far in fmm.far)
+    ops = sum(pairs.ops.nbytes for pairs in (*fmm.far, *fmm.own))
     return min(times), nbytes(fmm, set()), ops / (70 * len(points.sources) * fmm.p)
 
 
@@ -533,6 +567,7 @@ SCALING = {
     "abel-log": lambda n: rule(builtin.abel(), grids.Log(r0=1e-4, h=12 / n, n=n), 0.25),
     "causal-exponential": lambda n: rule(builtin.causal_exponential(0.01), grids.Uniform(h=1 / n, n=n), 0.0),
     "gaussian": lambda n: rule(builtin.gaussian(0.05), grids.Uniform(h=1 / n, n=n), 0.25),
+    "gaussian-sinh": lambda n: rule(builtin.gaussian(0.05), grids.Sinh(r0=0.01, h=8 / n, n=n), 0.25),
     "random-exponential": lambda n: random_points(exponential, n=n, curves=(lambda s: s + 0j,)),
 }
 
@@ -575,9 +610,16 @@ def test_an_fmm_keeps_no_reference_to_the_planner():
     assert np.isfinite(fmm.apply(data(N))).all()
 
 
-@pytest.mark.slow
-@pytest.mark.xfail(strict=True, reason="spec change for review: a Gaussian has no rate, so far off a layout it splits")
 def test_per_pair_operators_of_a_gaussian_on_a_sinh_grid_meet_criterion_5():
-    """They take 2.3 times 70 N p bytes at n = 2 10^4, and 23 times at 10^5."""
+    """With rates of their own they take 0.8 times 70 N p bytes at n = 2 10^4, where the rate 0 alone took 2.3."""
     n = 20_000
     assert cost(rule(builtin.gaussian(0.05), grids.Sinh(r0=0.01, h=8 / n, n=n), 0.25))[2] <= 2
+
+
+def test_per_pair_operators_of_a_gaussian_take_at_most_3_5_times_70_n_p_bytes():
+    """At its worst width, 1.8 leaves of p points, they take 3.4 times. With rates of their own at the leaves too they
+    took 3.9 times there, and up to 5.3 times at other widths."""
+    n, h = 10_240, 1 / 10_240
+    i = np.arange(n)
+    points = Points(i * h, i * h, np.full(n, h), gauss(36 * h), NONE, layout=Layout(0.0, h, 0.0))
+    assert cost(points)[2] <= 3.5
