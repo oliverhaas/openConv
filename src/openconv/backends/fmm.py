@@ -14,6 +14,7 @@ if TYPE_CHECKING:
     from openconv.backends import Curve, Layout, Points, Toeplitz
 
 MACHINE = float(np.finfo(float).eps)
+TINY = float(np.finfo(float).tiny)  # terms below the smallest normal float drop out like zeros
 RHO = 3.7  # a curve keeps outside the Bernstein ellipse of this parameter around a far source box
 LIMIT = 20.0  # |rate| w / 2 at most on a far pair, so that the shifts stay well inside float64
 SAMPLES = 33  # samples of s over the target box widened by w / 2, for the curves
@@ -241,28 +242,32 @@ class FMM:
         self.eps = eps
         self.chebyshev = Chebyshev(self.p)
         self.tree = tree(points, self.p)
-        z, lay = points.toeplitz, points.layout
-        self.shared = z is not None and lay is not None
-        self.kernel = Shared(z, self.tree) if z is not None and lay is not None else General(points, self.tree)
+        lay = points.layout
+        form = None if lay is None else points.toeplitz  # a Toeplitz form shares operators on a layout only
+        self.shared = form is not None
+        self.kernel = General(points, self.tree) if form is None else Shared(form, self.tree)
         left, right = rates(self.kernel, self.tree)
         # a one-sided support leaves the kernel zero on the other side, which takes this side's rate
         left, right = {"r > y": (right, right), "r < y": (left, left)}.get(points.support, (left, right))
         self.rates = tuple(sorted({left, right}))
         self.sides = (self.rates.index(left), self.rates.index(right))
+        if form is None:
+            self.left = np.ones(len(points.targets)) if points.scale is None else np.asarray(points.scale, float)
+            self.right = np.asarray(points.weights, float)
+        else:
+            self.left, self.right = np.asarray(form.left, float), np.asarray(form.right, float)
+        self.size = _largest(self.left) * _largest(self.right)  # the largest factors of the terms around the kernel
         self.far, self.near = self.traverse(points)
         del self.kernel  # it serves the setup only, and a method of the planner would keep the planner alive
-        self.left = np.ones(len(points.targets)) if points.scale is None else np.asarray(points.scale, float)
-        self.right = np.asarray(points.weights, float)
         self.close: Blocks | Sparse | Diagonals
         self.leaves: Slots | Scattered
         if lay is None:
             self.close, bad = scattered(points, self.tree, self.near)
             self.leaves = Scattered(points, self.tree, self.chebyshev, self.rates)
-        elif z is None:
+        elif form is None:
             self.close, bad = blocks(points, self.tree, self.near)
             self.leaves = Slots(lay, self.tree, self.chebyshev, self.rates)
         else:
-            self.left, self.right = np.asarray(z.left, float), np.asarray(z.right, float)
             self.close, bad = diagonals(points, self.tree, self.near)
             self.leaves = Slots(lay, self.tree, self.chebyshev, self.rates)
         found = [x for x in (bad, _outer(self.left, self.right, points)) if x is not None]
@@ -383,10 +388,10 @@ class FMM:
         with np.errstate(all="ignore"):
             k = self.kernel.at(level, (a, b), x, x)
         finite = np.isfinite(k).all(axis=(1, 2))
-        zero = finite & (k == 0).all(axis=(1, 2))
+        zero = finite & (np.abs(k) * self.size < TINY).all(axis=(1, 2))
         edges = self.tree.w(level) / 2 * np.array([-1.0, 0.0, 1.0])
         with np.errstate(all="ignore"):
-            flat = (self.kernel.at(level, (a[zero], b[zero]), edges, edges) == 0).all(axis=(1, 2))
+            flat = (np.abs(self.kernel.at(level, (a[zero], b[zero]), edges, edges)) * self.size < TINY).all(axis=(1, 2))
         code[clear[zero][flat]] = DROP
         good = finite & ~zero & usable
         k = k[good]
@@ -395,6 +400,13 @@ class FMM:
         far = resolved(self.chebyshev, m, floor)
         code[clear[good][far]] = FAR
         return code, m[far]
+
+
+def _largest(x: np.ndarray) -> float:
+    """The largest finite size of a factor, 1 where there is none."""
+    a = np.abs(x)
+    a = a[np.isfinite(a)]
+    return float(a.max()) if len(a) else 1.0
 
 
 def _key(level: int, a: np.ndarray, b: np.ndarray) -> np.ndarray:

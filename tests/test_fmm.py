@@ -122,6 +122,17 @@ def test_pairs_where_the_kernel_underflows_drop_out_before_the_shift_limit():
     assert evaluations(8000) < 2.5 * evaluations(4000)
 
 
+def test_pairs_whose_terms_lie_below_the_smallest_normal_float_drop_out():
+    """Subnormal kernel values hold too few digits to interpolate: their pairs drop out, not split to the leaves."""
+    points = random_points(gauss(0.004))
+    fmm = FMM(points, EPS)
+    tree = fmm.tree
+    a, b = fmm.near
+    gap = np.maximum(np.abs(tree.centre(tree.depth, a) - tree.centre(tree.depth, b)) - tree.w(tree.depth), 0.0)
+    assert np.all(gauss(0.004)(0.0, gap) * np.abs(points.weights).max() >= TINY)
+    assert_close(points, fmm, data(3000))
+
+
 def smooth_toeplitz(n=3000):
     """gauss(0.3) as a Toeplitz form on a layout, with the curve t = s + 0.3 declared."""
     h, i = 1 / n, np.arange(n)
@@ -191,10 +202,12 @@ class Reference:
         k, kappa = kept(points, self.rows)
         self.exact = compensated(k, f)
         self.plain, self.conditioned = np.abs(k) @ np.abs(f), kappa @ np.abs(f)
+        self.data = np.abs(f).sum(0)
 
     def check(self, got, eps=EPS):
-        """Within 10 eps sum |K f| + 10 u sum kappa |K f| of the exact sum, or within the smallest normal float."""
-        bound = 10 * eps * self.plain + 10 * MACHINE * self.conditioned
+        """Within 10 eps sum |K f| + 10 u sum kappa |K f| of the exact sum, plus the smallest normal float times sum |f|
+        for the terms below it that drop out, or within that float."""
+        bound = 10 * eps * self.plain + 10 * MACHINE * self.conditioned + TINY * self.data
         assert np.all(np.abs(got[self.rows] - self.exact) <= np.maximum(bound, TINY))
 
 
