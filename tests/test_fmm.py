@@ -575,9 +575,9 @@ def nbytes(x, seen):
     return 0
 
 
-def cost(points):
+def cost(points, eps=MACHINE):
     """The best of 5 apply times on one column, the bytes of the FMM, and its per-pair operators over 70 N p bytes."""
-    fmm = FMM(points, MACHINE)
+    fmm = FMM(points, eps)
     f = data(len(points.sources))[:, 0]
     times = []
     for _ in range(5):
@@ -642,10 +642,15 @@ def test_per_pair_operators_of_a_gaussian_on_a_sinh_grid_meet_criterion_5():
     assert cost(rule(builtin.gaussian(0.05), grids.Sinh(r0=0.01, h=8 / n, n=n), 0.25))[2] <= 2
 
 
-def test_per_pair_operators_of_a_gaussian_take_at_most_3_5_times_70_n_p_bytes():
-    """At its worst width, 1.8 leaves of p points, they take 3.4 times. With rates of their own at the leaves too they
-    took 3.9 times there, and up to 5.3 times at other widths."""
-    n, h = 10_240, 1 / 10_240
+@pytest.mark.parametrize(
+    ("eps", "n", "steps", "most"),
+    [(MACHINE, 10_240, 36, 3.5), (EPS, 9728, 38, 4.0)],
+    ids=["machine", "default"],
+)
+def test_per_pair_operators_of_a_gaussian_meet_criterion_5_at_the_width_where_they_take_most(eps, n, steps, most):
+    """3.4 times 70 N p bytes at eps = u, at 1.8 leaves of p = 20 points, and 3.9 times at the default eps, at 2 leaves
+    of p = 19. With rates of their own at the leaves too they took 3.9 times at u, and up to 5.3 at other widths."""
+    h = 1 / n
     i = np.arange(n)
-    points = Points(i * h, i * h, np.full(n, h), gauss(36 * h), NONE, layout=Layout(0.0, h, 0.0))
-    assert cost(points)[2] <= 3.5
+    points = Points(i * h, i * h, np.full(n, h), gauss(steps * h), NONE, layout=Layout(0.0, h, 0.0))
+    assert cost(points, eps)[2] <= most
