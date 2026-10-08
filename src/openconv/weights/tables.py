@@ -26,6 +26,7 @@ FIRST_ROW_GAP = 32  # tables in n run up to n = 31
 FOLD_GAP = 12  # a grid end whose points all lie this many steps away or more on its summed side folds their series
 FOLD_TERMS = 40  # the terms fall like (m + r)! / (2 pi rho)^(m + r): 2e-21 of the weights at rho = 12, k = 19
 _ROWS: dict[tuple[str, tuple[int, ...], int], list[list[Mp]]] = {}
+_FLOAT_ROWS: dict[tuple[str, tuple[int, ...], int], np.ndarray] = {}
 _BASES: dict[tuple[Fraction, int, tuple[int, ...], int], list[list[Mp]]] = {}
 
 
@@ -95,6 +96,63 @@ def interpolated(problem: Problem, stencil: tuple[int, ...], k: int) -> list[Mp]
     rows = row_weights(problem, stencil, k)[start : start + DEGREE + 1]
     size = scale(problem)
     return [size * CTX.fsum(c * r[j] for c, r in zip(basis, rows, strict=True)) for j in range(len(stencil))]
+
+
+def family(problem: Problem) -> tuple[object, ...] | None:
+    """What the weights of a problem beyond 31 steps depend on besides its gap, None for a problem without rows: the
+    members of a family hold the same factors at positions in proportion to the gap."""
+    far = far_points(problem)
+    shape = gap(problem)
+    if shape < FIRST_ROW_GAP or not far:
+        return None
+    moved = tuple((f.alpha, f.at / shape, f.logs, f.odd) for f in far)
+    return (problem.kind, problem.factor, problem.theta, problem.sides, moved)
+
+
+def float_rows(problem: Problem, stencil: tuple[int, ...], k: int) -> np.ndarray:
+    """The rows of row_weights() rounded to double: (row, stencil node)."""
+    key = (row(problem, Fraction(1, REFERENCE)).key, stencil, k)
+    if key not in _FLOAT_ROWS:
+        _FLOAT_ROWS[key] = np.array([[float(w) for w in r] for r in row_weights(problem, stencil, k)])
+    return _FLOAT_ROWS[key]
+
+
+def batch(problem: Problem, gaps: np.ndarray, stencil: tuple[int, ...], k: int) -> dict[tuple[int, ...], np.ndarray]:
+    """weights() of the members of the family of problem at the gaps, all at once: the rows rounded to double and
+    interpolated in double, an array (gap, stencil node) per tuple of log powers (spec Section 9.3)."""
+    shape = gap(problem)
+    x = 1 / gaps
+    start = np.clip(np.floor(REFERENCE * x).astype(int) - 2, 0, ROWS - 1 - DEGREE)
+    t = REFERENCE * x - start
+    nodes = np.arange(DEGREE + 1)
+    basis = np.stack([np.prod([(t - b) / (a - b) for b in nodes if b != a], axis=0) for a in nodes], axis=1)
+    sets = {}
+    for p in powers(problem):
+        q = problem.reduced(p)
+        far = far_points(q)
+        if not far:  # the far factors lost their logs and are gone: the same weights at every gap
+            sets[p] = np.tile([float(w) for w in solve(moments(q), stencil, problem.theta, k)], (len(gaps), 1))
+            continue
+        size = np.ones(len(gaps))
+        for f in far:
+            ratio = float(f.at / shape)
+            size = size * np.abs(ratio * gaps) ** float(f.alpha) * (-np.sign(ratio) if f.odd else 1.0)
+        rows = float_rows(q, stencil, k)[start[:, None] + nodes]
+        sets[p] = size[:, None] * np.einsum("gn,gns->gs", basis, rows)
+    shift = [np.log(abs(float(f.at / shape)) * gaps) if f.at else None for f in problem.logged]
+    out = {}
+    for p in sets:
+        total = np.zeros((len(gaps), len(stencil)))
+        ranges = (range(i + 1) if s is not None else (i,) for i, s in zip(p, shift, strict=True))
+        for j in itertools.product(*ranges):
+            c = math.prod(math.comb(i, b) * s ** (i - b) for i, b, s in zip(p, j, shift, strict=True) if s is not None)
+            total = total + np.reshape(c, (-1, 1)) * sets[j]
+        out[p] = total
+    top = tuple(f.logs for f in problem.logged)
+    return {
+        p: math.prod(map(math.comb, top, p, strict=True)) * out[tuple(a - b for a, b in zip(top, p, strict=True))]
+        for p in powers(problem)
+    }
 
 
 def folds(problem: Problem) -> bool:

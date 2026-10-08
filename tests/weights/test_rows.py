@@ -4,6 +4,7 @@ from the moments (spec Section 9.3)."""
 from dataclasses import replace
 from fractions import Fraction
 
+import numpy as np
 import pytest
 
 from openconv.weights import Earlier, Factor, Problem, cache, compute, moments, prefetch, solve, tables, weights
@@ -221,3 +222,30 @@ def test_complex_points_take_no_rows():
     got = by_powers(problem, tuple(s_plus(6)), 6)[()]
     direct = solve(compute(problem), s_plus(6), HALF, 6)
     assert max(abs(a - b) for a, b in zip(got, direct, strict=True)) / max(abs(d) for d in direct) < 1e-30
+
+
+def test_members_of_a_family_differ_only_in_the_gap():
+    lin = FAMILIES["lin"][0]
+    assert tables.family(lin(40, HALF)) == tables.family(lin(1000, HALF)) is not None
+    assert tables.family(lin(40, HALF)) != tables.family(lin(40, 0))
+    assert tables.family(lin(31, HALF)) is None
+
+
+AT_ONCE = {**FAMILIES, **{f"far logs {name}": case for name, case in LOGS.items()}}
+GAPS = (32, Fraction(65, 2), 33, 50, 129, 1000, 5000, 100000)
+
+
+@pytest.mark.parametrize("theta", [0, HALF])
+@pytest.mark.parametrize("family", AT_ONCE)
+def test_rows_at_once_match_the_rows_at_40_digits(family, theta):
+    """The rows rounded to double and interpolated in double for every gap at once, against weights(), which
+    interpolates them at 40 digits (spec 9.3), relative to the largest weight or the far factors at the site."""
+    make, stencil, _ = AT_ONCE[family]
+    problems = [make(n, theta) for n in GAPS]
+    prefetch([q for p in problems for q in needed(p)])
+    for k in (1, 6, 10, 19):
+        got = tables.batch(problems[0], np.array([float(tables.gap(p)) for p in problems]), tuple(stencil(k)), k)
+        for number, p in enumerate(problems):
+            want = weights(p, stencil(k), k)
+            unit = max(abs(float(value(far_points(p), CTX.zero))), *(np.abs(w).max() for w in want.values()))
+            assert max(np.abs(got[w][number] - want[w]).max() for w in want) / unit < 1e-14
