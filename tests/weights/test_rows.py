@@ -103,6 +103,11 @@ LOGS = {  # far logs, which take their distance as unit in the rows: the problem
         lambda k: list(range(1 - k, 1)),
         1e-18,
     ),
+    "bare": (  # without the log of its nearest point, the gap is twice as wide
+        lambda n, t: Problem(Factor(-HALF), t, (1,), outside=(Factor(0, -n, logs=1), Factor(-HALF, -2 * n))),
+        s_plus,
+        1e-18,
+    ),
 }
 
 

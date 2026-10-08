@@ -47,12 +47,33 @@ def corrupt(path):
     path.write_bytes(data[:40] + bytes(50) + data[90:])
 
 
+def stored(path):
+    """The archive as np.savez writes it, without compression, with a keys.npy longer than the 4 kB that zipfile
+    reads ahead."""
+    np.savez(path, keys=np.array([ABEL.key] * 100, dtype="S"), moments=np.array([["1"] * 20] * 100, dtype="S"))
+    return path
+
+
+def entry(path, field, value):
+    """A byte of the first entry of the central directory set: 8 holds its flags, whose bit 0 marks it encrypted,
+    and 10 its compression method."""
+    data = bytearray(path.read_bytes())
+    data[data.index(b"PK\x01\x02") + field] = value
+    path.write_bytes(data)
+
+
 DAMAGE = [
     pytest.param(lambda _: None, id="missing"),
     pytest.param(lambda path: path.write_bytes(b""), id="empty"),
     pytest.param(truncated, id="truncated"),
     pytest.param(corrupt, id="corrupt"),
     pytest.param(lambda path: np.savez_compressed(path, moments=np.zeros(3)), id="without keys"),
+    pytest.param(
+        lambda path: stored(path).write_bytes(path.read_bytes().replace(b"}", b" ", 1)),
+        id="header without its brace",
+    ),
+    pytest.param(lambda path: entry(stored(path), 8, 1), id="marked encrypted"),
+    pytest.param(lambda path: entry(stored(path), 10, 99), id="unknown compression"),
 ]
 
 

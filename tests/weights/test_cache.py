@@ -95,6 +95,10 @@ DAMAGE = [
     pytest.param(lambda path: path.write_bytes(b""), id="empty"),
     pytest.param(lambda path: path.write_bytes(path.read_bytes()[:-100]), id="truncated"),
     pytest.param(zeroed, id="zeroed"),
+    pytest.param(
+        lambda path: path.write_bytes(path.read_bytes().replace(b"}", b" ", 1)),
+        id="header without its brace",
+    ),
     pytest.param(lambda path: path.chmod(0), id="unreadable", marks=NOT_ROOT),
 ]
 

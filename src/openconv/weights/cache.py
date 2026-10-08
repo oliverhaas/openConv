@@ -7,8 +7,6 @@ import os
 import secrets
 import sys
 import warnings
-import zipfile
-import zlib
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from concurrent.futures.process import BrokenProcessPool
 from importlib import resources
@@ -52,12 +50,13 @@ def moments(problem: Problem) -> list[Mp]:
 
 @functools.cache
 def packaged() -> dict[str, np.ndarray]:
-    """The moments that ship with the package, by key, read at first use: none if they cannot be read."""
+    """The moments that ship with the package, by key, read at first use: none if they cannot be read, whatever
+    numpy, zipfile, zlib or tokenize raise on a damaged archive."""
     path = resources.files("openconv.weights") / SHIPPED
     try:
         with path.open("rb") as f, np.load(f) as archive:
             return dict(zip((key.decode() for key in archive["keys"]), archive["moments"], strict=True))
-    except (OSError, ValueError, KeyError, EOFError, zipfile.BadZipFile, zlib.error) as err:
+    except Exception as err:  # noqa: BLE001
         warnings.warn(f"openconv computes the moments it ships, since it could not read {path}: {err}", stacklevel=2)
         return {}
 
@@ -71,13 +70,14 @@ def unpack(key: str) -> bool:
 
 
 def load(key: str) -> bool:
-    """Reads the moments from their file into memory: False if there is none, or it cannot be read."""
+    """Reads the moments from their file into memory: False if there is none, or it cannot be read, whatever numpy
+    or tokenize raise on a damaged file."""
     path = cache_dir() / f"{key}.npy"
     if not path.exists():
         return False
     try:
         remember(key, [str(s) for s in np.load(path)])
-    except (OSError, ValueError, EOFError) as err:
+    except Exception as err:  # noqa: BLE001
         warnings.warn(f"openconv recomputes the moments in {path}, which it could not read: {err}", stacklevel=2)
         return False
     return True

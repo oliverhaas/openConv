@@ -121,11 +121,7 @@ def batch(problem: Problem, gaps: np.ndarray, stencil: tuple[int, ...], k: int) 
     """weights() of the members of the family of problem at the gaps, all at once: the rows rounded to double and
     interpolated in double, an array (gap, stencil node) per tuple of log powers (spec Section 9.3)."""
     shape = gap(problem)
-    x = 1 / gaps
-    start = np.clip(np.floor(REFERENCE * x).astype(int) - 2, 0, ROWS - 1 - DEGREE)
-    t = REFERENCE * x - start
     nodes = np.arange(DEGREE + 1)
-    basis = np.stack([np.prod([(t - b) / (a - b) for b in nodes if b != a], axis=0) for a in nodes], axis=1)
     sets = {}
     for p in powers(problem):
         q = problem.reduced(p)
@@ -133,6 +129,10 @@ def batch(problem: Problem, gaps: np.ndarray, stencil: tuple[int, ...], k: int) 
         if not far:  # the far factors lost their logs and are gone: the same weights at every gap
             sets[p] = np.tile([float(w) for w in solve(moments(q), stencil, problem.theta, k)], (len(gaps), 1))
             continue
+        x = 1 / (float(gap(q) / shape) * gaps)  # the rows of q, in its own gap: wider where a far log alone is gone
+        start = np.clip(np.floor(REFERENCE * x).astype(int) - 2, 0, ROWS - 1 - DEGREE)
+        t = REFERENCE * x - start
+        basis = np.stack([np.prod([(t - b) / (a - b) for b in nodes if b != a], axis=0) for a in nodes], axis=1)
         size = np.ones(len(gaps))
         for f in far:
             ratio = float(f.at / shape)
