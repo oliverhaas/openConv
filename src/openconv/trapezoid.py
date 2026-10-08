@@ -1,10 +1,11 @@
 """The v1 rule (spec Section 10): the sites of each output, their weights in C, and the points of T."""
 
 import math
+from array import array
 from dataclasses import dataclass, replace
 from fractions import Fraction
 from functools import partial
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple
 
 import numpy as np
 from scipy import sparse
@@ -17,7 +18,7 @@ from openconv.weights import tables
 from openconv.weights.problem import MAX_LOG_SETS, MAX_LOGS, Earlier, Factor, Problem, check_convergent, summed
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Iterator, Sequence
 
     from openconv.grids import Grid, Map
 
@@ -29,6 +30,7 @@ DENOMINATOR = 1000  # an output shift within SNAP of a fraction with this denomi
 MAX_GROWTH = 100  # terms over value at the nodes of an output: past 150, kernel 4 at order 6 loses to order 0
 KINK_REACH = 1.0  # in t: nearer a range end, a kink bends u like (t - t_q)^alpha; farther, the map dominates
 KERNEL, DATA, KINK, END = 0, 1, 2, 3  # the ranks of sites: kernel points, data points, kinks, range ends (spec 9.1)
+CHUNK = 1 << 14  # sites of a group that rule() computes at once: its arrays take a few MB each
 
 type Declared = tuple[Power, bool]  # a factor, and whether the kernel declares it (else the data form)
 type Point = tuple[Fraction, Fraction]  # a position in steps and a lift off the axis in steps, 0 for real points
@@ -99,6 +101,49 @@ class Site:
     data: tuple[Power, ...]  # the data factors in u, which a site of every term takes
 
 
+class Chunk(NamedTuple):
+    """Sites of a group as arrays: their numbers in the order of all sites, outputs, nodes, gaps and points."""
+
+    number: np.ndarray
+    output: np.ndarray
+    nodes: np.ndarray  # (site, stencil node)
+    gap: np.ndarray
+    points: np.ndarray  # (site, point): of the factors in W, then of the logged factors, then of the powers in u
+
+
+class Group:
+    """Sites that rule() computes at once: one term, stencil and problem, or family of problems with rows, and the same
+    factors in W and u. A site keeps its number, output, node, gap and points as 8-byte numbers (spec 10)."""
+
+    def __init__(self, site: Site, *, rows: bool) -> None:
+        self.term, self.offsets, self.problem, self.rows = site.term, site.offsets, site.problem, rows
+        self.p = sum(float(q.factor.alpha) for q in site.held)
+        self.held = tuple((float(q.factor.alpha), bool(q.factor.lift)) for q in site.held if q.factor.alpha)
+        self.logged = tuple(bool(f.lift) for f in site.problem.logged)
+        self.loose = tuple(
+            (p, None) if callable(p.at) else (replace(p, at=0.0), bool(np.iscomplexobj(p.at))) for p in site.loose
+        )
+        self.values = array("d")
+
+    def add(self, number: int, site: Site, gap: float, points: list[complex]) -> None:
+        self.values.extend((number, site.output, site.base, gap))
+        for z in points:
+            self.values.extend((z.real, z.imag))
+
+    def chunks(self) -> Iterator[Chunk]:
+        width = 4 + 2 * (len(self.held) + len(self.logged) + sum(lifted is not None for _, lifted in self.loose))
+        values = np.frombuffer(self.values).reshape(-1, width)
+        offsets = np.array(self.offsets)
+        for v in (values[start : start + CHUNK] for start in range(0, len(values), CHUNK)):
+            number, output, base = (v[:, m].astype(int) for m in range(3))
+            yield Chunk(number, output, base[:, None] + offsets, v[:, 3], v[:, 4:].view(complex))
+
+    def split(self, points: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """The points of the factors in W, of the logged factors and of the powers in u."""
+        a, b = len(self.held), len(self.held) + len(self.logged)
+        return points[:, :a], points[:, a:b], points[:, b:]
+
+
 class Sites:
     """The sites of every output and term, with their problems and stencils (spec Section 10, steps 1 to 7)."""
 
@@ -143,7 +188,9 @@ class Sites:
         data_factors = [(p, False) for p in self.data.factors]
         self.declared = [[(p, True) for p in term.factors] + data_factors for term in kernel.terms]
         self.located = {p: self.locate(p) for p in dict.fromkeys(p for d in self.declared for p, _ in d)}
-        self.sites: list[Site] = []
+        self.found: list[Site] = []  # the sites of the output in planning, which keep() then stores in groups
+        self.groups: dict[tuple[object, ...], Group] = {}
+        self.count = 0  # the sites stored, numbered in the order that rule() and its errors follow
         self.nodes: list[tuple[int, int, int, float]] = []  # output, node, term and share where C adds the plain rule
         self.left = [self.output(i) for i in range(grid.n - first)]
 
@@ -224,10 +271,10 @@ class Sites:
             lo, hi = self.span(term, x_y)
             left |= {anchor(x, lo, hi) for x, lift in g if lift and lo <= x <= hi and lo < hi}
         kinks = {x for g in groups for (x, lift), group in g.items() if not lift and kinked(*kernel_power(group))}
-        start = len(self.sites)
+        self.found = []
         for index in range(len(self.declared)):
             self.term(i, index, (at, distant), kinks, left)
-        self.merge(i, start)
+        self.keep(self.merge(i, self.found))
         return left
 
     def span(self, term: Term, x_y: Fraction) -> tuple[Fraction, Fraction]:
@@ -356,7 +403,7 @@ class Sites:
             if isinstance(found, Fraction):
                 guards.add(found)
                 continue
-            self.sites += found
+            self.found += found
             return
 
     def layout(  # noqa: PLR0913
@@ -482,7 +529,7 @@ class Sites:
             held += [q for *_, h in earlier for q in h if q not in held]
         return held
 
-    def merge(self, i: int, start: int) -> None:
+    def merge(self, i: int, sites: list[Site]) -> list[Site]:
         """The sites of every term at a data point or range end as one site of the kernel, where they agree (spec 10).
 
         They agree in problem, stencil and held points (data factors only), and the stencil lies inside every support.
@@ -490,23 +537,34 @@ class Sites:
         """
         count = len(self.kernel.terms)
         if count == 1 and self.kernel.value is None:
-            return
+            return sites
         groups: dict[Fraction, list[int]] = {}
-        for number in range(start, len(self.sites)):
-            place = self.sites[number].held[0]
-            if place.rank in (DATA, END):
-                groups.setdefault(place.x, []).append(number)
+        for number, site in enumerate(sites):
+            if site.held[0].rank in (DATA, END):
+                groups.setdefault(site.held[0].x, []).append(number)
         gone: set[int] = set()
         joined: list[Site] = []
         for group in groups.values():
-            first, *rest = (self.sites[n] for n in group)
+            first, *rest = (sites[n] for n in group)
             if len(group) != count or any(shape(s) != shape(first) for s in rest):
                 continue
             if any(q.factor != q.data for q in first.held) or not self.within(i, first.base + np.array(first.offsets)):
                 continue
             gone.update(group)
             joined.append(replace(first, term=None, loose=first.data))
-        self.sites[start:] = [s for n, s in enumerate(self.sites[start:], start) if n not in gone] + joined
+        return [s for n, s in enumerate(sites) if n not in gone] + joined
+
+    def keep(self, sites: list[Site]) -> None:
+        """Stores the sites of an output in the groups that rule() computes at once, numbered in order (spec 10)."""
+        for site in sites:
+            family = tables.family(site.problem)
+            shared, points = split(site)
+            key = (site.term, site.offsets, site.problem.key if family is None else family, shared)
+            if key not in self.groups:
+                self.groups[key] = Group(site, rows=family is not None)
+            gap = 0.0 if family is None else float(tables.gap(site.problem))
+            self.groups[key].add(self.count, site, gap, points)
+            self.count += 1
 
     def within(self, i: int, nodes: np.ndarray) -> bool:
         """Whether the nodes lie strictly inside the support of the kernel and of every term, at output i."""
@@ -622,44 +680,50 @@ class Sites:
             nodes.append(spare)
         return base, tuple(sorted(j - base for j in nodes))
 
+    def problems(self) -> list[Problem]:
+        """The problems of the sites, one per group: that of a family of sites with rows stands for all of them."""
+        return list({g.problem.key: g.problem for g in self.groups.values()}.values())
+
     def needed(self) -> list[Problem]:
         """The problems whose moments rule() loads, for prefetch (spec 9.5)."""
-        problems = {s.problem.key: s.problem for s in self.sites}
-        return list({q.key: q for p in problems.values() for q in tables.needed(p)}.values())
+        return list({q.key: q for p in self.problems() for q in tables.needed(p)}.values())
 
-    def smooth(self, site: Site, nodes: np.ndarray) -> np.ndarray:
-        """u without the data at the stencil nodes: coefficient, distortion, loose factors, phi' and 1/R (spec 10)."""
-        grid, i = self.grid, site.output
-        t, r, y = grid.t[nodes], grid.r[nodes], self.y[i]
-        term = None if site.term is None else self.kernel.terms[site.term]
+    def smooth(self, group: Group, chunk: Chunk) -> np.ndarray:
+        """u without the data at the stencil nodes of a chunk of sites: coefficient, distortion, loose factors, phi' and
+        1/R (spec 10). Values that are not finite stay, and rule() raises for the first site that has one."""
+        grid, nodes = self.grid, chunk.nodes
+        t, r, y = grid.t[nodes], grid.r[nodes], self.y[chunk.output][:, None]
+        term = None if group.term is None else self.kernel.terms[group.term]
         with np.errstate(divide="ignore", over="ignore", invalid="ignore"):
             k = self.kernel(y, r) if term is None else term.coefficient_at(y, r)
-        u = k * grid.map.dphi(t) * self.scale[i]
+        u = k * grid.map.dphi(t) * self.scale[chunk.output][:, None]
+        held, _, loose = group.split(chunk.points)
         with np.errstate(divide="ignore", invalid="ignore"):
-            for q in site.held:
-                if q.factor.alpha:
-                    u = u * np.abs(grid.map.ratio(t, np.array(q.tau))) ** float(q.factor.alpha)
-            for power in site.loose:
-                u = u * power(y, r)
-        bad = ~np.isfinite(u)
-        if bad.any():
-            raise self.not_finite(i, int(nodes[bad][0]), term)
+            for (alpha, lifted), tau in zip(group.held, held.T, strict=True):
+                u = u * np.abs(grid.map.ratio(t, (tau if lifted else tau.real)[:, None])) ** alpha
+            points = iter(loose.T)
+            for power, lifted in group.loose:
+                if lifted is None:
+                    u = u * power(y, r)
+                else:
+                    sigma = next(points)
+                    u = u * power.of(r - (sigma if lifted else sigma.real)[:, None])
         return u
 
-    def logs(self, site: Site, sets: dict[tuple[int, ...], np.ndarray], nodes: np.ndarray) -> np.ndarray:
+    def logs(self, group: Group, chunk: Chunk, sets: dict[tuple[int, ...], np.ndarray]) -> np.ndarray:
         """The weight sets times the powers of ell_c = log(h |r - sigma_c| / |t - tau_c|) at the nodes (spec 10).
 
         log|r - sigma_c| = ell_c + log|xi - a_c|, with xi - a_c in steps, at each held point with logs.
         """
-        t = self.grid.t[nodes]
-        tau = {(q.x, q.factor.lift): q.tau for q in site.held}
+        t = self.grid.t[chunk.nodes]
+        _, logged, _ = group.split(chunk.points)
         ell = [
-            np.log(self.grid.h * np.abs(self.grid.map.ratio(t, np.array(tau[site.held[0].x + f.at, f.lift]))))
-            for f in site.problem.logged
+            np.log(self.grid.h * np.abs(self.grid.map.ratio(t, (tau if lifted else tau.real)[:, None])))
+            for lifted, tau in zip(group.logged, logged.T, strict=True)
         ]
         return sum(
             (w * math.prod(e**k for e, k in zip(ell, p, strict=True)) for p, w in sets.items()),
-            np.zeros(len(t)),
+            np.zeros(t.shape),
         )
 
     def not_finite(self, i: int, j: int, term: Term | None = None) -> ValueError:
@@ -774,26 +838,35 @@ class Sites:
         """C from the weights of every site and the plain rule at left-out nodes, and T as points (spec 10)."""
         grid, h, n = self.grid, self.grid.h, self.grid.n
         plain = self.plain()
+        chunks = [(group, chunk) for group in self.groups.values() for chunk in group.chunks()]
         if self.kernel.value is not None:  # before the weights, which a rejected plan would compute in vain
-            used = [(np.zeros(0, int), np.zeros(0, int))]  # the outputs and nodes where the terms count one by one
-            used += [
-                (np.full(len(s.offsets), s.output), s.base + np.array(s.offsets))
-                for s in self.sites
-                if s.term is not None
-            ]
-            used += [(i, j) for term, (i, j, _) in plain if term is not None]
+            number, i, j = entries([c for g, c in chunks if g.term is not None])  # where the terms count one by one
+            first = np.argsort(number, kind="stable")
+            used = [(i[first], j[first])] + [(i, j) for term, (i, j, _) in plain if term is not None]
             self.check_value(np.concatenate([u[0] for u in used]), np.concatenate([u[1] for u in used]))
+        smooth = [self.smooth(group, chunk) for group, chunk in chunks]  # before the weights too
+        bad = [
+            (c.number[s], c.output[s], c.nodes[s][~np.isfinite(u[s])][0], g.term)
+            for (g, c), u in zip(chunks, smooth, strict=True)
+            for s in np.flatnonzero(~np.isfinite(u).all(axis=1))[:1]
+        ]
+        if bad:
+            _, i, j, index = min(bad, key=lambda b: b[0])
+            raise self.not_finite(int(i), int(j), None if index is None else self.kernel.terms[index])
         rows, cols, vals = [np.zeros(0, int)], [np.zeros(0, int)], [np.zeros(0)]
         solved: dict[tuple[str, tuple[int, ...]], dict[tuple[int, ...], np.ndarray]] = {}
-        for site in self.sites:
-            key = (site.problem.key, site.offsets)
-            if key not in solved:
-                solved[key] = tables.weights(site.problem, site.offsets, self.order)
-            nodes = site.base + np.array(site.offsets)
-            p = sum(float(q.factor.alpha) for q in site.held)
-            rows.append(np.full(len(nodes), site.output))
-            cols.append(nodes)
-            vals.append(h ** (1 + p) * self.logs(site, solved[key], nodes) * self.smooth(site, nodes))
+        for (group, chunk), u in zip(chunks, smooth, strict=True):
+            key = (group.problem.key, group.offsets)
+            if group.rows:
+                sets = tables.batch(group.problem, chunk.gap, group.offsets, self.order)
+            elif key in solved:
+                sets = solved[key]
+            else:
+                sets = solved[key] = tables.weights(group.problem, group.offsets, self.order)
+            _, i, j = entries([chunk])
+            rows.append(i)
+            cols.append(j)
+            vals.append((h ** (1 + group.p) * self.logs(group, chunk, sets) * u).ravel())
         for term, (i, j, share) in plain:
             y, r = self.y[i], grid.r[j]
             with np.errstate(divide="ignore", over="ignore", invalid="ignore"):
@@ -980,6 +1053,29 @@ def spoils(q: Place, hull: tuple[int, int]) -> bool:
 def singular(loose: list[Place]) -> set[int]:
     """The nodes on points in u where a factor is infinite, which stencils avoid."""
     return {int(q.x) for q in loose if q.x.denominator == 1 and q.factor.singular}
+
+
+def split(site: Site) -> tuple[tuple[object, ...], list[complex]]:
+    """What the sites of a group share besides term, stencil and weights, and the points of this one: those of the
+    factors in W with an exponent, of the logged factors and of the powers in u without a point of their own."""
+    tau = {(q.x, q.factor.lift): q.tau for q in site.held}
+    held = [q for q in site.held if q.factor.alpha]
+    shared = (
+        tuple((q.factor.alpha, bool(q.factor.lift)) for q in held),
+        tuple(bool(f.lift) for f in site.problem.logged),
+        tuple(p if callable(p.at) else (p.alpha, p.odd, p.logs, bool(np.iscomplexobj(p.at))) for p in site.loose),
+    )
+    logged = [tau[site.held[0].x + f.at, f.lift] for f in site.problem.logged]
+    return shared, [q.tau for q in held] + logged + [p.at for p in site.loose if not callable(p.at)]
+
+
+def entries(chunks: list[Chunk]) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """The site numbers, outputs and nodes of chunks of sites, one entry per stencil node."""
+    number = [np.repeat(c.number, c.nodes.shape[1]) for c in chunks]
+    output = [np.repeat(c.output, c.nodes.shape[1]) for c in chunks]
+    nodes = [c.nodes.ravel() for c in chunks]
+    empty = np.zeros(0, int)
+    return np.concatenate([empty, *number]), np.concatenate([empty, *output]), np.concatenate([empty, *nodes])
 
 
 def shape(site: Site) -> tuple[object, ...]:

@@ -626,7 +626,7 @@ def test_the_near_field_off_a_layout_keeps_12_bytes_per_term():
 
 
 def test_an_fmm_keeps_no_reference_to_the_planner():
-    """The kernel serves the setup only; the planner it is a method of holds about 5 kB per output."""
+    """The kernel serves the setup only; the planner it is a method of holds about 0.5 kB per output."""
     sites = Sites(builtin.abel(), SINH, order=0, theta=0.25, result=RESULT)
     fmm = FMM(sites.rule().points, EPS)
     planner = weakref.ref(sites)

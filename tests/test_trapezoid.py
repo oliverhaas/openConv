@@ -1,6 +1,8 @@
 """The corrected trapezoidal rule (spec Section 10): sites, stencils and C, applied with the dense backend."""
 
+import gc
 import math
+import tracemalloc
 from dataclasses import replace
 from functools import partial
 
@@ -8,7 +10,7 @@ import mpmath as mp
 import numpy as np
 import pytest
 
-from openconv import grids
+from openconv import grids, trapezoid
 from openconv.backends import Layout
 from openconv.backends.dense import Dense
 from openconv.forms import Form
@@ -256,9 +258,24 @@ def test_end_reach_is_where_a_complex_point_costs_eps_at_an_end(k, steps):
 ROTATED = Kernel(Term(1.0, power(-2, at=lambda y: y * np.exp(3j))))  # on a Log grid 3 / h steps above the output
 
 
+def every_site(kernel, grid, **options):
+    """The sites of every output as the planner finds them, before it keeps them in groups of arrays."""
+    found = []
+    keep = Sites.keep
+
+    def record(self, sites):
+        found.extend(sites)
+        keep(self, sites)
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(Sites, "keep", record)
+        Sites(kernel, grid, **options)
+    return found
+
+
 def held(kernel, h, k, n):
     """The outputs with a site that holds a point off the axis, on a Log grid of n nodes."""
-    sites = Sites(kernel, grids.Log(r0=0.01, h=h, n=n), order=k).sites
+    sites = every_site(kernel, grids.Log(r0=0.01, h=h, n=n), order=k)
     return {s.output for s in sites if any(q.factor.lift for q in s.held)}
 
 
@@ -343,7 +360,7 @@ def test_grid_ends_hold_kinks_on_mapped_grids_only_within_kink_reach(length):
     h = 1 / 16
     grid = grids.Atomic(r0=0.01, h=h, n=round(length * KINK_REACH / h) + 1)
     end = grid.n - 1
-    sites = [s for s in Sites(ABEL, grid, order=K).sites if s.held[0].x == end]
+    sites = [s for s in every_site(ABEL, grid, order=K) if s.held[0].x == end]
     holding = {s.output for s in sites if any(q.x == 0 and not q.factor.lift for q in s.held)}
     assert holding == (set(range(1, end)) if length < 1 else set())
 
@@ -482,6 +499,7 @@ def test_needed_lists_every_moment_rule_loads(monkeypatch, tmp_path):
     monkeypatch.setenv("OPENCONV_CACHE_DIR", str(tmp_path))
     monkeypatch.setattr(cache, "_MEMO", {})
     monkeypatch.setattr(tables, "_ROWS", {})
+    monkeypatch.setattr(tables, "_FLOAT_ROWS", {})
     sites = Sites(kernel, grid, theta=0.5)
     problems = sites.needed()
     assert {p.kind for p in problems} == {"universal", "boundary", "outside"}
@@ -499,6 +517,7 @@ def test_rule_checks_value_before_it_computes_a_moment(monkeypatch, tmp_path):
     monkeypatch.setenv("OPENCONV_CACHE_DIR", str(tmp_path))
     monkeypatch.setattr(cache, "_MEMO", {})
     monkeypatch.setattr(tables, "_ROWS", {})
+    monkeypatch.setattr(tables, "_FLOAT_ROWS", {})
 
     def fail(problem):
         raise AssertionError(f"computed before the check: {problem}")
@@ -661,14 +680,14 @@ def test_range_ends_of_every_term_merge_into_one_site():
 
     Where the kink lies in the stencil of a grid end, the terms hold different points there and keep their sites.
     """
-    sites = Sites(builtin.exponential(2.0), GRID).sites
+    sites = every_site(builtin.exponential(2.0), GRID)
     assert sites_at(sites, 10) == {(0, None), (10, 1), (20, None)}
     assert sites_at(sites, 2) == {(0, 0), (0, 1), (2, 1), (20, None)}
 
 
 def test_data_points_of_every_term_merge_into_one_site():
     """A data point merges like a grid end; on the kink at the output it ranks with the kink, so the terms keep theirs."""
-    sites = Sites(builtin.exponential(2.0), GRID, data=Form(power(0.5, at=0.0))).sites
+    sites = every_site(builtin.exponential(2.0), GRID, data=Form(power(0.5, at=0.0)))
     assert sites_at(sites, 2) == {(0, None), (2, 1), (20, None)}
     assert sites_at(sites, 0) == {(0, 0), (0, 1), (20, None)}
 
@@ -798,3 +817,59 @@ def test_curves_are_the_points_in_t_of_the_factors_that_are_not_polynomials():
     pts = Sites(kernel, grid, order=0).rule().points
     s = pts.targets
     assert np.allclose(np.array([c(s) for c in pts.curves]), np.array([0 * s, s, -s, s]), rtol=0, atol=1e-12)
+
+
+def test_the_planner_holds_its_sites_in_arrays():
+    """Abel's kernel at order 6 on a Sinh grid: about 0.6 kB per output, where Python objects took 8.2 kB (spec 10)."""
+    grid = grids.Sinh(r0=0.01, h=8 / 2000, n=2000)
+    Sites(builtin.abel(), grid, order=K)  # the caches of the planner fill
+    gc.collect()
+    tracemalloc.start()
+    try:
+        before = tracemalloc.get_traced_memory()[0]
+        sites = Sites(builtin.abel(), grid, order=K)
+        gc.collect()
+        held = tracemalloc.get_traced_memory()[0] - before
+    finally:
+        tracemalloc.stop()
+    assert held / len(sites.y) < 1000
+
+
+def test_the_sites_of_a_family_with_rows_take_their_weights_at_once(monkeypatch):
+    """On a Log grid the far grid end of each output beyond 31 steps holds the point y: one family, whose weights
+    rule() interpolates from the rows in double for all its sites in one call (spec 9.3 and 10)."""
+    calls = []
+    batch = tables.batch
+
+    def counted(problem, gaps, stencil, k):
+        calls.append(len(gaps))
+        return batch(problem, gaps, stencil, k)
+
+    def fail(*args):
+        raise AssertionError(args)
+
+    monkeypatch.setattr(tables, "batch", counted)
+    monkeypatch.setattr(tables, "interpolated", fail)
+    planned(builtin.abel(), grids.Log(r0=0.01, h=1 / 16, n=100))
+    assert calls == [100 - 32]
+
+
+def test_sites_in_chunks_of_any_size_give_the_same_rule(monkeypatch):
+    """rule() takes a group of sites a chunk at a time: chunks of 7 sites give the C of whole groups (spec 10)."""
+    grid = grids.Log(r0=0.01, h=1 / 16, n=100)
+    whole = planned(builtin.abel(), grid).corrections
+    monkeypatch.setattr(trapezoid, "CHUNK", 7)
+    chunked = planned(builtin.abel(), grid).corrections
+    assert np.array_equal(chunked.toarray(), whole.toarray())
+
+
+def test_a_value_that_is_not_finite_is_named_at_the_first_site():
+    """rule() computes the sites group by group, yet names the first site in the order of the outputs: the grid end of
+    the output at 0.2, whose group comes after the group of the points y, where the output at 0.3 fails (spec 13)."""
+
+    def coefficient(y, r):
+        bad = (np.isclose(y, 0.2) & np.isclose(r, 0.0)) | (np.isclose(y, 0.3) & np.isclose(r, 0.35))
+        return np.where(bad, np.inf, 1.0)
+
+    with pytest.raises(ValueError, match=r"the kernel is not finite at y = 0\.2, r = 0, away from its declared points"):
+        Sites(Kernel(Term(coefficient, power(-0.5, at=lambda y: y))), GRID, order=K).rule()

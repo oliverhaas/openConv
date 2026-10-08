@@ -3,6 +3,7 @@
 import hashlib
 from dataclasses import dataclass
 from fractions import Fraction
+from functools import cached_property
 from numbers import Rational, Real
 from typing import TYPE_CHECKING
 
@@ -23,6 +24,8 @@ type Number = float | Fraction | np.integer | np.floating  # exact() takes each 
 
 def exact(x: object) -> Fraction:
     """A real number as an exact fraction; floats convert exactly."""
+    if type(x) is Fraction:  # the planner's own numbers, which the checks below would take 3 us each to pass
+        return x
     if isinstance(x, bool):
         raise TypeError("expected a real number, got bool")
     if isinstance(x, Rational):
@@ -266,13 +269,13 @@ class Problem:
         """The summed range: the site's sides, cut at the one-sided earlier sites."""
         return summed(self.sides, [(e.factor.at, e.sides) for e in self.earlier])
 
-    @property
+    @cached_property
     def product(self) -> tuple[Factor, ...]:
         """The factors of the earlier sites, their complex points and the outside points, merged: all that a grid end
         holds."""
         return merge([*(f for e in self.earlier for f in (e.factor, *e.lifted)), *self.outside])
 
-    @property
+    @cached_property
     def logged(self) -> tuple[Factor, ...]:
         """The factors with logs in the order of the canon, which orders the tuples of log powers of the weights."""
         if self.kind == "boundary":
@@ -306,7 +309,7 @@ class Problem:
         outside, lifted = [put(f) for f in self.outside], [put(f) for f in self.lifted]
         return Problem(put(self.factor), self.theta, self.sides, earlier, outside, lifted=lifted)
 
-    @property
+    @cached_property
     def kind(self) -> str:
         """universal, outside (outside points or complex points only), boundary (a grid end holding outside points on
         its summed side only, after earlier sites or complex ones far off the axis alone) or later."""
@@ -327,6 +330,6 @@ class Problem:
         out = (self.kind, self.factor.canon(), str(self.theta), self.sides, earlier, outside)
         return (*out, tuple(f.canon() for f in self.lifted)) if self.lifted else out
 
-    @property
+    @cached_property
     def key(self) -> str:
         return hashlib.sha256(repr((RULE, FORMAT, *self.canon())).encode()).hexdigest()
