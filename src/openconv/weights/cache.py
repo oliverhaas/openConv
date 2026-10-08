@@ -1,13 +1,17 @@
-"""Moments cached in memory and in .npy files (spec Section 9.5)."""
+"""Moments cached in memory and in .npy files, and those that ship with the package (spec Section 9.5)."""
 
 import contextlib
+import functools
 import multiprocessing
 import os
 import secrets
 import sys
 import warnings
+import zipfile
+import zlib
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from concurrent.futures.process import BrokenProcessPool
+from importlib import resources
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -23,6 +27,7 @@ if TYPE_CHECKING:
     from openconv.weights.problem import Problem
 
 DIGITS = 50  # round-trips the 136 bits of 40 digits
+SHIPPED = "shipped.npz"  # package data: python -m openconv.weights.shipped writes it
 _MEMO: dict[str, list[Mp]] = {}
 GUARD = (
     "prefetch could not run its worker processes. They import the main module, so a script that calls prefetch"
@@ -38,11 +43,31 @@ def cache_dir() -> Path:
 
 
 def moments(problem: Problem) -> list[Mp]:
-    """Z_m, m < 20, at 40 digits: from memory, from the cache files, or computed and stored."""
+    """Z_m, m < 20, at 40 digits: from memory, from the package, from the cache files, or computed and stored."""
     key = problem.key
-    if key not in _MEMO and not load(key):
+    if key not in _MEMO and not unpack(key) and not load(key):
         store(key, work(problem))
     return _MEMO[key]
+
+
+@functools.cache
+def packaged() -> dict[str, np.ndarray]:
+    """The moments that ship with the package, by key, read at first use: none if they cannot be read."""
+    path = resources.files("openconv.weights") / SHIPPED
+    try:
+        with path.open("rb") as f, np.load(f) as archive:
+            return dict(zip((key.decode() for key in archive["keys"]), archive["moments"], strict=True))
+    except (OSError, ValueError, KeyError, EOFError, zipfile.BadZipFile, zlib.error) as err:
+        warnings.warn(f"openconv computes the moments it ships, since it could not read {path}: {err}", stacklevel=2)
+        return {}
+
+
+def unpack(key: str) -> bool:
+    """Reads shipped moments into memory: False if the package does not ship them."""
+    found = packaged().get(key)
+    if found is not None:
+        remember(key, [s.decode() for s in found])
+    return found is not None
 
 
 def load(key: str) -> bool:
@@ -86,12 +111,12 @@ def store(key: str, strings: list[str]) -> None:
 
 
 def prefetch(problems: Iterable[Problem], workers: int | None = None) -> None:
-    """Computes the moments that are neither in memory nor in the cache files, in parallel processes.
+    """Computes the moments that are neither in memory, nor shipped, nor in the cache files, in parallel processes.
 
     Each result is stored as it arrives, and a failure cancels the problems not yet started. The processes import the
     main module, so a script that calls this at top level needs if __name__ == "__main__".
     """
-    missing = {p.key: p for p in problems if p.key not in _MEMO and not load(p.key)}
+    missing = {p.key: p for p in problems if p.key not in _MEMO and not unpack(p.key) and not load(p.key)}
     if not missing:
         return
     pool = ProcessPoolExecutor(workers, mp_context=START)

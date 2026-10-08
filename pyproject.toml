@@ -66,6 +66,7 @@ where = ["src"]
 
 [tool.setuptools.package-data]
 "openconv" = ["*.pxd"]
+"openconv.weights" = ["*.npz"]
 
 [tool.setuptools.exclude-package-data]
 "*" = ["*.c", "*.html"]

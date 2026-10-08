@@ -493,11 +493,13 @@ def test_order_0_is_the_plain_trapezoidal_sum():
 
 
 def test_needed_lists_every_moment_rule_loads(monkeypatch, tmp_path):
-    """With the memory, the files and the rows emptied, rule() computes nothing after prefetch(needed())."""
+    """With the memory, the files, the shipped moments and the rows emptied, rule() computes nothing after
+    prefetch(needed())."""
     kernel = Kernel(Term(1 / math.gamma(0.5), power(-0.5, at=lambda y: y)), support="r < y")
     grid = grids.Uniform(h=0.025, n=41)  # the end 0 lies up to 39.5 steps from y: rows from 32 steps on
     monkeypatch.setenv("OPENCONV_CACHE_DIR", str(tmp_path))
     monkeypatch.setattr(cache, "_MEMO", {})
+    monkeypatch.setattr(cache, "packaged", dict)
     monkeypatch.setattr(tables, "_ROWS", {})
     monkeypatch.setattr(tables, "_FLOAT_ROWS", {})
     sites = Sites(kernel, grid, theta=0.5)
@@ -513,9 +515,11 @@ def test_needed_lists_every_moment_rule_loads(monkeypatch, tmp_path):
 
 
 def test_rule_checks_value_before_it_computes_a_moment(monkeypatch, tmp_path):
-    """With the memory, the files and the rows emptied, terms that outgrow value fail before any moment is computed."""
+    """With the memory, the files, the shipped moments and the rows emptied, terms that outgrow value fail before any
+    moment is computed."""
     monkeypatch.setenv("OPENCONV_CACHE_DIR", str(tmp_path))
     monkeypatch.setattr(cache, "_MEMO", {})
+    monkeypatch.setattr(cache, "packaged", dict)
     monkeypatch.setattr(tables, "_ROWS", {})
     monkeypatch.setattr(tables, "_FLOAT_ROWS", {})
 

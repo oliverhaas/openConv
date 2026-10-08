@@ -20,9 +20,10 @@ NOT_ROOT = pytest.mark.skipif(os.geteuid() == 0, reason="root reads and enters a
 
 @pytest.fixture
 def fresh(tmp_path, monkeypatch):
-    """An empty cache directory and an empty memory."""
+    """An empty cache directory, an empty memory and no shipped moments."""
     monkeypatch.setenv("OPENCONV_CACHE_DIR", str(tmp_path))
     monkeypatch.setattr(cache, "_MEMO", {})
+    monkeypatch.setattr(cache, "packaged", dict)
     return tmp_path
 
 
