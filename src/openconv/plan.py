@@ -67,14 +67,17 @@ class Conv:
 
     def _plan(self, grid: Grid, theta: float, options: dict[str, Any]) -> list[str]:
         """Builds T and C, and returns the warnings where the steps of the grid do not resolve the kernel (spec 13)."""
+        self._grid, self._theta, self._options = grid, theta, options
         kernel, order, eps, data = options["kernel"], options["order"], options["eps"], options["data"]
         messages = diagnostics.resolution(kernel, grid)
+        clock = diagnostics.Clock()
         self.output_grid = grid.shifted(theta)
         line = mirrors.resolve(kernel, grid, options["parity"], data)
         if isinstance(kernel, Fitted):
             fit = _fit(kernel, line.grid, theta, order, eps, folded=line.sign is not None)
             messages += diagnostics.fitted(kernel, fit, line.grid)
             kernel = fit
+            clock.lap("fit")
         sources = _sample(grid.r, SAMPLES[1])
         if line.negative:  # the flags must hold wherever the plan evaluates the kernel
             sources = np.concatenate([-sources[::-1], sources])
@@ -94,15 +97,19 @@ class Conv:
             start=line.start,
             images=images,
         )
+        clock.lap("sites")
         rule = sites.rule()
+        self._mirror = line.mirror
+        self._corrections = rule.corrections if line.mirror is None else (rule.corrections @ line.mirror).tocsr()
+        clock.lap("weights and C")
         try:
             self._backend = choose(options["backend"], rule.points, eps)
         except NotFiniteError as err:
             raise sites.not_finite(err.target, err.source) from err
-        self._mirror = line.mirror
-        self._corrections = rule.corrections if line.mirror is None else (rule.corrections @ line.mirror).tocsr()
+        clock.lap("T")
         self._n = grid.n
         self.y = sites.y
+        self._report = diagnostics.report(sites, clock.times)
         return messages
 
     def execute(self, f: ArrayLike) -> np.ndarray:
@@ -111,6 +118,19 @@ class Conv:
         if f.ndim not in (1, 2) or f.shape[0] != self._n:
             raise ValueError(f"f must have shape (n,) or (n, m) with n = {self._n}, got shape {f.shape}")
         return self._backend.apply(f if self._mirror is None else self._mirror @ f) + self._corrections @ f
+
+    def summary(self) -> str:
+        """A text report of the plan: the backend, the memory of T and C, the sites in each weight class with where
+        their moments came from, and the plan timings (spec Section 13)."""
+        o = self._options
+        head = (
+            f"{diagnostics.name(o['kernel'])} on {self._grid!r}: order {o['order']}, output_shift {self._theta:g},"
+            f" eps {o['eps']:.3g}, parity {o['parity']}, backend {o['backend']!r}"
+        )
+        for name in ("data", "result"):
+            if o[name] is not None:
+                head += f", {name} {o[name]!r}"
+        return diagnostics.summary(head, self._backend, self._corrections, self._mirror, self._report)
 
 
 def _fit(kernel: Fitted, grid: Grid, theta: float, order: int, eps: float, *, folded: bool) -> Kernel:  # noqa: PLR0913

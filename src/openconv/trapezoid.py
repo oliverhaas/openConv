@@ -130,9 +130,17 @@ class Group:
         for z in points:
             self.values.extend((z.real, z.imag))
 
+    def __len__(self) -> int:
+        """The number of sites."""
+        return len(self.values) // self.width
+
+    @property
+    def width(self) -> int:
+        """The numbers a site keeps: its number, output, node and gap, and two for each point."""
+        return 4 + 2 * (len(self.held) + len(self.logged) + sum(lifted is not None for _, lifted in self.loose))
+
     def chunks(self) -> Iterator[Chunk]:
-        width = 4 + 2 * (len(self.held) + len(self.logged) + sum(lifted is not None for _, lifted in self.loose))
-        values = np.frombuffer(self.values).reshape(-1, width)
+        values = np.frombuffer(self.values).reshape(-1, self.width)
         offsets = np.array(self.offsets)
         for v in (values[start : start + CHUNK] for start in range(0, len(values), CHUNK)):
             number, output, base = (v[:, m].astype(int) for m in range(3))

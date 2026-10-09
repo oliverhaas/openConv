@@ -1,9 +1,26 @@
 import pytest
 
+from openconv.weights import cache, tables
+
 
 @pytest.fixture(autouse=True, scope="session")
 def _cache_dir(tmp_path_factory):
-    """Every test session starts with an empty moment cache of its own."""
+    """Every test session starts with an empty cache folder of its own, while the shipped moments still come from the
+    package."""
     with pytest.MonkeyPatch.context() as mp:
         mp.setenv("OPENCONV_CACHE_DIR", str(tmp_path_factory.mktemp("cache")))
         yield
+
+
+@pytest.fixture
+def forget_moments(monkeypatch):
+    """Empties the memory of moments for the test, now and at each call, and the rows made from them with it: rows
+    whose moments are gone would outlive the test, and a later plan could not say where they came from (spec 13)."""
+
+    def forget():
+        monkeypatch.setattr(cache, "_MEMO", {})
+        monkeypatch.setattr(tables, "_ROWS", {})
+        monkeypatch.setattr(tables, "_FLOAT_ROWS", {})
+
+    forget()
+    return forget

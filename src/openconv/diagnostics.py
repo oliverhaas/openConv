@@ -1,25 +1,35 @@
-"""Diagnostics (spec Section 13): the warnings where a grid does not suit a kernel."""
+"""Diagnostics (spec Section 13): the warnings where a grid does not suit a kernel and the report of summary."""
 
+import time
+from collections import Counter
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, cast
 
 import numpy as np
+from scipy import sparse
 
 from openconv import parity as mirrors
+from openconv.backends.dense import Dense
 from openconv.grids import Atomic, Log
 from openconv.kernels.builtin import Builtin
+from openconv.kernels.fitted import Fitted, Panels, Piece
+from openconv.trapezoid import DENOMINATOR
+from openconv.weights import cache, tables
 
 if TYPE_CHECKING:
     from fractions import Fraction
 
+    from openconv.backends.fmm import FMM
     from openconv.grids import Grid
     from openconv.kernels.builtin import Supported
-    from openconv.kernels.fitted import Fitted, Panels, Piece
     from openconv.kernels.terms import Kernel
+    from openconv.trapezoid import Group, Sites
 
 SLACK = 1e-6  # a step this far past a width still resolves it: the rounding of the nodes
 SPREAD = 1e-3  # the error of s interpolated halfway between steps, relative to its largest value, past which it warns
 CHUNK = 2**16  # samples of s per batch
 SPAN = 10  # half steps from the first of the six samples of an interpolation to the last
+CLASSES = ("universal", "table in n", "per site", "per site, Euler-Maclaurin", "folded")  # spec 9.3
 
 
 def support(kernel: Kernel, grid: Grid, parity: str | None) -> list[str]:
@@ -123,3 +133,118 @@ def interpolation(panels: Panels, step: float) -> float:
             p = (3 * (w[:-10] + w[10:]) - 25 * (w[2:-8] + w[8:-2]) + 150 * (w[4:-6] + w[6:-4])) / 256
             worst = max(worst, float(np.abs(p - w[5:-5]).max()))
     return worst / top if top > 0 else 0.0
+
+
+def weight_class(group: Group) -> str:
+    """The class of spec 9.3 whose weights a group of sites takes."""
+    problem = group.problem
+    if group.rows:
+        return "table in n"
+    if tables.folds(problem):
+        return "folded"
+    factors = (*problem.product, *problem.lifted)
+    if any(f.lift for f in factors):
+        return "per site, Euler-Maclaurin"
+    if problem.kind == "universal":
+        return "universal"
+    if all(f.at.denominator <= DENOMINATOR for f in factors):
+        return "table in n"
+    return "per site"
+
+
+class Clock:
+    """The time of each step of a plan, from one reading of the clock to the next."""
+
+    def __init__(self) -> None:
+        self.times: dict[str, float] = {}
+        self.last = time.perf_counter()
+
+    def lap(self, step: str) -> None:
+        now = time.perf_counter()
+        self.times[step] = now - self.last
+        self.last = now
+
+
+@dataclass(frozen=True)
+class Report:
+    """What summary takes from the planner, which the plan lets go: the sites in each weight class, where the moments
+    of their problems came from, and the plan timings (spec 13)."""
+
+    classes: dict[str, int]
+    origins: dict[str, int]
+    timings: dict[str, float]
+
+
+def report(sites: Sites, timings: dict[str, float]) -> Report:
+    """The report of a plan: its sites by weight class, the origins of their moments, and the timings of its steps."""
+    classes: Counter[str] = Counter()
+    for group in sites.groups.values():
+        classes[weight_class(group)] += len(group)
+    origins = Counter(cache.origin(q.key) for q in sites.needed())
+    return Report(dict(classes), dict(origins), timings)
+
+
+def summary(
+    head: str,
+    backend: Dense | FMM,
+    corrections: sparse.csr_array,
+    mirror: sparse.csr_array | None,
+    report: Report,
+) -> str:
+    """The text of conv.summary() (spec 13)."""
+    if isinstance(backend, Dense):
+        rows, cols = backend.matrix.shape
+        t = f"T: dense, a {rows:,} x {cols:,} matrix, {size(held(backend))}"
+    else:
+        own = sum(len(o.a) for o in backend.own)
+        t = f"T: FMM with p = {backend.p}, {backend.tree.depth} levels and {'shared' if backend.shared else 'per-pair'}"
+        t += " operators" + (f", {own:,} far pairs at rates of their own" if own else "") + f", {size(held(backend))}"
+    c = f"C: {corrections.nnz:,} entries, {size(held(corrections))}"
+    if mirror is not None:
+        c += f", and the map onto the full line, {size(held(mirror))}"
+    lines = [head, t, c, "sites by weight class (spec 9.3):"]
+    lines += [f"  {name:<28}{report.classes.get(name, 0):>12,}" for name in CLASSES]
+    found = ", ".join(f"{report.origins.get(o, 0):,} {o}" for o in ("shipped", "cached", "computed"))
+    lines.append(f"moments of {sum(report.origins.values()):,} problems: {found}")
+    steps = ", ".join(f"{step} {seconds:.3g} s" for step, seconds in report.timings.items())
+    lines.append(f"plan time {sum(report.timings.values()):.3g} s: {steps}")
+    return "\n".join(lines)
+
+
+def name(kernel: Kernel) -> str:
+    """The kernel as summary names it."""
+    if isinstance(kernel, Builtin):
+        return kernel.name
+    if isinstance(kernel, Fitted):
+        return "a Fitted kernel"
+    count = len(kernel.terms)
+    return f"a declared kernel of {count} term{'s' if count > 1 else ''}"
+
+
+def held(x: object, seen: set[int] | None = None) -> int:
+    """The bytes of the arrays that x holds, each buffer once, however many views share it."""
+    seen = set() if seen is None else seen
+    while isinstance(x, np.ndarray) and isinstance(x.base, np.ndarray):
+        x = x.base
+    if id(x) in seen:
+        return 0
+    seen.add(id(x))
+    if isinstance(x, np.ndarray):
+        return x.nbytes
+    if isinstance(x, sparse.sparray):
+        parts = [getattr(x, a) for a in ("data", "indices", "indptr", "coords", "offsets") if hasattr(x, a)]
+    elif isinstance(x, (list, tuple)):
+        parts = list(x)
+    elif isinstance(x, dict):
+        parts = list(x.values())
+    else:
+        parts = list(vars(x).values()) if hasattr(x, "__dict__") else []
+    return sum(held(y, seen) for y in parts)
+
+
+def size(n: int) -> str:
+    """A number of bytes as summary prints it."""
+    for unit, scale in (("GB", 1e9), ("MB", 1e6), ("kB", 1e3)):
+        if n >= scale:
+            return f"{n / scale:.3g} {unit}"
+    return f"{n} bytes"

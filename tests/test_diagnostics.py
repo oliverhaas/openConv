@@ -1,4 +1,4 @@
-"""Diagnostics (spec Section 13): the warnings where the grid does not suit a kernel."""
+"""Diagnostics (spec Section 13): the warnings where the grid does not suit a kernel and conv.summary()."""
 
 import warnings
 
@@ -8,8 +8,9 @@ import pytest
 import openconv as oc
 from openconv.kernels import Fitted
 from openconv.trapezoid import Sites
-from openconv.weights import prefetch
+from openconv.weights import cache, prefetch
 
+UNIFORM = oc.grids.Uniform(h=1 / 32, n=97)  # from 0 to 3
 LOG = oc.grids.Log(r0=1e-3, h=1 / 16, n=129)  # from 1e-3 to 2.98
 HALF = 1 / 32  # t0 of the Sinh grids of step 1/16 that start half a step from r = 0
 NEAR = oc.grids.Uniform(h=0.125, n=17)  # steps far above the distance 0.01 of the points below from the axis
@@ -148,3 +149,45 @@ def test_fitted_kernels_warn_where_the_steps_do_not_resolve_the_tail():
     quiet(kernel, oc.grids.Uniform(h=0.25, n=41))
     with pytest.warns(UserWarning, match=r"the tail 2 of the Fitted kernel needs steps in r of at most .* = 0.25"):
         oc.Conv(kernel, oc.grids.Uniform(h=0.26, n=41))
+
+
+def test_summary_reports_a_dense_plan():
+    text = oc.Conv(oc.kernels.abel(), LOG).summary()
+    assert text.startswith("abel() on Log(r0=0.001, h=0.0625, n=129): order 6, output_shift 0")
+    assert "T: dense, a 129 x 129 matrix, 133 kB" in text
+    lines = dict(line.rsplit(maxsplit=1) for line in text.splitlines() if line.startswith("  "))
+    assert {k.strip(): v for k, v in lines.items()} == {
+        "universal": "128",
+        "table in n": "128",
+        "per site": "0",
+        "per site, Euler-Maclaurin": "0",
+        "folded": "0",
+    }
+    assert "plan time " in text
+
+
+def test_summary_reports_an_fmm_plan():
+    grid = oc.grids.Log(r0=1e-3, h=1 / 256, n=4001)
+    text = oc.Conv(oc.kernels.abel(), grid, backend="fmm").summary()
+    assert "T: FMM with p = 19, 7 levels and shared operators" in text
+
+
+def test_summary_reports_the_map_onto_the_full_line():
+    grid = oc.grids.Uniform(h=1 / 16, n=49)
+    text = oc.Conv(oc.kernels.hilbert(), grid, parity="odd", output_shift=0.5).summary()
+    assert "T: dense, a 49 x 97 matrix" in text
+    assert "and the map onto the full line" in text
+
+
+def test_summary_says_where_the_moments_came_from(tmp_path, monkeypatch, forget_moments):
+    def moments_line(conv):
+        return next(line for line in conv.summary().splitlines() if line.startswith("moments"))
+
+    monkeypatch.setenv("OPENCONV_CACHE_DIR", str(tmp_path))
+    kernel = oc.kernels.gaussian(0.5)
+    assert moments_line(oc.Conv(kernel, UNIFORM)) == "moments of 2 problems: 2 shipped, 0 cached, 0 computed"
+    forget_moments()
+    monkeypatch.setattr(cache, "packaged", dict)
+    assert moments_line(oc.Conv(kernel, UNIFORM)) == "moments of 2 problems: 0 shipped, 0 cached, 2 computed"
+    forget_moments()
+    assert moments_line(oc.Conv(kernel, UNIFORM)) == "moments of 2 problems: 0 shipped, 2 cached, 0 computed"

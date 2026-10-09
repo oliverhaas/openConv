@@ -26,7 +26,7 @@ if TYPE_CHECKING:
 
 DIGITS = 50  # round-trips the 136 bits of 40 digits
 SHIPPED = "shipped.npz"  # package data: python -m openconv.weights.shipped writes it
-_MEMO: dict[str, list[Mp]] = {}
+_MEMO: dict[str, tuple[list[Mp], str]] = {}  # the moments in memory, and whether shipped, cached or computed
 GUARD = (
     "prefetch could not run its worker processes. They import the main module, so a script that calls prefetch"
     ' at top level needs if __name__ == "__main__":'
@@ -45,7 +45,7 @@ def moments(problem: Problem) -> list[Mp]:
     key = problem.key
     if key not in _MEMO and not unpack(key) and not load(key):
         store(key, work(problem))
-    return _MEMO[key]
+    return _MEMO[key][0]
 
 
 @functools.cache
@@ -65,7 +65,7 @@ def unpack(key: str) -> bool:
     """Reads shipped moments into memory: False if the package does not ship them."""
     found = packaged().get(key)
     if found is not None:
-        remember(key, [s.decode() for s in found])
+        remember(key, [s.decode() for s in found], "shipped")
     return found is not None
 
 
@@ -76,7 +76,7 @@ def load(key: str) -> bool:
     if not path.exists():
         return False
     try:
-        remember(key, [str(s) for s in np.load(path)])
+        remember(key, [str(s) for s in np.load(path)], "cached")
     except Exception as err:  # noqa: BLE001
         warnings.warn(f"openconv recomputes the moments in {path}, which it could not read: {err}", stacklevel=2)
         return False
@@ -89,14 +89,19 @@ def work(problem: Problem) -> list[str]:
         return [CTX.nstr(z, DIGITS) for z in compute(problem)]
 
 
-def remember(key: str, strings: list[str]) -> None:
+def remember(key: str, strings: list[str], origin: str) -> None:
     with LOCK, CTX.workdps(DPS):
-        _MEMO[key] = [CTX.mpf(s) for s in strings]
+        _MEMO[key] = ([CTX.mpf(s) for s in strings], origin)
+
+
+def origin(key: str) -> str:
+    """Where the moments of a problem in memory came from: "shipped", "cached" or "computed"."""
+    return _MEMO[key][1]
 
 
 def store(key: str, strings: list[str]) -> None:
     """Keeps the moments in memory and writes them atomically, a temporary file and then a rename (spec 9.5)."""
-    remember(key, strings)
+    remember(key, strings, "computed")
     folder = cache_dir()
     temporary = folder / f"{key}.{secrets.token_hex(8)}.tmp"
     try:
