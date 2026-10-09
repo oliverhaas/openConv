@@ -1,6 +1,7 @@
 """Diagnostics (spec Section 13): the warnings where the grid does not suit a kernel, conv.summary() and
 conv.estimate_error(f)."""
 
+import copy
 import gc
 import math
 import warnings
@@ -233,6 +234,23 @@ def test_summary_reports_the_map_onto_the_full_line():
     assert "and the map onto the full line" in text
 
 
+@pytest.mark.filterwarnings("ignore:estimate_error uses the first 97 of the 99 nodes")
+@pytest.mark.parametrize(
+    ("n", "plans"),
+    [
+        (97, "plans on every second and every fourth node, 38.6 kB"),
+        (99, "plans on the first 97 nodes and on every second and every fourth of them, 133 kB"),
+    ],
+    ids=["all nodes", "leading nodes"],
+)
+def test_summary_reports_the_plans_of_estimate_error(n, plans):
+    grid = oc.grids.Uniform(h=1 / 32, n=n)
+    conv = oc.Conv(oc.kernels.running_integral(), grid)
+    assert "estimate_error" not in conv.summary()
+    conv.estimate_error(np.exp(-(grid.r**2)))
+    assert f"estimate_error: {plans}" in conv.summary().splitlines()
+
+
 def test_summary_says_where_the_moments_came_from(tmp_path, monkeypatch, forget_moments):
     def moments_line(conv):
         return next(line for line in conv.summary().splitlines() if line.startswith("moments"))
@@ -404,8 +422,26 @@ def test_estimate_error_checks_the_shape_of_f():
         conv.estimate_error(np.ones(96))
 
 
-def test_estimate_error_names_the_coarse_plan_that_raises():
-    """Kernel 4's terms grow past 100 times the kernel at the step of every fourth node."""
-    conv = oc.Conv(oc.kernels.exponential(8.0), UNIFORM)
-    with pytest.raises(ValueError, match="estimate_error could not plan on every fourth node: "):
-        conv.estimate_error(np.ones(97))
+@pytest.mark.parametrize(
+    ("kernel", "grid", "error"),
+    [
+        (oc.kernels.exponential(8.0), UNIFORM, ValueError),
+        (oc.kernels.abel(), oc.grids.Log(r0=1e-3, h=0.15, n=29), NotImplementedError),
+    ],
+    ids=["ValueError", "NotImplementedError"],
+)
+def test_estimate_error_names_the_coarse_plan_that_raises(kernel, grid, error):
+    """At the step of every fourth node, kernel 4's terms grow past 100 times the kernel, and on a Log grid the point
+    -y of Abel's kernel comes within reach, where the map sends it off the axis."""
+    conv = oc.Conv(kernel, grid)
+    with pytest.raises(error, match="estimate_error could not plan on every fourth node: "):
+        conv.estimate_error(np.ones(grid.n))
+
+
+def test_a_plan_copies_with_the_plans_of_estimate_error():
+    conv = oc.Conv(oc.kernels.gaussian(0.5), UNIFORM)
+    f = np.exp(-(UNIFORM.r**2))
+    first = conv.estimate_error(f)
+    other = copy.deepcopy(conv)
+    assert np.array_equal(other.execute(f), conv.execute(f))
+    assert np.array_equal(other.estimate_error(f).error, first.error)

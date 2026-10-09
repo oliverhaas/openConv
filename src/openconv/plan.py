@@ -116,6 +116,13 @@ class Conv:
         self._report = diagnostics.report(sites, clock.times)
         return messages
 
+    def __getstate__(self) -> dict[str, Any]:
+        """The plan without its lock, which copy.deepcopy cannot copy: __setstate__ gives the copy a lock of its own."""
+        return {key: value for key, value in vars(self).items() if key != "_lock"}
+
+    def __setstate__(self, state: dict[str, Any]) -> None:
+        vars(self).update(state, _lock=threading.Lock())
+
     def execute(self, f: ArrayLike) -> np.ndarray:
         """T f + C f for samples f of shape (n,) or (n, m), real or complex; parity takes f onto the full line first."""
         f = _samples(f)
@@ -125,7 +132,7 @@ class Conv:
 
     def summary(self) -> str:
         """A text report of the plan: the backend, the memory of T and C, the sites in each weight class with where
-        their moments came from, and the plan timings (spec Section 13)."""
+        their moments came from, the plan timings, and the memory of the plans of estimate_error (spec Section 13)."""
         o = self._options
         head = (
             f"{diagnostics.name(o['kernel'])} on {self._grid!r}: order {o['order']}, output_shift {self._theta:g},"
@@ -134,7 +141,15 @@ class Conv:
         for name in ("data", "result"):
             if o[name] is not None:
                 head += f", {name} {o[name]!r}"
-        return diagnostics.summary(head, self._backend, self._corrections, self._mirror, self._report)
+        text = diagnostics.summary(head, self._backend, self._corrections, self._mirror, self._report)
+        if self._coarse is None:
+            return text
+        (fine, half, quarter), _ = self._coarse
+        parts = [(p._backend, p._corrections, p._mirror) for p in (fine, half, quarter) if p is not None]  # noqa: SLF001
+        nodes = "every second and every fourth node"
+        if fine is not None:
+            nodes = f"the first {fine.output_grid.n} nodes and on every second and every fourth of them"
+        return f"{text}\nestimate_error: plans on {nodes}, {diagnostics.size(diagnostics.held(parts))}"
 
     def estimate_error(self, f: ArrayLike) -> Estimate:
         """The error of every fourth output and its observed order, from the transform on every second and every
@@ -192,8 +207,8 @@ class Conv:
             coarse = dataclasses.replace(grid, h=step * grid.h, n=(m - 1) // step + 1)
             try:
                 messages = plan._plan(coarse, theta / step, self._options)  # noqa: SLF001
-            except ValueError as err:
-                raise ValueError(f"estimate_error could not plan on {nodes}: {err}") from err
+            except (ValueError, NotImplementedError) as err:
+                raise type(err)(f"estimate_error could not plan on {nodes}: {err}") from err
             plans.append(plan)
         return (plans[0], plans[1], plans[2]), messages
 
