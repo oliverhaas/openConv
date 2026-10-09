@@ -737,7 +737,7 @@ The merged FMM works as follows:
 - **Output.** The result has the shape of `f`.
 - **Forms.** With a data form, `f` holds samples of $f/S$. With a result form, the result holds samples of $g/R$.
 - **Cost.** `execute` calls no kernel. It applies $T$ on the backend and $C$ with `scipy.sparse`.
-- **Threads.** A plan holds no state that `execute` changes, so one plan can run in several threads. `estimate_error` builds its coarse plans once, under a lock, and they hold none either (Section 13).
+- **Threads.** A plan holds no state that `execute` changes, so one plan can run in several threads. `estimate_error` builds its coarse plans once, under a lock, and they hold none either (Section 13). `copy.deepcopy` copies a plan with its coarse plans, and gives the copy a lock of its own (M4j).
 
 ## 13. Errors and diagnostics
 
@@ -792,7 +792,8 @@ Grids and kernels check their own parameters when they are made, and every count
 - the backend and its parameters: $p$, levels, shared or per-pair operators, and the far pairs that take rates of their own (Section 11);
 - the memory of $T$ and $C$, and under parity of the map onto the full line, as the bytes of their arrays;
 - the sites in each weight class of Section 9.3, and for how many of their problems the process found the moments shipped or cached, or computed them, when it first needed them;
-- plan timings: the fit of a `Fitted` kernel, the sites, the weights and $C$, and $T$.
+- plan timings: the fit of a `Fitted` kernel, the sites, the weights and $C$, and $T$;
+- after a call of `estimate_error`, the grids of the plans it keeps and their memory (below).
 
 The listing of the meeting points, with their lowest exponents and possible terms next to the declared families, and a warning for each meeting point where no family is declared, comes with the meeting-point prediction of M5 (Section 17).
 
@@ -808,7 +809,7 @@ The listing of the meeting points, with their lowest exponents and possible term
   - On the radial grids that start half a step from $r = 0$, every second and every fourth node start a quarter and an eighth of their step from it. At $k = 6$ the medians are $0.94$ to $1.8$ for kernels 16 to 18 and $0.10$ to $1.2$ for kernel 19, whose largest estimate is $1.9$ to $3.6$ times the largest error. For kernel 18 with $l = 2$ at $\theta = 0$ the largest estimate is $0.24$ of the largest error.
   - On the Uniform grid at $k = 2$ the medians are $0.94$ to $1.2$ with $\theta = 0$, and from $0.17$ (kernel 9) to $205$ (kernel 10) with $\theta = \tfrac12$. At $k = 10$ they are $1.4$ to $2.8$ for kernels 1, 4 and 5. The errors of kernels 6 to 10 lie at the rounding of double there, where the estimate is its floor: about half the error for kernel 6, and $14$ to $52$ times it in the median for kernels 7 to 10, since at the default `eps` the floor is ten times the unit roundoff of the largest output.
 - The coarse plans warn as the plan does where every fourth node does not resolve the kernel (the warnings above), at every call: a grid that resolves the kernel can leave every fourth node short of it, and the estimate then does not hold.
-- The coarse plans are built on the first call and kept, and threads share them.
+- The coarse plans, and the plan on a leading part, are built on the first call and kept, threads share them, and `summary` lists their grids and memory. They can hold more than the plan: 10.3 MB against 3.5 MB for `gaussian(0.5)` on 4097 nodes, where the plan on every fourth node is dense (M4j). Where one of them raises, its `ValueError` or `NotImplementedError` names its grid, such as every fourth node.
 
 ## 14. Testing
 
@@ -826,10 +827,10 @@ The listing of the meeting points, with their lowest exponents and possible term
   - the rows in $1/n$ in double, for all the gaps of a family at once, against the rows at 40 digits;
   - samples recomputed at 80 digits;
   - mixed families;
-  - the shipped moments: their keys against the problems the built-ins need in the default run, every moment a finite number, every moment computed afresh in the slow job, and a package whose archive is missing or damaged, which warns once;
+  - the shipped moments: their keys against the problems the built-ins need in the default run, every moment a finite number, every moment computed afresh in the slow workflow and before each release, and a package whose archive is missing or damaged, which warns once;
 - planner: small cases against mpmath quadrature, including a complex site $10^{-4}$ steps from the axis, whose float64 rounding stays near machine precision (check L); the bytes it holds per output, the first site it names where the kernel is not finite, and the same $C$ at any chunk size;
 - backends: the FMM against the exact sum of the terms it keeps (criterion 4) and the FFT against dense, per output; the FMM also on non-uniform source and target points with random quadrature weights, including targets outside the range of the sources, and its growth from $N = 10^4$ to $10^6$ (criterion 5, slow), with the Gaussian's per-pair operators at the width where they take most, at $\varepsilon = u$ and at the default `eps`; on every backend, zero terms outside the support even where the kernel is not zero;
-- diagnostics: each warning of Section 13 at its bound and past it, a built-in on the grids its tests cover and on others, with parity, the warning before an error, and the line a warning names; `summary` on the dense backend, on the FMM and under parity, with moments shipped, cached and computed; `estimate_error` against the true error of six built-ins with $\theta = 0$, of the Abel kernel on a Log grid and of kernel 5 under parity, with data sets in columns and complex data, a missing declaration, its leading part, its errors and warnings, and its plans kept and shared by threads;
+- diagnostics: each warning of Section 13 at its bound and past it, a built-in on the grids its tests cover and on others, with parity, the warning before an error, and the line a warning names; `summary` on the dense backend, on the FMM and under parity, with moments shipped, cached and computed; `estimate_error` against the true error of six built-ins with $\theta = 0$, of the Abel kernel on a Log grid and of kernel 5 under parity, with data sets in columns and complex data, a missing declaration, its leading part, its errors with the grid they name, its warnings, and its plans kept, shared by threads, copied with the plan and listed by `summary`;
 - execute: shapes, dtypes, complex data.
 
 **Warnings.** The tests turn every `UserWarning` they do not expect into an error (`filterwarnings` in `pyproject.toml`), so a plan that starts to warn fails the tests that make it. A test where a warning is due says so: with `pytest.warns` where the warning is the behavior under test, and with a `filterwarnings` mark where it checks something else on a grid that warns.
@@ -840,17 +841,18 @@ The listing of the meeting points, with their lowest exponents and possible term
 
 **Math first.** Each item of Section 18 is first a check in the notes, then a test. If a check fails, the last column of Section 18 says what changes. No case ships with lower accuracy than its check shows.
 
-**Examples.** A test runs every example with the Agg backend.
+**Examples.** The default run executes every example with the Agg backend, and checks that it transforms the kernel it is named after, saves its plot before it shows it and stays below an error of $10^{-8}$ against its reference, that every built-in has its example, and that the docs page of each embeds it. The wheel tests run without matplotlib and skip them. The source distribution carries the examples and their pages, so that its tests run them where matplotlib is installed.
 
 **CI.** As in openAbel:
 
 - a lint job: `ruff check --no-fix`, `ruff format --check`, `ty check src tests`, `mkdocs build --strict`;
 - tests on Python 3.14, the only version supported, on Ubuntu and macOS;
-- a separate workflow, started by hand, for the slow jobs.
+- a separate workflow, started by hand, for the whole suite with the slow jobs, on Ubuntu and macOS;
+- in the publish workflow, the shipped moments computed afresh before the wheels are built.
 
 ## 15. Examples and docs
 
-**Kernel examples, 20.** Each transforms its kernel's reference function on its natural grid, and plots the result against the reference and the error against $r$.
+**Kernel examples, 20.** Each transforms the reference function of its kernel's default test on its natural grid, prints its largest error, and plots the result against the reference and the error against the outputs $y$. They take the kernel parameters of the default tests, except kernels 2 and 3 with $a = \varepsilon = 0.1$ on a line from $-6$ to $6$, so that the plot shows the peak, and kernel 3's reference is SciPy's quadrature. Their largest errors run from $9.8 \times 10^{-14}$ to $1.4 \times 10^{-9}$ (M4j). Examples 7, 15 and 19 compute moments that the package does not ship, so they take up to a minute at first use.
 
 **How-to examples, about 6:**
 
@@ -872,7 +874,7 @@ The listing of the meeting points, with their lowest exponents and possible term
   Each step declares its forms, and the reference is $\pi r^2 K_2(r)/4$.
 - **openAbel's mode $-2$ for a screened hydrogen field.** It uses the forms of Section 8 and is checked against openAbel and mpmath.
 
-**Layout.** As in openAbel: `examples/exampleNNN_name.py`, and a docs page for each that embeds the script and its plot.
+**Layout.** As in openAbel: `examples/exampleNNN_name.py`, and a docs page for each that embeds the script and its plot. For a kernel example NNN is the kernel's number in the catalogue of Section 6.5 and `name` its constructor, and the page is `docs/examples/exampleNNN.md`, with the plot that the example saves kept beside it. The strict build of the docs fails on a page that the navigation leaves out (M4j).
 
 **Docs.** mkdocs-material with mike, with these pages:
 
@@ -907,7 +909,7 @@ The listing of the meeting points, with their lowest exponents and possible term
 - dependency groups, as in openAbel:
   - `dev`: cython, pre-commit, pytest, ruff, setuptools, ty;
   - `docs`: mike, mkdocs, mkdocs-material;
-  - `examples`: matplotlib.
+  - `examples`: matplotlib, a default group, since the tests run the examples.
 
   openAbel is an optional test dependency.
 
@@ -924,7 +926,7 @@ The listing of the meeting points, with their lowest exponents and possible term
 
 ## 17. Milestones
 
-Each milestone gets its own implementation plan, written when it is next. M4 gets several: M4a, the built-ins 4, 7, 9, 10 and 11 on Uniform grids; M4b, the built-ins 2 and 3 on Uniform grids, with complex points in general and the guards of Section 9.1; M4c, complex points on mapped grids (item 6), with kernels 2 and 3 on Sinh, Log and Atomic grids, and kernels 12 to 15 on Atomic grids; M4d, the built-ins 16 to 20, kernel 16 on Atomic grids and the cases that Section 18 left to M4d; M4e, `Fitted`; M4f, parity; M4g, rates of their own for the FMM pairs of kernels that decay faster than any exponential, with the minor items M3 left; M4h, the rows in $1/n$ for all sites at once, the planner's sites in arrays and the shipped tables; M4i, `summary`, `estimate_error` and the remaining errors and warnings, with the minor items M4d to M4h left; M4j, one example per kernel and the slow matrix job. M1 comes first and M0 second, since M0's checks read the reference tables that M1 puts in `tests/data/`.
+Each milestone gets its own implementation plan, written when it is next. M4 gets several: M4a, the built-ins 4, 7, 9, 10 and 11 on Uniform grids; M4b, the built-ins 2 and 3 on Uniform grids, with complex points in general and the guards of Section 9.1; M4c, complex points on mapped grids (item 6), with kernels 2 and 3 on Sinh, Log and Atomic grids, and kernels 12 to 15 on Atomic grids; M4d, the built-ins 16 to 20, kernel 16 on Atomic grids and the cases that Section 18 left to M4d; M4e, `Fitted`; M4f, parity; M4g, rates of their own for the FMM pairs of kernels that decay faster than any exponential, with the minor items M3 left; M4h, the rows in $1/n$ for all sites at once, the planner's sites in arrays and the shipped tables; M4i, `summary`, `estimate_error` and the remaining errors and warnings, with the minor items M4d to M4h left; M4j, one example per kernel and the slow matrix job, with the minor items M4i left. M1 comes first and M0 second, since M0's checks read the reference tables that M1 puts in `tests/data/`.
 
 | | milestone | contents | done when |
 |---|---|---|---|
