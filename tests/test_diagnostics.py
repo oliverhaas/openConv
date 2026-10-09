@@ -1,8 +1,10 @@
 """Diagnostics (spec Section 13): the warnings where the grid does not suit a kernel, conv.summary() and
 conv.estimate_error(f)."""
 
+import gc
 import math
 import warnings
+import weakref
 from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
@@ -273,6 +275,19 @@ def test_a_missing_declaration_shows_as_a_low_order():
     assert np.nanmedian(declared.order) > 5
 
 
+def test_estimate_error_holds_where_only_the_fine_grid_sees_the_data():
+    """A bump narrower than a step on an odd node: every second and every fourth node miss it, so their results agree
+    within the floor, and the fine result is off by most of the bump."""
+    rb, w = UNIFORM.r[49], UNIFORM.h / 8
+    f = np.exp(-(UNIFORM.r**2)) + np.exp(-((UNIFORM.r - rb) ** 2) / (2 * w**2))
+    conv = oc.Conv(oc.kernels.gaussian(0.5), UNIFORM, eps=1e-6)
+    estimate = conv.estimate_error(f)
+    s = math.hypot(0.5, w)  # the bump's integral against the kernel is a Gaussian of width s
+    bump = math.sqrt(2 * math.pi) * 0.5 * w / s * np.exp(-((estimate.y - rb) ** 2) / (2 * s**2))
+    true = np.abs(conv.execute(f)[::4] - gaussian_reference(estimate.y) - bump)
+    assert np.all(estimate.error > true / 2)
+
+
 def test_estimate_error_uses_the_leading_nodes_with_n_minus_1_divisible_by_4():
     grid = oc.grids.Uniform(h=1 / 32, n=99)
     conv = oc.Conv(oc.kernels.running_integral(), grid)
@@ -368,6 +383,19 @@ def test_estimate_error_keeps_its_plans(monkeypatch):
     second = conv.estimate_error(np.exp(-(UNIFORM.r**2)))
     assert [g.n for g in plans] == [49, 25]
     assert np.array_equal(first.error, second.error)
+
+
+def test_a_plan_goes_with_its_last_reference_after_estimate_error():
+    """With n - 1 divisible by 4 the plan is its own plan on the leading nodes, and no cycle keeps it alive."""
+    conv = oc.Conv(oc.kernels.running_integral(), UNIFORM)
+    conv.estimate_error(np.exp(-(UNIFORM.r**2)))
+    plan = weakref.ref(conv)
+    gc.disable()
+    try:
+        del conv
+        assert plan() is None
+    finally:
+        gc.enable()
 
 
 def test_estimate_error_checks_the_shape_of_f():

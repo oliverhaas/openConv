@@ -166,9 +166,10 @@ class Conv:
         with self._lock:
             if self._coarse is None:
                 self._coarse = self._plan_coarse()
-            return self._coarse
+            (fine, half, quarter), messages = self._coarse
+        return (self if fine is None else fine, half, quarter), messages
 
-    def _plan_coarse(self) -> tuple[tuple[Conv, Conv, Conv], list[str]]:
+    def _plan_coarse(self) -> tuple[tuple[Conv | None, Conv, Conv], list[str]]:
         grid, k, theta = self._grid, self._options["order"], self._theta
         m = grid.n - (grid.n - 1) % 4
         if m < 4 * k + 5:
@@ -184,7 +185,8 @@ class Conv:
         plans, messages = [], []
         for step, nodes in ((1, f"the first {m} nodes"), (2, "every second node"), (4, "every fourth node")):
             if step == 1 and m == grid.n:
-                plans.append(self)
+                # the plan itself: kept here, it would hold itself in a cycle that only the garbage collector frees
+                plans.append(None)
                 continue
             plan = Conv.__new__(Conv)
             coarse = dataclasses.replace(grid, h=step * grid.h, n=(m - 1) // step + 1)

@@ -272,5 +272,6 @@ def richardson(
     floor = eps * np.max(np.abs(fine), axis=0)  # rounding: the level the backend aims at
     with np.errstate(divide="ignore", invalid="ignore"):
         order = np.where((d1 > floor) & (d2 > floor), np.log2(d2 / d1), np.nan)
-    q = np.clip(np.nan_to_num(order, nan=k + 2), 1, k + 2)
+    # where only d2 is at the floor, the coarse results agree better than the fine one agrees with them: as below order 1
+    q = np.clip(np.nan_to_num(order, nan=1), 1, k + 2)
     return np.maximum(d1 / (2**q - 1), floor), order
