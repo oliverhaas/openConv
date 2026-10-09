@@ -32,6 +32,8 @@ jobs:
       - run: uv run ruff format --check
       - run: uv run ty check src tests
       - run: uv run pytest
+      # The moments of the archive, computed afresh before the wheels ship it.
+      - run: uv run pytest -m slow tests/weights/test_shipped.py
 
   build_wheels:
     name: Wheels on ${{ matrix.os }}

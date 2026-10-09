@@ -99,7 +99,7 @@ def test_a_package_without_its_moments_computes_them(tmp_path, monkeypatch, dama
 
 
 def test_the_shipped_moments_are_finite():
-    """The slow job alone computes them afresh: here every value of the archive is a finite number."""
+    """The slow and publish workflows compute them afresh: here every value of the archive is a finite number."""
     values = [float(s) for found in cache.packaged().values() for s in found]
     assert np.all(np.isfinite(values))
 

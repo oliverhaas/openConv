@@ -1,4 +1,4 @@
-# The whole test suite, including the tests marked slow that the CI run skips. Started by hand.
+# The whole test suite on Ubuntu and macOS, including the tests marked slow that the CI run skips. Started by hand.
 name: Slow tests
 
 on:
@@ -9,7 +9,11 @@ permissions:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
     env:
       UV_PYTHON: "3.14"
     steps:
