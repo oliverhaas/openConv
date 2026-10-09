@@ -1,9 +1,13 @@
-"""Diagnostics (spec Section 13): the warnings where the grid does not suit a kernel and conv.summary()."""
+"""Diagnostics (spec Section 13): the warnings where the grid does not suit a kernel, conv.summary() and
+conv.estimate_error(f)."""
 
+import math
 import warnings
+from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 import pytest
+from scipy import special
 
 import openconv as oc
 from openconv.kernels import Fitted
@@ -13,6 +17,7 @@ from openconv.weights import cache, prefetch
 UNIFORM = oc.grids.Uniform(h=1 / 32, n=97)  # from 0 to 3
 LOG = oc.grids.Log(r0=1e-3, h=1 / 16, n=129)  # from 1e-3 to 2.98
 HALF = 1 / 32  # t0 of the Sinh grids of step 1/16 that start half a step from r = 0
+POINT = oc.Form(oc.power(0.5, at=0))  # the data sqrt(r) e^-r
 NEAR = oc.grids.Uniform(h=0.125, n=17)  # steps far above the distance 0.01 of the points below from the axis
 AXIS = [oc.kernels.lorentzian(0.01), oc.kernels.soft_coulomb(0.01)]
 MULTIPOLE = {  # the grids of the multipole warnings, by their step h
@@ -21,15 +26,62 @@ MULTIPOLE = {  # the grids of the multipole warnings, by their step h
 }
 
 
+def gaussian_reference(y, sigma=0.5):
+    """The integral of exp(-(y - r)^2 / (2 sigma^2) - r^2) over r from 0 to 3."""
+    c, m = 1 + 1 / (2 * sigma**2), y / (1 + 2 * sigma**2)
+    return (
+        np.exp(-c * m * (y - m))
+        * np.sqrt(np.pi / c)
+        / 2
+        * (special.erf(np.sqrt(c) * (3 - m)) + special.erf(np.sqrt(c) * m))
+    )
+
+
+ESTIMATES = {  # a built-in, its data and K f in closed form, on UNIFORM
+    "gaussian": (oc.kernels.gaussian(0.5), lambda r: np.exp(-(r**2)), gaussian_reference),
+    "causal_exponential": (
+        oc.kernels.causal_exponential(0.5),
+        lambda r: np.exp(-(r**2)),
+        lambda y: np.exp(1 - 2 * y) * np.sqrt(np.pi) / 2 * (special.erf(y - 1) + special.erf(1)),
+    ),
+    "running_integral": (
+        oc.kernels.running_integral(),
+        lambda r: np.exp(-(r**2)),
+        lambda y: np.sqrt(np.pi) / 2 * special.erf(y),
+    ),
+    "riesz": (
+        oc.kernels.riesz(0.5),
+        np.exp,
+        lambda y: (
+            np.exp(y)
+            * (math.gamma(0.5) * special.gammainc(0.5, y) + 2 * np.sqrt(3 - y) * special.hyp1f1(0.5, 1.5, 3 - y))
+        ),
+    ),
+    "riemann_liouville": (
+        oc.kernels.riemann_liouville(0.5),
+        np.exp,
+        lambda y: np.exp(y) * special.gammainc(0.5, y),
+    ),
+    "logarithmic": (
+        oc.kernels.logarithmic(),
+        np.exp,
+        lambda y: np.e**3 * np.log(3 - y) - np.exp(y) * special.expi(3 - y) - np.log(y) + np.exp(y) * special.expi(-y),
+    ),
+}
+
+
 @pytest.fixture(autouse=True, scope="module")
 def _moments():
-    """The moments that no table holds, computed in parallel: Conv computes what is missing one by one. Points near
-    the axis have moments of their own, and so has each site of an Atomic grid."""
+    """The moments that no table holds, computed in parallel: Conv computes what is missing one by one. Free exponents
+    and points near the axis have moments of their own, and so has each site of an Atomic grid. The plans of
+    estimate_error on every second and every fourth node need no others."""
     plans = [
-        *((kernel, NEAR) for kernel in AXIS),
-        *((oc.kernels.multipole(10), MULTIPOLE["atomic"](h)) for h in (0.03, 0.0306)),
+        *((ESTIMATES[name][0], UNIFORM, None) for name in ("riesz", "riemann_liouville")),
+        (oc.kernels.running_integral(), UNIFORM, POINT),
+        *((kernel, NEAR, None) for kernel in AXIS),
+        *((oc.kernels.multipole(10), MULTIPOLE["atomic"](h), None) for h in (0.03, 0.0306)),
     ]
-    prefetch([p for kernel, grid in plans for p in Sites(kernel, grid, order=6).needed()])
+    prefetch([p for kernel, grid, data in plans for p in Sites(kernel, grid, order=6, data=data).needed()])
 
 
 def quiet(kernel, grid, **options):
@@ -191,3 +243,141 @@ def test_summary_says_where_the_moments_came_from(tmp_path, monkeypatch, forget_
     assert moments_line(oc.Conv(kernel, UNIFORM)) == "moments of 2 problems: 0 shipped, 0 cached, 2 computed"
     forget_moments()
     assert moments_line(oc.Conv(kernel, UNIFORM)) == "moments of 2 problems: 0 shipped, 2 cached, 0 computed"
+
+
+@pytest.mark.parametrize("name", ESTIMATES)
+def test_estimate_error_follows_the_true_error(name):
+    kernel, data, reference = ESTIMATES[name]
+    conv = oc.Conv(kernel, UNIFORM)
+    estimate = conv.estimate_error(data(UNIFORM.r))
+    inside = (estimate.y > 0) & (estimate.y < 3)
+    true = np.abs(conv.execute(data(UNIFORM.r))[::4][inside] - reference(estimate.y[inside]))
+    assert 0.5 < estimate.error[inside].max() / true.max() < 5
+
+
+def test_estimate_error_follows_the_true_error_on_a_log_grid():
+    conv = oc.Conv(oc.kernels.abel(), LOG)
+    estimate = conv.estimate_error(np.exp(-(LOG.r**2)))
+    top = LOG.r[-1]
+    exact = np.sqrt(np.pi) * np.exp(-(estimate.y**2)) * special.erf(np.sqrt(top**2 - estimate.y**2))
+    true = np.abs(conv.execute(np.exp(-(LOG.r**2)))[::4] - exact)
+    assert 0.5 < estimate.error.max() / true.max() < 5
+
+
+def test_a_missing_declaration_shows_as_a_low_order():
+    """sqrt(r) e^-r has the power 1/2 at r = 0: undeclared, the order falls to about 1.5."""
+    kernel, f = oc.kernels.running_integral(), np.exp(-UNIFORM.r)
+    undeclared = oc.Conv(kernel, UNIFORM).estimate_error(np.sqrt(UNIFORM.r) * f)
+    declared = oc.Conv(kernel, UNIFORM, data=POINT).estimate_error(f)
+    assert np.nanmedian(undeclared.order) < 2
+    assert np.nanmedian(declared.order) > 5
+
+
+def test_estimate_error_uses_the_leading_nodes_with_n_minus_1_divisible_by_4():
+    grid = oc.grids.Uniform(h=1 / 32, n=99)
+    conv = oc.Conv(oc.kernels.running_integral(), grid)
+    with pytest.warns(UserWarning, match="uses the first 97 of the 99 nodes"):
+        estimate = conv.estimate_error(np.exp(-(grid.r**2)))
+    assert np.array_equal(estimate.y, conv.y[:97:4])
+
+
+def test_estimate_error_needs_k_plus_2_nodes_on_every_fourth():
+    conv = oc.Conv(oc.kernels.running_integral(), oc.grids.Uniform(h=0.1, n=27))
+    with pytest.raises(ValueError, match="needs n >= 29 nodes for order 6"):
+        conv.estimate_error(np.ones(27))
+
+
+def test_estimate_error_under_parity_needs_a_grid_from_r_0():
+    grid = oc.grids.Uniform(h=1 / 16, n=49, start=1 / 32)
+    conv = oc.Conv(oc.kernels.hilbert(), grid, output_shift=0.5, parity="odd")
+    with pytest.raises(ValueError, match="under parity needs a grid that starts at r = 0, or a Log grid"):
+        conv.estimate_error(grid.r)
+
+
+def test_estimate_error_warns_where_every_fourth_node_does_not_resolve_the_kernel():
+    grid = oc.grids.Uniform(h=1 / 16, n=97)
+    conv = quiet(oc.kernels.gaussian(0.25), grid)
+    for _ in range(2):  # each call, though the plans are kept
+        with pytest.warns(UserWarning, match=r"every fourth node, .* gaussian\(0.25\) needs steps in r of at most"):
+            conv.estimate_error(np.exp(-(grid.r**2)))
+
+
+def test_the_warnings_of_estimate_error_name_the_line_that_calls_it():
+    grid = oc.grids.Uniform(h=1 / 16, n=99)
+    conv = quiet(oc.kernels.gaussian(0.25), grid)
+    with pytest.warns(UserWarning, match="estimate_error") as record:
+        conv.estimate_error(np.exp(-(grid.r**2)))
+    assert len(record) == 2  # the first 97 nodes, and every fourth node, whose step exceeds sigma / 2
+    assert {w.filename for w in record} == {__file__}
+
+
+def test_estimate_error_takes_data_sets_in_columns():
+    """Each column gets the estimate it gets alone, with the floor of its own largest output."""
+    f = np.exp(-(UNIFORM.r**2))
+    conv = oc.Conv(oc.kernels.running_integral(), UNIFORM)
+    both = conv.estimate_error(np.stack([f, 1e-8 * f], axis=1))
+    for column, scale in enumerate((1, 1e-8)):
+        alone = conv.estimate_error(scale * f)
+        np.testing.assert_allclose(both.error[:, column], alone.error, rtol=1e-3, atol=1e-12 * scale)
+
+
+def test_estimate_error_takes_complex_data():
+    f = np.exp(-(UNIFORM.r**2))
+    conv = oc.Conv(oc.kernels.running_integral(), UNIFORM)
+    real, imaginary = conv.estimate_error(f), conv.estimate_error(1j * f)
+    np.testing.assert_allclose(imaginary.error, real.error, rtol=1e-3, atol=1e-12)
+
+
+def test_estimate_error_follows_the_true_error_under_parity():
+    """cos r is even about r = 0: kernel 5 takes it on the full line from -3, whose end sets the error."""
+    conv = oc.Conv(oc.kernels.causal_exponential(0.5), UNIFORM, parity="even")
+    estimate = conv.estimate_error(np.cos(UNIFORM.r))
+    y = estimate.y
+    exact = (2 * np.cos(y) + np.sin(y) - np.exp(-2 * y - 6) * (2 * np.cos(3) - np.sin(3))) / 5
+    true = np.abs(conv.execute(np.cos(UNIFORM.r))[::4] - exact)
+    assert 0.5 < estimate.error.max() / true.max() < 5
+
+
+def test_threads_share_the_plans_of_estimate_error(monkeypatch):
+    conv = oc.Conv(oc.kernels.running_integral(), UNIFORM)
+    plans = []
+    real = oc.Conv._plan  # noqa: SLF001
+
+    def spy(self, *args):
+        plans.append(args[0])
+        return real(self, *args)
+
+    monkeypatch.setattr(oc.Conv, "_plan", spy)
+    with ThreadPoolExecutor(4) as pool:
+        estimates = list(pool.map(conv.estimate_error, [np.exp(-(UNIFORM.r**2))] * 4))
+    assert [g.n for g in plans] == [49, 25]
+    assert all(np.array_equal(e.error, estimates[0].error) for e in estimates)
+
+
+def test_estimate_error_keeps_its_plans(monkeypatch):
+    conv = oc.Conv(oc.kernels.running_integral(), UNIFORM)
+    plans = []
+    real = oc.Conv._plan  # noqa: SLF001
+
+    def spy(self, *args):
+        plans.append(args[0])
+        return real(self, *args)
+
+    monkeypatch.setattr(oc.Conv, "_plan", spy)
+    first = conv.estimate_error(np.exp(-(UNIFORM.r**2)))
+    second = conv.estimate_error(np.exp(-(UNIFORM.r**2)))
+    assert [g.n for g in plans] == [49, 25]
+    assert np.array_equal(first.error, second.error)
+
+
+def test_estimate_error_checks_the_shape_of_f():
+    conv = oc.Conv(oc.kernels.running_integral(), UNIFORM)
+    with pytest.raises(ValueError, match=r"f must have shape \(n,\) or \(n, m\) with n = 97"):
+        conv.estimate_error(np.ones(96))
+
+
+def test_estimate_error_names_the_coarse_plan_that_raises():
+    """Kernel 4's terms grow past 100 times the kernel at the step of every fourth node."""
+    conv = oc.Conv(oc.kernels.exponential(8.0), UNIFORM)
+    with pytest.raises(ValueError, match="estimate_error could not plan on every fourth node: "):
+        conv.estimate_error(np.ones(97))

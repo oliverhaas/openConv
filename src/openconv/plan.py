@@ -1,6 +1,8 @@
 """The plan (spec Sections 5.3, 12 and 13): Conv checks its inputs and builds T and C once, and execute applies them."""
 
+import dataclasses
 import numbers
+import threading
 import warnings
 from typing import TYPE_CHECKING, Any
 
@@ -11,6 +13,7 @@ from openconv import parity as mirrors
 from openconv.backends import Layout, check, choose, fmm
 from openconv.backends.dense import NotFiniteError
 from openconv.checks import as_float, count, real
+from openconv.diagnostics import Estimate
 from openconv.forms import Form
 from openconv.grids import Grid, Log
 from openconv.kernels.fitted import Fitted
@@ -68,6 +71,7 @@ class Conv:
     def _plan(self, grid: Grid, theta: float, options: dict[str, Any]) -> list[str]:
         """Builds T and C, and returns the warnings where the steps of the grid do not resolve the kernel (spec 13)."""
         self._grid, self._theta, self._options = grid, theta, options
+        self._coarse, self._lock = None, threading.Lock()
         kernel, order, eps, data = options["kernel"], options["order"], options["eps"], options["data"]
         messages = diagnostics.resolution(kernel, grid)
         clock = diagnostics.Clock()
@@ -131,6 +135,65 @@ class Conv:
             if o[name] is not None:
                 head += f", {name} {o[name]!r}"
         return diagnostics.summary(head, self._backend, self._corrections, self._mirror, self._report)
+
+    def estimate_error(self, f: ArrayLike) -> Estimate:
+        """The error of every fourth output and its observed order, from the transform on every second and every
+        fourth node with the output shifts theta/2 and theta/4, whose outputs coincide with these (spec Section 13).
+        """
+        f = _samples(f)
+        if f.ndim not in (1, 2) or f.shape[0] != self._n:
+            raise ValueError(f"f must have shape (n,) or (n, m) with n = {self._n}, got shape {f.shape}")
+        (fine, half, quarter), messages = self._estimators()
+        m = self._n - (self._n - 1) % 4
+        if m < self._n:
+            warnings.warn(
+                f"estimate_error uses the first {m} of the {self._n} nodes, since it needs n - 1 divisible by 4",
+                stacklevel=2,
+            )
+        for message in messages:
+            warnings.warn(
+                f"estimate_error plans on every fourth node, so its estimate needs that grid to resolve the kernel"
+                f" too: {message}",
+                stacklevel=2,
+            )
+        g1, g2, g4 = fine.execute(f[:m])[::4], half.execute(f[:m:2])[::2], quarter.execute(f[:m:4])
+        error, order = diagnostics.richardson(g1, g2, g4, self._options["order"], self._options["eps"])
+        return Estimate(fine.y[::4], error, order)
+
+    def _estimators(self) -> tuple[tuple[Conv, Conv, Conv], list[str]]:
+        """The plans on the leading n - 1 divisible by 4 nodes, on every second and on every fourth of them, and the
+        warnings of the last."""
+        with self._lock:
+            if self._coarse is None:
+                self._coarse = self._plan_coarse()
+            return self._coarse
+
+    def _plan_coarse(self) -> tuple[tuple[Conv, Conv, Conv], list[str]]:
+        grid, k, theta = self._grid, self._options["order"], self._theta
+        m = grid.n - (grid.n - 1) % 4
+        if m < 4 * k + 5:
+            raise ValueError(
+                f"estimate_error needs n >= {4 * k + 5} nodes for order {k}, so that every fourth node leaves"
+                f" {k + 2}, but the grid has {m} nodes with n - 1 divisible by 4",
+            )
+        if self._options["parity"] is not None and mirrors.start(grid) != 0:
+            raise ValueError(
+                "estimate_error under parity needs a grid that starts at r = 0, or a Log grid: on every second node"
+                " a grid that starts half a step from r = 0 starts a quarter step from it",
+            )
+        plans, messages = [], []
+        for step, nodes in ((1, f"the first {m} nodes"), (2, "every second node"), (4, "every fourth node")):
+            if step == 1 and m == grid.n:
+                plans.append(self)
+                continue
+            plan = Conv.__new__(Conv)
+            coarse = dataclasses.replace(grid, h=step * grid.h, n=(m - 1) // step + 1)
+            try:
+                messages = plan._plan(coarse, theta / step, self._options)  # noqa: SLF001
+            except ValueError as err:
+                raise ValueError(f"estimate_error could not plan on {nodes}: {err}") from err
+            plans.append(plan)
+        return (plans[0], plans[1], plans[2]), messages
 
 
 def _fit(kernel: Fitted, grid: Grid, theta: float, order: int, eps: float, *, folded: bool) -> Kernel:  # noqa: PLR0913

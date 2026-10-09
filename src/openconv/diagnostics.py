@@ -1,9 +1,10 @@
-"""Diagnostics (spec Section 13): the warnings where a grid does not suit a kernel and the report of summary."""
+"""Diagnostics (spec Section 13): the warnings where a grid does not suit a kernel, the report of summary and the
+error estimate of estimate_error."""
 
 import time
 from collections import Counter
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, NamedTuple, cast
 
 import numpy as np
 from scipy import sparse
@@ -248,3 +249,28 @@ def size(n: int) -> str:
         if n >= scale:
             return f"{n / scale:.3g} {unit}"
     return f"{n} bytes"
+
+
+class Estimate(NamedTuple):
+    """The error of every fourth output and its observed order, from reruns on every second and every fourth node."""
+
+    y: np.ndarray
+    error: np.ndarray
+    order: np.ndarray
+
+
+def richardson(
+    fine: np.ndarray,
+    half: np.ndarray,
+    quarter: np.ndarray,
+    k: int,
+    eps: float,
+) -> tuple[np.ndarray, np.ndarray]:
+    """The error of the outputs fine and their observed order, from the same outputs on every second and every fourth
+    node: the order q from the ratio of the differences, clipped to [1, k + 2], and errors of at least eps max |g|."""
+    d1, d2 = np.abs(fine - half), np.abs(half - quarter)
+    floor = eps * np.max(np.abs(fine), axis=0)  # rounding: the level the backend aims at
+    with np.errstate(divide="ignore", invalid="ignore"):
+        order = np.where((d1 > floor) & (d2 > floor), np.log2(d2 / d1), np.nan)
+    q = np.clip(np.nan_to_num(order, nan=k + 2), 1, k + 2)
+    return np.maximum(d1 / (2**q - 1), floor), order
