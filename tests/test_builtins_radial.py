@@ -506,7 +506,13 @@ def test_orders_on_the_supported_grids(name, grid, k, theta):
     assert order(far, far_fine) >= k + 1 + case.alpha - 0.3
 
 
-@pytest.mark.parametrize(("h", "bound"), [(1 / 32, 3e-4), (1 / 64, 5e-6)])
+@pytest.mark.parametrize(
+    ("h", "bound"),
+    [
+        pytest.param(1 / 32, 3e-4, marks=pytest.mark.filterwarnings("ignore:multipole")),  # past l h = 0.3 it warns
+        (1 / 64, 5e-6),
+    ],
+)
 def test_multipole_errors_grow_with_l_h(h, bound):
     """The steps resolve (r / y)^l, which changes by e^(l h) per step on Log grids: l = 10 at l h = 0.31 and 0.16."""
     prefetch(Sites(oc.kernels.multipole(10), log_grid(h), order=6).needed())

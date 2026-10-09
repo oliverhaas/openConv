@@ -1,10 +1,12 @@
 """The plan (spec Sections 5.3, 12 and 13): Conv checks its inputs and builds T and C once, and execute applies them."""
 
 import numbers
-from typing import TYPE_CHECKING
+import warnings
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
+from openconv import diagnostics
 from openconv import parity as mirrors
 from openconv.backends import Layout, check, choose, fmm
 from openconv.backends.dense import NotFiniteError
@@ -49,8 +51,26 @@ class Conv:
                 raise TypeError(f"{name} must be a Form or None, got {form!r}")
         order, theta, eps = _order(order, grid.n), _shift(output_shift), _eps(eps)
         check(backend)
+        options = {
+            "kernel": kernel,
+            "order": order,
+            "eps": eps,
+            "parity": parity,
+            "backend": backend,
+            "data": data,
+            "result": result,
+        }
+        for message in diagnostics.support(kernel, grid, parity):  # before a plan that might raise
+            warnings.warn(message, stacklevel=2)
+        for message in self._plan(grid, theta, options):
+            warnings.warn(message, stacklevel=2)
+
+    def _plan(self, grid: Grid, theta: float, options: dict[str, Any]) -> list[str]:
+        """Builds T and C, and returns the warnings where the steps of the grid do not resolve the kernel (spec 13)."""
+        kernel, order, eps, data = options["kernel"], options["order"], options["eps"], options["data"]
+        messages = diagnostics.resolution(kernel, grid)
         self.output_grid = grid.shifted(theta)
-        line = mirrors.resolve(kernel, grid, parity, data)
+        line = mirrors.resolve(kernel, grid, options["parity"], data)
         if isinstance(kernel, Fitted):
             kernel = _fit(kernel, line.grid, theta, order, eps, folded=line.sign is not None)
         sources = _sample(grid.r, SAMPLES[1])
@@ -67,20 +87,21 @@ class Conv:
             theta=theta,
             eps=eps,
             data=data,
-            result=result,
+            result=options["result"],
             first=line.first,
             start=line.start,
             images=images,
         )
         rule = sites.rule()
         try:
-            self._backend = choose(backend, rule.points, eps)
+            self._backend = choose(options["backend"], rule.points, eps)
         except NotFiniteError as err:
             raise sites.not_finite(err.target, err.source) from err
         self._mirror = line.mirror
         self._corrections = rule.corrections if line.mirror is None else (rule.corrections @ line.mirror).tocsr()
         self._n = grid.n
         self.y = sites.y
+        return messages
 
     def execute(self, f: ArrayLike) -> np.ndarray:
         """T f + C f for samples f of shape (n,) or (n, m), real or complex; parity takes f onto the full line first."""

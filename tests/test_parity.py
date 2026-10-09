@@ -102,7 +102,15 @@ def prefetched(grid, plans, names):
 
 @pytest.fixture(
     scope="module",
-    params=["atomic", "atomic_half", "log", pytest.param("mapped_half", marks=pytest.mark.slow)],
+    params=[
+        "atomic",
+        "atomic_half",
+        "log",
+        pytest.param(  # Mapped grids lie outside the accuracy tests of every built-in, so these plans warn
+            "mapped_half",
+            marks=[pytest.mark.slow, pytest.mark.filterwarnings("ignore:the accuracy tests of")],
+        ),
+    ],
 )
 def fold(request):
     """A grid where parity folds the kernel, at the steps h and h/2. The default run takes each kind of grid, the slow
@@ -204,6 +212,7 @@ ATOMIC = oc.grids.Atomic(r0=1.0, h=0.05, n=61)
 LOG = oc.grids.Log(r0=R0, h=0.1, n=61)
 
 
+@pytest.mark.filterwarnings("ignore:the accuracy tests of")  # kernels on grids outside their accuracy tests
 @pytest.mark.parametrize(
     ("args", "kwargs", "message"),
     [
@@ -273,6 +282,7 @@ def test_parity_checks_the_kernel_flags_at_r_below_0(grid, far):
         oc.Conv(kernel, grid, parity="even")
 
 
+@pytest.mark.filterwarnings("ignore:the accuracy tests of")  # kernels on grids outside their accuracy tests
 @pytest.mark.parametrize("grid", ["uniform", "sinh"])
 def test_an_odd_factor_at_r_0_takes_even_samples_of_odd_data(grid):
     """The data r e^{-r^2} as the form r, odd at r = 0, times the even samples e^{-r^2} (spec 8). With the Gaussian of
@@ -283,6 +293,7 @@ def test_an_odd_factor_at_r_0_takes_even_samples_of_odd_data(grid):
     assert relative(conv.execute(np.exp(-(g.r**2))), exact) < 1e-12
 
 
+@pytest.mark.filterwarnings("ignore:the accuracy tests of")  # kernels on grids outside their accuracy tests
 @pytest.mark.parametrize(
     ("grid", "theta", "message"),
     [
@@ -326,6 +337,7 @@ def test_homogeneous_fitted_rejects_parity():
         oc.Conv(fitted, LOG, parity="even")
 
 
+@pytest.mark.filterwarnings("ignore:the accuracy tests of")  # kernels on grids outside their accuracy tests
 @pytest.mark.parametrize("sign", [1, -1], ids=["even", "odd"])
 @pytest.mark.parametrize("name", ["atomic", "uniform", "sinh"])
 def test_fitted_kernels_take_parity_like_the_built_ins(name, sign):
@@ -338,6 +350,7 @@ def test_fitted_kernels_take_parity_like_the_built_ins(name, sign):
     assert relative(ours, theirs) < 1e-14
 
 
+@pytest.mark.filterwarnings("ignore:the accuracy tests of")  # kernels on grids outside their accuracy tests
 @pytest.mark.parametrize(
     ("kernel", "sign", "y"),
     [(oc.kernels.exponential(1.0), -1, r"0\.001"), (oc.kernels.multipole(1), 1, r"0\.403429")],
@@ -370,6 +383,7 @@ def root_of_r(y, r):
 ROOT = oc.Kernel(oc.Term(lambda y, r: np.sqrt(np.abs(r)) * np.exp(-((y - r) ** 2))), value=root_of_r)
 
 
+@pytest.mark.filterwarnings("ignore:the accuracy tests of")  # kernels on grids outside their accuracy tests
 @pytest.mark.parametrize(
     ("kernel", "grid", "sign", "message"),
     [

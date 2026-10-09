@@ -87,6 +87,8 @@ archs = ["arm64"]
 [tool.pytest.ini_options]
 addopts = "-m 'not slow' --strict-markers"
 markers = ["slow: long regression runs; select with -m slow or -m ''"]
+# A warning that a test does not expect fails it.
+filterwarnings = ["error::UserWarning"]
 testpaths = ["tests"]
 xfail_strict = true
 

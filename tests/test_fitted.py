@@ -108,6 +108,7 @@ def moments():
 
 
 @pytest.mark.usefixtures("moments")
+@pytest.mark.filterwarnings("ignore:the accuracy tests of gaussian")  # on the Sinh grid, which the match needs not
 @pytest.mark.parametrize(("name", "theta"), [(name, theta) for name, case in CASES.items() for theta in case[3]])
 def test_fitted_matches_the_builtin(name, theta):
     builtin, kernel, grid, _ = CASES[name]
@@ -118,14 +119,20 @@ def test_fitted_matches_the_builtin(name, theta):
 @pytest.mark.parametrize(
     ("builtin", "kernel", "grid"),
     [
-        (
+        pytest.param(
             oc.kernels.causal_exponential(0.5),
             Fitted(lambda x: np.exp(-2 * x), difference=True, support="r < y"),
             oc.grids.Uniform(h=1.0, n=60),
+            marks=pytest.mark.filterwarnings("ignore:causal_exponential"),  # the steps do not resolve the kernel
+            id="steep",
         ),
-        (oc.kernels.gaussian(0.5), Fitted(lambda x: np.exp(-2 * x**2), difference=True, tol=fitted.MACHINE), UNIFORM),
+        pytest.param(
+            oc.kernels.gaussian(0.5),
+            Fitted(lambda x: np.exp(-2 * x**2), difference=True, tol=fitted.MACHINE),
+            UNIFORM,
+            id="machine_tol",
+        ),
     ],
-    ids=["steep", "machine_tol"],
 )
 def test_fitted_holds_s_to_rounding(builtin, kernel, grid):
     """s steep across a coarse step, and tol at machine epsilon: the fit and its checks stop at the rounding of s."""

@@ -1,37 +1,107 @@
 """The built-in kernels (spec Section 6.5), declared by terms and factors as a user would declare them."""
 
 import math
+from dataclasses import dataclass
+from fractions import Fraction
+from typing import TYPE_CHECKING, NamedTuple
 
 import numpy as np
 from scipy.special import ellipkm1, gammaln, hyp0f1, ive, rgamma
 
 from openconv.checks import as_float, count, positive, real
+from openconv.grids import Atomic, Grid, Log, Sinh, Uniform
 from openconv.kernels.terms import Kernel, Term, log, power
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 MAX_CORMACK = 1000  # past about 1000, r^n or r^(1 - n) overflows on every grid that spans a factor of 4 in r
 MAX_MULTIPOLE = 1000  # past about 1000, y^l or r^-(l + 1) overflows on every grid that spans a factor of 4 in r
 RESCALE = 1e200  # the polynomial of k_l rescales past this, a step before it could overflow
+ORIGIN = frozenset({Fraction(0), Fraction(-1, 2)})  # grids that start at r = 0 or half a step from it (spec 7)
+
+type Supported = tuple[tuple[type[Grid], frozenset[Fraction] | None], ...]  # None: from any start
+
+# the grids that the accuracy tests cover (spec 6.5)
+UNIFORM: Supported = ((Uniform, None),)
+# a Sinh grid can start anywhere: one that spans the whole line has r = 0 at a middle node, not at its first node
+NEAR_AXIS: Supported = ((Uniform, None), (Sinh, None), (Log, None), (Atomic, ORIGIN))
+ABEL: Supported = ((Log, None), (Atomic, ORIGIN), (Uniform, ORIGIN))
+RADIAL: Supported = ((Log, None), (Atomic, ORIGIN))
+KRAMERS_KRONIG: Supported = ((Log, None), (Uniform, frozenset({Fraction(0)})), (Sinh, ORIGIN))
+LOG: Supported = ((Log, None),)
+# the further grids that the parity tests cover (spec 14): the fold on Atomic and Log grids, the full line on Sinh grids
+FOLD: Supported = ((Atomic, ORIGIN), (Log, None))
+FOLD_AND_LINE: Supported = (*FOLD, (Sinh, ORIGIN))
 
 
-def gaussian(sigma: float) -> Kernel:
+class Scale(NamedTuple):
+    """The largest step that resolves a built-in (spec 13): in r, or in t on Log and Atomic grids."""
+
+    axis: str
+    width: float
+    rule: str  # the width as a formula
+
+
+@dataclass(frozen=True, init=False)
+class Builtin(Kernel):
+    """A kernel of the catalogue (spec 6.5): its name, the grids its tests cover, without parity and under it, and the
+    steps that resolve it."""
+
+    name: str
+    grids: Supported
+    parity_grids: Supported
+    scales: tuple[Scale, ...]
+
+    def __init__(  # noqa: PLR0913
+        self,
+        name: str,
+        grids: Supported,
+        *terms: Term,
+        parity_grids: Supported = (),
+        scales: tuple[Scale, ...] = (),
+        value: Callable[[np.ndarray, np.ndarray], np.ndarray] | None = None,
+        support: str = "all",
+        difference: bool = False,
+        homogeneous: float | None = None,
+    ) -> None:
+        super().__init__(*terms, value=value, support=support, difference=difference, homogeneous=homogeneous)
+        object.__setattr__(self, "name", name)
+        object.__setattr__(self, "grids", grids)
+        object.__setattr__(self, "parity_grids", parity_grids)
+        object.__setattr__(self, "scales", scales)
+
+
+def gaussian(sigma: float) -> Builtin:
     """Kernel 1: exp(-(y - r)^2 / (2 sigma^2)), with no singular points."""
     s = positive("sigma", sigma)
-    return Kernel(Term(lambda y, r: np.exp(-((y - r) ** 2) / (2 * s**2))), difference=True)
+    return Builtin(
+        f"gaussian({s:.6g})",
+        UNIFORM,
+        Term(lambda y, r: np.exp(-((y - r) ** 2) / (2 * s**2))),
+        scales=(Scale("r", s / 2, "sigma / 2"),),
+        difference=True,
+    )
 
 
-def lorentzian(a: float) -> Kernel:
+def lorentzian(a: float) -> Builtin:
     """Kernel 2: a / (pi ((y - r)^2 + a^2)), poles at y +- i a, which one complex point declares (spec 6.1)."""
     s = positive("a", a)
-    return Kernel(Term(s / math.pi, power(-2, at=lambda y: y + 1j * s)), difference=True)
+    return Builtin(
+        f"lorentzian({s:.6g})",
+        NEAR_AXIS,
+        Term(s / math.pi, power(-2, at=lambda y: y + 1j * s)),
+        difference=True,
+    )
 
 
-def soft_coulomb(eps: float) -> Kernel:
+def soft_coulomb(eps: float) -> Builtin:
     """Kernel 3: ((y - r)^2 + eps^2)^(-1/2), branch points at y +- i eps."""
     e = positive("eps", eps)
-    return Kernel(Term(1.0, power(-1, at=lambda y: y + 1j * e)), difference=True)
+    return Builtin(f"soft_coulomb({e:.6g})", NEAR_AXIS, Term(1.0, power(-1, at=lambda y: y + 1j * e)), difference=True)
 
 
-def exponential(kappa: float) -> Kernel:
+def exponential(kappa: float) -> Builtin:
     """Kernel 4: exp(-kappa |y - r|), a kink at y (rule 5): cosh(kappa (r - y)) - |r - y| sinh(kappa (r - y)) / (r - y).
 
     value gives the kernel, which the rule takes wherever the terms would cancel.
@@ -51,10 +121,18 @@ def exponential(kappa: float) -> Kernel:
     def value(y: np.ndarray, r: np.ndarray) -> np.ndarray:
         return np.exp(-k * np.abs(r - y))
 
-    return Kernel(Term(even), Term(kink, power(1, at=lambda y: y)), value=value, difference=True)
+    return Builtin(
+        f"exponential({k:.6g})",
+        UNIFORM,
+        Term(even),
+        Term(kink, power(1, at=lambda y: y)),
+        scales=(Scale("r", 1 / (2 * k), "1 / (2 kappa)"),),
+        value=value,
+        difference=True,
+    )
 
 
-def causal_exponential(tau: float) -> Kernel:
+def causal_exponential(tau: float) -> Builtin:
     """Kernel 5: exp(-(y - r) / tau) for r < y, a jump at y."""
     t = positive("tau", tau)
 
@@ -62,58 +140,73 @@ def causal_exponential(tau: float) -> Kernel:
         with np.errstate(over="ignore"):  # far past y, outside the support
             return np.exp((r - y) / t)
 
-    return Kernel(Term(coefficient), support="r < y", difference=True)
+    scales = (Scale("r", t / 2, "tau / 2"),)
+    return Builtin(
+        f"causal_exponential({t:.6g})",
+        UNIFORM,
+        Term(coefficient),
+        parity_grids=FOLD,
+        scales=scales,
+        support="r < y",
+        difference=True,
+    )
 
 
-def running_integral() -> Kernel:
+def running_integral() -> Builtin:
     """Kernel 6: 1 for r < y, a jump at y."""
-    return Kernel(Term(1.0), support="r < y", difference=True)
+    return Builtin("running_integral()", UNIFORM, Term(1.0), support="r < y", difference=True)
 
 
-def riemann_liouville(nu: float) -> Kernel:
+def riemann_liouville(nu: float) -> Builtin:
     """Kernel 8: (y - r)^(nu - 1) / Gamma(nu) for r < y, a one-sided power at y that meets the grid start."""
     v = positive("nu", nu)
-    return Kernel(Term(float(rgamma(v)), power(v - 1, at=lambda y: y)), support="r < y", difference=True)
+    term = Term(float(rgamma(v)), power(v - 1, at=lambda y: y))
+    return Builtin(f"riemann_liouville({v:.6g})", UNIFORM, term, support="r < y", difference=True)
 
 
-def riesz(alpha: float) -> Kernel:
+def riesz(alpha: float) -> Builtin:
     """Kernel 7: |y - r|^(-alpha) for 0 < alpha < 1, a power at y."""
     a = as_float("alpha", alpha) if real(alpha) else math.nan
     if not 0 < a < 1:
         raise ValueError(f"alpha must be a number between 0 and 1, got {alpha!r}")
-    return Kernel(Term(1.0, power(-a, at=lambda y: y)), difference=True)
+    return Builtin(f"riesz({a:.6g})", UNIFORM, Term(1.0, power(-a, at=lambda y: y)), difference=True)
 
 
-def logarithmic() -> Kernel:
+def logarithmic() -> Builtin:
     """Kernel 9: log|y - r|, a log at y."""
-    return Kernel(Term(1.0, log(at=lambda y: y)), difference=True)
+    return Builtin("logarithmic()", UNIFORM, Term(1.0, log(at=lambda y: y)), difference=True)
 
 
-def hilbert() -> Kernel:
+def hilbert() -> Builtin:
     """Kernel 10: 1 / (pi (y - r)), a principal value at y."""
-    return Kernel(Term(-1 / math.pi, power(-1, at=lambda y: y, odd=True)), difference=True)
+    term = Term(-1 / math.pi, power(-1, at=lambda y: y, odd=True))
+    return Builtin("hilbert()", UNIFORM, term, parity_grids=FOLD_AND_LINE, difference=True)
 
 
-def finite_hilbert() -> Kernel:
+def finite_hilbert() -> Builtin:
     """Kernel 11: 1 / (pi (y - r)) on a grid from -1 to 1, where the principal value meets the ends."""
-    return hilbert()
+    term = Term(-1 / math.pi, power(-1, at=lambda y: y, odd=True))
+    return Builtin("finite_hilbert()", UNIFORM, term, difference=True)
 
 
-def abel() -> Kernel:
+def abel() -> Builtin:
     """Kernel 12: 2r / sqrt(r^2 - y^2) for r > y, powers at y and -y, with the zero of 2r at 0 declared."""
-    return Kernel(
+    return Builtin(
+        "abel()",
+        ABEL,
         Term(2.0, power(1, at=0), power(-0.5, at=lambda y: y), power(-0.5, at=lambda y: -y)),
         support="r > y",
         homogeneous=0,
     )
 
 
-def abel_inverse_kernel() -> Kernel:
+def abel_inverse_kernel() -> Builtin:
     """Kernel 13: 1 / sqrt(r^2 - y^2) for r > y, powers at y and -y."""
-    return Kernel(Term(1.0, power(-0.5, at=lambda y: y), power(-0.5, at=lambda y: -y)), support="r > y", homogeneous=-1)
+    term = Term(1.0, power(-0.5, at=lambda y: y), power(-0.5, at=lambda y: -y))
+    return Builtin("abel_inverse_kernel()", ABEL, term, support="r > y", homogeneous=-1)
 
 
-def cormack(n: int) -> Kernel:
+def cormack(n: int) -> Builtin:
     """Kernel 14: 2r T_n(y / r) / sqrt(r^2 - y^2) for r > y, as the polynomial r^n T_n(y / r) times r^(1 - n).
 
     The factor r^(1 - n) is declared at 0: the zero of 2r for n = 0, and a pole of order n - 1 for n >= 2. For even
@@ -130,8 +223,11 @@ def cormack(n: int) -> Kernel:
     points = (power(-0.5, at=lambda y: y), power(-0.5, at=lambda y: -y))
     if m == 0 or m % 2:
         at_zero = [] if m == 1 else [power(1 - m, at=0)]
-        return Kernel(Term(lambda y, r: 2 * chebyshev(y, r), *at_zero, *points), support="r > y", homogeneous=0)
-    return Kernel(
+        term = Term(lambda y, r: 2 * chebyshev(y, r), *at_zero, *points)
+        return Builtin(f"cormack({m})", ABEL, term, support="r > y", homogeneous=0)
+    return Builtin(
+        f"cormack({m})",
+        ABEL,
         Term(lambda y, r: 2 * (chebyshev(y, r) - chebyshev(np.zeros_like(y), r)), power(1 - m, at=0), *points),
         Term(2.0 * (-1) ** (m // 2), power(1, at=0), *points),
         support="r > y",
@@ -139,30 +235,34 @@ def cormack(n: int) -> Kernel:
     )
 
 
-def erdelyi_kober(nu: float) -> Kernel:
+def erdelyi_kober(nu: float) -> Builtin:
     """Kernel 15: 2r (r^2 - y^2)^(nu - 1) / Gamma(nu) for r > y, powers at y and -y, with the zero of 2r at 0 declared."""
     v = positive("nu", nu)
-    return Kernel(
+    return Builtin(
+        f"erdelyi_kober({v:.6g})",
+        ABEL,
         Term(2 * float(rgamma(v)), power(1, at=0), power(v - 1, at=lambda y: y), power(v - 1, at=lambda y: -y)),
         support="r > y",
         homogeneous=2 * v - 1,
     )
 
 
-def stieltjes() -> Kernel:
+def stieltjes() -> Builtin:
     """Kernel 16: 1 / (y + r), a pole at -y that meets the grid start r = 0 at y = 0."""
-    return Kernel(Term(1.0, power(-1, at=lambda y: -y)), homogeneous=-1)
+    return Builtin("stieltjes()", RADIAL, Term(1.0, power(-1, at=lambda y: -y)), homogeneous=-1)
 
 
-def kramers_kronig() -> Kernel:
+def kramers_kronig() -> Builtin:
     """Kernel 17: (2 / pi) r / (r^2 - y^2), a principal value at y and a pole at -y, with the zero of r at 0 declared."""
-    return Kernel(
+    return Builtin(
+        "kramers_kronig()",
+        KRAMERS_KRONIG,
         Term(2 / math.pi, power(1, at=0), power(-1, at=lambda y: y, odd=True), power(-1, at=lambda y: -y)),
         homogeneous=-1,
     )
 
 
-def multipole(l: int) -> Kernel:  # noqa: E741
+def multipole(l: int) -> Builtin:  # noqa: E741
     """Kernel 18: r_<^l / r_>^(l + 1), a kink at y, as two pieces with their own support (spec 6.2, rule 5).
 
     The piece for r < y declares its zero r^l at r = 0, odd for odd l, and the piece for r > y its pole r^-(l + 1).
@@ -175,9 +275,12 @@ def multipole(l: int) -> Kernel:  # noqa: E741
         lo, hi = np.minimum(y, r), np.maximum(y, r)
         return (lo / hi) ** m / hi
 
-    return Kernel(
+    return Builtin(
+        f"multipole({m})",
+        RADIAL,
         Term(lambda y, _: y ** -(m + 1), *zero, support="r < y"),
         Term(lambda y, _: y**m, power(-(m + 1), at=0), support="r > y"),
+        scales=(Scale("t", 0.3 / m, "0.3 / l"),) if m else (),
         value=value,
         homogeneous=-1,
     )
@@ -212,7 +315,7 @@ def _log_k(m: int, x: np.ndarray) -> np.ndarray:
     return np.log(now if m else before) + scale
 
 
-def screened_multipole(l: int, kappa: float) -> Kernel:  # noqa: E741
+def screened_multipole(l: int, kappa: float) -> Builtin:  # noqa: E741
     """Kernel 19: (2l + 1) kappa i_l(kappa r_<) k_l(kappa r_>), a kink at y, as two pieces with their own support.
 
     i_l(x) is x^l and k_l(x) is e^-x / x^(l + 1) times a series, which the pieces declare at r = 0 as kernel 18 does.
@@ -237,14 +340,18 @@ def screened_multipole(l: int, kappa: float) -> Kernel:  # noqa: E741
     def outer(y: np.ndarray, r: np.ndarray) -> np.ndarray:
         return y**m * bessels(y, r)
 
-    return Kernel(
+    steps = (Scale("t", 0.3 / m, "0.3 / l"),) if m else ()
+    return Builtin(
+        f"screened_multipole({m}, {k:.6g})",
+        RADIAL,
         Term(inner, *zero, support="r < y"),
         Term(outer, power(-(m + 1), at=0), support="r > y"),
+        scales=(*steps, Scale("r", 1 / (2 * k), "1 / (2 kappa)")),
         value=value,
     )
 
 
-def thin_disc() -> Kernel:
+def thin_disc() -> Builtin:
     """Kernel 20: 4r / (r + y) K(4ry / (r + y)^2), a log at y, with -(8r / (pi (r + y))) K(m1) as its coefficient.
 
     Here m1 = ((r - y) / (r + y))^2 and K(m) = K(1 - m1). The rest is smooth at y, and value gives the kernel.
@@ -270,4 +377,4 @@ def thin_disc() -> Kernel:
         m1, _ = moduli(y, r)
         return 4 * r / (r + y) * ellipkm1(m1)
 
-    return Kernel(Term(coefficient, log(at=lambda y: y)), Term(rest), value=value, homogeneous=0)
+    return Builtin("thin_disc()", LOG, Term(coefficient, log(at=lambda y: y)), Term(rest), value=value, homogeneous=0)
