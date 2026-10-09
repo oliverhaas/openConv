@@ -1663,7 +1663,8 @@ publish = yaml.safe_load(open(".github/workflows/publish.yml"))["jobs"]["test"][
 print([step["run"] for step in publish if "pytest" in step.get("run", "")])
 EOF
 ```
-Expected: ```text
+Expected:
+```text
 ${{ matrix.os }} {'fail-fast': False, 'matrix': {'os': ['ubuntu-latest', 'macos-latest']}} uv run pytest -m ""
 ['uv run pytest', 'uv run pytest -m slow tests/weights/test_shipped.py']
 ```
