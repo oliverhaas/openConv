@@ -1,5 +1,6 @@
 """The moments that ship with the package (spec Section 9.5): what they hold, how they load, and their values."""
 
+import warnings
 from concurrent.futures import ProcessPoolExecutor
 from fractions import Fraction
 from types import SimpleNamespace
@@ -21,7 +22,7 @@ def test_the_package_ships_the_problems_of_the_built_ins():
     assert set(cache.packaged()) == set(shipped.problems())
 
 
-@pytest.mark.parametrize(("n", "h"), [(97, 1 / 16), (161, 1 / 128), (641, 1 / 32)])
+@pytest.mark.parametrize(("n", "h"), [(65, 1 / 4), (97, 1 / 16), (161, 1 / 128), (641, 1 / 32)])
 def test_grids_of_other_sizes_and_steps_need_no_other_problems(n, h):
     assert set(shipped.problems(n, h)) <= set(cache.packaged())
 
@@ -79,6 +80,8 @@ DAMAGE = [
 
 @pytest.mark.parametrize("damage", DAMAGE)
 def test_a_package_without_its_moments_computes_them(tmp_path, monkeypatch, damage):
+    """It warns once (spec 13): the process reads the archive once, at the first moments it needs."""
+    want = compute(ABEL)
     damage(tmp_path / cache.SHIPPED)
     monkeypatch.setenv("OPENCONV_CACHE_DIR", str(tmp_path / "cache"))
     monkeypatch.setattr(cache, "_MEMO", {})
@@ -86,9 +89,19 @@ def test_a_package_without_its_moments_computes_them(tmp_path, monkeypatch, dama
     cache.packaged.cache_clear()
     try:
         with pytest.warns(UserWarning, match="could not read"):
-            assert moments(ABEL) == compute(ABEL)
+            assert moments(ABEL) == want
+        monkeypatch.setattr(cache, "_MEMO", {})
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            assert moments(ABEL) == want
     finally:
         cache.packaged.cache_clear()
+
+
+def test_the_shipped_moments_are_finite():
+    """The slow job alone computes them afresh: here every value of the archive is a finite number."""
+    values = [float(s) for found in cache.packaged().values() for s in found]
+    assert np.all(np.isfinite(values))
 
 
 @pytest.mark.slow

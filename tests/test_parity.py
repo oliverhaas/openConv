@@ -197,6 +197,20 @@ def test_the_full_line_takes_the_principal_value_at_r_0(grid, sign):
     assert relative(conv.execute(data(sign, g.r)), exact) < 1e-5
 
 
+def test_the_full_line_names_the_zeros_at_both_ends_where_its_principal_value_meets_the_far_end():
+    """With theta = 0 the last output lies on the far end R, where the principal value has one side only; the data form
+    on the full line must be even or odd, so the zeros lie at both ends (spec 13)."""
+    with pytest.raises(
+        ValueError,
+        match=(
+            r"diverges at y = 3: .* moves the outputs off the grid ends, or, if the data vanish at both ends, zeros"
+            r" such as data=oc\.Form\(oc\.power\(1, at=R\), oc\.power\(1, at=-R\)\) with R = grid\.r\[-1\] = 3 make it"
+            r" converge$"
+        ),
+    ):
+        oc.Conv(oc.kernels.hilbert(), oc.grids.Uniform(h=1 / 16, n=49), parity="odd")
+
+
 GRIDS_ABOVE = ["log", "uniform_half"]  # the fold, and openAbel's shift=0.5 on the full line
 
 

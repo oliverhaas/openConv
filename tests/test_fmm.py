@@ -144,15 +144,15 @@ def smooth_toeplitz(n=3000):
 
 
 @pytest.mark.parametrize(
-    "points",
+    ("points", "mostly_own"),
     [
-        random_points(gauss(0.3), curves=(lambda s: s + 0.3 + 0j,)),
-        smooth_toeplitz(),
-        random_points(gauss(0.02), curves=(lambda s: s + 0.3 + 0j,)),
+        (random_points(gauss(0.3), curves=(lambda s: s + 0.3 + 0j,)), False),
+        (smooth_toeplitz(), False),
+        (random_points(gauss(0.02), curves=(lambda s: s + 0.3 + 0j,)), True),
     ],
     ids=["points", "toeplitz", "narrow"],
 )
-def test_far_pairs_keep_clear_of_the_curves(points):
+def test_far_pairs_keep_clear_of_the_curves(points, mostly_own):
     """The declared curve t = s + 0.3 decides, even on a smooth kernel: widened by w / 2, far boxes miss it. Most far
     pairs of the narrow Gaussian take rates of their own."""
     fmm = FMM(points, EPS)
@@ -161,7 +161,9 @@ def test_far_pairs_keep_clear_of_the_curves(points):
         w = tree.w(level)
         ca, cb = tree.centre(level, pairs.a), tree.centre(level, pairs.b)
         assert np.all((ca + w + 0.3 < cb - w / 2) | (ca - w + 0.3 > cb + w / 2))
-    assert sum(len(far.a) for far in fmm.far) > 0
+    far, own = (sum(len(x.a) for x in pairs) for pairs in (fmm.far, fmm.own))
+    assert far > 0
+    assert (own > far) == mostly_own
 
 
 def kept(points, rows):
@@ -439,6 +441,7 @@ def test_every_output_meets_criterion_4_on_the_built_ins(kernel, grid, theta):
 
 FIRST = {
     "gaussian": (builtin.gaussian(0.05), UNIFORM, 0.25),
+    "gaussian-sinh": (builtin.gaussian(0.05), SINH, 0.25),  # pairs with rates of their own
     "hilbert": (builtin.hilbert(), UNIFORM, 0.5),
     "abel": (builtin.abel(), LOG, 0.25),
     "abel-sinh": (builtin.abel(), SINH, 0.25),

@@ -616,10 +616,7 @@ class Sites:
                 and self.kernel.support_of(self.kernel.terms[index]) == "all"
                 and converges(place.factor, (1, -1))
             ):
-                hint = (
-                    ": a principal value needs both sides of its point, and an output_shift such as"
-                    f" output_shift={self.other} moves the outputs off the grid ends"
-                )
+                hint = self.end_hint(place)
             elif x == self.at(i) and self.leaves(i, index, groups[x]):
                 hint = move
             note = ""
@@ -632,6 +629,20 @@ class Sites:
                 f" add up to {float(place.factor.alpha):g}{note}{hint}",
             )
         return False
+
+    def end_hint(self, place: Place) -> str:
+        """The hint where a principal value meets a grid end: the other shift, and on the full line of parity, whose
+        data form must be even or odd, also the zeros of the data at both ends (spec 7)."""
+        hint = (
+            ": a principal value needs both sides of its point, and an output_shift such as"
+            f" output_shift={self.other} moves the outputs off the grid ends"
+        )
+        if self.first:
+            hint += (
+                ", or, if the data vanish at both ends, zeros such as data=oc.Form(oc.power(1, at=R),"
+                f" oc.power(1, at=-R)) with R = grid.r[-1] = {place.sigma.real:.6g} make it converge"
+            )
+        return hint
 
     def leaves(self, i: int, index: int, group: list[Declared]) -> bool:
         """Whether, at the other output shift, no point of group lies on the summed range of term index at output i,

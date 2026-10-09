@@ -64,7 +64,8 @@ def shipping(problem: Problem) -> list[Problem]:
 
 def problems(n: int = N, h: float = STEP) -> dict[str, Problem]:
     """The problems that ship, by key: those the built-ins of CASES need at ORDER on their grids of n nodes and step h.
-    Other sizes and steps need no others."""
+    Other steps need no others, nor other sizes from 65 nodes on: on smaller grids kernel 17 has problems at its far
+    end whose point at -y lies within STEPS, which differ with n and are computed at first use."""
     out = {}
     for kernel, names, thetas in CASES.values():
         for name in names:

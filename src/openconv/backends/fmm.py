@@ -20,6 +20,7 @@ LIMIT = 20.0  # |rate| w / 2 at most on a far pair, so that the shifts stay well
 SAMPLES = 33  # samples of s over the target box widened by w / 2, for the curves
 CHUNK = 4096  # pairs of boxes per batch, to bound the memory of the samples
 SPLIT, FAR, DROP, OWN = 0, 1, 2, 3
+# a batch holds up to about 5 times as many doubles at once, 42 MB, besides two arrays the size of the data
 POINTS = 2**20  # points times columns times pairs per batch of pairs that take their own rates
 APART = 1.0  # a pair takes rates of its own only if one lies further than this from its side's rate, in w / 2
 

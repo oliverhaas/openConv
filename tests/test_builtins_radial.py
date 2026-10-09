@@ -460,6 +460,16 @@ def test_thin_disc_stays_finite_where_its_modulus_rounds_to_1(y, r):
     assert abs(kernel.by_terms(y, r) / exact - 1) < 1e-12
 
 
+@pytest.mark.parametrize(("y", "r"), [(1e155, 2e155), (1.0, 1e300), (1e-300, 1e-290)])
+def test_thin_disc_holds_its_terms_where_r_y_leaves_the_floats(y, r):
+    """The coefficient of kernel 20 depends on y / r alone, and its rest stays finite: 4 r y would overflow or
+    underflow."""
+    logged, rest = oc.kernels.thin_disc().terms
+    y, r = np.array([y]), np.array([r])
+    assert logged.coefficient_at(y, r) == pytest.approx(logged.coefficient_at(y / r, np.ones(1)), rel=1e-14)
+    assert np.isfinite(rest.coefficient_at(y, r)).all()
+
+
 @pytest.mark.parametrize("y", [0.3, 1.7])
 @pytest.mark.parametrize("name", CASES)
 def test_reference_agrees_with_quadrature(name, y):

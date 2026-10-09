@@ -361,7 +361,7 @@ def thin_disc() -> Builtin:
     def moduli(y: np.ndarray, r: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         """m1 and 1 - m1 = 4ry / (r + y)^2, each without the rounding of the other."""
         s = r + y
-        return ((r - y) / s) ** 2, 4 * r * y / s**2
+        return ((r - y) / s) ** 2, 4 * (r / s) * (y / s)
 
     def coefficient(y: np.ndarray, r: np.ndarray) -> np.ndarray:
         _, p = moduli(y, r)
