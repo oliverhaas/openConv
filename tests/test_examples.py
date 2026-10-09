@@ -1,9 +1,13 @@
 """The examples (spec Sections 14 and 15): one per built-in, each with its plot and its docs page."""
 
+import inspect
 import runpy
 from pathlib import Path
 
 import pytest
+
+import openconv as oc
+from openconv.kernels.builtin import Builtin
 
 pyplot = pytest.importorskip("matplotlib.pyplot")  # only the examples need it: the wheel tests run without it
 
@@ -33,3 +37,10 @@ def test_example_plots_its_kernel_against_its_reference(path, tmp_path, monkeypa
 def test_example_has_its_docs_page(path):
     page = ROOT / "docs" / "examples" / f"{path.stem.split('_')[0]}.md"
     assert f'--8<-- "examples/{path.name}"' in page.read_text()
+
+
+def test_every_builtin_has_its_example():
+    builtins = [
+        name for name in oc.kernels.__all__ if inspect.signature(getattr(oc.kernels, name)).return_annotation is Builtin
+    ]
+    assert sorted(path.stem.split("_", 1)[1] for path in EXAMPLES) == sorted(builtins)

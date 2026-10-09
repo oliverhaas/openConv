@@ -6,8 +6,8 @@ against the reference and the error. The scripts live in the
 matplotlib, which `uv sync` installs in a checkout. `uv run python examples/example001_gaussian.py` runs the first, and
 each saves its plot in the working folder.
 
-Example 7 computes moments that the package does not ship, for its kernel parameter, and caches them, so its first run
-takes up to a minute.
+Examples 7, 15 and 19 compute moments that the package does not ship, for their kernel parameters, and cache them, so
+their first run takes up to a minute.
 
 - [example001_gaussian](example001.md): kernel 1, the Gaussian.
 - [example002_lorentzian](example002.md): kernel 2, the Lorentzian.
@@ -20,3 +20,12 @@ takes up to a minute.
 - [example009_logarithmic](example009.md): kernel 9, the logarithm.
 - [example010_hilbert](example010.md): kernel 10, the Hilbert transform.
 - [example011_finite_hilbert](example011.md): kernel 11, the finite Hilbert transform.
+- [example012_abel](example012.md): kernel 12, the Abel transform.
+- [example013_abel_inverse_kernel](example013.md): kernel 13, the kernel of the inverse Abel transform.
+- [example014_cormack](example014.md): kernel 14, the Cormack kernel.
+- [example015_erdelyi_kober](example015.md): kernel 15, the Erdélyi-Kober kernel.
+- [example016_stieltjes](example016.md): kernel 16, the Stieltjes transform.
+- [example017_kramers_kronig](example017.md): kernel 17, the Kramers-Kronig kernel.
+- [example018_multipole](example018.md): kernel 18, the multipole kernel.
+- [example019_screened_multipole](example019.md): kernel 19, the screened multipole kernel.
+- [example020_thin_disc](example020.md): kernel 20, the thin disc.

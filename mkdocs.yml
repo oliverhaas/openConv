@@ -80,5 +80,14 @@ nav:
       - examples/example009.md
       - examples/example010.md
       - examples/example011.md
+      - examples/example012.md
+      - examples/example013.md
+      - examples/example014.md
+      - examples/example015.md
+      - examples/example016.md
+      - examples/example017.md
+      - examples/example018.md
+      - examples/example019.md
+      - examples/example020.md
   - Reference:
       - Changelog: reference/changelog.md
