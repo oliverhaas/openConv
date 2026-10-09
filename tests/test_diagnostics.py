@@ -2,9 +2,11 @@
 
 import warnings
 
+import numpy as np
 import pytest
 
 import openconv as oc
+from openconv.kernels import Fitted
 from openconv.trapezoid import Sites
 from openconv.weights import prefetch
 
@@ -122,9 +124,27 @@ def test_multipoles_warn_past_l_h_of_0_3(name):
 
 
 def test_screened_multipoles_warn_where_kappa_steps_past_one_half():
-    """On a Log grid the largest step in r is the last: kappa times it may reach 1/2."""
+    """On a Log grid the largest step in r is the last: kappa times it can reach 1/2."""
     grid = oc.grids.Log(r0=0.01, h=1 / 16, n=65)
     step = grid.r[-1] - grid.r[-2]
     quiet(oc.kernels.screened_multipole(0, 0.99 * 0.5 / step), grid, output_shift=0.5)
     with pytest.warns(UserWarning, match=rf"1 / \(2 kappa\) = .* at r = {grid.r[-2]:.6g}: refine the grid"):
         oc.Conv(oc.kernels.screened_multipole(0, 1.01 * 0.5 / step), grid, output_shift=0.5)
+
+
+def test_fitted_kernels_warn_where_the_steps_do_not_resolve_s():
+    """The Gaussian s at sigma = 1 misses 2.5e-4 of its peak halfway between samples 0.4 apart, and 2.35e-3 at 0.6."""
+    kernel = Fitted(lambda x: np.exp(-(x**2) / 2), difference=True)
+    quiet(kernel, oc.grids.Uniform(h=0.4, n=41))
+    with pytest.warns(
+        UserWarning,
+        match="s of the Fitted kernel changes faster .* samples 0.6 apart in r, .* up to 0.002",
+    ):
+        oc.Conv(kernel, oc.grids.Uniform(h=0.6, n=41))
+
+
+def test_fitted_kernels_warn_where_the_steps_do_not_resolve_the_tail():
+    kernel = Fitted(lambda x: np.exp(-2 * np.abs(x)), difference=True, tail=2.0)
+    quiet(kernel, oc.grids.Uniform(h=0.25, n=41))
+    with pytest.warns(UserWarning, match=r"the tail 2 of the Fitted kernel needs steps in r of at most .* = 0.25"):
+        oc.Conv(kernel, oc.grids.Uniform(h=0.26, n=41))

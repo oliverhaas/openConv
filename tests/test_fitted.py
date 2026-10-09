@@ -123,7 +123,10 @@ def test_fitted_matches_the_builtin(name, theta):
             oc.kernels.causal_exponential(0.5),
             Fitted(lambda x: np.exp(-2 * x), difference=True, support="r < y"),
             oc.grids.Uniform(h=1.0, n=60),
-            marks=pytest.mark.filterwarnings("ignore:causal_exponential"),  # the steps do not resolve the kernel
+            marks=[  # the steps do not resolve the kernel, and both plans say so
+                pytest.mark.filterwarnings("ignore:causal_exponential"),
+                pytest.mark.filterwarnings("ignore:s of the Fitted kernel"),
+            ],
             id="steep",
         ),
         pytest.param(
@@ -292,7 +295,9 @@ def test_fitted_plans_a_delay_that_vanishes_near_0():
     s = lambda x: np.exp(-(((x - 50) / 1.5) ** 2))  # noqa: E731
     grid = oc.grids.Sinh(r0=0.5, h=0.04, n=200)
     declared = oc.Kernel(oc.Term(lambda y, r: s(y - r)), difference=True)
-    expected, got = outputs(declared, grid, 0.0), outputs(Fitted(s, difference=True), grid, 0.0)
+    expected = outputs(declared, grid, 0.0)
+    with pytest.warns(UserWarning, match="s of the Fitted kernel changes faster"):  # the steps reach 28 at the far end
+        got = outputs(Fitted(s, difference=True), grid, 0.0)
     assert np.max(np.abs(got - expected)) / np.max(np.abs(expected)) < 1e-14
 
 

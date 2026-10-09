@@ -72,7 +72,9 @@ class Conv:
         self.output_grid = grid.shifted(theta)
         line = mirrors.resolve(kernel, grid, options["parity"], data)
         if isinstance(kernel, Fitted):
-            kernel = _fit(kernel, line.grid, theta, order, eps, folded=line.sign is not None)
+            fit = _fit(kernel, line.grid, theta, order, eps, folded=line.sign is not None)
+            messages += diagnostics.fitted(kernel, fit, line.grid)
+            kernel = fit
         sources = _sample(grid.r, SAMPLES[1])
         if line.negative:  # the flags must hold wherever the plan evaluates the kernel
             sources = np.concatenate([-sources[::-1], sources])
