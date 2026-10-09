@@ -7,6 +7,10 @@ edit_uri: edit/master/docs/
 # The spec and the implementation plans are working documents, not part of the site.
 exclude_docs: |
   superpowers/
+# A page left out of the nav fails the strict build.
+validation:
+  nav:
+    omitted_files: warn
 
 theme:
   name: material
@@ -63,5 +67,18 @@ extra:
 
 nav:
   - Home: index.md
+  - Examples:
+      - examples/index.md
+      - examples/example001.md
+      - examples/example002.md
+      - examples/example003.md
+      - examples/example004.md
+      - examples/example005.md
+      - examples/example006.md
+      - examples/example007.md
+      - examples/example008.md
+      - examples/example009.md
+      - examples/example010.md
+      - examples/example011.md
   - Reference:
       - Changelog: reference/changelog.md
