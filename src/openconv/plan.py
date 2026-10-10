@@ -207,8 +207,10 @@ class Conv:
             coarse = dataclasses.replace(grid, h=step * grid.h, n=(m - 1) // step + 1)
             try:
                 messages = plan._plan(coarse, theta / step, self._options)  # noqa: SLF001
-            except (ValueError, NotImplementedError) as err:
-                raise type(err)(f"estimate_error could not plan on {nodes}: {err}") from err
+            except ValueError as err:  # the class itself: a subclass, such as the user's own, can take other arguments
+                raise ValueError(f"estimate_error could not plan on {nodes}: {err}") from err
+            except NotImplementedError as err:
+                raise NotImplementedError(f"estimate_error could not plan on {nodes}: {err}") from err
             plans.append(plan)
         return (plans[0], plans[1], plans[2]), messages
 

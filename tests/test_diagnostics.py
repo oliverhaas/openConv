@@ -440,10 +440,42 @@ def test_estimate_error_names_the_coarse_plan_that_raises(kernel, grid, error):
         conv.estimate_error(np.ones(grid.n))
 
 
-def test_a_plan_copies_with_the_plans_of_estimate_error():
-    conv = oc.Conv(oc.kernels.gaussian(0.5), UNIFORM)
+class RefusalError(ValueError):
+    """An error class of the user's own, whose constructor takes two arguments."""
+
+    def __init__(self, what, why):
+        super().__init__(f"{what}: {why}")
+
+
+def test_estimate_error_names_the_coarse_plan_for_an_error_class_of_the_user():
+    """The coefficient refuses only after the plan, so the first coarse plan meets the error."""
+    armed = []
+
+    def coefficient(_y, _r):
+        if armed:
+            raise RefusalError("coefficient", "armed")
+        return 1.0
+
+    conv = oc.Conv(oc.Kernel(oc.Term(coefficient)), UNIFORM)
+    armed.append(True)
+    with pytest.raises(ValueError, match="estimate_error could not plan on every second node: coefficient: armed"):
+        conv.estimate_error(np.ones(UNIFORM.n))
+
+
+@pytest.mark.parametrize("backend", ["dense", "fmm"])
+def test_a_plan_copies_with_the_plans_of_estimate_error(backend, monkeypatch):
+    conv = oc.Conv(oc.kernels.gaussian(0.5), UNIFORM, backend=backend)
     f = np.exp(-(UNIFORM.r**2))
     first = conv.estimate_error(f)
     other = copy.deepcopy(conv)
+    plans = []
+    real = oc.Conv._plan  # noqa: SLF001
+
+    def spy(self, *args):
+        plans.append(args[0])
+        return real(self, *args)
+
+    monkeypatch.setattr(oc.Conv, "_plan", spy)
     assert np.array_equal(other.execute(f), conv.execute(f))
     assert np.array_equal(other.estimate_error(f).error, first.error)
+    assert plans == []

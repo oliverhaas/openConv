@@ -10,6 +10,8 @@ permissions:
 jobs:
   test:
     runs-on: ${{ matrix.os }}
+    # a hang stops here, not at GitHub's default of 360 minutes, which macOS bills tenfold
+    timeout-minutes: ${{ matrix.os == 'macos-latest' && 120 || 300 }}
     strategy:
       fail-fast: false
       matrix:

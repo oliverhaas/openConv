@@ -17,6 +17,9 @@ wheelhouse/
 # Docs
 site/
 
+# The plots that the examples save when they run from the root of the repository
+/example*.png
+
 # Local tooling state
 .claude/worktrees/
 
