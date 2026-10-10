@@ -566,6 +566,37 @@ def test_divergent_output_suggests_a_shift_and_a_zero_of_the_data_where_they_hel
         Sites(kernel, GRID, order=order, **options)
 
 
+@pytest.mark.parametrize(
+    ("kernel", "options", "message"),
+    [
+        (
+            Kernel(Term(1.0, power(-0.3, at=lambda y: y))),
+            {"theta": 0.5, "data": Form(power(-0.7, at=0.525))},
+            r"diverges at y = 0\.525: the exponents at r = 0\.525 add up to -1: .* moves the outputs off the points$",
+        ),
+        (
+            Kernel(Term(1.0, power(-0.3, at=lambda y: y, odd=True), power(-0.7, at=lambda y: y))),
+            {},
+            r"diverges at y = 0: the exponents at r = 0 add up to -1:",
+        ),
+    ],
+    ids=["meet", "principal-value-at-an-end"],
+)
+def test_exponents_that_add_up_to_minus_1_within_rounding_diverge(kernel, options, message):
+    """The floats -0.3 and -0.7 add up to -1 + 5.6e-17, where the exact integral is finite but near 1e17."""
+    with pytest.raises(ValueError, match=message):
+        Sites(kernel, GRID, **options)
+
+
+def test_exponents_that_add_up_to_an_integer_within_rounding_take_its_moments():
+    """The floats 0.3 and 0.7 add up to 1 - 5.6e-17: the kink of power(1), whose moments the plan shares."""
+
+    def keys(*factors):
+        return {p.key for p in Sites(Kernel(Term(1.0, *factors)), GRID).needed()}
+
+    assert keys(power(0.3, at=lambda y: y), power(0.7, at=lambda y: y)) == keys(power(1, at=lambda y: y))
+
+
 def test_earlier_stencil_gives_way_to_a_later_point():
     """Nodes of the site at 0.3 on the later site at 0.35 give way to the node past its other end (spec 9.1)."""
     kernel = Kernel(Term(1.0, power(-0.5, at=0.3), power(-0.5, at=0.35)))

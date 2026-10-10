@@ -16,7 +16,7 @@ from openconv.forms import Form
 from openconv.grids import Log, Uniform
 from openconv.kernels.terms import TOLERANCE, FoldedValue, Kernel, Power, Term, inside
 from openconv.weights import tables
-from openconv.weights.problem import MAX_LOG_SETS, MAX_LOGS, Earlier, Factor, Problem, check_convergent, summed
+from openconv.weights.problem import MAX_LOG_SETS, MAX_LOGS, Earlier, Factor, Problem, check_convergent, summed, tied
 
 if TYPE_CHECKING:
     from collections.abc import Iterator, Sequence
@@ -1047,7 +1047,7 @@ def anchor(x: Fraction, lo: Fraction, hi: Fraction) -> int:
 def kernel_power(group: list[Declared]) -> tuple[Fraction, int]:
     """The exponent and the log power of the kernel's factors in group."""
     kernel = [p for p, k in group if k]
-    return sum((Fraction(p.alpha) for p in kernel), Fraction(0)), sum(p.logs for p in kernel)
+    return tied(sum((Fraction(p.alpha) for p in kernel), Fraction(0))), sum(p.logs for p in kernel)
 
 
 def kinked(alpha: Fraction, logs: int) -> bool:

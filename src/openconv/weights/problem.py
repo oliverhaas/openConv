@@ -19,6 +19,7 @@ FORMAT = 2
 SIDES = ((1,), (-1,), (1, -1))
 MAX_LOGS = 10  # log factors at one point: kernels need 1 or 2, and the order test at an end holds up to 12
 MAX_LOG_SETS = (MAX_LOGS + 1) ** 2  # weight sets of one site, one for each tuple of log powers: two points at MAX_LOGS
+TIE = 1e-9  # exponents and their sums this near each other are equal
 type Number = float | Fraction | np.integer | np.floating  # exact() takes each of them exactly
 
 
@@ -33,6 +34,12 @@ def exact(x: object) -> Fraction:
     if isinstance(x, Real):
         return Fraction(float(x))
     raise TypeError(f"expected a real number, got {type(x).__name__}")
+
+
+def tied(alpha: Fraction) -> Fraction:
+    """alpha, or the integer within TIE of it: the floats -0.3 and -0.7 add up to -1 + 5.6e-17 exactly."""
+    x = float(alpha)
+    return Fraction(round(x)) if abs(x - round(x)) <= TIE else alpha
 
 
 def sign(x: Fraction) -> int:
@@ -54,7 +61,7 @@ class Factor:
     A lift above 0 puts the point lift steps off the axis, as complex points lie. The unit is 1 but in the rows in 1/n.
     """
 
-    alpha: Fraction
+    alpha: Fraction  # tied: sums that miss an integer by rounding take that integer
     at: Fraction
     logs: int
     odd: bool
@@ -71,7 +78,7 @@ class Factor:
         unit: Number = 1,
         lift: Number = 0,
     ) -> None:
-        object.__setattr__(self, "alpha", exact(alpha))
+        object.__setattr__(self, "alpha", tied(exact(alpha)))
         object.__setattr__(self, "at", exact(at))
         object.__setattr__(self, "logs", count("logs", logs, 0, MAX_LOGS))
         object.__setattr__(self, "odd", bool(odd))

@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, NamedTuple
 import numpy as np
 
 from openconv.forms import Form
+from openconv.weights.problem import TIE
 from openconv.weights.routes import CTX, LOCK, Mp, num
 
 if TYPE_CHECKING:
@@ -20,7 +21,6 @@ STEP = 1e-6  # relative: the step of the central differences that give the slope
 SLOPE = 1e-8  # a slope this near a fraction with a denominator up to DENOMINATOR is that fraction
 DENOMINATOR = 1000
 SIDES = 1e-12  # relative: the limits from below and above an inner output agree this well, or it has none
-TIE = 1e-9  # exponents and their sums this near each other are equal: float exponents such as 0.3 - 1 carry rounding
 
 type Scaled = tuple[Fraction | complex, Fraction, bool]  # a point in s, its exponent, and whether it is odd
 type Range = tuple[Fraction | None, Fraction | None]  # the ends in s, None for an infinite one
