@@ -621,20 +621,6 @@ def infinite_beyond(y):
         (
             Kernel(Term(1.0)),
             GRID,
-            {"result": Form(power(2, at=0.0))},
-            NotImplementedError,
-            r"result form is zero or infinite at y = 0.*output_shift=0\.5",
-        ),
-        (
-            Kernel(Term(1.0)),
-            grids.Uniform(h=0.25, n=9),
-            {"theta": 0.5, "result": Form(power(2, at=0.375))},
-            NotImplementedError,
-            r"result form is zero or infinite at y = 0\.375.*output_shift=0 moves",
-        ),
-        (
-            Kernel(Term(1.0)),
-            GRID,
             {"data": Form(*(power(0.5, at=0.05 * m, logs=10) for m in (1, 2, 3)))},
             ValueError,
             r"the site at r = 0\.15 \(y = 0\) holds points with \(10, 10, 10\) log factors, whose weights take 1331 sets",
@@ -646,8 +632,6 @@ def infinite_beyond(y):
         "odd-complex",
         "real-sent-off-the-axis",
         "data-extra",
-        "limit-row",
-        "limit-row-shifted",
         "log-sets-of-a-site",
     ],
 )

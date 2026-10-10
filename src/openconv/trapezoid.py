@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, NamedTuple
 import numpy as np
 from scipy import sparse
 
+from openconv import limits
 from openconv.backends import Curve, Layout, Points, Toeplitz
 from openconv.forms import Form
 from openconv.grids import Log, Uniform
@@ -182,14 +183,7 @@ class Sites:
         self.first, self.ends, self.images = first, (start, Fraction(grid.n - 1)), images
         self.targets = grid.t0 + (first + np.arange(grid.n - first) + theta) * grid.h
         self.y = grid.map.phi(self.targets)
-        with np.errstate(divide="ignore", invalid="ignore"):
-            self.scale = 1 / self.result(self.y)
-        limit = ~np.isfinite(self.scale) | (self.scale == 0)
-        if limit.any():
-            raise NotImplementedError(
-                f"the result form is zero or infinite at y = {self.y[limit][0]:.6g}: limit rows arrive in M5,"
-                f" and an output_shift such as output_shift={self.other} moves the outputs off its points",
-            )
+        self.scale, self.limits = limits.scale(self)
         self.reach = math.log(2 / eps) / (2 * math.pi) * grid.h  # in t: mapped grids take farther complex points in u
         self.end_reach = end_reach(order, eps)  # in steps: range ends hold the farther ones nearer than this
         self.affine = isinstance(grid, Uniform)  # where r is affine in t, a kink is a polynomial in t too
@@ -201,6 +195,7 @@ class Sites:
         self.count = 0  # the sites stored, numbered in the order that rule() and its errors follow
         self.nodes: list[tuple[int, int, int, float]] = []  # output, node, term and share where C adds the plain rule
         self.left = [self.output(i) for i in range(grid.n - first)]
+        self.limited = limits.rows(self)  # after the errors of the other outputs
 
     def locate(self, power: Power) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         """The point in r and in t at every output, and where it is far: at infinite t, or off the real axis at order 0
@@ -278,6 +273,8 @@ class Sites:
         for term, g in zip(self.kernel.terms, groups, strict=True):
             lo, hi = self.span(term, x_y)
             left |= {anchor(x, lo, hi) for x, lift in g if lift and lo <= x <= hi and lo < hi}
+        if i in self.limits:  # T's row is 0 there, and C's the limit row
+            return left
         kinks = {x for g in groups for (x, lift), group in g.items() if not lift and kinked(*kernel_power(group))}
         self.found = []
         for index in range(len(self.declared)):
@@ -872,7 +869,7 @@ class Sites:
         if bad:
             _, i, j, index = min(bad, key=lambda b: b[0])
             raise self.not_finite(int(i), int(j), None if index is None else self.kernel.terms[index])
-        rows, cols, vals = [np.zeros(0, int)], [np.zeros(0, int)], [np.zeros(0)]
+        rows, cols, vals = ([a] for a in self.limited)
         solved: dict[tuple[str, tuple[int, ...]], dict[tuple[int, ...], np.ndarray]] = {}
         for (group, chunk), u in zip(chunks, smooth, strict=True):
             key = (group.problem.key, group.offsets)

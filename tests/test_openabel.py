@@ -25,6 +25,9 @@ CASES = [  # openAbel's mode (forward_backward), its shift, the order, and 5 tim
     (2, 0.5, 2, 1e-13),
     (2, 0.5, 6, 1e-7),
     (2, 0.5, 10, 1e-11),
+    (-2, 0.0, 2, 1e-14),
+    (-2, 0.0, 6, 1e-6),
+    (-2, 0.0, 10, 1e-9),
     (-2, 0.5, 2, 1e-13),
     (-2, 0.5, 6, 1e-6),
     (-2, 0.5, 10, 1e-9),
@@ -64,8 +67,8 @@ def _moments():
 
 @pytest.mark.parametrize(("mode", "shift", "k", "tolerance"), CASES)
 def test_agrees_with_openabel(mode, shift, k, tolerance):
-    """Per output, relative to openAbel's, but at y = L, where both are 0. The rules agree for k = 2 (but at y = 0),
-    and above it the far ends differ by about the error of each."""
+    """Per output, relative to openAbel's, but at y = L, where both are 0. The rules agree for k = 2 (but at y = 0 in
+    mode -1), and above it the far ends differ by about the error of each."""
     grid = uniform(shift)
     kernel, data, result, factor = transform(mode)
     f = DATA[mode](grid.r)
