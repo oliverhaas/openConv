@@ -213,11 +213,13 @@ Each unit has one job, a small interface and few dependencies:
 | `kernels` | declarations (terms, factors, `value`, support, flags), the catalogue, `Fitted`, `Sampled` | NumPy, SciPy special functions |
 | `forms` | data and result factors, extra families | the factor types of `kernels` |
 | `weights` | pure function from a local problem in grid units to weights; moment cache | mpmath, NumPy |
-| `trapezoid` | the v1 rule: lists sites, builds $C$, gives the points and quadrature weights of $T$ | `grids`, `kernels`, `forms`, `weights` |
+| `trapezoid` | the v1 rule: lists sites, builds $C$, gives the points and quadrature weights of $T$ | `grids`, `kernels`, `forms`, `weights`, `limits` |
+| `limits` | the limit rows of Section 8, at outputs where the result form is infinite, which $C$ holds | `forms`, `weights` |
+| `meetings` | the meeting points of Section 8, which `summary` lists | NumPy |
 | `parity` | data even or odd about $r = 0$: the full line where the map is odd, else the kernel folded onto the grid (Section 7) | `grids`, `kernels`, `forms`, `trapezoid` |
 | `plan` | `Conv`: checks, takes parity, applies forms, maps points to $t$, calls the rule, the backend and the diagnostics | the other units |
 | `backends` | apply $T$ from kernel values in $t$ at given points with quadrature weights: dense, FMM, FFT (comparison) | NumPy, SciPy |
-| `diagnostics` | the warnings of Section 13, the text of `summary` and the estimate of `estimate_error`, which `Conv` calls | `grids`, `kernels`, `parity`, `trapezoid`, `weights`, `backends` |
+| `diagnostics` | the warnings of Section 13, the text of `summary` and the estimate of `estimate_error`, which `Conv` calls | `grids`, `kernels`, `parity`, `trapezoid`, `meetings`, `weights`, `backends` |
 
 The weight engine knows nothing of grids, kernels or data. The backends know nothing of grids or correction weights: they take points and quadrature weights. Both can be tested alone.
 
@@ -232,6 +234,8 @@ src/openconv/
   forms.py
   weights/         linear solves, moments (routes), mixed families, cache, shipped tables
   trapezoid.py     the v1 rule: sites, stencils, C, the points of T
+  limits.py        the limit rows of result forms
+  meetings.py      the meeting points that summary lists
   parity.py        data even or odd about r = 0: the full line or the folded kernel
   plan.py          Conv: checks, parity, forms, points in t
   diagnostics.py
@@ -501,8 +505,11 @@ where $f_0$ and $f_e$ are smooth and the declared parts are:
 **Result form (`result=`).** `execute` returns the samples of $g/R$, where $R$ is the product of the factors.
 
 - Each term's coefficient gains the factor $1/R(y)$.
-- At outputs where $R$ is zero or infinite, the row is the limit of the local problem as the output approaches that point. For mode $-2$ at $y = 0$ (the example below) the moments tend to $Z_0 = -1$ and $Z_m = 0$ for $m \ge 1$, so the row is weight $1$ on the node at $r = 0$. It returns $H(0) = 2 h(0)$ exactly, and at a gap of $\varepsilon$ steps the weights differ from it by about $(\pi/2)\, \varepsilon$ (check Q, math item 8).
-- `extra` lists the families that $g/R$ still carries. In this plan it does not change the numbers: it is there for the next plan in a chain, which takes this form as its data form. `summary()` lists it next to the predicted meeting points and warns about each meeting point where no family is declared. It does not warn about single predicted terms, since the prediction is a superset: for the screened atom of the example below it contains $y^2 \log y$, which that data does not have.
+- At an output on a real point $c$ of $R$, let $\rho$ be the sum of the exponents of $R$'s factors at $c$ and $C_R$ the product of its other factors there, so that $R = C_R \lvert y - c \rvert^{\rho}$ near $c$, with the signs of its odd factors at $c$ in $C_R$ on each side. With $\rho = 0$ the coefficients gain $1/C_R$ there.
+- Where $R$ is infinite at an output ($\rho < 0$), the row is the limit as the output approaches $c$, a limit row (M5a). As $y$ nears $c$, each group of a term's points that meet at some $r_*$, the range ends and the support boundary $r = y$ among them, adds $\lvert y - c \rvert^{1 + \sum \alpha}$ times an integral to $g$. Its variable is $s = (r - r_*)/\lvert y - c \rvert$, where a point with slope $d$ at $c$ lies at $s = d$ above $c$ and at $s = -d$ below it. A group with $1 + \sum \alpha = \rho$ adds its coefficient times the term's other factors at $(c, r_*)$, times $1/C_R$ and the integral of $\prod_i \lvert s \mp d_i \rvert^{\alpha_i}$ over the range in $s$, to the weights that interpolate the data at $r_*$ from the $\max(k, 1)$ nearest nodes. A group with $1 + \sum \alpha > \rho$ adds nothing, and so does a group whose points move as one. $T$'s row is $0$ at a limit output and $C$ holds the limit row, so the plan takes no Toeplitz route.
+- For mode $-2$ at $y = 0$ (the example below) the points $y$ and $-y$ and the data point meet at $r_* = 0$ with the start and the support boundary, and the integral is $\int_1^\infty s^{-2} (s^2 - 1)^{-1/2}\, \mathrm{d}s = 1$, so the row is the coefficient $2$ on the node at $r = 0$. It returns $H(0) = 2 h(0)$ exactly, and at a gap of $\varepsilon$ steps the weights differ from it by about $(\pi/2)\, \varepsilon$ (check Q, math item 8).
+- The slopes $d_i$ come from central differences, rounded to fractions with denominators up to 1000. An inner output takes the limit from both sides, which agree to $10^{-12}$ relatively, or the planner raises. It raises `ValueError` where $R$ is zero at an output ($\rho > 0$), since $g/R$ is infinite there unless the data vanish, with a hint to the other output shift; where a group has $1 + \sum \alpha < \rho$, so that $g$ grows faster than $R$; and where $R$ is zero or not finite at an output away from its points. Log factors of $R$ at an output, groups with log factors and integrals that are principal values raise `NotImplementedError`.
+- `extra` lists the families that $g/R$ still carries. In this plan it does not change the numbers: it is there for the next plan in a chain, which takes this form as its data form. `summary()` lists it next to the predicted meeting points, and flags each meeting point where no family is declared, in a line of text, not a `UserWarning` (Section 13). It does not flag single predicted terms, since the prediction is a superset: for the screened atom of the example below it contains $y^2 \log y$, which that data does not have.
 
 **Chains.** The samples a plan returns are the samples the next plan takes, when:
 
@@ -535,6 +542,15 @@ H = proj.execute(h)
 A result family at a complex $y_*$ is declared like a data factor there, for the conjugate pair, so with the exponent $2\gamma$. For example, the Abel transform of $1/(1 + r^2)$ is $\pi/\sqrt{y^2 + 1} = \pi \lvert y - \mathrm{i} \rvert^{-1}$ on real $y$; it has $\gamma = -\tfrac12$ at $y_* = \mathrm{i}$ and is declared as `power(-1, at=1j)`.
 
 The rule gives a superset of the terms, with the right logs (check S, math item 10). Cancellations remove some terms, the first one included. The Abel transform of smooth data has $\gamma = 1$ at $y = 0$, but its first term carries $B(-\tfrac12, \tfrac12) = 0$, so for data with $f'(0) \ne 0$ its singular part starts at $y^2 \log y$. The terms that drop out are those that are smooth in $r^2$ (notes Section 10).
+
+**The listing** (M5a). `summary()` takes each declared point as $a y + b$ with real $a$, fitted at the outputs, and a complex point as two halves with $\alpha/2$ each, one on each side of the real axis. For a point of another form it prints a line that its meetings are not predicted. Two points with different slopes meet at one $y_*$. A real $y_*$ is listed where it lies within a step of the outputs, in $t$, and a complex one once, with $\operatorname{Im} y_* > 0$, where $\operatorname{Re} y_*$ lies within $\operatorname{Im} y_*$ of the outputs. Meetings that add nothing singular are left out:
+
+- points that move as one, and groups of polynomials;
+- poles and polynomials that meet on the real axis inside the summed range, since their meetings cancel;
+- at a complex $y_*$, halves from one side of the axis, unless they meet a range end, the support boundary or a real point inside the summed range;
+- at a real $y_*$, a range end or a support boundary that does not bound the summed range on a side with outputs. The start of a folded plan is no end, since its images go on below it (Section 7).
+
+A line names the points that meet, the exponents $e = \gamma + m$ below $\gamma + \max(k, 1)$ for the lowest $\gamma$ there, as $2e$ for the pair at a complex $y_*$, and the families that the result form declares there, or `warning: no family declared`. An exponent takes the logs of the points that meet. It takes one more where $e$ minus the order of $1/R$ at $y_*$ is a whole number, if one of the points is not a polynomial times logs and they meet a range end or the support boundary, or are not all poles and polynomials (notes Section 12.10). So a pinch of poles off the axis gives no logs. The listing stays a superset: a kink with an integer exponent at a range end, as in the exponential kernel, lists logs that do not occur.
 
 **Results are not split into parts.** The split $g = g_0 + \lvert y - y_* \rvert^{\gamma} g_1$ is fixed only asymptotically at $y_*$. Taking a local polynomial for $g_1$ from $k$ nodes and extending it over $L$ nodes multiplies rounding errors by about $(2L)^k$. So a plan returns samples of $g$ or $g/R$, and passes the families on as declarations.
 
@@ -792,10 +808,11 @@ Grids and kernels check their own parameters when they are made, and every count
 - the backend and its parameters: $p$, levels, shared or per-pair operators, and the far pairs that take rates of their own (Section 11);
 - the memory of $T$ and $C$, and under parity of the map onto the full line, as the bytes of their arrays;
 - the sites in each weight class of Section 9.3, and for how many of their problems the process found the moments shipped or cached, or computed them, when it first needed them;
+- the meeting points of Section 8: a line for each, with the points that meet there, the exponents of the terms that the result can carry and the families that the result form declares there, or `warning: no family declared`; `none` where no declared points meet; and a line for each kind of point whose meetings it does not predict;
 - plan timings: the fit of a `Fitted` kernel, the sites, the weights and $C$, and $T$;
 - after a call of `estimate_error`, the grids of the plans it keeps and their memory (below).
 
-The listing of the meeting points, with their lowest exponents and possible terms next to the declared families, and a warning for each meeting point where no family is declared, comes with the meeting-point prediction of M5 (Section 17).
+The listing of the meeting points is text in the report, not a `UserWarning`: the prediction is a superset (Section 8), and in most plans with declared points a kernel point meets a grid end, where the plan declares no family (M5a).
 
 **`conv.estimate_error(f)`** reruns the transform on every second and every fourth node and returns an error estimate and the observed order for each output the three grids share (every fourth output), as `Estimate(y, error, order)`: the outputs, and for data of shape $(n, m)$ a row per output and a column per data set.
 
@@ -809,7 +826,7 @@ The listing of the meeting points, with their lowest exponents and possible term
   - On the radial grids that start half a step from $r = 0$, every second and every fourth node start a quarter and an eighth of their step from it. At $k = 6$ the medians are $0.94$ to $1.8$ for kernels 16 to 18 and $0.10$ to $1.2$ for kernel 19, whose largest estimate is $1.9$ to $3.6$ times the largest error. For kernel 18 with $l = 2$ at $\theta = 0$ the largest estimate is $0.24$ of the largest error.
   - On the Uniform grid at $k = 2$ the medians are $0.94$ to $1.2$ with $\theta = 0$, and from $0.17$ (kernel 9) to $205$ (kernel 10) with $\theta = \tfrac12$. At $k = 10$ they are $1.4$ to $2.8$ for kernels 1, 4 and 5. The errors of kernels 6 to 10 lie at the rounding of double there, where the estimate is its floor: about half the error for kernel 6, and $14$ to $52$ times it in the median for kernels 7 to 10, since at the default `eps` the floor is ten times the unit roundoff of the largest output.
 - The coarse plans warn as the plan does where every fourth node does not resolve the kernel (the warnings above), at every call: a grid that resolves the kernel can leave every fourth node short of it, and the estimate then does not hold.
-- The coarse plans, and the plan on a leading part, are built on the first call and kept, threads share them, and `summary` lists their grids and memory. They can hold more than the plan: 10.3 MB against 3.5 MB for `gaussian(0.5)` on 4097 nodes, where the plan on every fourth node is dense (M4j). Where one of them raises, its `ValueError` or `NotImplementedError` names its grid, such as every fourth node.
+- The coarse plans, and the plan on a leading part, are built on the first call and kept, threads share them, and `summary` lists their grids and memory. They can hold more than the plan: 10.3 MB against 3.5 MB for `gaussian(0.5)` on 4097 nodes, where the plan on every fourth node is dense (M4j). Where one of them raises a `ValueError` or `NotImplementedError`, `estimate_error` raises that class with a message that names its grid, such as every fourth node, and not the subclass, since an error class of the user can take other arguments (M5a).
 
 ## 14. Testing
 
@@ -819,7 +836,7 @@ The listing of the meeting points, with their lowest exponents and possible term
 
 - grids: maps, inverses including complex ones, outputs;
 - kernels: flags, terms against `value`, built-in formulas against the references, and one kernel object in plans on two grids, unchanged by planning; `Fitted` kernels against the built-ins they stand for, on the dense backend and the FMM, and with `tail` against a reference;
-- forms;
+- forms: limit rows against closed forms, at outputs on nodes and between them, from one side and from both, on the dense backend and the FMM, and each of their errors; the listing of the meeting points for mode $-2$, Abel's kernel and the Hilbert kernel with complex data points, the Lorentzian, the logarithmic kernel, the fold and a point that is not affine;
 - parity: the full line and the fold against references on each kind of grid, with even and odd data; the FMM on the full line against the dense backend; the flags at $r < 0$, data forms on the full line, the node limit and the errors;
 - weight engine:
   - checks A to E and J as regression tests, with a sample in the default run and the full set in the slow job;
@@ -837,22 +854,22 @@ The listing of the meeting points, with their lowest exponents and possible term
 
 **Accuracy matrix.** Every built-in runs on every grid it supports, for $k \in \{2, 6, 10\}$ and $\theta \in \{0, \tfrac12\}$, against its reference. The default run covers each kernel on its natural grid. The full matrix is marked slow. Uniform accuracy (criterion 3) is tested as the largest error over the outputs within a fixed distance of each meeting point, at two step sizes. The coarse step lies past the data resolution and above rounding, where the orders have settled: for kernel 7 at $k = 6$ it is $1/8$ (criterion 2), and for kernels 10 and 11 at $k = 10$ it is $1/7$, since their errors at the fine step are about $5 \times 10^{-15}$ and their end orders scatter from $9.67$ to $10.08$ over nearby steps. At $k = 10$ on Log and Atomic grids, on Sinh grids that start at $r = 0$ or half a step from it, and for kernels 12 to 20 on Uniform grids, where rounding comes first, the largest errors near and far are held to tolerances at one step size instead. Complex points are tested from $10^{-4}$ to $10$ steps from the axis on a Uniform line and, in the slow job, on a Sinh line, and at $a = 10^{-3}$ with $f = 1$ on Log grids and on Atomic and Sinh grids from $r = 0$ and from half a step. With the output on a node, the Lorentzian's error is proportional to $\lambda = a/h$ for $\lambda < 1$, so at a fixed $a$ below $h$ its order is $k - 1$ (check L). Parity runs the Hilbert kernel and the Lorentzian on the full line, and these two and the causal exponential under the fold, with even and odd data. The fold is tested for order $k$ between two steps at $k = 2$ and $6$, and held to a tolerance at $k = 10$. The full line has no end at $r = 0$, so its errors fall to rounding, and they are held to tolerances at one step for every $k$ (Section 7).
 
-**openAbel cross-check.** When openAbel is installed, an optional test dependency, the Abel kernels are compared with its transforms, including mode $-2$.
+**openAbel cross-check.** When openAbel is installed, an optional test dependency, the Abel kernels are compared with its transforms, including mode $-2$ with the outputs on the nodes, where $y = 0$ takes the limit row (M5a), and half a step off them.
 
 **Math first.** Each item of Section 18 is first a check in the notes, then a test. If a check fails, the last column of Section 18 says what changes. No case ships with lower accuracy than its check shows.
 
-**Examples.** The default run executes every example with the Agg backend, and checks that it transforms the kernel it is named after, saves its plot before it shows it and stays below an error of $10^{-8}$ against its reference, that every built-in has its example, and that the docs page of each embeds it. The wheel tests run without matplotlib and skip them. The source distribution carries the examples and their pages, so that its tests run them where matplotlib is installed.
+**Examples.** The default run executes every example with the Agg backend, and checks that it saves its plot before it shows it and stays below an error of $10^{-8}$ against its reference, that a kernel example transforms the kernel it is named after, that every built-in has its example, and that the docs page of each embeds it. The wheel tests run without matplotlib and skip them, and an example that checks against openAbel skips where openAbel is missing, as the cross-check does (M5a). The source distribution carries the examples and their pages, so that its tests run them where matplotlib is installed.
 
 **CI.** As in openAbel:
 
 - a lint job: `ruff check --no-fix`, `ruff format --check`, `ty check src tests`, `mkdocs build --strict`;
 - tests on Python 3.14, the only version supported, on Ubuntu and macOS;
-- a separate workflow, started by hand, for the whole suite with the slow jobs, on Ubuntu and macOS;
+- a separate workflow, started by hand, for the whole suite with the slow jobs, on Ubuntu and macOS, stopped after 300 and 120 minutes, above the 2 to 3 hours and 40 to 60 minutes estimated for a run there (M5a);
 - in the publish workflow, the shipped moments computed afresh before the wheels are built.
 
 ## 15. Examples and docs
 
-**Kernel examples, 20.** Each transforms the reference function of its kernel's default test on its natural grid, prints its largest error, and plots the result against the reference and the error against the outputs $y$. They take the kernel parameters of the default tests, except kernels 2 and 3 with $a = \varepsilon = 0.1$ on a line from $-6$ to $6$, so that the plot shows the peak, and kernel 3's reference is SciPy's quadrature. Their largest errors run from $9.8 \times 10^{-14}$ to $1.4 \times 10^{-9}$ (M4j). Examples 7, 15 and 19 compute moments that the package does not ship, so they take up to a minute at first use.
+**Kernel examples, 20.** Each transforms the reference function of its kernel's default test on its natural grid, prints its largest error, and plots the result against the reference and the error against the outputs $y$. They take the kernel parameters of the default tests, except kernels 2 and 3 with $a = \varepsilon = 0.1$ on a line from $-6$ to $6$, so that the plot shows the peak, and kernel 3's reference is SciPy's quadrature. Their largest errors run from $9.8 \times 10^{-14}$ to $1.4 \times 10^{-9}$ (M4j). Examples 7, 15 and 19 compute moments that the package does not ship, so their first run takes 28 to 52 s here, and longer on a busy machine (M5a).
 
 **How-to examples, about 6:**
 
@@ -872,9 +889,9 @@ The listing of the meeting points, with their lowest exponents and possible term
   4. $-1/\pi$ times the inverse Abel kernel applied to the result.
 
   Each step declares its forms, and the reference is $\pi r^2 K_2(r)/4$.
-- **openAbel's mode $-2$ for a screened hydrogen field.** It uses the forms of Section 8 and is checked against openAbel and mpmath.
+- **openAbel's mode $-2$ for the field of a hydrogen atom**, `example202_screened_hydrogen`. It uses the forms of Section 8 on the field $h/r^2$ of a hydrogen atom in its ground state, where $h = e^{-2r} (1 + 2r + 2r^2)$ is the charge within $r$, on a Uniform grid from 0 to 20 with steps of $1/16$ at $k = 10$. It is checked against the closed form $H = 2x K_1(x) + x^2 K_0(x)$ with $x = 2y$, to $2.5 \times 10^{-11}$, and against openAbel's mode $-2$, to $6.7 \times 10^{-16}$. Its first run takes 35 s, for moments that the package does not ship (M5a).
 
-**Layout.** As in openAbel: `examples/exampleNNN_name.py`, and a docs page for each that embeds the script and its plot. For a kernel example NNN is the kernel's number in the catalogue of Section 6.5 and `name` its constructor, and the page is `docs/examples/exampleNNN.md`, with the plot that the example saves kept beside it. The strict build of the docs fails on a page that the navigation leaves out (M4j).
+**Layout.** As in openAbel: `examples/exampleNNN_name.py`, and a docs page for each that embeds the script and its plot. The page is `docs/examples/exampleNNN.md`, with the plot that the example saves kept beside it. Run from the root of the repository, an example saves its plot there, where git ignores it. The hundreds of NNN give the kind (M5a): 0NN for the kernel examples, with NN the kernel's number in the catalogue of Section 6.5 and `name` its constructor, 1NN for the how-to examples and 2NN for the chain examples, numbered in the order of their lists above. The tests tie only the kernel examples to the built-ins. The strict build of the docs fails on a page that the navigation leaves out (M4j).
 
 **Docs.** mkdocs-material with mike, with these pages:
 
@@ -926,7 +943,7 @@ The listing of the meeting points, with their lowest exponents and possible term
 
 ## 17. Milestones
 
-Each milestone gets its own implementation plan, written when it is next. M4 gets several: M4a, the built-ins 4, 7, 9, 10 and 11 on Uniform grids; M4b, the built-ins 2 and 3 on Uniform grids, with complex points in general and the guards of Section 9.1; M4c, complex points on mapped grids (item 6), with kernels 2 and 3 on Sinh, Log and Atomic grids, and kernels 12 to 15 on Atomic grids; M4d, the built-ins 16 to 20, kernel 16 on Atomic grids and the cases that Section 18 left to M4d; M4e, `Fitted`; M4f, parity; M4g, rates of their own for the FMM pairs of kernels that decay faster than any exponential, with the minor items M3 left; M4h, the rows in $1/n$ for all sites at once, the planner's sites in arrays and the shipped tables; M4i, `summary`, `estimate_error` and the remaining errors and warnings, with the minor items M4d to M4h left; M4j, one example per kernel and the slow matrix job, with the minor items M4i left. M1 comes first and M0 second, since M0's checks read the reference tables that M1 puts in `tests/data/`.
+Each milestone gets its own implementation plan, written when it is next. M4 gets several: M4a, the built-ins 4, 7, 9, 10 and 11 on Uniform grids; M4b, the built-ins 2 and 3 on Uniform grids, with complex points in general and the guards of Section 9.1; M4c, complex points on mapped grids (item 6), with kernels 2 and 3 on Sinh, Log and Atomic grids, and kernels 12 to 15 on Atomic grids; M4d, the built-ins 16 to 20, kernel 16 on Atomic grids and the cases that Section 18 left to M4d; M4e, `Fitted`; M4f, parity; M4g, rates of their own for the FMM pairs of kernels that decay faster than any exponential, with the minor items M3 left; M4h, the rows in $1/n$ for all sites at once, the planner's sites in arrays and the shipped tables; M4i, `summary`, `estimate_error` and the remaining errors and warnings, with the minor items M4d to M4h left; M4j, one example per kernel and the slow matrix job, with the minor items M4i left. M5 gets several too: M5a, limit rows, the listing of the meeting points in `summary` and chain example 2, with the minor items M4j left; M5b, the extra families of data forms with mixed weights (Section 9.4), after a check in the notes that extends check R to $k = 11$ to $19$, with outside points and earlier sites; M5c, `Sampled` kernels with the FMM interpolation; M5d, grid ends and data points that leave far points of the kernel in $u$ and take `value` (rule 3 of Section 6.2); M5e, chain example 1 and criterion 6. M1 comes first and M0 second, since M0's checks read the reference tables that M1 puts in `tests/data/`.
 
 | | milestone | contents | done when |
 |---|---|---|---|
@@ -935,7 +952,7 @@ Each milestone gets its own implementation plan, written when it is next. M4 get
 | M2 | Core on the dense backend | grids and maps, `Kernel`, `Term` and factors, data and result factors, the weight engine (routes, classes, cache), the planner and the trapezoidal rule, the dense backend on points, `execute`, input checks, the built-ins 1, 5, 6, 8 and 12 to 15 | criterion 1; criteria 2 and 3 for kernels 1, 5, 6, 8 and 12 to 15 on their natural grids; the openAbel cross-check |
 | M3 | FMM | the merged FMM in NumPy: the tree on coordinates, far and near fields apart, exponential shift, admissibility, shared and per-pair operators; math item 7 | criteria 4 and 5 |
 | M4 | Catalogue | the other built-ins, `Fitted`, parity, the remaining errors and warnings, `summary`, `estimate_error`, moments at complex points by Euler-Maclaurin (Section 9.2), the shipped tables, FMM rates of their own for the pairs of kernels that decay faster than any exponential, the rows in $1/n$ for all sites at once and the planner's sites in arrays (Section 10), outside points on summed sides and within the stencils of range ends, and kinks within stencils (Section 9.1), one example per kernel, the slow matrix job | criteria 2 and 3 for every built-in on every grid it supports |
-| M5 | Chains | extra families, `Sampled` kernels (with the FMM interpolation), limit rows, meeting-point prediction with its listing in `summary` (Section 13), result-form warnings, grid ends and data points that leave far points of the kernel in $u$ and take `value` (rule 3 of Section 6.2), the chain examples | criterion 6 |
+| M5 | Chains | extra families, `Sampled` kernels (with the FMM interpolation), limit rows, meeting-point prediction with its listing in `summary` (Section 13), grid ends and data points that leave far points of the kernel in $u$ and take `value` (rule 3 of Section 6.2), the chain examples | criterion 6 |
 | M6 | Docs and release | how-to examples, the FFT comparison backend and its example, the docs site, the changelog, wheels, the release | criterion 8, and the release published |
 
 ## 18. Math to check
@@ -962,9 +979,9 @@ Each milestone gets its own implementation plan, written when it is next. M4 get
 - **Item 5** sets the reach (Section 9.1) and the tables: tables in $n$ below 32, and 35 rows in $1/n$ beyond (Section 9.3; check O).
 - **Item 6** passes, but v1 needs no table: per-site moments serve complex points on mapped grids, with nothing to build or ship (Sections 9.2 and 9.3; check P). Check P took closed forms at 10 to 170 ms per site. The Euler-Maclaurin route takes 30 to 150 ms per site on Uniform grids, and 64 to 75 ms per output on average on mapped grids, up to 134 ms (M4c).
 - **Item 7** passes with criterion 4 as M3 amended it (Section 3). Every output is within $0.56$ of its bound at $\varepsilon = u$ and within $0.002$ at $10^{-8}$, the tails included: the Gaussian on Uniform and Sinh grids and on random points, `cormack(3)` on a Log grid, and $1/(t - s)$ on a Uniform grid and on random points (check T). With rates of their own (M4g) the margins hold, but more entries of the Gaussian, outputs times data columns, need the term in $\kappa$: at $\varepsilon = u$, 4682 on the Sinh grid and 2711 on random points, where 2635 and 406 did with the rate $0$. Smaller boxes are not needed as a fallback, since admissibility splits a pair until each target is resolved, with its side's rate or with rates of its own, or below the float64 noise (Section 11). The `Sampled` far field is M5's.
-- **Item 8** passes: the limit row returns $H(0) = 2 h(0)$ exactly, and M5 builds limit rows (Section 8; check Q).
+- **Item 8** passes: the limit row returns $H(0) = 2 h(0)$ exactly, and M5a builds limit rows (Section 8; check Q), which pass end to end (below).
 - **Item 9** sets the stencil widths (Sections 4.3 and 9.4; check R).
-- **Item 10** passes, with $\gamma$ read as the lowest exponent that can occur. A complex point counts $\alpha/2$, and factors in $y$ go into $R$ (Sections 4.3 and 8; check S).
+- **Item 10** passes, with $\gamma$ read as the lowest exponent that can occur. A complex point counts $\alpha/2$, and factors in $y$ go into $R$ (Sections 4.3 and 8; check S). M5a lists the meeting points in `summary` by this rule, without the meetings that Section 8 leaves out.
 
 **Run in M2.** Both cases that M0 left to M2 pass.
 
@@ -1012,6 +1029,11 @@ Each milestone gets its own implementation plan, written when it is next. M4 get
 - Kernels on $r > y$ only give the plan without parity, to the bit. Over the full line, Abel's kernel with openAbel's `shift=0.5` at $k = 6$ moves the first five outputs by $3.6 \times 10^{-11}$ from openAbel's, with errors against the exact transform of $2.3 \times 10^{-11}$ instead of $7.4 \times 10^{-11}$. Parity leaves these kernels as they are, so they keep openAbel's results there to $1.7 \times 10^{-13}$.
 - At $n = 1001$ the FMM agrees with the dense backend to $3.3 \times 10^{-15}$, on the full line and with the fold. On Log grids the fold of a homogeneous kernel shares operators, as kernel 18 does for $l = 0$ to $2$ (Section 11).
 - The case left to the milestone that builds parity, a complex site within reach of the mirror of a grid end, is the Lorentzian under the fold: near $r = 0$ its images $-y \pm \mathrm{i} a$ lie within reach of the grid start, and they pass with the orders above. On the full line $r = 0$ is no grid end.
+
+**Run in M5a.** Mode $-2$ passes end to end with its limit row (item 8).
+
+- On Uniform grids from 0 to 20 with the field of a hydrogen atom (Section 15), the largest errors against the closed form are $5.2 \times 10^{-6}$, $1.3 \times 10^{-7}$ and $2.5 \times 10^{-9}$ at $k = 6$, and $1.4 \times 10^{-8}$, $2.5 \times 10^{-11}$ and $3.4 \times 10^{-14}$ at $k = 10$, for steps of $1/8$, $1/16$ and $1/32$: orders $5.37$ and $5.68$, and $9.07$ and $9.52$, rising towards $k$. They lie at the first output past $y = 0$, next to the limit row, and openAbel's mode $-2$ has the same errors: the two differ by at most $1.1 \times 10^{-15}$. The limit row returns $H(0) = 2$ exactly.
+- At $k = 10$ with steps of $1/16$ the plan needs 132 problems, 67 of which the package ships, and plans in 34 s at first use and in 1.1 s from the cache.
 
 ## 19. After v1: quadrature on panels
 
