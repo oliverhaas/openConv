@@ -40,7 +40,7 @@ Issues = "https://github.com/oliverhaas/openConv/issues"
 Repository = "https://github.com/oliverhaas/openConv"
 
 [dependency-groups]
-# The openAbel cross-check, which skips without it (tests/test_openabel.py).
+# The openAbel cross-checks of tests/test_openabel.py and example 202, which skip without it.
 crosscheck = ["openabel==0.7.0"]
 dev = [
   "cython==3.3.0",
