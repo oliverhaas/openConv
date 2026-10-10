@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 
 import openconv as oc
+from openconv.backends.fmm import FMM
 from openconv.trapezoid import Sites
 from openconv.weights import prefetch
 
@@ -15,13 +16,39 @@ MODE_2 = oc.Kernel(  # mode -2 of openAbel, as in spec Section 8
 )
 SQUARE = oc.Form(oc.power(-2, at=0))
 GRID = oc.grids.Uniform(h=0.05, n=41)
+FAR = oc.grids.Uniform(h=20 / 1024, n=1025)  # enough nodes for far pairs in the FMM, output 0 among them
+STEPS = oc.grids.Uniform(h=0.2, n=11)  # r = 0 to 2, y = 1 is output 5
 ABEL = oc.Kernel(oc.Term(2.0, oc.power(-0.5, at=lambda y: y), oc.power(-0.5, at=lambda y: -y)), support="r > y")
 MEET = oc.Kernel(oc.Term(1.0, oc.power(-0.75, at=lambda y: y)))  # meets the data point r = 1 at y = 1
+ROOT = oc.Kernel(oc.Term(1.0, oc.power(-0.5, at=lambda y: y)))
 DATA_1, RESULT_1 = oc.Form(oc.power(-0.75, at=1.0)), oc.Form(oc.power(-0.5, at=1.0))
 INNER = [  # grids from r = 0 to 2 where y = 1 is an output, with their output shifts
     (oc.grids.Uniform(h=0.2, n=11), 0.0),
     (oc.grids.Uniform(h=0.2, n=11, start=-0.1), 0.5),  # y = 1 lies between two nodes
     (oc.grids.Log(r0=0.5, h=math.log(2) / 5, n=11), 0.0),
+]
+ROUNDING = [  # exponents that carry rounding on STEPS: kernel, data and result forms, the output, and the limit over f
+    (
+        oc.kernels.riemann_liouville(0.3),
+        oc.Form(oc.power(-0.5, at=0)),
+        oc.Form(oc.power(0.3 - 0.5, at=0)),
+        0,
+        math.gamma(0.5) / math.gamma(0.8),
+    ),
+    (
+        oc.kernels.riemann_liouville(1 / 3),
+        oc.Form(oc.power(-0.5, at=0)),
+        oc.Form(oc.power(1 / 3 - 0.5, at=0)),
+        0,
+        math.gamma(0.5) / math.gamma(1 / 3 + 0.5),
+    ),
+    (
+        oc.kernels.riesz(0.7),
+        oc.Form(oc.power(-0.7, at=1.0)),
+        oc.Form(oc.power(-0.4, at=1.0)),
+        5,
+        math.gamma(0.3) ** 2 / math.gamma(0.6) + 2 * math.gamma(0.3) * math.gamma(0.4) / math.gamma(0.7),
+    ),
 ]
 
 
@@ -30,15 +57,21 @@ def _moments():
     """The moments of the plans below, computed in parallel: Conv computes what is missing one by one."""
     sites = [Sites(MEET, grid, theta=shift, data=DATA_1, result=RESULT_1) for grid, shift in INNER]
     sites += [Sites(MODE_2, GRID, data=SQUARE, result=SQUARE), Sites(ABEL, GRID, result=oc.Form(oc.power(-1, at=0)))]
+    sites += [Sites(kernel, STEPS, data=data, result=result) for kernel, data, result, _, _ in ROUNDING]
+    sites += [Sites(ROOT, STEPS)]
     prefetch([p for s in sites for p in s.needed()])
 
 
 @pytest.mark.parametrize("backend", ["dense", "fmm"])
 def test_mode_minus_2_returns_twice_the_data_at_zero(backend):
-    """H(0) = 2 h(0), exactly: the row is weight 2 on the node r = 0."""
-    f = np.exp(-2 * GRID.r) * (1 + 2 * GRID.r + 2 * GRID.r**2)
-    got = oc.Conv(MODE_2, GRID, data=SQUARE, result=SQUARE, backend=backend).execute(f)
-    assert got[0] == 2 * f[0]
+    """H(0) = 2 h(0), exactly: the row is weight 2 on the node r = 0, and T's row is zero, its far field too."""
+    f = np.exp(-2 * FAR.r) * (1 + 2 * FAR.r + 2 * FAR.r**2)
+    conv = oc.Conv(MODE_2, FAR, data=SQUARE, result=SQUARE, backend=backend)
+    if backend == "fmm":
+        fmm = conv._backend  # noqa: SLF001
+        assert isinstance(fmm, FMM)
+        assert sum(len(far.a) for far in fmm.far) > 0
+    assert conv.execute(f)[0] == 2 * f[0]
 
 
 @pytest.mark.parametrize(("grid", "shift"), INNER, ids=["on-a-node", "between-nodes", "log-grid"])
@@ -51,6 +84,27 @@ def test_inner_limit_is_the_scaled_integral_times_the_data(grid, shift):
     y = grid.shifted(shift).r
     i = int(np.argmin(np.abs(y - 1)))
     assert got[i] == pytest.approx(3 * beta, rel=1e-14)
+
+
+@pytest.mark.parametrize(
+    ("kernel", "data", "result", "i", "expected"),
+    ROUNDING,
+    ids=["start-tenths", "start-thirds", "inner-tenths"],
+)
+def test_limit_rows_take_exponents_that_carry_rounding(kernel, data, result, i, expected):
+    """J^nu of r^(-1/2) f(r) over y^(nu - 1/2) tends to Gamma(1/2) / Gamma(nu + 1/2) f(0), and Riesz's potential of
+    |r - 1|^(-0.7) f(r) to the integral over the line of |s|^(-0.7) |s - 1|^(-0.7) times f(1)."""
+    f = 1 + STEPS.r + STEPS.r**2
+    got = oc.Conv(kernel, STEPS, data=data, result=result).execute(f)
+    assert got[i] == pytest.approx(expected * f[i], rel=1e-14)
+
+
+@pytest.mark.parametrize("alphas", [(0.5, -0.5), (0.3, -0.1, -0.2)], ids=["halves", "tenths"])
+def test_result_form_is_finite_where_its_exponents_add_up_to_zero(alphas):
+    """R is 1 near y = 1, though the floats 0.3, -0.1 and -0.2 add up to -2.8e-17."""
+    f = 1 + STEPS.r + STEPS.r**2
+    got = oc.Conv(ROOT, STEPS, result=oc.Form(*(oc.power(a, at=1.0) for a in alphas))).execute(f)
+    assert got[5] == pytest.approx(12.8, rel=1e-14)  # the integral of |u|^(-1/2) (3 + 3 u + u^2) from -1 to 1
 
 
 def test_limit_row_is_zero_where_g_grows_slower_than_r():
@@ -122,8 +176,29 @@ def test_limit_row_is_zero_where_g_grows_slower_than_r():
             NotImplementedError,
             r"principal values are not implemented",
         ),
+        (
+            oc.Kernel(oc.Term(1.0, oc.power(-0.3, at=lambda y: y, odd=True), oc.power(-0.7, at=lambda y: y))),
+            oc.grids.Uniform(h=0.05, n=41, start=-1.025),
+            {
+                "theta": 0.5,
+                "data": oc.Form(oc.power(-0.5, at=0.0)),
+                "result": oc.Form(oc.power(-0.3, at=0.0), oc.power(-0.7, at=0.0), oc.power(0.5, at=0.0)),
+            },
+            NotImplementedError,
+            r"principal values are not implemented",
+        ),
     ],
-    ids=["zero", "zero-shifted", "log", "zero-away", "faster", "sides", "logs-meet", "principal-value"],
+    ids=[
+        "zero",
+        "zero-shifted",
+        "log",
+        "zero-away",
+        "faster",
+        "sides",
+        "logs-meet",
+        "principal-value",
+        "principal-value-rounding",
+    ],
 )
 def test_limit_rows_reject(kernel, grid, kwargs, error, message):
     with pytest.raises(error, match=message):

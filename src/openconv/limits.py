@@ -20,6 +20,7 @@ STEP = 1e-6  # relative: the step of the central differences that give the slope
 SLOPE = 1e-8  # a slope this near a fraction with a denominator up to DENOMINATOR is that fraction
 DENOMINATOR = 1000
 SIDES = 1e-12  # relative: the limits from below and above an inner output agree this well, or it has none
+TIE = 1e-9  # exponents and their sums this near each other are equal: float exponents such as 0.3 - 1 carry rounding
 
 type Scaled = tuple[Fraction | complex, Fraction, bool]  # a point in s, its exponent, and whether it is odd
 type Range = tuple[Fraction | None, Fraction | None]  # the ends in s, None for an infinite one
@@ -50,14 +51,14 @@ def scale(sites: Sites) -> tuple[np.ndarray, dict[int, Limit]]:
                 f" implemented, and an output_shift such as output_shift={sites.other} moves the outputs off it",
             )
         rho = sum((Fraction(f.alpha) for f in here), Fraction(0))
-        if rho > 0:
+        if rho > TIE:
             raise ValueError(
                 f"the result form is zero at y = {c:.6g}, an output, where g/R is infinite: an output_shift such as"
                 f" output_shift={sites.other} moves the outputs off its points",
             )
         last = len(y) - 1
         sides = {s: 1 / constant(result, c, s) for s in ((1,) if i == 0 else (-1,) if i == last else (1, -1))}
-        if rho == 0:
+        if rho >= -TIE:
             out[i] = agreed(list(sides.values()), c)
         else:
             found[i], out[i] = Limit(c, rho, sides), 0.0
@@ -135,7 +136,7 @@ def masses(sites: Sites, i: int, side: int) -> dict[Fraction, float]:
             ends, slopes = scaled_range(sites, term, x, sites.at(i), side)
             slopes |= {slope(p, limit.c) for p, _ in group}
             alpha = sum((Fraction(p.alpha) for p, _ in group), Fraction(0))
-            if len(slopes) == 1 or 1 + alpha > limit.rho:  # a group that moves as one never meets
+            if len(slopes) == 1 or 1 + alpha > limit.rho + TIE:  # a group that moves as one never meets
                 continue
             r = float(sites.grid.map.phi(np.array(sites.grid.t0 + float(x) * sites.grid.h)))
             check(group, alpha, r, limit)
@@ -178,7 +179,7 @@ def check(group: list[Declared], alpha: Fraction, r: float, limit: Limit) -> Non
             f"points with log factors meet at r = {r:.6g} as y nears {limit.c:.6g}, where R is infinite: limit rows"
             " of log factors are not implemented",
         )
-    if 1 + alpha < limit.rho:
+    if 1 + alpha < limit.rho - TIE:
         raise ValueError(
             f"g/R is infinite at y = {limit.c:.6g}: the points that meet at r = {r:.6g} there have exponents adding"
             f" up to {float(alpha):g}, so g grows like |y - c|^{float(1 + alpha):g}, faster than R",
@@ -211,7 +212,7 @@ def scaled(points: list[Scaled], lower: Fraction | None, upper: Fraction | None)
     inside = {z for z in inside if upper is None or z < upper}
     marks = sorted(inside | {b for b in (lower, upper) if b is not None}) or [Fraction(0)]
     worst = min(marks, key=exponent)
-    if exponent(worst) <= -1:
+    if exponent(worst) <= -1 + TIE:
         raise NotImplementedError(
             f"points with exponents adding up to {exponent(worst)} meet at s = {worst} in a limit row: principal"
             " values are not implemented there",
