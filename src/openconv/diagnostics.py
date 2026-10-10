@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, NamedTuple, cast
 import numpy as np
 from scipy import sparse
 
+from openconv import meetings
 from openconv import parity as mirrors
 from openconv.backends.dense import Dense
 from openconv.grids import Atomic, Log
@@ -169,20 +170,22 @@ class Clock:
 @dataclass(frozen=True)
 class Report:
     """What summary takes from the planner, which the plan lets go: the sites in each weight class, where the moments
-    of their problems came from, and the plan timings (spec 13)."""
+    of their problems came from, the plan timings and the listing of the meeting points (spec 13)."""
 
     classes: dict[str, int]
     origins: dict[str, int]
     timings: dict[str, float]
+    meetings: tuple[str, ...]
 
 
 def report(sites: Sites, timings: dict[str, float]) -> Report:
-    """The report of a plan: its sites by weight class, the origins of their moments, and the timings of its steps."""
+    """The report of a plan: its sites by weight class, the origins of their moments, the timings of its steps, and
+    where the result can turn singular."""
     classes: Counter[str] = Counter()
     for group in sites.groups.values():
         classes[weight_class(group)] += len(group)
     origins = Counter(cache.origin(q.key) for q in sites.needed())
-    return Report(dict(classes), dict(origins), timings)
+    return Report(dict(classes), dict(origins), timings, tuple(meetings.lines(sites)))
 
 
 def summary(
@@ -207,6 +210,7 @@ def summary(
     lines += [f"  {name:<28}{report.classes.get(name, 0):>12,}" for name in CLASSES]
     found = ", ".join(f"{report.origins.get(o, 0):,} {o}" for o in ("shipped", "cached", "computed"))
     lines.append(f"moments of {sum(report.origins.values()):,} problems: {found}")
+    lines += report.meetings
     steps = ", ".join(f"{step} {seconds:.3g} s" for step, seconds in report.timings.items())
     lines.append(f"plan time {sum(report.timings.values()):.3g} s: {steps}")
     return "\n".join(lines)

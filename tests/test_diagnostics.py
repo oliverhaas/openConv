@@ -210,8 +210,10 @@ def test_summary_reports_a_dense_plan():
     text = oc.Conv(oc.kernels.abel(), LOG).summary()
     assert text.startswith("abel() on Log(r0=0.001, h=0.0625, n=129): order 6, output_shift 0")
     assert "T: dense, a 129 x 129 matrix, 133 kB" in text
-    lines = dict(line.rsplit(maxsplit=1) for line in text.splitlines() if line.startswith("  "))
-    assert {k.strip(): v for k, v in lines.items()} == {
+    lines = text.splitlines()
+    start = lines.index("sites by weight class (spec 9.3):") + 1
+    rows = dict(line.rsplit(maxsplit=1) for line in lines[start : start + 5])
+    assert {k.strip(): v for k, v in rows.items()} == {
         "universal": "128",
         "table in n": "128",
         "per site": "0",
