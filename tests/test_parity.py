@@ -307,6 +307,24 @@ def test_an_odd_factor_at_r_0_takes_even_samples_of_odd_data(grid):
     assert relative(conv.execute(np.exp(-(g.r**2))), exact) < 1e-12
 
 
+@pytest.mark.parametrize("sign", [1, -1], ids=["even", "odd"])
+@pytest.mark.parametrize(("alpha", "at"), [(0.5, 0.33), (-0.5, 0.35)], ids=["between-nodes", "infinite-on-a-node"])
+def test_parity_mirrors_the_extra_families_of_the_data(sign, alpha, at):
+    """Data with a family at a on the half line sum as on the full line with families at a and -a: the plan adds the
+    mirror image, and reads no sample on node 7, which the full line takes at 0.35 and -0.35, for an infinite family
+    at 0.35 (spec 7, 9.4)."""
+    half, line = oc.grids.Uniform(h=0.05, n=21), oc.grids.Uniform(h=0.05, n=41, start=-1.0)
+
+    def f(r):
+        with np.errstate(divide="ignore"):  # the full line puts a node on -0.35 to the last bit
+            return data(sign, r) + np.abs(r - at) ** alpha * (1 + r) + sign * np.abs(r + at) ** alpha * (1 - r)
+
+    kernel = oc.Kernel(oc.Term(lambda y, r: np.exp(-((y - r) ** 2))))
+    mirrored = oc.Conv(kernel, half, parity=NAMES[sign], data=oc.Form(extra=[oc.power(alpha, at=at)]))
+    both = oc.Conv(kernel, line, data=oc.Form(extra=[oc.power(alpha, at=at), oc.power(alpha, at=-at)]))
+    assert np.max(np.abs(mirrored.execute(f(half.r)) - both.execute(f(line.r))[20:])) < 1e-12
+
+
 @pytest.mark.filterwarnings("ignore:the accuracy tests of")  # kernels on grids outside their accuracy tests
 @pytest.mark.parametrize(
     ("grid", "theta", "message"),

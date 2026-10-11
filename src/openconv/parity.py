@@ -8,12 +8,12 @@ from typing import TYPE_CHECKING
 import numpy as np
 from scipy import sparse
 
+from openconv.forms import Form
 from openconv.grids import MAX_NODES, Grid, Log, Sinh, Uniform
 from openconv.kernels.terms import FoldedValue, Kernel, Power, Term
 from openconv.trapezoid import SNAP
 
 if TYPE_CHECKING:
-    from openconv.forms import Form
     from openconv.kernels.terms import Coefficient, Point
 
 PARITIES = {"even": 1, "odd": -1}
@@ -110,6 +110,14 @@ def samples(parity: int, data: Form | None) -> int:
             f" odd too: its factor at r = {p.at} needs an equal factor at r = {_negative(p.at)}",
         )
     return -parity if sum(p.odd for p in factors if p.at == 0) % 2 else parity
+
+
+def full(data: Form | None) -> Form | None:
+    """The data form on the full line: its extra families with their mirror images, at -a for a family at a."""
+    if data is None:
+        return None
+    images = [Power(p.alpha, _negative(p.at), p.odd, p.logs) for p in data.extra]
+    return Form(*data.factors, extra=list(dict.fromkeys([*data.extra, *images])))
 
 
 def _key(p: Power, side: int) -> tuple[float, bool, int, float, float]:

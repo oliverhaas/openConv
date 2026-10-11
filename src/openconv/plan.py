@@ -78,6 +78,8 @@ class Conv:
         clock = diagnostics.Clock()
         self.output_grid = grid.shifted(theta)
         line = mirrors.resolve(kernel, grid, options["parity"], data)
+        if line.mirror is not None:
+            data = mirrors.full(data)
         if isinstance(kernel, Fitted):
             fit = _fit(kernel, line.grid, theta, order, eps, folded=line.sign is not None)
             messages += diagnostics.fitted(kernel, fit, line.grid)
@@ -106,7 +108,8 @@ class Conv:
         rule = sites.rule()
         messages += sites.messages
         self._mirror = line.mirror
-        self._void = np.array(rule.void, dtype=int)
+        void = np.array(rule.void, dtype=int)  # the void nodes of extra families; under parity, the samples they take
+        self._void = void if line.mirror is None else np.unique(line.mirror[void].indices)
         self._corrections = rule.corrections if line.mirror is None else (rule.corrections @ line.mirror).tocsr()
         clock.lap("weights and C")
         try:
