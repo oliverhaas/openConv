@@ -17,6 +17,18 @@ if TYPE_CHECKING:
 
     from openconv.weights.problem import Factor, Problem
 
+END = {**dict.fromkeys(range(1, 6), 1), 6: 1.5, 7: 2, 8: 3, 9: 4, 10: 6, 11: 6, 12: 8, 13: 8, 14: 8}
+END |= dict.fromkeys(range(15, 20), 12)  # one-sided sites: stencil sizes in multiples of the conditions (check U)
+LINE = {**dict.fromkeys(range(1, 8), 1), 8: 1.5, 9: 2, 10: 2, 11: 3, 12: 3, 13: 3, 14: 3}
+LINE |= dict.fromkeys(range(15, 20), 6)  # two-sided sites
+WIDTHS = (1, 1.5, 2, 3, 4, 6, 8, 12)  # where a width is singular, the next one up serves
+EXTRA = 2  # rows of xi^m past k for an absorber at its families, in a pair: one alone is singular round a void node
+
+
+def size(families: Sequence[Factor], k: int, nodes: Sequence[Fraction], width: float, extra: int = 0) -> int:
+    """The stencil size for the conditions on these nodes at a width."""
+    return math.ceil(width * len(rows(families, k, nodes, extra)))
+
 
 def singular(families: Sequence[Factor], k: int, nodes: Sequence[Fraction], extra: int = 0) -> bool:
     """Whether the system of mixed weights on the nodes is singular, at the precision of the solve."""

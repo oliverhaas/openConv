@@ -104,6 +104,7 @@ class Conv:
         clock.lap("sites")
         rule = sites.rule()
         self._mirror = line.mirror
+        self._void = np.array(rule.void, dtype=int)
         self._corrections = rule.corrections if line.mirror is None else (rule.corrections @ line.mirror).tocsr()
         clock.lap("weights and C")
         try:
@@ -128,6 +129,7 @@ class Conv:
         f = _samples(f)
         if f.ndim not in (1, 2) or f.shape[0] != self._n:
             raise ValueError(f"f must have shape (n,) or (n, m) with n = {self._n}, got shape {f.shape}")
+        f[self._void] = 0  # a copy of the caller's samples: the plan reads none on the void nodes of extra families
         return self._backend.apply(f if self._mirror is None else self._mirror @ f) + self._corrections @ f
 
     def summary(self) -> str:
