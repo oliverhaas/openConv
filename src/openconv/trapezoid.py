@@ -180,15 +180,17 @@ class Sites:
         first: int = 0,
         start: Fraction = Fraction(0),
         images: int | None = None,
+        sampled: np.ndarray | None = None,
     ) -> None:
-        """Parity (spec 7): the outputs from node first on, the summed range from start in steps, and the image terms
-        of a folded kernel from index images on."""
+        """Parity (spec 7): the outputs from node first on, the summed range from start in steps, the image terms of a
+        folded kernel from index images on, and the r of the sample on each node, grid.r unless the grid is mirrored."""
         self.data = Form() if data is None else data
         self.result = Form() if result is None else result
         self.extra = extra_families(self.data.extra)
         # exponents of k or more need no rows, but at order 0 an infinite family still needs its convergence check
         self.mixing = [p for p in self.extra if Factor(p.alpha).alpha < order or family(p, Fraction(0)).singular]
         self.kernel, self.grid, self.order = kernel, grid, order
+        self.sampled = grid.r if sampled is None else sampled
         self.theta = theta
         self.shift, self.lattice = exact_shift(theta)
         self.other = "0" if self.shift == Fraction(1, 2) else "0.5"  # the output shift that hints suggest
@@ -205,7 +207,7 @@ class Sites:
         self.located = {p: self.locate(p) for p in dict.fromkeys(powers)}
         self.void: set[int] = set()  # nodes of extra families that the samples hold off 0: execute zeroes them
         self.messages: list[str] = []  # warnings for the plan: mixed weights that lose digits to the samples' noise
-        self.loud: list[tuple[float, float, float]] = []  # the largest mixed weight past GUARD, r and y, per absorber
+        self.loud: list[tuple[float, float, float, int]] = []  # per chunk past GUARD: top weight, r, y, absorbers
         self.found: list[Site] = []  # the sites of the output in planning, which keep() then stores in groups
         self.groups: dict[tuple[object, ...], Group] = {}
         self.count = 0  # the sites stored, numbered in the order that rule() and its errors follow
@@ -301,14 +303,14 @@ class Sites:
 
     def unread(self, i: int, at: dict[Power, Point | None]) -> set[int]:
         """The nodes of mixing families whose samples execute zeroes: all but those where the family is 0 in floats,
-        with a positive exponent, no log and its point on the node to the last bit (spec 9.4)."""
+        with a positive exponent, no log and its point on the r of the sample to the last bit (spec 7, 9.4)."""
         out = set()
         for p in self.mixing:
             point = at[p]
             if point is None or point[1] or point[0].denominator != 1 or not 0 <= point[0] < self.grid.n:
                 continue
             j = int(point[0])
-            if p.alpha <= 0 or p.logs or complex(self.located[p][0][i]) != complex(self.grid.r[j]):
+            if p.alpha <= 0 or p.logs or complex(self.located[p][0][i]) != complex(self.sampled[j]):
                 out.add(j)  # infinite, nan for 0 times a log, or off by the snap: the sample is no smooth value
         return out
 
@@ -1148,29 +1150,30 @@ class Sites:
         if group.rows:
             return tables.batch(group.problem, chunk.gap, group.offsets, len(group.offsets))
         key = (group.problem.key, group.offsets, group.families, group.settled, group.extra)
-        if key in solved:
-            return solved[key]
-        if group.families:
-            solved[key] = mixed.weights(
-                group.problem,
-                group.families,
-                group.offsets,
-                self.order,
-                group.settled,
-                extra=group.extra,
-            )
+        if key not in solved:
+            if group.families:
+                solved[key] = mixed.weights(
+                    group.problem,
+                    group.families,
+                    group.offsets,
+                    self.order,
+                    group.settled,
+                    extra=group.extra,
+                )
+            else:
+                solved[key] = tables.weights(group.problem, group.offsets)
+        if group.families:  # each chunk, also one whose weights an earlier chunk solved
             self.guard(group, chunk, solved[key])
-        else:
-            solved[key] = tables.weights(group.problem, group.offsets)
         return solved[key]
 
     def guard(self, group: Group, chunk: Chunk, sets: dict[tuple[int, ...], np.ndarray]) -> None:
-        """Notes where mixed weights pass GUARD: they take that many times the rounding of the samples (spec 9.4)."""
+        """Notes the absorbers of a chunk whose mixed weights pass GUARD: they take that many times the rounding of the
+        samples (spec 9.4)."""
         top = max(float(np.abs(w).max()) for w in sets.values())
         if top > mixed.GUARD:
             x = chunk.nodes[0, 0] - group.offsets[0] - float(group.problem.theta)  # the absorber, in steps
             r, y = float(self.grid.map.phi(np.asarray(self.grid.t0 + x * self.grid.h))), self.y[chunk.output[0]]
-            self.loud.append((top, r, float(y)))
+            self.loud.append((top, r, float(y), len(chunk.number)))
 
     def plain(self) -> list[tuple[Term | None, tuple[np.ndarray, np.ndarray, np.ndarray]]]:
         """The left-out nodes where C adds the plain rule: outputs, nodes and shares, per term or for all at once.
@@ -1285,10 +1288,11 @@ def extra_families(extra: Sequence[Power]) -> list[Power]:
     return list(dict.fromkeys(extra))
 
 
-def loudest(loud: list[tuple[float, float, float]]) -> str:
+def loudest(loud: list[tuple[float, float, float, int]]) -> str:
     """The warning where mixed weights pass GUARD: the largest, and how many more absorbers do (spec 9.4)."""
-    top, r, y = max(loud)
-    more = f", and those of {len(loud) - 1} more absorbers pass {mixed.GUARD:g}" if len(loud) > 1 else ""
+    top, r, y, _ = max(loud)
+    count = sum(c for *_, c in loud) - 1
+    more = f", and those of {count} more absorbers pass {mixed.GUARD:g}" if count else ""
     return (
         f"the mixed weights of the absorber at r = {r:.6g} (y = {y:.6g}) reach {top:.3g}, so the extra families lose up"
         f" to {math.log10(top):.0f} digits to the rounding of the samples{more}: a lower order loses fewer"

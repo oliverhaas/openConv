@@ -325,6 +325,32 @@ def test_parity_mirrors_the_extra_families_of_the_data(sign, alpha, at):
     assert np.max(np.abs(mirrored.execute(f(half.r)) - both.execute(f(line.r))[20:])) < 1e-12
 
 
+HALF = oc.grids.Uniform(h=0.05, n=21)
+
+
+@pytest.mark.parametrize("sign", [1, -1], ids=["even", "odd"])
+@pytest.mark.parametrize(
+    ("alpha", "at"),
+    [(0.5, 0.35), (1.5, 0.35), (0.5, float(HALF.r[6]))],
+    ids=["off-the-node", "off-the-node-smoother", "on-the-node"],
+)
+def test_parity_reads_a_family_on_a_node_at_both_images_or_at_neither(sign, alpha, at):
+    """The full line has node 7 of the half line at 0.3500000000000001 and -0.35, and node 6 at 0.30000000000000004 and
+    -0.29999999999999993: the plan decides at the r of the samples if they hold the family's 0, so data of degrees 5
+    and 2 stay exact at order 6, as on the full line (spec 7, 9.4)."""
+    line = oc.grids.Uniform(h=0.05, n=41, start=-1.0)
+
+    def f(r):
+        smooth = 0.3 - 1.2 * r**2 + 0.8 * r**4 if sign > 0 else r * (-1.2 + 2.0 * r**2 - 0.7 * r**4)
+        image = sign * np.abs(r + at) ** alpha * (0.5 - 0.9 * r - 0.6 * r**2)
+        return smooth + np.abs(r - at) ** alpha * (0.5 + 0.9 * r - 0.6 * r**2) + image
+
+    kernel = oc.Kernel(oc.Term(1.0), support="r < y")
+    mirrored = oc.Conv(kernel, HALF, parity=NAMES[sign], data=oc.Form(extra=[oc.power(alpha, at=at)]))
+    both = oc.Conv(kernel, line, data=oc.Form(extra=[oc.power(alpha, at=at), oc.power(alpha, at=-at)]))
+    assert np.max(np.abs(mirrored.execute(f(HALF.r)) - both.execute(f(line.r))[20:])) < 1e-12
+
+
 @pytest.mark.filterwarnings("ignore:the accuracy tests of")  # kernels on grids outside their accuracy tests
 @pytest.mark.parametrize(
     ("grid", "theta", "message"),

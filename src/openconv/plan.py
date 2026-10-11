@@ -103,6 +103,7 @@ class Conv:
             first=line.first,
             start=line.start,
             images=images,
+            sampled=line.sampled,
         )
         clock.lap("sites")
         rule = sites.rule()

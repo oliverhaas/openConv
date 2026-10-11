@@ -22,12 +22,13 @@ PARITIES = {"even": 1, "odd": -1}
 @dataclass(frozen=True)
 class Parity:
     """How a plan takes parity (spec 7): the grid it sums over, from node first for the outputs and from start in steps
-    for the range, the samples on it as mirror @ f, and the sign that folds the kernel."""
+    for the range, the samples on it as mirror @ f with the r of each in sampled, and the sign that folds the kernel."""
 
     grid: Grid
     first: int = 0
     start: Fraction = Fraction(0)
     mirror: sparse.csr_array | None = None
+    sampled: np.ndarray | None = None
     sign: int | None = None
 
     @property
@@ -96,7 +97,10 @@ def mirrored(grid: Grid, x0: Fraction, parity: int, data: Form | None) -> Parity
     rows = np.concatenate([first + j, image[~own]])
     cols = np.concatenate([j, j[~own]])
     values = np.concatenate([np.where(own, (1 + epsilon) / 2, 1.0), np.full(np.count_nonzero(~own), float(epsilon))])
-    return Parity(full, first=first, mirror=sparse.csr_array((values, (rows, cols)), shape=(size, n)))
+    sampled = np.empty(size)
+    sampled[first + j], sampled[image[~own]] = grid.r, -grid.r[~own]  # +-r of the grid, which the full line rounds
+    mirror = sparse.csr_array((values, (rows, cols)), shape=(size, n))
+    return Parity(full, first=first, mirror=mirror, sampled=sampled)
 
 
 def samples(parity: int, data: Form | None) -> int:
