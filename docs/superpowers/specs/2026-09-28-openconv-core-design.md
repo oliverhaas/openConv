@@ -180,10 +180,11 @@ $$
 
 for every $c$. That is $\lceil k - \gamma_c \rceil$ conditions for family $c$, which correct it to order $k + 1$ like the smooth part; one fewer, $k - \lceil \gamma_c \rceil$, gives only $k + \tfrac12$ for $\gamma_c = \tfrac12$ and $\tfrac32$ (check R). Logs follow from the derivative in $\gamma$, and near kernel points the right side becomes $-Z^{(c)}_m$.
 
-Checks I and R show that this works, at a cost:
+Checks I, R and U show that this works, at a cost:
 
-- The weights grow, up to $4 \times 10^4$ with the stencil widths of Section 9.4. For smooth data at $k = 10$ they are $7$.
-- The accuracy stays high. At $k = 10$, $N = 160$ and noise of $10^{-16}$, the error is $1.0 \times 10^{-14}$ for the family $x^{1/2}$ and $1.7 \times 10^{-15}$ for $x^2 \log x$.
+- The weights grow, up to $4 \times 10^4$ at $k = 10$ with the stencil widths of Section 9.4. For smooth data at $k = 10$ they are $7$. Up to $k = 19$ they pass $10^9$ only for $x^{1/2} \log x$ at an end from $k = 9$, where a lower order is more accurate (check U).
+- The accuracy stays high. At $k = 10$, $N = 160$ and noise of $10^{-16}$, the error is $1.0 \times 10^{-14}$ for the family $x^{1/2}$ and $1.7 \times 10^{-15}$ for $x^2 \log x$. From weights of $10^7$ on, the error is $0.37$ to $0.93$ times $h \varepsilon \max \lvert e_j \rvert$ (check U).
+- The solve takes twice the digits of the moments. At 80 digits from moments of 40 the weights stay within $1.06$ times of a reference at 300 digits, where a solve at 40 loses up to $48.5$ times (check U).
 
 ## 5. Architecture
 
@@ -465,7 +466,7 @@ oc.grids.Mapped(phi, dphi, inverse, h=0.01, n=1000, t0=0.0)
 - **The full line.** Where the map is odd about $r = 0$, on Uniform grids with `start` $0$ or $h/2$ and Sinh grids with `t0` $0$ or $h/2$, the plan sums over the grid mirrored about $r = 0$: $2n - 1$ nodes from $r = 0$, and $2n$ from half a step. The samples on it are $P f$, where the sparse matrix $P$ puts $f_j$ on node $j$ and $\pm f_j$ on its mirror image. A node at $r = 0$ counts once, and odd samples are zero there. The outputs start at the grid's own first node, so they lie where they lie without parity, and `execute` computes $T (P f) + (C P) f$. The mirrored nodes are data like any other (Section 9.1). The full line of a Uniform grid is a Uniform grid, so its Toeplitz form holds (Section 11).
 - **The fold.** On Log, Atomic and user-mapped grids the planner folds the kernel into $K(y, r) \pm K(y, -r)$ on the grid, as `symData` did in 2020. Each term gets its image, the term at $-r$: its points move to $-\sigma$, its sign changes once per odd factor, and its support is the whole grid, since $-r < y$ holds there. A term on $r > y$ gets no image, since $-r > y \ge 0$ holds nowhere. So the mirrored points are declared automatically, and the Hilbert kernel with odd data becomes the Kramers-Kronig kernel, up to sign. The stencils stay inside the grid. A Log grid leaves out $[-r_0, r_0]$.
 - **Grids and kernels.** Parity needs a grid that starts at $r = 0$ or half a step from it, or a Log grid. A kernel whose terms all lie on $r > y$ never reaches $r < 0$ from the outputs, so parity leaves it as it is. openAbel's `shift=0.5` is `Uniform(h, n, start=h/2)` with `output_shift=0`, with or without `parity="even"`.
-- **Data forms.** On the full line the data form must be even or odd too: a factor at $\sigma \ne 0$ needs an equal factor at $-\sigma$, or the plan raises. An odd factor at $r = 0$, such as `power(1, at=0, odd=True)`, flips the parity of the samples (Section 8). Under the fold the form acts on the grid only.
+- **Data forms.** On the full line the data form must be even or odd too: a factor at $\sigma \ne 0$ needs an equal factor at $-\sigma$, or the plan raises. Extra families need no such pair: the plan adds the mirror image at $-a$ of each family at $a$, and voids the samples of the half line that feed a void node of the full line (Section 9.4). An odd factor at $r = 0$, such as `power(1, at=0, odd=True)`, flips the parity of the samples (Section 8). Under the fold the form acts on the grid only.
 - **The kernel at $r < 0$.** The flags must hold there, and `value` and the coefficients must be finite there (Section 13). Kernels 18 and 19 take their formulas there with $r_< = r$ (Section 6.5). A homogeneous `Fitted` kernel raises, since $s(\log(r/y))$ has no value there, and the fit of a difference kernel covers the full line, or the offsets $y + r$ of the images (Section 6.3).
 - **Where the image cancels the kernel.** Near $r = 0$ the image can cancel the kernel: the odd fold of `exponential(1)` is about $2 y e^{-r}$ at small $y$, and the even fold of `multipole(1)` is zero on $r < y$. Then the terms grow past 100 times `value`, and the planner raises and points to the full line (Section 13).
 - **Cost.** The full line doubles the nodes of $T$, within the node limit of Section 13, and `"auto"` counts its nodes, so it takes the FMM from $n > 1000$ (Section 11). The fold keeps the nodes of the grid.
@@ -500,7 +501,7 @@ where $f_0$ and $f_e$ are smooth and the declared parts are:
 **Data form (`data=`).** `execute` takes the samples of $f/S$.
 
 - $S$ becomes one more factor of every term. It needs no new kind of weight, only new sites where its point meets kernel points and grid ends (math item 3). The data point is a later site than the kernel points (Section 9.1), and one site with a kernel point where they coincide (check M).
-- The extra families are corrected on the samples with mixed weights (Section 9.4).
+- The extra families are corrected on the samples with mixed weights (Section 9.4), at sites of their own, the absorbers. A limit row whose interpolation nodes hold an extra family raises `NotImplementedError`, with a hint to the output shift that moves the outputs off the points of $R$.
 
 **Result form (`result=`).** `execute` returns the samples of $g/R$, where $R$ is the product of the factors.
 
@@ -566,7 +567,7 @@ The planner hands the engine a local problem in grid units. It never sees the da
 - **Earlier sites:** the offset $\theta$ and the stencil of each earlier site within reach, from which the engine recomputes its weights.
 - **Sides:** left and right, each absent or unbounded. A grid end is a site of its own.
 - **Rule inputs:** the offset $\theta$, the stencil $S$ and the order $k$.
-- **Families:** for mixed weights only, the exponents and log powers of the extra families and their positions.
+- **Families:** for mixed weights only, the exponents and log powers of the extra families and their positions, and the families of earlier absorbers that the site keeps exact. The earlier sites of an absorber carry their own problems, since their weights are mixed too (Section 9.4).
 
 The engine returns the weights: one set per power of $\log h$, or per tuple of powers where $w$ has logs at several points (Section 4.1), and for mixed weights the $e_j$ of Section 4.3.
 
@@ -611,24 +612,28 @@ The tests check the series, Abel-Plana and the Euler-Maclaurin route against eac
 | per site | non-integer gaps (Atomic, $y < r_0$) | about 2 s per site where the gap is below 22 steps, under 0.1 s beyond (check N) |
 | per site, Euler-Maclaurin | complex points on Uniform grids: one problem per $\lambda$ and $\theta$ at the complex site, one per gap at a grid end less than 12 steps from the pair, and one per output at a data point; on mapped grids, one per output at the complex site and at each site that holds the pair: range ends that do not fold it, kernel points, data points and guards at range ends, and the sites after these | 30 to 150 ms per complex site, 33 to 37 ms per gap, 0.8 to 2.7 s per output at a data point (M4b); on mapped grids 64 to 75 ms per output on average, up to 134 ms (M4c) |
 | folded | range ends whose points, complex points among them, all lie at least 12 steps away, in the range or straight above the end | 1 to 4 ms per output, without moments (M4b). For $k \le 3$ the end reach exceeds 4000 steps, so on mapped grids the range ends of every output hold its pairs, folded: $2.4$ to $2.5$ ms per output on a Log grid with $k = 2$, against $0.09$ to $0.6$ ms at $k = 6$ (M4d) |
+| mixed | absorbers of extra families (Section 9.4) | 0.2 to 3.2 s per plan of the running integral, and 0.02 to 0.06 s from the cache; Abel at $k = 6$ 101, 233 and 320 s at $n = 21$, 101 and 201, and 0.10 to 1.76 s from the cache (check V) |
 
 A first use of a few minutes is acceptable. Tables in $n$ run up to $n = 31$. Beyond, 35 rows of moments at $x = 1/n = i/1024$, $i = 0, \dots, 34$, come from the large-$n$ series and are interpolated in $x$ with degree 5. They are scaled as in openAbel's large tables, so that the row $x = 0$ holds the moments of the universal weights. A log at a far point takes the point's distance as its unit in the rows, which keeps them smooth in $x$. The row $x = 0$ is then zero, and the interpolated weights go back to the unit $1$. The weights solved from them agree with the direct ones to $2 \times 10^{-18}$ or better in the four cases of check O, for $\theta = 0$ and $\tfrac12$, relative to the largest weight or to the far factors at the site, whichever is larger. The second measure serves where the weights vanish, as at a grid end with $\theta = \tfrac12$ and $k = 1$. The planner rounds the 35 rows of a family, the problems that differ only in the gap, to double once, and interpolates them in double for all its sites at once: the weights differ from those interpolated at 40 digits by at most $8.0 \times 10^{-16}$ in the same measure, over $k = 1$ to $19$, both $\theta$ and gaps from 32 to $10^5$ (M4h). Tables in $n$ for ordered sites (Section 9.1) cost, for $m < 20$ at 40 digits on one core, 0.1 to 0.3 s per $n$ at a grid end and 6 to 12 s per gap at a data point. That is up to about 6 min for $n < 32$ per pair of $\theta$ at a data point, so the engine computes those gaps in parallel (check M). Data points have no rows in $1/n$ yet. Beyond 31 steps the series of check O serves on their unbounded sides, with finite sums between the sites: at gaps 32 and 64 it agrees with Abel-Plana to 40 digits and takes under 0.5 s per gap, against 7 to 8 s. That is one gap per output on a Uniform grid. Per-site moments on Atomic grids are computed at first use. Abel-Plana is needed only where the gap $g$ from the output to $-y$ is below 22 steps, at no more than 11 outputs per grid and $\theta$. From $g = 22$ on the series in $1/g$ serves, and from $g = 64$ on the rows of kernel 13's table in $n$, interpolated in $2/g$, which do not depend on the grid. A free exponent (kernel 15) takes Abel-Plana at every site (check N). A range end whose points, complex points among them, all lie at least 12 steps away, in the range or straight above the end, folds their series: it expands their product at the end and sums the 40 terms beyond it as in the large-$n$ series, with the weights of each term from Hurwitz $\zeta$, cached per $\theta$, side and stencil. The folded weights agree with the solved ones to $10^{-20}$ relative to the largest weight for $k \le 19$ (M4b). Other range ends that hold complex points take the Euler-Maclaurin route. Complex points have no rows in $1/n$. Neither do a guard that holds points beyond both range ends, nor a range end with two or more earlier or outside factors. They take the large-$n$ series where every other point is at least 30 steps away, under 0.1 s per output, and otherwise 1 to 3 s per output.
 
 ### 9.4 Mixed weights for extra families
 
-The weights of Section 4.3 treat all families at once, on the samples. Their stencil has as many nodes as conditions (square) or more, with minimum-norm weights. Check R (math item 9) chose the width for each family and order: the narrowest of 1, 1.5, 2 and 3 times the number of conditions whose error under noise of $10^{-16}$ at $N = 160$ is within 10 times the best.
+The weights of Section 4.3 treat all families at once, on the samples, at sites of their own: the absorbers. After a term's usual sites the planner adds one at each family point inside the summed range, in order of position, and one at each range end for the families beyond it. An absorber has the factor $1$, holds every point the usual sites hold, and takes the usual sites and the earlier absorbers as earlier sites, with their own problems (Section 9.1), so that its moments are what they leave over. Its rows are $\xi^m$ for $m < k$ and each family, with each of its log powers, times $\xi^m$ for $m < \lceil k - \gamma_c \rceil$, less the rows that the others imply. It keeps the families of the earlier absorbers exact with zero right-hand sides, except on a node inside the summed range: the trapezoid sum leaves that node out, and with it their samples there, so the absorber takes those families as its own. With zero right-hand sides there, two families on nodes reach weights of $10^{13}$ and errors of $10^{-2}$ (check V).
 
-| family | $k = 2$ | $k = 6$ | $k = 10$ |
-|---|---|---|---|
-| $x^{1/2}$ | square | square | 3 times |
-| $x^{3/2}$ | square | square | 3 times |
-| $x^2 \log x$ | square | square | 2 times |
+**Widths.** Check U chose the stencil width for each order, in multiples of the number of conditions: the narrowest whose error under noise of $10^{-16}$ at $N = 160$ and $320$ stays within about 10 times the best, for the families $x^{1/2}$, $x^{3/2}$, $x^2 \log x$, $x^{1/2} \log x$ and $x^{-1/2}$.
 
-With these widths the weights stay at or below $4 \times 10^4$, and at $k = 10$ and $N = 160$ the error is $1.0 \times 10^{-14}$, $5.4 \times 10^{-16}$ and $1.7 \times 10^{-15}$ for the three families. Square weights at $k = 10$ reach $3 \times 10^9$ and stall under noise. Wider stencils need $u_c$ resolved over more nodes, so on coarse grids narrower ones win: at $N = 20$ and $k = 10$ the error for $x^{1/2}$ is $3.9 \times 10^{-10}$ with 1.5 times the width and $8.5 \times 10^{-8}$ with 3 times.
+| sites | $k \le 5$ | 6 | 7 | 8 | 9 | 10 | 11 | 12 to 14 | 15 to 19 |
+|---|---|---|---|---|---|---|---|---|---|
+| at an end | 1 | 1.5 | 2 | 3 | 4 | 6 | 6 | 8 | 12 |
+| on the line | 1 | 1 | 1 | 1.5 | 2 | 2 | 3 | 3 | 6 |
 
-Between the measured orders M5 takes the width of the next one above: square up to $k = 6$, and the width of $k = 10$ from $k = 7$ on. Other families are square up to $k = 6$ and take 3 times the number of conditions from $k = 7$ on, the widest of the chosen widths. Orders above $10$ are not measured; M5 extends check R to them before it allows extra families there.
+Absorbers take the nearest free nodes on both sides, the right one on a tie, at range ends too. An absorber whose own families all lie within one step of it, inside the hull of its stencil, also takes the rows $\xi^k$ and $\xi^{k + 1}$ with zero right-hand sides, as a pair, since one alone is singular around a void node. For $\gamma = -\tfrac12$ on a node at $k = 2$ to 5 they bring the error from 3.8 to 2500 times the plain error down to 0.55 to 150 times (check V). Sites keep off the far side of family points outside the summed range that they do not hold, unless the grid then has too few nodes. Where a stencil finds no room, the extra rows go first, then the far-side rule, then the width, down to the narrower widths.
 
-Families with $\gamma_c \ge k$ need no correction.
+**The solve.** The weights are the minimum-norm solution through $A A^{\mathsf T}$, with its rows scaled to their largest entry, at 80 digits from moments of 40 (Section 4.3). A square system is singular where its determinant moves by more than $10^{-3}$ of itself when the solve takes 133 more bits, and then a wider stencil takes it. Weights above $10^9$ mark orders that a lower one beats (check U), and the plan warns (Section 13).
+
+**Void nodes.** On its own node a family is infinite, or $0 \cdot \log 0$, and a point that rounds onto a node leaves a value there that is neither. The plan reads a family's sample on its node only where the family is 0 in floats: a positive exponent, no log, and the point equal to the node to the last bit. Elsewhere the node is void: `execute` zeroes it in a copy of the samples, the trapezoid sum leaves it out, and the absorber on it carries its whole weight. A usual site on a void node takes its stencil off the node, with $\min(k + 2, 19)$ nodes in place of $k$.
+
+**Which families.** Families with $\gamma_c \ge k$ need no correction, and order 0 corrects none, but a family that is infinite at its point keeps its check of convergence at every order (Section 10). Through `Conv` the running integral of $f_0 + R f_1$, with $f_0$ of degree 5 and $f_1$ of degree 2, is exact at $k = 6$ to $2.3 \times 10^{-14}$ wherever one family lies, where the plain rule misses by up to $0.21$, and to $3.8 \times 10^{-13}$ with two families on $n = 41$ (M5b).
 
 ### 9.5 Cache and shipped tables
 
@@ -694,7 +699,7 @@ $C$ is a `scipy.sparse` CSR matrix with about $k$ entries per site and a few sit
 
 A site is skipped only when its entries underflow. The per-output accuracy goal rules out dropping entries that are small but nonzero.
 
-If a local problem diverges, for example when the exponents of points that coincide at an output add up to $-1$ or less, the planner raises (Section 13). It checks at every order, order 0 included. A term whose coefficient is zero at an output, on the nodes and midpoints of its range, adds nothing there and is left out, even where its exponents diverge (kernel 14 at $y = 0$, Section 6.5).
+If a local problem diverges, for example when the exponents of points that coincide at an output add up to $-1$ or less, the planner raises (Section 13). It checks at every order, order 0 included, and counts the extra families of the data form. A term whose coefficient is zero at an output, on the nodes and midpoints of its range, adds nothing there and is left out, even where its exponents diverge (kernel 14 at $y = 0$, Section 6.5).
 
 ## 11. Backends and accuracy
 
@@ -758,6 +763,7 @@ The merged FMM works as follows:
 ## 13. Errors and diagnostics
 
 **Errors.** `Conv` raises at plan time (`ValueError`, or `NotImplementedError` for cases outside v1), with a message that says what to change. It checks:
+- **Extra families.** At most 8 extra families per data form, their mirror images under parity included, since each adds rows to every absorber. A family at a complex point raises `NotImplementedError`, and so does an odd one, with the declaration that takes its place; a family that is a polynomial in $r$ raises `ValueError`, since the smooth part holds it; and an absorber that needs more free nodes than the grid has raises `ValueError`, naming the absorber, the nodes it needs and those the grid has. The weight engine keeps at most 64 factored systems and 256 sets of stored weights.
 
 - **Inputs:**
   - order $k$ from 0 to 19, with $n \ge k + 2$;
@@ -790,6 +796,7 @@ Grids and kernels check their own parameters when they are made, and every count
 - at most $10^6$ panels in the fit of a `Fitted` kernel, 200 MB of coefficients.
 
 **Warnings.** `Conv` warns at plan time (`UserWarning`) where it plans but cannot vouch for the accuracy, with a message that says what to change. It warns for:
+- **Mixed weights that lose digits.** Where a mixed weight passes $10^9$, the families lose about $\log_{10}$ of it in digits to the rounding of the samples. The plan warns once, naming the absorber with the largest weight, its $r$ and $y$, the digits lost and how many more absorbers pass $10^9$, and that a lower order loses fewer.
 
 - **Grids that the accuracy tests do not cover.** A built-in on a grid that it does not support (Section 6.5) plans and warns, naming the grids it supports, and under parity also those its parity tests cover. No built-in supports Mapped grids. The warning comes before the plan, so it also comes before an error of the plan, as for kernel 20 on a grid from $r = 0$.
 - **Length scales that the steps do not resolve.** The corrections handle the points of a kernel, not its length scales. The Gaussian and kernels 4, 5, 18 and 19 warn past a bound on the largest step, and the message names the bound, the step and where the grid takes it. The Lorentzian and the soft Coulomb kernel do not warn: math item 2 sets no bound on the distance of their points from the axis (check L). The accuracy tests at $k = 6$ set the bounds, at errors near the grid ends of about $10^{-3}$ or below: for kernels 1, 4 and 5 on a Uniform grid from 0 to 3 with $h = 1/16$ and $f = e^{-r^2}$, and for kernels 18 and 19 on the grids of their tests (M4i):
@@ -807,7 +814,7 @@ Grids and kernels check their own parameters when they are made, and every count
 - the kernel, the grid and the options of the plan;
 - the backend and its parameters: $p$, levels, shared or per-pair operators, and the far pairs that take rates of their own (Section 11);
 - the memory of $T$ and $C$, and under parity of the map onto the full line, as the bytes of their arrays;
-- the sites in each weight class of Section 9.3, and for how many of their problems the process found the moments shipped or cached, or computed them, when it first needed them;
+- the sites in each weight class of Section 9.3, the absorbers of extra families as `mixed`, and for how many of their problems the process found the moments shipped or cached, or computed them, when it first needed them;
 - the meeting points of Section 8: a line for each, with the points that meet there, the exponents of the terms that the result can carry and the families that the result form declares there, or `warning: no family declared`; `none` where no declared points meet; and a line for each kind of point whose meetings it does not predict;
 - plan timings: the fit of a `Fitted` kernel, the sites, the weights and $C$, and $T$;
 - after a call of `estimate_error`, the grids of the plans it keeps and their memory (below).
@@ -843,7 +850,7 @@ The listing of the meeting points is text in the report, not a `UserWarning`: th
   - checks H, O and P as cross-checks of the routes: Abel-Plana, the large-$n$ series and the closed forms against each other;
   - the rows in $1/n$ in double, for all the gaps of a family at once, against the rows at 40 digits;
   - samples recomputed at 80 digits;
-  - mixed families;
+  - mixed families: their rows and right-hand sides, singular systems, and stored weights of earlier sites;
   - the shipped moments: their keys against the problems the built-ins need in the default run, every moment a finite number, every moment computed afresh in the slow workflow and before each release, and a package whose archive is missing or damaged, which warns once;
 - planner: small cases against mpmath quadrature, including a complex site $10^{-4}$ steps from the axis, whose float64 rounding stays near machine precision (check L); the bytes it holds per output, the first site it names where the kernel is not finite, and the same $C$ at any chunk size;
 - backends: the FMM against the exact sum of the terms it keeps (criterion 4) and the FFT against dense, per output; the FMM also on non-uniform source and target points with random quadrature weights, including targets outside the range of the sources, and its growth from $N = 10^4$ to $10^6$ (criterion 5, slow), with the Gaussian's per-pair operators at the width where they take most, at $\varepsilon = u$ and at the default `eps`; on every backend, zero terms outside the support even where the kernel is not zero;
@@ -943,7 +950,7 @@ The listing of the meeting points is text in the report, not a `UserWarning`: th
 
 ## 17. Milestones
 
-Each milestone gets its own implementation plan, written when it is next. M4 gets several: M4a, the built-ins 4, 7, 9, 10 and 11 on Uniform grids; M4b, the built-ins 2 and 3 on Uniform grids, with complex points in general and the guards of Section 9.1; M4c, complex points on mapped grids (item 6), with kernels 2 and 3 on Sinh, Log and Atomic grids, and kernels 12 to 15 on Atomic grids; M4d, the built-ins 16 to 20, kernel 16 on Atomic grids and the cases that Section 18 left to M4d; M4e, `Fitted`; M4f, parity; M4g, rates of their own for the FMM pairs of kernels that decay faster than any exponential, with the minor items M3 left; M4h, the rows in $1/n$ for all sites at once, the planner's sites in arrays and the shipped tables; M4i, `summary`, `estimate_error` and the remaining errors and warnings, with the minor items M4d to M4h left; M4j, one example per kernel and the slow matrix job, with the minor items M4i left. M5 gets several too: M5a, limit rows, the listing of the meeting points in `summary` and chain example 2, with the minor items M4j left; M5b, the extra families of data forms with mixed weights (Section 9.4), after a check in the notes that extends check R to $k = 11$ to $19$, with outside points and earlier sites; M5c, `Sampled` kernels with the FMM interpolation; M5d, grid ends and data points that leave far points of the kernel in $u$ and take `value` (rule 3 of Section 6.2); M5e, chain example 1 and criterion 6. M1 comes first and M0 second, since M0's checks read the reference tables that M1 puts in `tests/data/`.
+Each milestone gets its own implementation plan, written when it is next. M4 gets several: M4a, the built-ins 4, 7, 9, 10 and 11 on Uniform grids; M4b, the built-ins 2 and 3 on Uniform grids, with complex points in general and the guards of Section 9.1; M4c, complex points on mapped grids (item 6), with kernels 2 and 3 on Sinh, Log and Atomic grids, and kernels 12 to 15 on Atomic grids; M4d, the built-ins 16 to 20, kernel 16 on Atomic grids and the cases that Section 18 left to M4d; M4e, `Fitted`; M4f, parity; M4g, rates of their own for the FMM pairs of kernels that decay faster than any exponential, with the minor items M3 left; M4h, the rows in $1/n$ for all sites at once, the planner's sites in arrays and the shipped tables; M4i, `summary`, `estimate_error` and the remaining errors and warnings, with the minor items M4d to M4h left; M4j, one example per kernel and the slow matrix job, with the minor items M4i left. M5 gets several too: M5a, limit rows, the listing of the meeting points in `summary` and chain example 2, with the minor items M4j left; M5b, the extra families of data forms with mixed weights (Section 9.4), after checks U and V in the notes, which extend check R to $k = 11$ to $19$, with outside points and earlier sites, and place the absorbers; M5c, `Sampled` kernels with the FMM interpolation; M5d, grid ends and data points that leave far points of the kernel in $u$ and take `value` (rule 3 of Section 6.2); M5e, chain example 1 and criterion 6. M1 comes first and M0 second, since M0's checks read the reference tables that M1 puts in `tests/data/`.
 
 | | milestone | contents | done when |
 |---|---|---|---|
@@ -967,7 +974,7 @@ Each milestone gets its own implementation plan, written when it is next. M4 get
 | 6 | Chebyshev in a parameter | complex points on mapped grids (2, 3 on Log, Sinh, Atomic) | interpolated moments against direct ones | those kernel and grid pairs leave v1 |
 | 7 | Per-output error of the shifted FMM | Gaussian at long range; sign-changing kernels (Cormack, Hilbert); the `Sampled` far field | criterion 4 | smaller boxes; failing that, dense only for that kernel |
 | 8 | Limit rows where a result factor is zero or infinite | mode $-2$ at $y = 0$, where $H(0) = 2h(0)$ | against closed forms | such result factors leave v1, and the user keeps $\theta = \tfrac12$ |
-| 9 | Node count per order for extra families | Section 9.4 | square against minimum-norm weights under noise (check I) | sets the stencil width per family |
+| 9 | Node count per order for extra families | Section 9.4 | square against minimum-norm weights under noise (checks I, R and U), and the absorbers end to end (check V) | sets the stencil width per family and order |
 | 10 | Meeting-exponent rule | `summary`, chain examples | predicted exponents and logs against the closed forms of notes Section 10 | `summary` shows the leading exponent only |
 
 **Verdicts.** M0 checked every item except 7, and M3 checked item 7, which M4g checked again (notes Section 12, checks K to T):
@@ -1031,6 +1038,8 @@ Each milestone gets its own implementation plan, written when it is next. M4 get
 - The case left to the milestone that builds parity, a complex site within reach of the mirror of a grid end, is the Lorentzian under the fold: near $r = 0$ its images $-y \pm \mathrm{i} a$ lie within reach of the grid start, and they pass with the orders above. On the full line $r = 0$ is no grid end.
 
 **Run in M5a.** Mode $-2$ passes end to end with its limit row (item 8).
+
+**Run in M5b.** The absorbers of item 9 pass end to end through `Conv`: the running integral of $f_0 + R f_1$, with $f_0$ of degree 5 and $f_1$ of degree 2, is exact at $k = 6$ to $2.3 \times 10^{-14}$ wherever one family lies, and to $3.8 \times 10^{-13}$ with two on $n = 41$. Not run: mapped grids, the FMM, exponents near $-1$, two or more log powers, Atomic grids and complex points.
 
 - On Uniform grids from 0 to 20 with the field of a hydrogen atom (Section 15), the largest errors against the closed form are $5.2 \times 10^{-6}$, $1.3 \times 10^{-7}$ and $2.5 \times 10^{-9}$ at $k = 6$, and $1.4 \times 10^{-8}$, $2.5 \times 10^{-11}$ and $3.4 \times 10^{-14}$ at $k = 10$, for steps of $1/8$, $1/16$ and $1/32$: orders $5.37$ and $5.68$, and $9.07$ and $9.52$, rising towards $k$. They lie at the first output past $y = 0$, next to the limit row, and openAbel's mode $-2$ has the same errors: the two differ by at most $1.1 \times 10^{-15}$. The limit row returns $H(0) = 2$ exactly.
 - At $k = 10$ with steps of $1/16$ the plan needs 132 problems, 67 of which the package ships, and plans in 34 s at first use and in 1.1 s from the cache.
