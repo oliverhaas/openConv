@@ -114,6 +114,20 @@ def test_abel_far_end_leaves_the_outside_point_in_u():
     assert order(*change) >= K + 1 - 0.3
 
 
+def test_an_earlier_site_with_its_own_problem_gives_the_moments_of_the_rebuilt_one():
+    """The far end of abel_far_end, its earlier site stored (spec 9.4): the later route agrees with the grid end's
+    below the order of the earlier site, where its weights are exact."""
+    n, big_n = 8, Fraction(24)
+    lin = Problem(Factor(-HALF), 0, (1,), outside=(Factor(1, -n), Factor(-HALF, -2 * n)))
+    rebuilt = Earlier(Factor(-HALF, -big_n), (1,), s_plus(K), outside=[f.moved(big_n) for f in lin.outside])
+    stored = Earlier.of(lin, -big_n, s_plus(K), K)
+    outside = [f.moved(big_n) for f in lin.outside]
+    plain, kept = (Problem(Factor(0), 0, (-1,), earlier=(e,), outside=outside) for e in (rebuilt, stored))
+    assert (plain.kind, kept.kind) == ("boundary", "later")
+    a, b = compute(plain)[:K], compute(kept)[:K]
+    assert max(abs(x - y) for x, y in zip(a, b, strict=True)) < 1e-30 * max(abs(x) for x in a)
+
+
 @pytest.mark.slow
 @pytest.mark.parametrize("gap", [32, 64])
 def test_data_point_series_matches_abel_plana(gap, monkeypatch):

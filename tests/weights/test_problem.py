@@ -11,6 +11,7 @@ HALF = Fraction(1, 2)
 EARLIER = (Earlier(Factor(-HALF, -3), (1, -1), [0]),)
 LIFTED = (Factor(-2, Fraction(-13, 5), lift=HALF),)
 GUARD = (Earlier(Factor(0, -3), (1,), [0], outside=(Factor(-HALF, -5),)),)  # a range end that holds the point beyond
+STORED = Earlier.of(Problem(Factor(-HALF)), Fraction(-3), [0], 1)  # an earlier site with its own problem
 
 
 def test_floats_and_numpy_scalars_name_the_same_problem():
@@ -93,11 +94,29 @@ def test_logged_orders_the_log_powers_of_the_weights():
         ({"sides": (1,), "earlier": EARLIER}, "outside the summed range"),
         ({"earlier": (Earlier(Factor(-HALF, -3), (-1,), [0]),)}, "outside the support"),
         ({"factor": Factor(HALF), "sides": (-1,), "earlier": GUARD}, "holds an outside point that the site does not"),
+        ({"family": Factor(HALF, 2)}, "a family lies in the summed range away from the sites"),
+        ({"sides": (1,), "family": Factor(HALF, -2, odd=True)}, "an extra family needs a real point, no odd version"),
+        ({"sides": (1,), "family": Factor(0, -2)}, "an extra family needs a real point, no odd version"),
+        ({"earlier": (STORED, STORED)}, "the earlier sites at -3 hold more than one factor there"),
+        ({"theta": HALF, "earlier": (STORED,)}, "an earlier site's own problem has other nodes than the site's"),
     ],
 )
 def test_problem_rejects(kwargs, message):
     with pytest.raises(ValueError, match=message):
         Problem(**kwargs)
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "message"),
+    [
+        ({"extra": 2}, "takes extra rows of xi\\^m only with families of its own"),
+        ({"problem": Problem(Factor(HALF))}, "an earlier site's own problem must have its factor and sides"),
+        ({"families": (Factor(HALF, -4, lift=1),)}, "an extra family needs a real point"),
+    ],
+)
+def test_earlier_site_rejects(kwargs, message):
+    with pytest.raises(ValueError, match=message):
+        Earlier(Factor(-HALF, -3), (1, -1), [0], **kwargs)
 
 
 def test_an_earlier_site_takes_complex_points_off_the_axis_only():
@@ -136,10 +155,19 @@ def test_outside_factors_at_the_site_merge_into_its_own():
         (Problem(Factor(0), HALF, (-1,), outside=(Factor(-1, -9, lift=8), Factor(-2, -30, lift=6))), "boundary"),
         (Problem(Factor(0), 0, (1,), outside=(Factor(-2, -1, lift=12),)), "outside"),
         (Problem(Factor(0), 0, (1,), outside=(Factor(-2, 3, lift=12), Factor(-HALF, -2))), "outside"),
+        (Problem(Factor(-HALF), 0, (1,), family=Factor(HALF, -2)), "outside"),
+        (Problem(Factor(0), 0, (-1,), earlier=EARLIER, family=Factor(HALF, -3)), "boundary"),
+        (Problem(Factor(0), 0, (-1,), earlier=EARLIER, family=Factor(HALF, 2)), "later"),
+        (Problem(Factor(0), 0, (-1,), earlier=(STORED,)), "later"),
     ],
 )
 def test_kinds(problem, kind):
     assert problem.kind == kind
+
+
+def test_a_family_at_the_site_merges_into_its_factor():
+    """The row of a family at the site's own point is the plain site times the family, with its moments."""
+    assert Problem(Factor(-HALF), HALF, (1,), family=Factor(HALF)).key == Problem(Factor(0), HALF, (1,)).key
 
 
 def test_a_grid_end_key_depends_on_the_product_of_the_earlier_factors_only():
@@ -169,3 +197,25 @@ def test_a_later_site_key_holds_the_outside_points_of_its_earlier_sites():
         return Problem(Factor(HALF), 0, (1, -1), earlier=(guard,), outside=(Factor(-HALF, -5),)).key
 
     assert later() != later(Factor(-HALF, -5))
+
+
+def test_a_later_site_key_holds_the_mixed_weights_of_its_earlier_sites():
+    def later(**mixed):
+        e = Earlier(Factor(-HALF, -3), (1, -1), range(-3, 3), **mixed)
+        return Problem(Factor(HALF), 0, (1, -1), earlier=(e,)).key
+
+    family = Factor(HALF, -4)
+    keys = {later(), later(families=(family,)), later(families=(family,), extra=2), later(settled=(family,))}
+    assert len(keys) == 4
+
+
+@pytest.mark.parametrize(
+    ("sides", "earlier", "at"),
+    [((1,), (), -3), ((-1,), EARLIER, -3), ((-1,), EARLIER, 3)],
+    ids=["outside", "boundary", "later"],
+)
+def test_a_row_key_holds_its_family(sides, earlier, at):
+    def row(family):
+        return Problem(Factor(0), 0, sides, earlier, family=family).key
+
+    assert len({row(None), row(Factor(HALF, at)), row(Factor(3 * HALF, at))}) == 3

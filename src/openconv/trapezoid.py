@@ -1,5 +1,8 @@
 """The v1 rule (spec Section 10): the sites of each output, their weights in C, and the points of T."""
 
+import contextlib
+import heapq
+import itertools
 import math
 from array import array
 from dataclasses import dataclass, replace
@@ -15,7 +18,8 @@ from openconv.backends import Curve, Layout, Points, Toeplitz
 from openconv.forms import Form
 from openconv.grids import Log, Uniform
 from openconv.kernels.terms import TOLERANCE, FoldedValue, Kernel, Power, Term, inside
-from openconv.weights import tables
+from openconv.meetings import constant
+from openconv.weights import COUNT, mixed, tables
 from openconv.weights.problem import MAX_LOG_SETS, MAX_LOGS, Earlier, Factor, Problem, check_convergent, summed, tied
 
 if TYPE_CHECKING:
@@ -32,6 +36,7 @@ MAX_GROWTH = 100  # terms over value at the nodes of an output: past 150, kernel
 KINK_REACH = 1.0  # in t: nearer a range end, a kink bends u like (t - t_q)^alpha; farther, the map dominates
 KERNEL, DATA, KINK, END = 0, 1, 2, 3  # the ranks of sites: kernel points, data points, kinks, range ends (spec 9.1)
 CHUNK = 1 << 14  # sites of a group that rule() computes at once: its arrays take a few MB each
+MAX_FAMILIES = 8  # extra families of a data form, mirror images included: each adds rows to the absorbers
 
 type Declared = tuple[Power, bool]  # a factor, and whether the kernel declares it (else the data form)
 type Point = tuple[Fraction, Fraction]  # a position in steps and a lift off the axis in steps, 0 for real points
@@ -40,10 +45,12 @@ type Done = tuple[Place, tuple[int, ...], tuple[int, ...], list[Place]]  # a sit
 
 @dataclass(frozen=True)
 class Rule:
-    """T as points for a backend and C as a sparse matrix: the result is T f + C f (spec Section 10)."""
+    """T as points for a backend and C as a sparse matrix: the result is T f + C f (spec Section 10). The samples on
+    the void nodes, the nodes of extra families of the data not 0 there in floats, take no weight (spec 9.4)."""
 
     points: Points
     corrections: sparse.csr_array
+    void: tuple[int, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -100,6 +107,9 @@ class Site:
     held: tuple[Place, ...]  # in W: the site, the earlier sites and the outside points it holds
     loose: tuple[Power, ...]  # in u: the later sites, the other outside points and the far points
     data: tuple[Power, ...]  # the data factors in u, which a site of every term takes
+    families: tuple[Factor, ...] = ()  # an absorber's extra families, in steps from the site (spec 9.4)
+    settled: tuple[Factor, ...] = ()  # those of the earlier absorbers, which its weights keep exact
+    extra: int = 0  # an absorber's rows of xi^m past the order, which keep it off the error of the smooth part
 
 
 class Chunk(NamedTuple):
@@ -118,6 +128,7 @@ class Group:
 
     def __init__(self, site: Site, *, rows: bool) -> None:
         self.term, self.offsets, self.problem, self.rows = site.term, site.offsets, site.problem, rows
+        self.families, self.settled, self.extra = site.families, site.settled, site.extra
         self.p = sum(float(q.factor.alpha) for q in site.held)
         self.held = tuple((float(q.factor.alpha), bool(q.factor.lift)) for q in site.held if q.factor.alpha)
         self.logged = tuple(bool(f.lift) for f in site.problem.logged)
@@ -169,14 +180,17 @@ class Sites:
         first: int = 0,
         start: Fraction = Fraction(0),
         images: int | None = None,
+        sampled: np.ndarray | None = None,
     ) -> None:
-        """Parity (spec 7): the outputs from node first on, the summed range from start in steps, and the image terms
-        of a folded kernel from index images on."""
+        """Parity (spec 7): the outputs from node first on, the summed range from start in steps, the image terms of a
+        folded kernel from index images on, and the r of the sample on each node, grid.r unless the grid is mirrored."""
         self.data = Form() if data is None else data
         self.result = Form() if result is None else result
-        if self.data.extra:
-            raise NotImplementedError("extra families of the data arrive in M5")
+        self.extra = extra_families(self.data.extra)
+        # exponents of k or more need no rows, but at order 0 an infinite family still needs its convergence check
+        self.mixing = [p for p in self.extra if Factor(p.alpha).alpha < order or family(p, Fraction(0)).singular]
         self.kernel, self.grid, self.order = kernel, grid, order
+        self.sampled = grid.r if sampled is None else sampled
         self.theta = theta
         self.shift, self.lattice = exact_shift(theta)
         self.other = "0" if self.shift == Fraction(1, 2) else "0.5"  # the output shift that hints suggest
@@ -189,7 +203,11 @@ class Sites:
         self.affine = isinstance(grid, Uniform)  # where r is affine in t, a kink is a polynomial in t too
         data_factors = [(p, False) for p in self.data.factors]
         self.declared = [[(p, True) for p in term.factors] + data_factors for term in kernel.terms]
-        self.located = {p: self.locate(p) for p in dict.fromkeys(p for d in self.declared for p, _ in d)}
+        powers = [*(p for d in self.declared for p, _ in d), *self.mixing]
+        self.located = {p: self.locate(p) for p in dict.fromkeys(powers)}
+        self.void: set[int] = set()  # nodes of extra families that the samples hold off 0: execute zeroes them
+        self.messages: list[str] = []  # warnings for the plan: mixed weights that lose digits to the samples' noise
+        self.loud: list[tuple[float, float, float, int]] = []  # per chunk past GUARD: top weight, r, y, absorbers
         self.found: list[Site] = []  # the sites of the output in planning, which keep() then stores in groups
         self.groups: dict[tuple[object, ...], Group] = {}
         self.count = 0  # the sites stored, numbered in the order that rule() and its errors follow
@@ -264,6 +282,7 @@ class Sites:
         """Finds the sites of output i, and returns the nodes that T leaves out for it (spec 10, steps 5 and 7)."""
         n, x_y = self.grid.n, self.at(i)
         at, distant = self.positions(i)
+        self.void |= self.unread(i, at)
         real = [x for x, lift in filter(None, at.values()) if not lift]
         left = {int(x) for x in self.ends if x.denominator == 1}
         left |= {int(x) for x in real if x.denominator == 1 and 0 <= x < n}
@@ -281,6 +300,28 @@ class Sites:
             self.term(i, index, (at, distant), kinks, left)
         self.keep(self.merge(i, self.found))
         return left
+
+    def unread(self, i: int, at: dict[Power, Point | None]) -> set[int]:
+        """The nodes of mixing families whose samples execute zeroes: all but those where the family is 0 in floats,
+        with a positive exponent, no log and its point on the r of the sample to the last bit (spec 7, 9.4)."""
+        out = set()
+        for p in self.mixing:
+            point = at[p]
+            if point is None or point[1] or point[0].denominator != 1 or not 0 <= point[0] < self.grid.n:
+                continue
+            j = int(point[0])
+            if p.alpha <= 0 or p.logs or complex(self.located[p][0][i]) != complex(self.sampled[j]):
+                out.add(j)  # infinite, nan for 0 times a log, or off by the snap: the sample is no smooth value
+        return out
+
+    def families(self, at: dict[Power, Point | None]) -> dict[Fraction, tuple[Factor, ...]]:
+        """The mixing families of the data by their position in steps, where it is near (spec 9.4)."""
+        out: dict[Fraction, tuple[Factor, ...]] = {}
+        for p in self.mixing:
+            point = at[p]
+            if point is not None and not point[1]:
+                out[point[0]] = (*out.get(point[0], ()), family(p, point[0]))
+        return out
 
     def span(self, term: Term, x_y: Fraction) -> tuple[Fraction, Fraction]:
         """The summed range of a term in steps: the grid, cut at the output by the term's support."""
@@ -347,7 +388,11 @@ class Sites:
         far, remote = self.remote(i, far, distant)
         real = {x: group for (x, lift), group in groups.items() if not lift}
         places = {x: self.place(i, x, group, kink=x in kinks) for x, group in real.items()}
-        if self.skips(i, index, real, places, (lo, hi)):
+        families = self.families(at)
+        meeting = {
+            x: [*real.get(x, []), *((p, False) for p in self.mixing if at[p] == (x, False))] for x in {*real, *families}
+        }
+        if self.skips(i, index, meeting, places, (lo, hi), families=families):
             return
         pairs = [self.place(i, x, group, lift=lift) for (x, lift), group in groups.items() if lift]
         outer: list[Place] = []
@@ -359,14 +404,23 @@ class Sites:
             host = places[j] if j in places else self.place(i, j, [])
             places[j] = replace(host, rank=min(host.rank, pair.rank), pairs=(*host.pairs, pair))
         for j in sorted(left):
-            if j in places or not lo <= j <= hi:
+            if j in places or j in self.void or not lo <= j <= hi:
                 continue
             if self.order == 0:
                 self.nodes.append((i, j, index, 0.5 if j in (lo, hi) else 1.0))
-            elif lo < j < hi:
+            elif lo < j < hi and j not in families:  # the absorber on a family's node takes its weight
                 self.nodes.append((i, j, index, 1.0))
         if self.order:
-            self.correct(i, index, (lo, hi), places, lifted=tuple(outer), far=tuple(far), distant=remote)
+            self.correct(
+                i,
+                index,
+                (lo, hi),
+                places,
+                lifted=tuple(outer),
+                far=tuple(far),
+                distant=remote,
+                families=families,
+            )
 
     def remote(
         self,
@@ -391,6 +445,7 @@ class Sites:
         lifted: tuple[Place, ...],
         far: tuple[Declared, ...],
         distant: tuple[Place, ...],
+        families: dict[Fraction, tuple[Factor, ...]],
     ) -> None:
         """The sites of one term in the order of spec 9.1, each with its problem, stencil and split of the factors.
 
@@ -398,17 +453,29 @@ class Sites:
         range end with outside points beyond it that are no kinks in t is a guard: its site comes first and holds them.
         """
         lo, hi = span
+        avoid = far_sides([x for x in families if not lo < x < hi], span, self.grid.n)
         inner = [p for x, p in places.items() if lo <= x <= hi]
         inner += [self.place(i, x, []) for x in span if x not in places]
         outer = [p for x, p in places.items() if not lo <= x <= hi and not p.factor.trivial] + list(lifted)
         every = [q for p in (*places.values(), *lifted, *distant) for q in p.flat]
         guards = {x for x in span if any(not (self.affine and bends(q)) and (q.x < lo) == (x == lo) for q in outer)}
         while True:  # a kink within a stencil makes the range end beyond it a guard, and the sites start over
-            found = self.layout(i, index, span, (inner, outer, every), guards=guards, far=far, distant=distant)
+            found = self.layout(
+                i,
+                index,
+                span,
+                (inner, outer, every),
+                guards=guards,
+                far=far,
+                distant=distant,
+                avoid=avoid,
+            )
             if isinstance(found, Fraction):
                 guards.add(found)
                 continue
             self.found += found
+            if families:  # the absorbers of the extra families come after the usual sites (spec 9.4)
+                self.found += self.absorbers(i, index, span, (found, outer, every), families, far=far, distant=distant)
             return
 
     def layout(  # noqa: PLR0913
@@ -421,6 +488,7 @@ class Sites:
         guards: set[Fraction],
         far: tuple[Declared, ...],
         distant: tuple[Place, ...],
+        avoid: frozenset[int],
     ) -> list[Site] | Fraction:
         """The sites of one term with the guards first, or the range end that must guard a kink within a stencil.
 
@@ -442,12 +510,12 @@ class Sites:
             end = place.rank == END and place.x not in guards
             near = self.near(place, on, span, distant) if len(on) == 1 else []
             if end:
-                held = self.end_held(i, place, on, earlier, (outer, beyond, later, near))
+                held = self.end_held(i, place, on, earlier, (outer, beyond, later, near), avoid=avoid)
             else:
                 held = [*beyond, *near]
                 held += [q for *_, h in earlier for q in h if q in distant and q not in held]
             loose = [q for q in outer if q not in held] + later + [q for q in distant if q not in held]
-            base, offsets = self.stencil(i, place, singular(loose))
+            base, offsets = self.stencil(i, place, singular(loose) | self.void, avoid)
             hull = (base + offsets[0], base + offsets[-1])
             for q in (q for q in outer if q not in held and spoils(q, hull)):
                 guard = lo if q.x < lo else hi
@@ -480,13 +548,7 @@ class Sites:
             ]
             own, pairs = place.factor.moved(place.x), moved(place.pairs, place.x)
             problem = Problem(own, (-place.x) % 1, on, before, moved(held, place.x), lifted=pairs)
-            sets = math.prod(f.logs + 1 for f in problem.logged)
-            if sets > MAX_LOG_SETS:
-                raise ValueError(
-                    f"the site at r = {place.sigma:.6g} (y = {self.y[i]:.6g}) holds points with"
-                    f" {tuple(f.logs for f in problem.logged)} log factors, whose weights take {sets} sets, but a site"
-                    f" takes at most {MAX_LOG_SETS}",
-                )
+            self.check_sets(i, place, problem)
             done.append((place, on, offsets, held))
             mine = (*place.flat, *(p for q, *_ in earlier for p in q.flat), *held)
             data = [q.power(q.data) for q in every if q not in (*mine, *kept) and not q.data.trivial]
@@ -494,6 +556,136 @@ class Sites:
             loose_powers = (*(p.power() for q in loose for p in q.flat if not p.factor.trivial), *(p for p, _ in far))
             out.append(Site(i, index, problem, base, offsets, mine, loose_powers, tuple(data)))
         return out
+
+    def check_sets(self, i: int, place: Place, problem: Problem) -> None:
+        """A site's weights take one set per tuple of log powers of the factors it holds: at most MAX_LOG_SETS."""
+        sets = math.prod(f.logs + 1 for f in problem.logged)
+        if sets > MAX_LOG_SETS:
+            raise ValueError(
+                f"the site at r = {place.sigma:.6g} (y = {self.y[i]:.6g}) holds points with"
+                f" {tuple(f.logs for f in problem.logged)} log factors, whose weights take {sets} sets, but a site"
+                f" takes at most {MAX_LOG_SETS}",
+            )
+
+    def absorbers(  # noqa: PLR0913
+        self,
+        i: int,
+        index: int,
+        span: tuple[Fraction, Fraction],
+        points: tuple[list[Site], list[Place], list[Place]],
+        families: dict[Fraction, tuple[Factor, ...]],
+        *,
+        far: tuple[Declared, ...],
+        distant: tuple[Place, ...],
+    ) -> list[Site]:
+        """The absorbers of one term after its usual sites, which hold every point the usual sites hold: each makes the
+        whole rule exact for its families and keeps it exact for the earlier ones (spec 9.4)."""
+        usual, outer, every = points
+        lo, hi = span
+        outside = [x for x in families if not lo < x < hi]
+        held = [*outer, *(q for q in distant if any(q in s.held for s in usual))]
+        loose = [q for q in distant if q not in held]
+        sites = [p for s in usual for p in s.held[0].flat]
+        data = [q.power(q.data) for q in every if q not in (*sites, *held) and not q.data.trivial]
+        data += [p for p, kernel in far if not kernel]
+        powers = (*(p.power() for q in loose for p in q.flat if not p.factor.trivial), *(p for p, _ in far))
+        out: list[Site] = []
+        done: list[tuple[Fraction, Problem, tuple[int, ...], tuple[Factor, ...], tuple[Factor, ...], int]] = []
+        absorbed: tuple[Factor, ...] = ()
+        for x, own in stations(families, span):
+            mine, settled = own, absorbed
+            if x.denominator == 1 and lo < x < hi:  # its node, left to it, holds samples of the earlier families too
+                mine, settled = (*absorbed, *own), ()
+            absorbed += own
+            on = sides(x, *span)
+            place = replace(self.place(i, x, []), rank=DATA)
+            covered = {f.at for f in (*mine, *settled)}  # the far sides of the others spoil its rows
+            avoid = far_sides([y for y in outside if y not in covered], span, self.grid.n)
+            bad = singular(loose) | self.void
+            more = mixed.EXTRA if all(abs(f.at - x) < 1 for f in own) else 0  # rows past k for families within a step
+            base, offsets, extra = self.wide(i, place, on, (*mine, *settled), bad, avoid=avoid, extra=more)
+            if extra and not all(base + offsets[0] <= f.at <= base + offsets[-1] for f in own):  # and on the stencil
+                base, offsets, extra = self.wide(i, place, on, (*mine, *settled), bad, avoid=avoid)
+            earlier = [Earlier.of(s.problem, s.held[0].x - x, s.offsets, len(s.offsets)) for s in usual]
+            earlier += [
+                Earlier.of(
+                    p,
+                    b - x,
+                    o,
+                    self.order,
+                    families=[f.moved(x) for f in fs],
+                    settled=[f.moved(x) for f in ss],
+                    extra=e,
+                )
+                for b, p, o, fs, ss, e in done
+            ]
+            problem = Problem(Factor(0), (-x) % 1, on, earlier, moved(held, x))
+            self.check_sets(i, place, problem)
+            done.append((x, problem, offsets, mine, settled, extra))
+            relative = tuple(f.moved(x) for f in mine), tuple(f.moved(x) for f in settled)
+            out.append(
+                Site(i, index, problem, base, offsets, (place, *sites, *held), powers, tuple(data), *relative, extra),
+            )
+        return out
+
+    def wide(  # noqa: PLR0913
+        self,
+        i: int,
+        place: Place,
+        on: tuple[int, ...],
+        families: tuple[Factor, ...],
+        bad: set[int],
+        *,
+        avoid: frozenset[int] = frozenset(),
+        extra: int = 0,
+    ) -> tuple[int, tuple[int, ...], int]:
+        """The stencil of an absorber and its rows of xi^m past the order (spec 9.4): with the extra rows, off the nodes
+        in avoid and at the measured width where the grid leaves room, giving up the rows, avoid and width in turn."""
+        first = (mixed.END if len(on) == 1 else mixed.LINE)[self.order]  # the width of check U, then the wider ones
+        full = tuple(w for w in mixed.WIDTHS if w >= first)
+        narrow = tuple(w for w in reversed(mixed.WIDTHS) if w < first)  # widest first: their weights grow
+        tries = ((extra, avoid, full), (0, avoid, full), (0, frozenset(), full), (0, frozenset(), narrow))
+        *tries, last = (t for t in dict.fromkeys(tries) if t[2])
+        for more, off, widths in tries:
+            with contextlib.suppress(ValueError):
+                return (*self.nearest(i, place, families, bad | off, extra=more, widths=widths), more)
+        more, off, widths = last
+        return (*self.nearest(i, place, families, bad | off, extra=more, widths=widths), more)
+
+    def nearest(  # noqa: PLR0913
+        self,
+        i: int,
+        place: Place,
+        families: tuple[Factor, ...],
+        bad: set[int],
+        *,
+        extra: int,
+        widths: tuple[float, ...],
+    ) -> tuple[int, tuple[int, ...]]:
+        """The nearest free nodes on both sides of an absorber, a width times as many as the conditions on them: the
+        first of the widths with room on the grid whose system is regular (spec 9.4)."""
+        k, n, base, theta = self.order, self.grid.n, math.ceil(place.x), (-place.x) % 1
+        moved_families = [f.moved(place.x) for f in families]
+        short = None  # the nodes that the last width without room needs, and the free ones
+        for width in widths:
+            size, offsets = k + extra, []
+            while len(offsets) < size:
+                free = (j for j in preferred(theta, base, n) if base + j not in bad)
+                offsets = list(itertools.islice(free, size))
+                if len(offsets) < size:
+                    break
+                size = mixed.size(moved_families, k, [j + theta for j in offsets], width, extra)
+            if len(offsets) < size:
+                short = (size, len(offsets))
+            elif width > 1 or not mixed.singular(moved_families, k, [j + theta for j in sorted(offsets)], extra):
+                return base, tuple(sorted(offsets))
+        where = f"the absorber at r = {place.sigma:.6g} (y = {self.y[i]:.6g})"
+        if short is not None:
+            raise ValueError(
+                f"{where} takes extra families of the data, whose weights need {short[0]} nodes, but the grid has"
+                f" {short[1]} free ones: a lower order, fewer families or more nodes",
+            )
+        raise ValueError(f"{where} finds no stencil for the extra families")  # square only up to order 5
 
     def near(
         self,
@@ -512,13 +704,15 @@ class Sites:
             if on[0] * (q.x - place.x) <= hi - lo and math.hypot(q.x - place.x, q.factor.lift) < self.end_reach
         ]
 
-    def end_held(
+    def end_held(  # noqa: PLR0913
         self,
         i: int,
         place: Place,
         on: tuple[int, ...],
         earlier: list[Done],
         points: tuple[list[Place], list[Place], list[Place], list[Place]],
+        *,
+        avoid: frozenset[int],
     ) -> list[Place]:
         """The outside points that a range end other than a guard holds: without earlier sites those off its summed
         side, those beyond its summed range within its stencil or, on mapped grids, kinks within KINK_REACH (spec 9.1),
@@ -526,7 +720,8 @@ class Sites:
         outer, beyond, later, near = points
         a, b = summed(on, [])
         plain = [] if any(not q.trivial for q, *_ in earlier) else [q for q in outer if not a <= q.x - place.x <= b]
-        base, offsets = self.stencil(i, place, singular([q for q in outer if q not in plain] + later))
+        bad = singular([q for q in outer if q not in plain] + later) | self.void
+        base, offsets = self.stencil(i, place, bad, avoid)
         hull = (base + offsets[0], base + offsets[-1])
         kinks = [] if self.affine else [q for q in beyond if bends(q) and abs(q.x - place.x) * self.grid.h < KINK_REACH]
         held = plain + [q for q in beyond if q not in plain and (spoils(q, hull) or q in kinks)] + near
@@ -543,10 +738,10 @@ class Sites:
         count = len(self.kernel.terms)
         if count == 1 and self.kernel.value is None:
             return sites
-        groups: dict[Fraction, list[int]] = {}
-        for number, site in enumerate(sites):
+        groups: dict[tuple[object, ...], list[int]] = {}
+        for number, site in enumerate(sites):  # absorbers merge with absorbers only
             if site.held[0].rank in (DATA, END):
-                groups.setdefault(site.held[0].x, []).append(number)
+                groups.setdefault((site.held[0].x, site.families, site.settled, site.extra), []).append(number)
         gone: set[int] = set()
         joined: list[Site] = []
         for group in groups.values():
@@ -562,9 +757,10 @@ class Sites:
     def keep(self, sites: list[Site]) -> None:
         """Stores the sites of an output in the groups that rule() computes at once, numbered in order (spec 10)."""
         for site in sites:
-            family = tables.family(site.problem)
+            family = None if site.families else tables.family(site.problem)
             shared, points = split(site)
             key = (site.term, site.offsets, site.problem.key if family is None else family, shared)
+            key += (site.families, site.settled, site.extra)
             if key not in self.groups:
                 self.groups[key] = Group(site, rows=family is not None)
             gap = 0.0 if family is None else float(tables.gap(site.problem))
@@ -577,35 +773,40 @@ class Sites:
         supports = {self.kernel.support, *(self.kernel.support_of(t) for t in self.kernel.terms)}
         return all(bool(np.all(inside(s, y, r))) for s in supports)
 
-    def skips(
+    def skips(  # noqa: PLR0913
         self,
         i: int,
         index: int,
         groups: dict[Fraction, list[Declared]],
         places: dict[Fraction, Place],
         span: tuple[Fraction, Fraction],
+        *,
+        families: dict[Fraction, tuple[Factor, ...]],
     ) -> bool:
-        """Whether a term that diverges at output i adds nothing there, its coefficient being zero (spec 10).
+        """Whether a term that diverges at output i adds nothing there, its coefficient being zero (spec 10). Each extra
+        family of the data must converge with the factors at its point too (spec 9.4).
 
         Where it diverges and adds something, it raises, with a shift where one helps (spec 13).
         """
         lo, hi = span
-        for x, place in places.items():
-            on = sides(x, lo, hi)
-            if not lo <= x <= hi or converges(place.factor, on):
+        for x, declared in groups.items():
+            place, on = places[x] if x in places else self.place(i, x, []), sides(x, lo, hi)
+            products = (place.factor, *(place.factor.merged(f) for f in families.get(x, ())))
+            total = next((f for f in products if not converges(f, on)), None)
+            if not lo <= x <= hi or total is None:
                 continue
             if self.vanishes(i, index, span):
                 return True
             hint = ""
-            alone = all(converges(Factor(p.alpha, odd=p.odd), on) for p, _ in groups[x])
+            alone = all(converges(Factor(p.alpha, odd=p.odd), on) for p, _ in declared)
             move = f": an output_shift such as output_shift={self.other} moves the outputs off the points"
-            if all(kernel for _, kernel in groups[x]):
+            if all(kernel for _, kernel in declared):
                 m = math.floor(-1 - place.factor.alpha) + 1
                 move += (
                     ", or, if the data vanish there, a declared zero such as"
                     f" data=oc.Form(oc.power({m}, at={place.sigma + 0.0:.6g})) makes it converge"
                 )
-            if x == self.at(i) and len(groups[x]) > 1 and alone:  # the points meet only at the output
+            if x == self.at(i) and len(declared) > 1 and alone:  # the points meet only at the output
                 hint = move
             elif (
                 x == self.at(i)
@@ -614,16 +815,16 @@ class Sites:
                 and converges(place.factor, (1, -1))
             ):
                 hint = self.end_hint(place)
-            elif x == self.at(i) and self.leaves(i, index, groups[x]):
+            elif x == self.at(i) and self.leaves(i, index, declared):
                 hint = move
-            note = ""
+            note = "" if total is place.factor else " with an extra family of the data"
             if self.images is not None and index >= self.images:
-                note = f": parity mirrors the kernel's point at r = {-place.sigma + 0.0:.6g} there"
+                note += f": parity mirrors the kernel's point at r = {-place.sigma + 0.0:.6g} there"
             elif self.first and place.sigma.real < 0:  # outputs from a later node: the full line of parity
-                note = ": parity sums over the full line, r < 0 included"
+                note += ": parity sums over the full line, r < 0 included"
             raise ValueError(
                 f"the integral diverges at y = {self.y[i]:.6g}: the exponents at r = {place.sigma + 0.0:.6g}"
-                f" add up to {float(place.factor.alpha):g}{note}{hint}",
+                f" add up to {float(total.alpha):g}{note}{hint}",
             )
         return False
 
@@ -674,13 +875,30 @@ class Sites:
         with np.errstate(all="ignore"):
             return bool(np.all(self.kernel.terms[index].coefficient_at(self.y[i], r) == 0))
 
-    def stencil(self, i: int, place: Place, bad: set[int]) -> tuple[int, tuple[int, ...]]:
+    def stencil(
+        self,
+        i: int,
+        place: Place,
+        bad: set[int],
+        avoid: frozenset[int] = frozenset(),
+    ) -> tuple[int, tuple[int, ...]]:
         """The node at or right of the site, and k nodes around it inside the grid as offsets from it (spec 9.1).
 
-        A node on a point in u whose factor is infinite gives way to the next free node past the other end.
+        A node on a point in u whose factor is infinite gives way to the next free node past the other end, and so
+        does one in avoid, unless the grid then has too few nodes (spec 9.4).
         """
-        k, n = self.order, self.grid.n
+        if avoid:
+            with contextlib.suppress(ValueError):
+                return self.stencil(i, place, bad | avoid)
         base = math.ceil(place.x)
+        if place.x == base and base in self.void:  # off its own node, two more nodes keep its error near the plain one
+            with contextlib.suppress(ValueError):
+                return self.around(i, place, bad, min(self.order + mixed.EXTRA, COUNT - 1))
+        return self.around(i, place, bad, self.order)
+
+    def around(self, i: int, place: Place, bad: set[int], k: int) -> tuple[int, tuple[int, ...]]:
+        """The node at or right of the site, and k free nodes around it inside the grid as offsets from it."""
+        n, base = self.grid.n, math.ceil(place.x)
         first = min(max(base - (k - 1) // 2, 0), n - k)
         nodes = list(range(first, first + k))
         for j in [j for j in nodes if j in bad]:
@@ -701,8 +919,11 @@ class Sites:
         return list({g.problem.key: g.problem for g in self.groups.values()}.values())
 
     def needed(self) -> list[Problem]:
-        """The problems whose moments rule() loads, for prefetch (spec 9.5)."""
-        return list({q.key: q for p in self.problems() for q in tables.needed(p)}.values())
+        """The problems whose moments rule() loads, for prefetch (spec 9.5): absorbers take those of their rows."""
+        out = {q.key: q for g in self.groups.values() if not g.families for q in tables.needed(g.problem)}
+        for g in (g for g in self.groups.values() if g.families):
+            out |= {q.key: q for q in mixed.needed(g.problem, g.families, g.offsets, self.order, g.settled)}
+        return list(out.values())
 
     def smooth(self, group: Group, chunk: Chunk) -> np.ndarray:
         """u without the data at the stencil nodes of a chunk of sites: coefficient, distortion, loose factors, phi' and
@@ -870,19 +1091,15 @@ class Sites:
             _, i, j, index = min(bad, key=lambda b: b[0])
             raise self.not_finite(int(i), int(j), None if index is None else self.kernel.terms[index])
         rows, cols, vals = ([a] for a in self.limited)
-        solved: dict[tuple[str, tuple[int, ...]], dict[tuple[int, ...], np.ndarray]] = {}
+        solved: dict[tuple[object, ...], dict[tuple[int, ...], np.ndarray]] = {}
         for (group, chunk), u in zip(chunks, smooth, strict=True):
-            key = (group.problem.key, group.offsets)
-            if group.rows:
-                sets = tables.batch(group.problem, chunk.gap, group.offsets, self.order)
-            elif key in solved:
-                sets = solved[key]
-            else:
-                sets = solved[key] = tables.weights(group.problem, group.offsets, self.order)
+            sets = self.weights(group, chunk, solved)
             _, i, j = entries([chunk])
             rows.append(i)
             cols.append(j)
             vals.append((h ** (1 + group.p) * self.logs(group, chunk, sets) * u).ravel())
+        if self.loud:
+            self.messages.append(loudest(self.loud))
         for term, (i, j, share) in plain:
             y, r = self.y[i], grid.r[j]
             with np.errstate(divide="ignore", over="ignore", invalid="ignore"):
@@ -920,7 +1137,43 @@ class Sites:
             toeplitz=self.toeplitz(weights, curves),
             support=supports.pop() if len(supports) == 1 else "all",
         )
-        return Rule(points, corrections.tocsr())
+        return Rule(points, corrections.tocsr(), tuple(sorted(self.void)))
+
+    def weights(
+        self,
+        group: Group,
+        chunk: Chunk,
+        solved: dict[tuple[object, ...], dict[tuple[int, ...], np.ndarray]],
+    ) -> dict[tuple[int, ...], np.ndarray]:
+        """The weight sets of a chunk of sites: from rows for a family of problems, else once per problem and stencil,
+        mixed for an absorber (spec 9.4)."""
+        if group.rows:
+            return tables.batch(group.problem, chunk.gap, group.offsets, len(group.offsets))
+        key = (group.problem.key, group.offsets, group.families, group.settled, group.extra)
+        if key not in solved:
+            if group.families:
+                solved[key] = mixed.weights(
+                    group.problem,
+                    group.families,
+                    group.offsets,
+                    self.order,
+                    group.settled,
+                    extra=group.extra,
+                )
+            else:
+                solved[key] = tables.weights(group.problem, group.offsets)
+        if group.families:  # each chunk, also one whose weights an earlier chunk solved
+            self.guard(group, chunk, solved[key])
+        return solved[key]
+
+    def guard(self, group: Group, chunk: Chunk, sets: dict[tuple[int, ...], np.ndarray]) -> None:
+        """Notes the absorbers of a chunk whose mixed weights pass GUARD: they take that many times the rounding of the
+        samples (spec 9.4)."""
+        top = max(float(np.abs(w).max()) for w in sets.values())
+        if top > mixed.GUARD:
+            x = chunk.nodes[0, 0] - group.offsets[0] - float(group.problem.theta)  # the absorber, in steps
+            r, y = float(self.grid.map.phi(np.asarray(self.grid.t0 + x * self.grid.h))), self.y[chunk.output[0]]
+            self.loud.append((top, r, float(y), len(chunk.number)))
 
     def plain(self) -> list[tuple[Term | None, tuple[np.ndarray, np.ndarray, np.ndarray]]]:
         """The left-out nodes where C adds the plain rule: outputs, nodes and shares, per term or for all at once.
@@ -1010,6 +1263,82 @@ def polynomial(p: Power) -> bool:
     return p.logs == 0 and p.alpha >= 0 and float(p.alpha).is_integer() and (int(p.alpha) % 2 == 1) == p.odd
 
 
+def extra_families(extra: Sequence[Power]) -> list[Power]:
+    """The extra families of a data form (spec 8), each once: at real points, of no odd version, and none that is a
+    polynomial in r, which the smooth part of the data holds."""
+    if len(extra) > MAX_FAMILIES:
+        raise ValueError(
+            f"a data form takes at most {MAX_FAMILIES} extra families, with their mirror images under parity, got"
+            f" {len(extra)}",
+        )
+    for p in extra:
+        z = constant(p)
+        if z.imag != 0:
+            raise NotImplementedError(f"extra families need real points, got r = {z:.6g}")
+        if p.odd:
+            raise NotImplementedError(
+                f"extra families have no odd version: |r - a|^g sign(r - a) is (r - a) |r - a|^(g - 1), so"
+                f" power({p.alpha - 1:g}, at={z.real:.6g}) declares it, with the smooth part times r - a",
+            )
+        if polynomial(p):
+            raise ValueError(
+                f"the extra family with exponent {p.alpha:g} at r = {z.real:.6g} is a polynomial in r, which the"
+                " smooth part of the data holds: leave it out",
+            )
+    return list(dict.fromkeys(extra))
+
+
+def loudest(loud: list[tuple[float, float, float, int]]) -> str:
+    """The warning where mixed weights pass GUARD: the largest, and how many more absorbers do (spec 9.4)."""
+    top, r, y, _ = max(loud)
+    count = sum(c for *_, c in loud) - 1
+    more = f", and those of {count} more absorbers pass {mixed.GUARD:g}" if count else ""
+    return (
+        f"the mixed weights of the absorber at r = {r:.6g} (y = {y:.6g}) reach {top:.3g}, so the extra families lose up"
+        f" to {math.log10(top):.0f} digits to the rounding of the samples{more}: a lower order loses fewer"
+    )
+
+
+def family(p: Power, x: Fraction) -> Factor:
+    """An extra family as a factor at x steps."""
+    return Factor(p.alpha, x, p.logs)
+
+
+def stations(
+    families: dict[Fraction, tuple[Factor, ...]],
+    span: tuple[Fraction, Fraction],
+) -> list[tuple[Fraction, tuple[Factor, ...]]]:
+    """The absorbers of a term in order, each with its families: one at each family in the range by position, then one
+    at each range end for those beyond it (spec 9.4)."""
+    lo, hi = span
+    ordered = sorted(families.items())
+    behind = tuple(f for x, fs in ordered if x <= lo for f in fs)
+    past = tuple(f for x, fs in ordered if x >= hi for f in fs)
+    return [(x, fs) for x, fs in ordered if lo < x < hi] + [(end, fs) for end, fs in ((lo, behind), (hi, past)) if fs]
+
+
+def preferred(theta: Fraction, base: int, n: int) -> Iterator[int]:
+    """The offsets from base in the order absorbers take them, inside the grid: nearest first on both sides of the
+    site, the right one on a tie. At a range end too, as the data goes on past it (spec 9.4)."""
+    lo, hi = -base, n - 1 - base
+    right = ((j + theta, 0, j) for j in range(hi + 1))
+    left = ((-j - theta, 1, j) for j in range(-1, lo - 1, -1))
+    yield from (j for *_, j in heapq.merge(right, left))
+
+
+def far_sides(points: Sequence[Fraction], span: tuple[Fraction, Fraction], n: int) -> frozenset[int]:
+    """The nodes on the far side of each point outside the range, its own node included, which stencils keep off: a
+    stencil that straddles such a point leaves residues that the absorbers take only with large weights (spec 9.4)."""
+    lo, hi = span
+    out: set[int] = set()
+    for x in points:
+        if x >= hi:
+            out.update(range(math.ceil(x) if x > hi else math.floor(x) + 1, n))
+        else:
+            out.update(range(math.floor(x) + 1 if x < lo else math.ceil(x)))
+    return frozenset(out)
+
+
 def grouped(
     declared: list[Declared],
     at: dict[Power, Point | None],
@@ -1095,8 +1424,10 @@ def entries(chunks: list[Chunk]) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
 
 
 def shape(site: Site) -> tuple[object, ...]:
-    """What the sites of the terms at one place share when they merge: problem, stencil and the points they hold."""
-    return (site.problem.key, site.base, site.offsets, tuple((q.x, q.factor, q.data, q.rank) for q in site.held))
+    """What the sites of the terms at one place share when they merge: problem, stencil, families and the points they
+    hold."""
+    held = tuple((q.x, q.factor, q.data, q.rank) for q in site.held)
+    return (site.problem.key, site.base, site.offsets, site.families, site.settled, site.extra, held)
 
 
 def curve(m: Map, p: Power, s: np.ndarray) -> np.ndarray:

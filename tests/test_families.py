@@ -1,0 +1,189 @@
+"""Extra families of the data (spec 9.4): data S (f_0 + R f_1) with R = |r - a|^g log|r - a|^l, summed with mixed
+weights, through Conv."""
+
+import mpmath as mp
+import numpy as np
+import pytest
+
+import openconv as oc
+from openconv.kernels import builtin, power
+
+GRID = oc.grids.Uniform(h=0.05, n=21)
+FINE = oc.grids.Uniform(h=0.025, n=41)
+NODE = float(GRID.r[7])  # 0.35 lies 5.5e-17 off it
+EARLY, LATE = float(FINE.r[14]), float(FINE.r[26])  # nodes of FINE at 0.35 and 0.65
+P = (0.3, -1.2, 0.8, 2.0, -0.7, 0.4)  # f_0 of degree 5 and f_1 of degree 2: order 6 sums both exactly
+Q = (0.5, 0.9, -0.6)
+RUNNING = builtin.running_integral()
+ABEL = builtin.abel()
+RIEMANN = oc.Kernel(oc.Term(1.0, power(-0.5, at=lambda y: y)), support="r < y")
+
+
+def poly(r, c):
+    return sum(a * r**m for m, a in enumerate(c))
+
+
+def family(r, g, a, logs=0):
+    """R at an mpf r: infinite on its point for g <= 0, and 0 there for g > 0, whose power cancels the log."""
+    d = abs(r - a)
+    if d == 0:
+        return mp.inf if g <= 0 else mp.mpf(0)
+    return d**g * mp.log(d) ** logs
+
+
+def data(*families):
+    """f_0 + R f_1 for each family (g, a) or (g, a, logs), at an mpf r."""
+    return lambda r: poly(r, P) + sum(family(r, *f) * poly(r, Q) for f in families)
+
+
+def declared(g, a, logs=0):
+    return power(g, at=a, logs=logs)
+
+
+def samples(f, grid):
+    """f on the nodes at 30 digits, rounded to floats: inf where f is infinite."""
+    with mp.workdps(30):
+        values = [f(mp.mpf(float(x))) for x in grid.r]
+    return np.array([float(v) if mp.isfinite(v) else np.inf for v in values])
+
+
+def quad(integrand, lo, hi, breaks):
+    """The integral at 30 digits, split at the breaks: tanh-sinh nodes that round onto a singular end add nothing."""
+    if lo >= hi:
+        return 0.0
+
+    def finite(r):
+        v = integrand(r)
+        return v if mp.isfinite(v) else mp.mpf(0)
+
+    with mp.workdps(30):
+        return float(mp.quad(finite, sorted({lo, hi, *(b for b in breaks if lo < b < hi)})))
+
+
+def running(f, y, breaks):
+    return quad(f, 0.0, min(y, 1.0), breaks)
+
+
+def abel(f, y, breaks):
+    return quad(lambda r: 2 * r * f(r) / mp.sqrt(r * r - y * y), y, 1.0, breaks)
+
+
+def riemann(f, y, breaks):
+    return quad(lambda r: f(r) / mp.sqrt(y - r), 0.0, min(y, 1.0), breaks)
+
+
+def error(conv, x, f, exact, families):
+    """The largest error of the plan on the samples x of f, against the exact transform at each output as an mpf: a
+    float y * y would round, and r * r - y * y turn negative near r = y."""
+    breaks = [fam[1] for fam in families]
+    return max(abs(got - exact(f, mp.mpf(float(y)), breaks)) for got, y in zip(conv.execute(x), conv.y, strict=True))
+
+
+@pytest.mark.parametrize(
+    ("families", "grid"),
+    [
+        ([(0.5, 0.33)], GRID),
+        ([(0.5, NODE)], GRID),
+        ([(-0.5, NODE)], GRID),
+        ([(-0.5, 0.33)], GRID),
+        ([(0.5, 0.33, 1)], FINE),  # its log rows take more nodes than GRID has
+        ([(0.5, -0.5)], GRID),
+        ([(0.5, -0.02)], GRID),
+        ([(0.5, 1.3)], GRID),
+        ([(0.5, 0.0)], GRID),
+        ([(0.5, 1.0)], GRID),
+        ([(0.5, 0.33), (-0.5, 0.71)], GRID),
+        ([(0.5, 0.33), (0.5, LATE)], FINE),
+        ([(-0.5, EARLY), (-0.5, LATE)], FINE),
+        ([(0.5, 0.33), (1.5, 0.33)], GRID),
+    ],
+    ids=[
+        "between-nodes",
+        "on-a-node",
+        "infinite-on-a-node",
+        "infinite-between-nodes",
+        "with-a-log",
+        "behind-the-start",
+        "just-behind-the-start",
+        "past-the-end",
+        "at-the-start",
+        "at-the-end",
+        "two-points",
+        "a-later-one-on-a-node",
+        "two-infinite-on-nodes",
+        "two-exponents-at-one-point",
+    ],
+)
+def test_order_6_sums_data_with_families_exactly(families, grid):
+    """Wherever the families lie, data f_0 + R f_1 with f_0 of degree 5 and f_1 of degree 2 are exact at order 6."""
+    f = data(*families)
+    conv = oc.Conv(RUNNING, grid, data=oc.Form(extra=[declared(*fam) for fam in families]))
+    assert error(conv, samples(f, grid), f, running, families) < 1e-12  # the plain rule misses by 1e-4 or more
+
+
+@pytest.mark.parametrize(
+    ("grid", "fam", "node"),
+    [(FINE, (0.5, float(FINE.r[14]), 1), 14), (GRID, (0.1, 0.35), None)],
+    ids=["nan-for-zero-times-a-log", "point-snapped-onto-a-node"],
+)
+def test_samples_on_a_family_that_is_off_zero_there_are_not_read(grid, fam, node):
+    """The plan reads a sample on a family only where the family is 0 in floats. It skips a nan for 0 times a log, and
+    the 0.023 q that a point 5.5e-17 off the node leaves there, so the sums stay exact."""
+    f = data(fam)
+    x = samples(f, grid)
+    if node is not None:
+        x[node] = np.nan
+    conv = oc.Conv(RUNNING, grid, data=oc.Form(extra=[declared(*fam)]))
+    assert error(conv, x, f, running, [fam]) < 1e-12
+
+
+def test_execute_leaves_the_callers_samples_alone():
+    x = samples(data((-0.5, NODE)), GRID)
+    oc.Conv(RUNNING, GRID, data=oc.Form(extra=[power(-0.5, at=NODE)])).execute(x)
+    assert np.isinf(x[7])
+
+
+def test_the_site_on_a_family_it_cannot_read_keeps_the_error_of_the_plain_rule():
+    """The output on an infinite family has its site on a node whose sample the plan skips: two more nodes keep the
+    error on data without the family within twice that of the plan without it."""
+    x = (FINE.r - 0.5) ** 3
+    exact = -(0.5**4) / 4  # int_0^0.5 (r - 0.5)^3 dr
+    plans = (
+        oc.Conv(RUNNING, FINE, order=3, data=oc.Form(extra=[power(-0.5, at=0.5)])),
+        oc.Conv(RUNNING, FINE, order=3),
+    )
+    with_family, plain = (abs(c.execute(x)[20] - exact) for c in plans)
+    assert with_family < 2 * plain
+
+
+@pytest.mark.parametrize(
+    ("kernel", "more"),
+    [(RUNNING, 29), (oc.Kernel(oc.Term(lambda y, r: np.exp(-((y - r) ** 2)))), 30)],
+    ids=["a-set-per-absorber", "one-set-for-all"],
+)
+def test_mixed_weights_that_lose_digits_to_the_samples_warn_once(kernel, more):
+    """At order 12 on 31 nodes the absorbers of a family at the grid start take weights near 1e11 at each output, and
+    one warning names the largest and counts the others, also those with the same weights."""
+    grid = oc.grids.Uniform(h=1 / 30, n=31)
+    with pytest.warns(UserWarning, match=r"the mixed weights of the absorber at r = 0 \(y = .*\) reach") as caught:
+        oc.Conv(kernel, grid, order=12, data=oc.Form(extra=[power(0.5, at=0.0)]))
+    assert len(caught) == 1
+    assert f"and those of {more} more absorbers pass" in str(caught[0].message)
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize(
+    ("kernel", "exact", "fam", "options"),
+    [
+        (ABEL, abel, (0.5, 0.0), {}),
+        (ABEL, abel, (0.5, 0.0), {"output_shift": 0.5}),
+        (ABEL, abel, (0.5, 0.33), {}),
+        (RIEMANN, riemann, (0.5, 0.4), {"output_shift": 0.5}),
+    ],
+    ids=["abel-at-zero", "abel-at-zero-shifted", "abel-between-nodes", "riemann-between-nodes"],
+)
+def test_singular_kernels_sum_data_with_families_exactly(kernel, exact, fam, options):
+    """Families where the kernel's points meet, and between nodes, where its sites take them as earlier ones."""
+    f = data(fam)
+    conv = oc.Conv(kernel, GRID, data=oc.Form(extra=[declared(*fam)]), **options)
+    assert error(conv, samples(f, GRID), f, exact, [fam]) < 1e-12

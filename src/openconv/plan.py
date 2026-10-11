@@ -69,7 +69,8 @@ class Conv:
             warnings.warn(message, stacklevel=2)
 
     def _plan(self, grid: Grid, theta: float, options: dict[str, Any]) -> list[str]:
-        """Builds T and C, and returns the warnings where the steps of the grid do not resolve the kernel (spec 13)."""
+        """Builds T and C, and returns the warnings where the steps of the grid do not resolve the kernel, or where
+        mixed weights lose digits (spec 13)."""
         self._grid, self._theta, self._options = grid, theta, options
         self._coarse, self._lock = None, threading.Lock()
         kernel, order, eps, data = options["kernel"], options["order"], options["eps"], options["data"]
@@ -77,6 +78,8 @@ class Conv:
         clock = diagnostics.Clock()
         self.output_grid = grid.shifted(theta)
         line = mirrors.resolve(kernel, grid, options["parity"], data)
+        if line.mirror is not None:
+            data = mirrors.full(data)
         if isinstance(kernel, Fitted):
             fit = _fit(kernel, line.grid, theta, order, eps, folded=line.sign is not None)
             messages += diagnostics.fitted(kernel, fit, line.grid)
@@ -100,10 +103,14 @@ class Conv:
             first=line.first,
             start=line.start,
             images=images,
+            sampled=line.sampled,
         )
         clock.lap("sites")
         rule = sites.rule()
+        messages += sites.messages
         self._mirror = line.mirror
+        void = np.array(rule.void, dtype=int)  # the void nodes of extra families; under parity, the samples they take
+        self._void = void if line.mirror is None else np.unique(line.mirror[void].indices)
         self._corrections = rule.corrections if line.mirror is None else (rule.corrections @ line.mirror).tocsr()
         clock.lap("weights and C")
         try:
@@ -128,6 +135,7 @@ class Conv:
         f = _samples(f)
         if f.ndim not in (1, 2) or f.shape[0] != self._n:
             raise ValueError(f"f must have shape (n,) or (n, m) with n = {self._n}, got shape {f.shape}")
+        f[self._void] = 0  # a copy of the caller's samples: the plan reads none on the void nodes of extra families
         return self._backend.apply(f if self._mirror is None else self._mirror @ f) + self._corrections @ f
 
     def summary(self) -> str:
@@ -167,8 +175,7 @@ class Conv:
             )
         for message in messages:
             warnings.warn(
-                f"estimate_error plans on every fourth node, so its estimate needs that grid to resolve the kernel"
-                f" too: {message}",
+                f"estimate_error plans on every fourth node, where {message}",
                 stacklevel=2,
             )
         g1, g2, g4 = fine.execute(f[:m])[::4], half.execute(f[:m:2])[::2], quarter.execute(f[:m:4])

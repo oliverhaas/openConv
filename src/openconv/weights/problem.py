@@ -1,5 +1,6 @@
 """Local problems of the weight engine (spec Section 9.1), in grid units and exact arithmetic."""
 
+import functools
 import hashlib
 from dataclasses import dataclass
 from fractions import Fraction
@@ -132,7 +133,8 @@ def check_convergent(factor: Factor, sides: tuple[int, ...]) -> None:
 @dataclass(frozen=True, init=False)
 class Earlier:
     """An earlier site within reach: its factor (at its position), sides, stencil, order (0: the stencil size), the
-    factors of its complex points, lifted off the axis, and the outside points that its own problem holds."""
+    factors of its complex points, lifted off the axis, the outside points its own problem holds, its extra families
+    (spec 9.4), the settled ones whose moments vanish, and its own problem where the engine cannot rebuild it."""
 
     factor: Factor
     sides: tuple[int, ...]
@@ -140,6 +142,10 @@ class Earlier:
     k: int
     lifted: tuple[Factor, ...]
     outside: tuple[Factor, ...]
+    families: tuple[Factor, ...]
+    settled: tuple[Factor, ...]
+    extra: int  # its rows of xi^m past k, whose moments it takes as zero (spec 9.4)
+    problem: Problem | None  # in its own frame: the engine takes its weights from it as they are
 
     def __init__(  # noqa: PLR0913
         self,
@@ -150,27 +156,95 @@ class Earlier:
         *,
         lifted: Sequence[Factor] = (),
         outside: Sequence[Factor] = (),
+        families: Sequence[Factor] = (),
+        settled: Sequence[Factor] = (),
+        extra: int = 0,
+        problem: Problem | None = None,
     ) -> None:
         stencil = tuple(int(j) for j in stencil)
         k = k or len(stencil)
         if not 1 <= k <= len(stencil) or len(set(stencil)) != len(stencil):
             raise ValueError(f"an earlier site needs 1 <= k <= {len(stencil)} distinct stencil nodes, got k = {k}")
+        if extra < 0 or (extra and not families):
+            raise ValueError(f"an earlier site takes extra rows of xi^m only with families of its own, got {extra}")
         object.__setattr__(self, "factor", factor)
         object.__setattr__(self, "sides", canonical_sides(sides))
         object.__setattr__(self, "stencil", stencil)
         object.__setattr__(self, "k", k)
         object.__setattr__(self, "lifted", check_lifted(lifted))
         object.__setattr__(self, "outside", merge(outside))
+        object.__setattr__(self, "families", check_families(families))
+        object.__setattr__(self, "settled", check_families(settled))
+        object.__setattr__(self, "extra", int(extra))
+        object.__setattr__(self, "problem", problem)
         check_convergent(factor, self.sides)
+        if problem is not None and (problem.factor.alpha, problem.factor.logs, problem.sides) != (
+            factor.alpha,
+            factor.logs,
+            self.sides,
+        ):
+            raise ValueError("an earlier site's own problem must have its factor and sides")
+
+    @classmethod
+    def of(  # noqa: PLR0913
+        cls,
+        problem: Problem,
+        at: Fraction,
+        stencil: Sequence[int],
+        k: int,
+        *,
+        families: Sequence[Factor] = (),
+        settled: Sequence[Factor] = (),
+        extra: int = 0,
+    ) -> Earlier:
+        """The earlier site at `at` whose weights come from its own problem, as the planner built it (spec 9.4)."""
+        lifted, outside = ([f.moved(-at) for f in fs] for fs in (problem.lifted, problem.outside))
+        factor = problem.factor.moved(-at)
+        return cls(
+            factor,
+            problem.sides,
+            stencil,
+            k,
+            lifted=lifted,
+            outside=outside,
+            families=families,
+            settled=settled,
+            extra=extra,
+            problem=problem,
+        )
 
     def moved(self, shift: Fraction) -> Earlier:
-        lifted, outside = (tuple(f.moved(shift) for f in fs) for fs in (self.lifted, self.outside))
-        return Earlier(self.factor.moved(shift), self.sides, self.stencil, self.k, lifted=lifted, outside=outside)
+        lifted, outside, families, settled = (
+            tuple(f.moved(shift) for f in fs) for fs in (self.lifted, self.outside, self.families, self.settled)
+        )
+        return Earlier(
+            self.factor.moved(shift),
+            self.sides,
+            self.stencil,
+            self.k,
+            lifted=lifted,
+            outside=outside,
+            families=families,
+            settled=settled,
+            extra=self.extra,
+            problem=self.problem,
+        )
 
     def canon(self) -> tuple[object, ...]:
         out: tuple[object, ...] = (self.factor.canon(), self.sides, self.stencil, self.k)
         out = (*out, tuple(f.canon() for f in self.lifted)) if self.lifted else out
-        return (*out, ("outside", tuple(f.canon() for f in self.outside))) if self.outside else out
+        out = (*out, ("outside", tuple(f.canon() for f in self.outside))) if self.outside else out
+        out = (*out, ("families", tuple(f.canon() for f in self.families))) if self.families else out
+        out = (*out, ("settled", tuple(f.canon() for f in self.settled))) if self.settled else out
+        out = (*out, ("extra", self.extra)) if self.extra else out
+        return (*out, ("problem", self.problem.key)) if self.problem is not None else out
+
+
+def check_families(factors: Sequence[Factor]) -> tuple[Factor, ...]:
+    """Extra families of the data: real points, each one family, in the order given."""
+    if any(f.lift or f.trivial or f.odd for f in factors):
+        raise ValueError("an extra family needs a real point, no odd version and an exponent or a log")
+    return tuple(factors)
 
 
 def check_lifted(factors: Sequence[Factor]) -> tuple[Factor, ...]:
@@ -188,7 +262,7 @@ def summed(
     lo: float | Fraction = -float("inf") if -1 in sides else Fraction(0)
     hi: float | Fraction = float("inf") if 1 in sides else Fraction(0)
     for at, on in earlier:
-        if len(on) == 1:
+        if len(on) == 1 and at != 0:  # one at the site itself shares its sides
             lo, hi = (max(lo, at), hi) if at < 0 else (lo, min(hi, at))
     return lo, hi
 
@@ -199,6 +273,18 @@ def merge(factors: Sequence[Factor]) -> tuple[Factor, ...]:
     for f in factors:
         at[f.point] = at[f.point].merged(f) if f.point in at else f
     return tuple(at[p] for p in sorted(at) if not at[p].trivial)
+
+
+def quotient(a: Sequence[Factor], b: Sequence[Factor]) -> list[Factor]:
+    """The factors of a over those of b, point by point: b holds no point and no log that a lacks."""
+    mine = {f.point: f for f in merge(a)}
+    out = dict(mine)
+    for f in merge(b):
+        g = mine.get(f.point)
+        if g is None or g.logs < f.logs or (f.logs and g.logs > f.logs and g.unit != f.unit):
+            raise ValueError(f"an earlier site holds the factor {f} at {f.at}, which the site does not hold")
+        out[f.point] = Factor(g.alpha - f.alpha, g.at, g.logs - f.logs, odd=g.odd != f.odd, unit=g.unit, lift=g.lift)
+    return [f for f in out.values() if not f.trivial]
 
 
 @dataclass(frozen=True, init=False)
@@ -213,6 +299,7 @@ class Problem:
     earlier: tuple[Earlier, ...]
     outside: tuple[Factor, ...]
     lifted: tuple[Factor, ...]
+    family: Factor | None  # the extra family of a row of mixed weights, at a point other than the site's (spec 9.4)
 
     def __init__(  # noqa: PLR0913
         self,
@@ -223,6 +310,7 @@ class Problem:
         outside: Sequence[Factor] = (),
         *,
         lifted: Sequence[Factor] = (),
+        family: Factor | None = None,
     ) -> None:
         own = Factor(0) if factor is None else factor
         if own.point != (0, 0):
@@ -233,24 +321,31 @@ class Problem:
         merged = merge(outside)
         for f in (f for f in merged if f.point == (0, 0)):
             own = own.merged(f)
+        if family is not None and check_families([family]) and family.point == (0, 0):
+            own, family = own.merged(family), None  # the problem of a plain site, whose moments it shares
+        object.__setattr__(self, "family", family)
         object.__setattr__(self, "factor", own)
         object.__setattr__(self, "theta", theta)
         object.__setattr__(self, "sides", canonical_sides(sides))
         object.__setattr__(self, "earlier", tuple(earlier))
         object.__setattr__(self, "outside", tuple(f for f in merged if f.point != (0, 0)))
         object.__setattr__(self, "lifted", check_lifted(lifted))
-        check_convergent(own, self.sides)
+        check_convergent(
+            functools.reduce(Factor.merged, (e.factor for e in self.earlier if e.factor.at == 0), own),
+            self.sides,
+        )
         self.check_positions()
         if self.kind == "later":
-            if any(f not in self.outside for e in self.earlier for f in e.outside):
+            if any(f not in self.outside for e in self.earlier if e.problem is None for f in e.outside):
                 raise ValueError("an earlier site holds an outside point that the site does not hold")
+            if any(e.problem.theta != (self.theta - e.factor.at) % 1 for e in self.earlier if e.problem is not None):
+                raise ValueError("an earlier site's own problem has other nodes than the site's")
             self.check_nodes()
 
     def check_nodes(self) -> None:
         for i, e in enumerate(self.earlier):
             p = e.factor.at
-            rest = (self.factor, *(x.factor for x in self.earlier[i + 1 :]))
-            rest += tuple(f for f in self.outside if f not in e.outside)
+            rest = self.rest(i)
             for j in e.stencil:
                 x = p + j + (self.theta - p) % 1
                 if any(f.at == x and f.singular for f in rest):
@@ -260,21 +355,60 @@ class Problem:
 
     def check_positions(self) -> None:
         points = [e.factor.at for e in self.earlier]
-        if 0 in points or len(set(points)) != len(points):
-            raise ValueError("earlier sites must be distinct from each other and from the site")
+        groups: dict[Fraction, list[Earlier]] = {}
         for e in self.earlier:
-            if -sign(e.factor.at) not in e.sides:
+            groups.setdefault(e.factor.at, []).append(e)
+        for at, group in groups.items():  # stored sites can share a point, and the site's own, on the same sides
+            sides = {e.sides for e in group} | ({self.sides} if at == 0 else set())
+            if (len(group) > 1 or at == 0) and (any(e.problem is None for e in group) or len(sides) > 1):
+                raise ValueError("earlier sites must be distinct from each other and from the site")
+            if sum(not e.factor.trivial for e in group) > 1:
+                raise ValueError(f"the earlier sites at {at} hold more than one factor there")
+        for e in self.earlier:
+            if e.factor.at and -sign(e.factor.at) not in e.sides:
                 raise ValueError(f"the site lies outside the support of the earlier site at {e.factor.at}")
         lo, hi = self.range
         if any(not lo <= p <= hi for p in points):
             raise ValueError("an earlier site lies outside the summed range")
         if any(lo <= f.at <= hi for f in self.outside if not f.lift):
             raise ValueError("an outside point lies in the summed range: it is a site of its own")
+        if any(lo <= f.at <= hi and f.at not in points for f in self.families):
+            raise ValueError("a family lies in the summed range away from the sites: its point is a site of its own")
+
+    @property
+    def families(self) -> tuple[Factor, ...]:
+        """The family of a row of mixed weights, if any, as a tuple."""
+        return () if self.family is None else (self.family,)
+
+    def with_family(self, family: Factor) -> Problem:
+        """The problem of a row of mixed weights: the same, times the family (spec 9.4)."""
+        return Problem(
+            self.factor,
+            self.theta,
+            self.sides,
+            self.earlier,
+            self.outside,
+            lifted=self.lifted,
+            family=family,
+        )
 
     @property
     def range(self) -> tuple[float | Fraction, float | Fraction]:
         """The summed range: the site's sides, cut at the one-sided earlier sites."""
         return summed(self.sides, [(e.factor.at, e.sides) for e in self.earlier])
+
+    @cached_property
+    def whole(self) -> tuple[Factor, ...]:
+        """All the factors the problem holds: its own, its complex points' and the product, merged."""
+        return merge([self.factor, *self.lifted, *self.product])
+
+    def rest(self, idx: int) -> list[Factor]:
+        """The factors that the problem holds and the earlier site idx does not, with the family of a row (spec 9.1)."""
+        e = self.earlier[idx]
+        if e.problem is not None:
+            return [*quotient(self.whole, [f.moved(-e.factor.at) for f in e.problem.whole]), *self.families]
+        rest = [self.factor, *self.lifted, *(f for x in self.earlier[idx + 1 :] for f in (x.factor, *x.lifted))]
+        return rest + [f for f in self.outside if f not in e.outside] + list(self.families)
 
     @cached_property
     def product(self) -> tuple[Factor, ...]:
@@ -296,47 +430,71 @@ class Problem:
         """The problem with the log powers of its logged factors set to logs, in the order of logged."""
         if len(logs) != len(self.logged):
             raise ValueError(f"expected {len(self.logged)} log powers, got {len(logs)}")
-        power = {f.point: q for f, q in zip(self.logged, logs, strict=True)}
-
-        def put(f: Factor) -> Factor:  # a grid end keeps the logs of outside points that only earlier sites hold
-            logs = power.get(f.point, f.logs)
-            return Factor(f.alpha, f.at, logs, odd=f.odd, unit=f.unit, lift=f.lift) if f.logs else f
-
-        earlier = [
-            Earlier(
-                put(e.factor),
-                e.sides,
-                e.stencil,
-                e.k,
-                lifted=list(map(put, e.lifted)),
-                outside=list(map(put, e.outside)),
-            )
-            for e in self.earlier
-        ]
-        outside, lifted = [put(f) for f in self.outside], [put(f) for f in self.lifted]
-        return Problem(put(self.factor), self.theta, self.sides, earlier, outside, lifted=lifted)
+        return put_logs(self, {f.point: q for f, q in zip(self.logged, logs, strict=True)})
 
     @cached_property
     def kind(self) -> str:
         """universal, outside (outside points or complex points only), boundary (a grid end holding outside points on
         its summed side only, after earlier sites or complex ones far off the axis alone) or later."""
-        ahead = all(self.sides[0] * f.at >= 0 for f in self.outside)  # a complex point can lie straight above the end
+        ahead = all(self.sides[0] * f.at >= 0 for f in (*self.outside, *self.families))  # or straight above the end
         alone = bool(self.outside) and all(f.lift for f in self.outside)
-        if self.factor.trivial and len(self.sides) == 1 and ahead and not self.lifted and (self.earlier or alone):
+        stored = any(e.problem is not None for e in self.earlier)  # the earlier sites sum over the range alone
+        end = self.factor.trivial and len(self.sides) == 1 and ahead and not self.lifted and not stored
+        if end and (self.earlier or alone):
             return "boundary"
         if not self.earlier:
-            return "outside" if self.outside or self.lifted else "universal"
+            return "outside" if self.outside or self.lifted or self.families else "universal"
         return "later"
 
     def canon(self) -> tuple[object, ...]:
         """The parts the moments depend on. A grid end depends only on the product of the earlier factors."""
+        family = (("family", self.family.canon()),) if self.family else ()
         if self.kind == "boundary":
-            return ("boundary", str(self.theta), self.sides, tuple(f.canon() for f in self.product))
+            return ("boundary", str(self.theta), self.sides, tuple(f.canon() for f in self.product), *family)
         earlier = tuple(e.canon() for e in self.earlier)
         outside = tuple(f.canon() for f in self.outside)
         out = (self.kind, self.factor.canon(), str(self.theta), self.sides, earlier, outside)
-        return (*out, tuple(f.canon() for f in self.lifted)) if self.lifted else out
+        out = (*out, tuple(f.canon() for f in self.lifted)) if self.lifted else out
+        return (*out, *family)
 
     @cached_property
     def key(self) -> str:
         return hashlib.sha256(repr((RULE, FORMAT, *self.canon())).encode()).hexdigest()
+
+
+def put_logs(problem: Problem, power: dict[tuple[Fraction, Fraction], int]) -> Problem:
+    """The problem with each factor with logs at a point of power taking that log power, in stored problems too."""
+
+    def put(f: Factor) -> Factor:  # a grid end keeps the logs of outside points that only earlier sites hold
+        logs = power.get(f.point, f.logs)
+        return Factor(f.alpha, f.at, logs, odd=f.odd, unit=f.unit, lift=f.lift) if f.logs else f
+
+    def stored(e: Earlier) -> Problem | None:
+        moved = {(a - e.factor.at, lift): q for (a, lift), q in power.items()}
+        return None if e.problem is None else put_logs(e.problem, moved)
+
+    earlier = [
+        Earlier(
+            put(e.factor),
+            e.sides,
+            e.stencil,
+            e.k,
+            lifted=list(map(put, e.lifted)),
+            outside=list(map(put, e.outside)),
+            families=e.families,
+            settled=e.settled,
+            extra=e.extra,
+            problem=stored(e),
+        )
+        for e in problem.earlier
+    ]
+    outside, lifted = [put(f) for f in problem.outside], [put(f) for f in problem.lifted]
+    return Problem(
+        put(problem.factor),
+        problem.theta,
+        problem.sides,
+        earlier,
+        outside,
+        lifted=lifted,
+        family=problem.family,
+    )

@@ -15,7 +15,7 @@ from openconv.backends import Layout
 from openconv.backends.dense import Dense
 from openconv.forms import Form
 from openconv.kernels import Kernel, Term, builtin, log, power
-from openconv.trapezoid import EPS, KINK_REACH, Sites, end_reach
+from openconv.trapezoid import EPS, KINK_REACH, MAX_FAMILIES, Sites, end_reach
 from openconv.weights import cache, prefetch, tables
 
 K = 6
@@ -493,16 +493,27 @@ def test_order_0_is_the_plain_trapezoidal_sum():
 
 
 @pytest.mark.usefixtures("forget_moments")
-def test_needed_lists_every_moment_rule_loads(monkeypatch, tmp_path):
+@pytest.mark.parametrize(
+    ("kernel", "options", "kinds"),
+    [
+        (
+            Kernel(Term(1 / math.gamma(0.5), power(-0.5, at=lambda y: y)), support="r < y"),
+            {"theta": 0.5},
+            {"universal", "boundary", "outside"},
+        ),
+        (builtin.running_integral(), {"data": Form(extra=[power(-0.5, at=0.33)])}, {"universal", "later"}),
+    ],
+    ids=["riemann-liouville", "extra-family"],
+)
+def test_needed_lists_every_moment_rule_loads(monkeypatch, tmp_path, kernel, options, kinds):
     """With the memory, the files, the shipped moments and the rows emptied, rule() computes nothing after
-    prefetch(needed())."""
-    kernel = Kernel(Term(1 / math.gamma(0.5), power(-0.5, at=lambda y: y)), support="r < y")
+    prefetch(needed()): an extra family adds the absorbers' later problems and those of their rows."""
     grid = grids.Uniform(h=0.025, n=41)  # the end 0 lies up to 39.5 steps from y: rows from 32 steps on
     monkeypatch.setenv("OPENCONV_CACHE_DIR", str(tmp_path))
     monkeypatch.setattr(cache, "packaged", dict)
-    sites = Sites(kernel, grid, theta=0.5)
+    sites = Sites(kernel, grid, **options)
     problems = sites.needed()
-    assert {p.kind for p in problems} == {"universal", "boundary", "outside"}
+    assert {p.kind for p in problems} == kinds
     prefetch(problems)
 
     def fail(problem):
@@ -645,9 +656,44 @@ def infinite_beyond(y):
         (
             Kernel(Term(1.0)),
             GRID,
-            {"data": Form(power(0.5, at=0.0), extra=[power(1.5, at=0.0)])},
+            {"data": Form(extra=[power(0.5, at=0.5 + 0.1j)])},
             NotImplementedError,
-            "extra families of the data arrive in M5",
+            "extra families need real points",
+        ),
+        (
+            Kernel(Term(1.0)),
+            GRID,
+            {"data": Form(extra=[power(-0.5, at=0.5, odd=True)])},
+            NotImplementedError,
+            r"extra families have no odd version: .* so power\(-1\.5, at=0\.5\) declares it",
+        ),
+        (
+            Kernel(Term(1.0)),
+            GRID,
+            {"data": Form(extra=[power(2, at=0.5)])},
+            ValueError,
+            "the extra family with exponent 2 at r = 0.5 is a polynomial in r",
+        ),
+        (
+            Kernel(Term(1.0)),
+            GRID,
+            {"data": Form(extra=[power(0.5, at=0.05 * m + 0.01) for m in range(MAX_FAMILIES + 1)])},
+            ValueError,
+            "a data form takes at most",
+        ),
+        (
+            Kernel(Term(1.0)),
+            GRID,
+            {"data": Form(extra=[power(-1.5, at=0.33)])},
+            ValueError,
+            r"the exponents at r = 0\.33 add up to -1\.5 with an extra family of the data",
+        ),
+        (
+            Kernel(Term(1.0)),
+            GRID,
+            {"order": 10, "data": Form(extra=[power(-0.5, at=0.5)])},
+            ValueError,
+            r"the absorber at r = 0\.5 \(y = 0\) takes extra families of the data, whose weights need 21 nodes",
         ),
         (
             Kernel(Term(1.0)),
@@ -662,7 +708,12 @@ def infinite_beyond(y):
         "not-finite",
         "odd-complex",
         "real-sent-off-the-axis",
-        "data-extra",
+        "family-complex",
+        "family-odd",
+        "family-polynomial",
+        "family-count",
+        "family-diverges",
+        "family-too-few-nodes",
         "log-sets-of-a-site",
     ],
 )

@@ -187,6 +187,13 @@ def test_limit_row_is_zero_where_g_grows_slower_than_r():
             NotImplementedError,
             r"principal values are not implemented",
         ),
+        (
+            MODE_2,
+            GRID,
+            {"data": oc.Form(oc.power(-2, at=0), extra=[oc.power(0.5, at=0.12)]), "result": SQUARE},
+            NotImplementedError,
+            r"the limit row at y = 0 interpolates the data at r = 0, and an extra family of the data at r = 0\.12 lies",
+        ),
     ],
     ids=[
         "zero",
@@ -198,6 +205,7 @@ def test_limit_row_is_zero_where_g_grows_slower_than_r():
         "logs-meet",
         "principal-value",
         "principal-value-rounding",
+        "extra-family",
     ],
 )
 def test_limit_rows_reject(kernel, grid, kwargs, error, message):

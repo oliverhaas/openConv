@@ -1,13 +1,29 @@
 """The regularized moments of a local problem by its kind (spec Sections 4.1, 9.1 and 9.2)."""
 
+import functools
 import math
 from dataclasses import replace
 from fractions import Fraction
 from itertools import pairwise
 
-from openconv.weights.problem import Factor, Problem
-from openconv.weights.routes import COUNT, CTX, LOCK, Mp, extra_digits, first_node, head, num, shifted, side, value
-from openconv.weights.solve import solve
+from openconv.weights.problem import Earlier, Factor, Problem, merge
+from openconv.weights.routes import (
+    COUNT,
+    CTX,
+    DPS,
+    LOCK,
+    Mp,
+    extra_digits,
+    first_node,
+    head,
+    num,
+    shifted,
+    side,
+    value,
+)
+from openconv.weights.solve import mixed, quiet, rows, solve, targets
+
+MAX_STORED = 256  # weights of stored earlier sites kept, by precision: the rows of one absorber reuse them
 
 
 def compute(problem: Problem) -> list[Mp]:
@@ -19,7 +35,7 @@ def compute(problem: Problem) -> list[Mp]:
             with CTX.extradps(extra_digits(max(abs(e.factor.at) for e in problem.earlier))):
                 z = later(problem)
             return [+x for x in z]
-        others = (*problem.outside, *problem.lifted)
+        others = (*problem.outside, *problem.lifted, *problem.families)
         parts = [side(Fraction(0), s, first_node(problem.theta, s), problem.factor, others) for s in problem.sides]
         return [CTX.fsum(p[m] for p in parts) for m in range(COUNT)]
 
@@ -27,7 +43,7 @@ def compute(problem: Problem) -> list[Mp]:
 def boundary(problem: Problem) -> list[Mp]:
     """A grid end after earlier sites or of far complex points alone: minus the moments of the complement, less the
     end's node (spec 9.1 and 10)."""
-    product = problem.product
+    product = merge([*problem.product, *problem.families])
     s = -problem.sides[0]
     z = [-t for t in side(Fraction(0), s, first_node(problem.theta, s), Factor(0), product)]
     if problem.theta == 0:
@@ -37,9 +53,14 @@ def boundary(problem: Problem) -> list[Mp]:
 
 def later(problem: Problem) -> list[Mp]:
     """A later site: sums between the sites less the integrals, the sides beyond, and the earlier sites' weights."""
-    sites = {Fraction(0): problem.factor} | {e.factor.at: e.factor for e in problem.earlier}
+    sites = {Fraction(0): problem.factor}
+    for e in problem.earlier:  # one at the site itself merges into the site's factor
+        sites[e.factor.at] = sites[e.factor.at].merged(e.factor) if e.factor.at in sites else e.factor
+    family = [f for f in problem.families if f.at not in sites]  # a family on an earlier site merges into its factor
+    for f in (f for f in problem.families if f.at in sites):
+        sites[f.at] = sites[f.at].merged(f)
     lifted = [*problem.lifted, *(f for e in problem.earlier for f in e.lifted)]
-    factors = [f for f in (*sites.values(), *problem.outside, *lifted) if not f.trivial]
+    factors = [f for f in (*sites.values(), *problem.outside, *lifted, *family) if not f.trivial]
     points = sorted(sites)
     parts = [correction(problem, idx) for idx in range(len(problem.earlier))]  # first, as they refuse bad nodes
     parts += [segment(factors, b0, b1, problem.theta) for b0, b1 in pairwise(points)]
@@ -91,13 +112,42 @@ def correction(problem: Problem, idx: int) -> list[Mp]:
     e = problem.earlier[idx]
     p = e.factor.at
     theta = (problem.theta - p) % 1
-    earlier = tuple(x.moved(p) for x in problem.earlier[:idx])
-    outside, lifted = [f.moved(p) for f in e.outside], [f.moved(p) for f in e.lifted]
-    derived = Problem(e.factor.moved(p), theta, e.sides, earlier, outside, lifted=lifted)
-    rest = [problem.factor, *problem.lifted, *(f for x in problem.earlier[idx + 1 :] for f in (x.factor, *x.lifted))]
-    rest += [f for f in problem.outside if f not in e.outside]
+    if e.problem is None:
+        earlier = tuple(x.moved(p) for x in problem.earlier[:idx])
+        outside, lifted = [f.moved(p) for f in e.outside], [f.moved(p) for f in e.lifted]
+        found = earlier_weights(Problem(e.factor.moved(p), theta, e.sides, earlier, outside, lifted=lifted), e.moved(p))
+    else:
+        found = stored_weights(e.moved(p), CTX.prec)
+    rest = problem.rest(idx)
     total = [CTX.zero] * COUNT
-    for d, j in zip(solve(compute(derived), e.stencil, theta, e.k), e.stencil, strict=True):
+    for d, j in zip(found, e.stencil, strict=True):
         x = num(p + j + theta)
         powers(total, d * value(rest, x), x)
     return total
+
+
+@functools.lru_cache(maxsize=MAX_STORED)
+def stored_weights(e: Earlier, prec: int) -> list[Mp]:
+    """The weights of an earlier site from its stored problem, at prec bits, which each row problem of a later site
+    takes again."""
+    if e.problem is None:
+        raise ValueError("the earlier site has no stored problem")
+    with CTX.workprec(prec):
+        return earlier_weights(e.problem, e)
+
+
+def earlier_weights(derived: Problem, e: Earlier) -> list[Mp]:
+    """An earlier site's weights from its own problem, with e in that problem's frame: mixed where it takes extra
+    families, solved with DPS more digits than the moments hold (spec 9.4)."""
+    if not e.families and not e.settled:
+        return solve(compute(derived), e.stencil, derived.theta, e.k)
+    nodes = [j + derived.theta for j in e.stencil]
+    conditions = rows([*e.families, *e.settled], e.k, nodes, e.extra)
+    zero = quiet(e.settled)
+    found: dict[Factor | None, list[Mp]] = {}
+    for f, _ in conditions:
+        if f not in found:
+            found[f] = [CTX.zero] * COUNT if f in zero else compute(derived if f is None else derived.with_family(f))
+    with CTX.extradps(DPS):
+        out = mixed(targets(found, conditions, e.k), conditions, nodes)
+    return [+d for d in out]
