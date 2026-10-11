@@ -206,21 +206,40 @@ def test_fitted_kernels_warn_where_the_steps_do_not_resolve_the_tail():
         oc.Conv(kernel, oc.grids.Uniform(h=0.26, n=41))
 
 
+def classes(text: str) -> dict[str, str]:
+    """The counts of sites by weight class in a summary."""
+    lines = text.splitlines()
+    start = lines.index("sites by weight class (spec 9.3):") + 1
+    return {k.strip(): v for k, v in (line.rsplit(maxsplit=1) for line in lines[start : start + 6])}
+
+
 def test_summary_reports_a_dense_plan():
     text = oc.Conv(oc.kernels.abel(), LOG).summary()
     assert text.startswith("abel() on Log(r0=0.001, h=0.0625, n=129): order 6, output_shift 0")
     assert "T: dense, a 129 x 129 matrix, 133 kB" in text
-    lines = text.splitlines()
-    start = lines.index("sites by weight class (spec 9.3):") + 1
-    rows = dict(line.rsplit(maxsplit=1) for line in lines[start : start + 5])
-    assert {k.strip(): v for k, v in rows.items()} == {
+    assert classes(text) == {
         "universal": "128",
         "table in n": "128",
         "per site": "0",
         "per site, Euler-Maclaurin": "0",
         "folded": "0",
+        "mixed": "0",
     }
     assert "plan time " in text
+
+
+def test_summary_counts_the_absorbers_of_extra_families_as_mixed():
+    """Each output of the running integral with a range takes one absorber of the family at 0.33 (spec 9.4)."""
+    data = oc.Form(extra=[oc.power(0.5, at=0.33)])
+    text = oc.Conv(oc.kernels.running_integral(), oc.grids.Uniform(h=0.05, n=21), data=data).summary()
+    assert classes(text) == {
+        "universal": "40",
+        "table in n": "0",
+        "per site": "0",
+        "per site, Euler-Maclaurin": "0",
+        "folded": "0",
+        "mixed": "20",
+    }
 
 
 def test_summary_reports_an_fmm_plan():

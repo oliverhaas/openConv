@@ -156,6 +156,15 @@ def test_the_site_on_a_family_it_cannot_read_keeps_the_error_of_the_plain_rule()
     assert with_family < 2 * plain
 
 
+def test_mixed_weights_that_lose_digits_to_the_samples_warn_once():
+    """At order 12 on 31 nodes the absorbers of a family at the grid start take weights near 1e11 at each output, and
+    one warning names the largest."""
+    grid = oc.grids.Uniform(h=1 / 30, n=31)
+    with pytest.warns(UserWarning, match=r"the mixed weights of the absorber at r = 0 \(y = .*\) reach") as caught:
+        oc.Conv(RUNNING, grid, order=12, data=oc.Form(extra=[power(0.5, at=0.0)]))
+    assert len(caught) == 1
+
+
 @pytest.mark.slow
 @pytest.mark.parametrize(
     ("kernel", "exact", "fam", "options"),

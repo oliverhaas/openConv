@@ -31,7 +31,7 @@ SLACK = 1e-6  # a step this far past a width still resolves it: the rounding of 
 SPREAD = 1e-3  # the error of s interpolated halfway between steps, relative to its largest value, past which it warns
 CHUNK = 2**16  # samples of s per batch
 SPAN = 10  # half steps from the first of the six samples of an interpolation to the last
-CLASSES = ("universal", "table in n", "per site", "per site, Euler-Maclaurin", "folded")  # spec 9.3
+CLASSES = ("universal", "table in n", "per site", "per site, Euler-Maclaurin", "folded", "mixed")  # spec 9.3, 9.4
 
 
 def support(kernel: Kernel, grid: Grid, parity: str | None) -> list[str]:
@@ -140,6 +140,8 @@ def interpolation(panels: Panels, step: float) -> float:
 def weight_class(group: Group) -> str:
     """The class of spec 9.3 whose weights a group of sites takes."""
     problem = group.problem
+    if group.families:  # the absorbers of extra families of the data
+        return "mixed"
     if group.rows:
         return "table in n"
     if tables.folds(problem):
@@ -149,9 +151,7 @@ def weight_class(group: Group) -> str:
         return "per site, Euler-Maclaurin"
     if problem.kind == "universal":
         return "universal"
-    if all(f.at.denominator <= DENOMINATOR for f in factors):
-        return "table in n"
-    return "per site"
+    return "table in n" if all(f.at.denominator <= DENOMINATOR for f in factors) else "per site"
 
 
 class Clock:

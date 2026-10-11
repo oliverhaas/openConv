@@ -69,7 +69,8 @@ class Conv:
             warnings.warn(message, stacklevel=2)
 
     def _plan(self, grid: Grid, theta: float, options: dict[str, Any]) -> list[str]:
-        """Builds T and C, and returns the warnings where the steps of the grid do not resolve the kernel (spec 13)."""
+        """Builds T and C, and returns the warnings where the steps of the grid do not resolve the kernel, or where
+        mixed weights lose digits (spec 13)."""
         self._grid, self._theta, self._options = grid, theta, options
         self._coarse, self._lock = None, threading.Lock()
         kernel, order, eps, data = options["kernel"], options["order"], options["eps"], options["data"]
@@ -103,6 +104,7 @@ class Conv:
         )
         clock.lap("sites")
         rule = sites.rule()
+        messages += sites.messages
         self._mirror = line.mirror
         self._void = np.array(rule.void, dtype=int)
         self._corrections = rule.corrections if line.mirror is None else (rule.corrections @ line.mirror).tocsr()
@@ -169,8 +171,7 @@ class Conv:
             )
         for message in messages:
             warnings.warn(
-                f"estimate_error plans on every fourth node, so its estimate needs that grid to resolve the kernel"
-                f" too: {message}",
+                f"estimate_error plans on every fourth node, where {message}",
                 stacklevel=2,
             )
         g1, g2, g4 = fine.execute(f[:m])[::4], half.execute(f[:m:2])[::2], quarter.execute(f[:m:4])

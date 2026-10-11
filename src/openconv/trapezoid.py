@@ -204,6 +204,8 @@ class Sites:
         powers = [*(p for d in self.declared for p, _ in d), *self.mixing]
         self.located = {p: self.locate(p) for p in dict.fromkeys(powers)}
         self.void: set[int] = set()  # nodes of extra families that the samples hold off 0: execute zeroes them
+        self.messages: list[str] = []  # warnings for the plan: mixed weights that lose digits to the samples' noise
+        self.loud: list[tuple[float, float, float]] = []  # the largest mixed weight past GUARD, r and y, per absorber
         self.found: list[Site] = []  # the sites of the output in planning, which keep() then stores in groups
         self.groups: dict[tuple[object, ...], Group] = {}
         self.count = 0  # the sites stored, numbered in the order that rule() and its errors follow
@@ -1094,6 +1096,8 @@ class Sites:
             rows.append(i)
             cols.append(j)
             vals.append((h ** (1 + group.p) * self.logs(group, chunk, sets) * u).ravel())
+        if self.loud:
+            self.messages.append(loudest(self.loud))
         for term, (i, j, share) in plain:
             y, r = self.y[i], grid.r[j]
             with np.errstate(divide="ignore", over="ignore", invalid="ignore"):
@@ -1155,9 +1159,18 @@ class Sites:
                 group.settled,
                 extra=group.extra,
             )
+            self.guard(group, chunk, solved[key])
         else:
             solved[key] = tables.weights(group.problem, group.offsets)
         return solved[key]
+
+    def guard(self, group: Group, chunk: Chunk, sets: dict[tuple[int, ...], np.ndarray]) -> None:
+        """Notes where mixed weights pass GUARD: they take that many times the rounding of the samples (spec 9.4)."""
+        top = max(float(np.abs(w).max()) for w in sets.values())
+        if top > mixed.GUARD:
+            x = chunk.nodes[0, 0] - group.offsets[0] - float(group.problem.theta)  # the absorber, in steps
+            r, y = float(self.grid.map.phi(np.asarray(self.grid.t0 + x * self.grid.h))), self.y[chunk.output[0]]
+            self.loud.append((top, r, float(y)))
 
     def plain(self) -> list[tuple[Term | None, tuple[np.ndarray, np.ndarray, np.ndarray]]]:
         """The left-out nodes where C adds the plain rule: outputs, nodes and shares, per term or for all at once.
@@ -1270,6 +1283,16 @@ def extra_families(extra: Sequence[Power]) -> list[Power]:
                 " smooth part of the data holds: leave it out",
             )
     return list(dict.fromkeys(extra))
+
+
+def loudest(loud: list[tuple[float, float, float]]) -> str:
+    """The warning where mixed weights pass GUARD: the largest, and how many more absorbers do (spec 9.4)."""
+    top, r, y = max(loud)
+    more = f", and those of {len(loud) - 1} more absorbers pass {mixed.GUARD:g}" if len(loud) > 1 else ""
+    return (
+        f"the mixed weights of the absorber at r = {r:.6g} (y = {y:.6g}) reach {top:.3g}, so the extra families lose up"
+        f" to {math.log10(top):.0f} digits to the rounding of the samples{more}: a lower order loses fewer"
+    )
 
 
 def family(p: Power, x: Fraction) -> Factor:

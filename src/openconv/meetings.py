@@ -61,6 +61,8 @@ class Listing:
             points, skipped = self.points(term, declared)
             terms.append((term, points))
             missed |= dict.fromkeys(skipped)
+            # the data's extra families: each adds the term times the family, with its own meetings
+            terms += [(term, points + halves(f, Fraction(0), constant(f), "data point")) for f in sites.extra]
         found = [self.describe(y, meeting) for y, meeting in self.meetings(terms)]
         missed = [f"  a {kind} is not a y + b with real a, so its meetings are not predicted" for kind in missed]
         if not found and not missed:

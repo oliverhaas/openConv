@@ -8,6 +8,7 @@ from openconv.weights import prefetch
 
 GRID = oc.grids.Uniform(h=0.25, n=9)  # from 0 to 2
 LINE = oc.grids.Uniform(h=0.25, n=17, start=-2.0)
+FINE = oc.grids.Uniform(h=0.05, n=41)  # the absorbers of an extra family take more nodes than GRID has
 MODE_2 = oc.Kernel(  # mode -2 of openAbel, as in spec Section 8
     oc.Term(lambda _y, _r: 2.0, oc.power(-0.5, at=lambda y: y), oc.power(-0.5, at=lambda y: -y)),
     support="r > y",
@@ -25,6 +26,7 @@ PLANS = {
     "complex-kernel-point": (oc.kernels.lorentzian(1.0), GRID, 0.0, PAIR, None),
     "full-line": (oc.kernels.hilbert(), LINE, 0.5, PAIR, None),
     "not-affine": (CURVED, GRID, 0.5, None, None),
+    "data-family": (oc.kernels.running_integral(), FINE, 0.0, oc.Form(extra=[oc.power(-0.5, at=0.33)]), None),
 }
 
 
@@ -92,6 +94,7 @@ def listing(conv: oc.Conv) -> list[str]:
             ],
         ),
         ("not-affine", ["  a kernel point is not a y + b with real a, so its meetings are not predicted"]),
+        ("data-family", [f"  y* = 0.33: data point 0.33, support r < y; {SQRT}"]),
     ],
     ids=list(PLANS),
 )

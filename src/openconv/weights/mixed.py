@@ -22,6 +22,7 @@ END |= dict.fromkeys(range(15, 20), 12)  # one-sided sites: stencil sizes in mul
 LINE = {**dict.fromkeys(range(1, 8), 1), 8: 1.5, 9: 2, 10: 2, 11: 3, 12: 3, 13: 3, 14: 3}
 LINE |= dict.fromkeys(range(15, 20), 6)  # two-sided sites
 WIDTHS = (1, 1.5, 2, 3, 4, 6, 8, 12)  # where a width is singular, the next one up serves
+GUARD = 1e9  # mixed weights above this lose more than 7 digits to the noise of the samples: a lower order beats them
 EXTRA = 2  # rows of xi^m past k for an absorber at its families, in a pair: one alone is singular round a void node
 
 
