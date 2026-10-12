@@ -4,6 +4,7 @@ import math
 import re
 import warnings
 
+import mpmath as mp
 import numpy as np
 import pytest
 
@@ -16,6 +17,7 @@ L, TOP = 3.0, 0.8
 ORDER = 10
 UNIFORM = oc.grids.Uniform(h=L / 300, n=301)
 LOG = oc.grids.Log(r0=TOP * math.exp(-8), h=1 / 16, n=129)
+WIDE = oc.grids.Uniform(h=0.1, n=21)  # the absorbers of a kernel's family span 18 nodes: the kernel is smooth there
 
 
 def lattice(grid, theta):
@@ -96,9 +98,16 @@ def test_sampled_matches_the_builtin(name, theta):
         ((np.ones(3),), {"support": "left"}, ValueError, "support must be"),
         (
             (np.ones(3),),
-            {"form": oc.Form(extra=[oc.power(0.5, at=0)])},
+            {"form": oc.Form(extra=[oc.power(0.5, at=0, odd=True)])},
             NotImplementedError,
-            "takes no extra families yet",
+            "no odd version",
+        ),
+        ((np.ones(3),), {"form": oc.Form(extra=[oc.power(2, at=0)])}, ValueError, "is a polynomial in x"),
+        (
+            (np.ones(3),),
+            {"form": oc.Form(extra=[oc.power(0.5 + m, at=0) for m in range(sampled.MAX_FAMILIES + 1)])},
+            ValueError,
+            "takes at most 8 extra families, got 9",
         ),
     ],
 )
@@ -228,3 +237,71 @@ def test_sampled_estimates_its_error_on_its_own_samples(parity):
     got = conv.estimate_error(f)
     assert np.array_equal(got.error, expected.error, equal_nan=True)
     assert conv.summary().startswith("a Sampled kernel on Uniform(")
+
+
+def smooth(r):
+    return np.exp(-r) * np.cos(r)
+
+
+def test_sampled_takes_an_extra_family_of_its_samples():
+    """kappa = e^(-x^2 / 8) (1 + x^2 log|x|): declaring the family x^2 log|x| at x = 0 corrects for it at r = y, 10
+    times closer than the samples alone (spec 6.4), where the rest of the kernel and the data are smooth over the
+    18 nodes of its absorbers."""
+    x = lattice(WIDE, 0.5)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        values = np.exp(-(x**2) / 8) * (1 + np.where(x == 0, 0.0, x**2 * np.log(np.abs(x))))
+
+    def exact(y):
+        def integrand(r):
+            d = y - r
+            return mp.exp(-(d**2) / 8) * (1 + (0 if d == 0 else d**2 * mp.log(abs(d)))) * mp.exp(-r) * mp.cos(r)
+
+        with mp.workdps(20):
+            y = mp.mpf(float(y))
+            return float(mp.quad(integrand, sorted({mp.mpf(0), mp.mpf(2), *([y] if y < 2 else [])})))
+
+    errors = []
+    for form in (oc.Form(extra=[oc.power(2, at=0, logs=1)]), None):
+        conv = oc.Conv(Sampled(values, form=form), WIDE, order=6, output_shift=0.5)
+        errors.append(np.max(np.abs(conv.execute(smooth(WIDE.r)) - [exact(y) for y in conv.y])))
+    assert errors[0] < errors[1] / 10
+
+
+def test_sampled_reads_no_sample_where_its_family_is_infinite():
+    """kappa = e^(-x^2 / 8) (1 + |x|^(-1/2)) is infinite at x = 0, where the plan reads no sample: any finite value
+    stands in for it."""
+    x = lattice(WIDE, 0.0)
+    with np.errstate(divide="ignore"):
+        values = np.exp(-(x**2) / 8) * (1 + np.abs(x) ** -0.5)
+    out = []
+    for placeholder in (0.0, 1e300):
+        values[WIDE.n - 1] = placeholder
+        conv = oc.Conv(Sampled(values, form=oc.Form(extra=[oc.power(-0.5, at=0)])), WIDE, order=6)
+        out.append(conv.execute(smooth(WIDE.r)))
+    assert np.array_equal(out[0], out[1])
+
+
+def test_sampled_lists_the_meetings_of_its_families():
+    """The family |x|^(1/2) at r = y meets each grid end, where the result can carry |y - y*|^(3/2) (spec 8)."""
+    kernel = Sampled(np.ones(21), form=oc.Form(extra=[oc.power(0.5, at=0)]))
+    lines = oc.Conv(kernel, oc.grids.Uniform(h=0.1, n=11), order=4).summary().splitlines()
+    for end in (0, 1):
+        assert (
+            f"  y* = {end}: kernel point y, grid end {end}; e = 3/2, 5/2, 7/2, 9/2; warning: no family declared"
+            in lines
+        )
+
+
+def test_sampled_family_among_the_nodes_of_a_limit_row_raises():
+    """|x|^(-3/4) meets the data's |r - 1|^(-3/4) at y = 1, whose limit row interpolates the data near the family."""
+    kernel = Sampled(np.ones(21), form=oc.Form(oc.power(-0.75, at=0), extra=[oc.power(0.5, at=0)]))
+    data, result = oc.Form(oc.power(-0.75, at=1.0)), oc.Form(oc.power(-0.5, at=1.0))
+    with pytest.raises(NotImplementedError, match=r"an extra family of the kernel at r = 1 lies among its nodes"):
+        oc.Conv(kernel, oc.grids.Uniform(h=0.2, n=11), order=4, data=data, result=result)
+
+
+def test_sampled_family_without_room_names_the_nodes_it_needs():
+    """The absorbers at r = y take the nearest free nodes on both sides: at order 8 the first output finds 11 of 14."""
+    kernel = Sampled(np.ones(21), form=oc.Form(extra=[oc.power(2, at=0, logs=1)]))
+    with pytest.raises(ValueError, match=r"extra families, whose weights need 14 nodes, but the grid has 11 free"):
+        oc.Conv(kernel, oc.grids.Uniform(h=0.1, n=11), order=8, output_shift=0.5)

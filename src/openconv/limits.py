@@ -112,17 +112,19 @@ def row(sites: Sites, i: int) -> dict[int, float]:
     for x in set().union(*sides):
         agreed([m.get(x, 0.0) for m in sides], sites.limits[i].c)
     out: dict[int, float] = {}
-    families = sites.families(sites.positions(i)[0])
+    at = sites.positions(i)[0]
+    owner = {p: "kernel" if p in sites.own else "data" for p in sites.mixing}
+    families = {x[0]: owner[p] for p in sites.mixing if (x := at[p]) is not None and not x[1]}
     for x, mass in sides[0].items():
         weights = interpolation(x, sites.grid.n, sites.order)
         near = [f for f in families if weights[0][0] <= f <= weights[-1][0]]
-        if near:  # the data are no polynomial there
+        if near:  # the data, or the kernel's samples, are no polynomial there
             r, a = (float(sites.grid.map.phi(np.array(sites.grid.t0 + float(z) * sites.grid.h))) for z in (x, near[0]))
             raise NotImplementedError(
                 f"the limit row at y = {sites.limits[i].c:.6g} interpolates the data at r = {r:.6g}, and an extra"
-                f" family of the data at r = {a:.6g} lies among its nodes: limit rows near extra families are not"
-                f" implemented, and an output_shift such as output_shift={sites.other} moves the outputs off the"
-                f" points of R",
+                f" family of the {families[near[0]]} at r = {a:.6g} lies among its nodes: limit rows near extra"
+                f" families are not implemented, and an output_shift such as output_shift={sites.other} moves the"
+                f" outputs off the points of R",
             )
         for j, w in weights:
             out[j] = out.get(j, 0.0) + mass * w

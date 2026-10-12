@@ -693,7 +693,7 @@ def infinite_beyond(y):
             GRID,
             {"order": 10, "data": Form(extra=[power(-0.5, at=0.5)])},
             ValueError,
-            r"the absorber at r = 0\.5 \(y = 0\) takes extra families of the data, whose weights need 21 nodes",
+            r"the absorber at r = 0\.5 \(y = 0\) takes extra families, whose weights need 21 nodes",
         ),
         (
             Kernel(Term(1.0)),

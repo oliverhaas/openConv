@@ -16,6 +16,7 @@ MAX_VALUES = 3 * MAX_NODES  # the full line under parity takes up to 3n - 1 samp
 DEGREE = 16  # the FMM's equidistant polynomials between samples, checked against degree DEGREE - 2 (spec 6.4)
 CHUNK = 2**16  # points per step of the interpolation, which bounds its memory
 MACHINE = float(np.finfo(float).eps)
+MAX_FAMILIES = 8  # extra families of the form, as for data forms: each adds rows to the absorbers at r = y
 
 
 def own(y: np.ndarray) -> np.ndarray:
@@ -115,8 +116,7 @@ class Sampled(Kernel):
                     f"the form of a Sampled kernel is in its own variable, with its point at {point:g}"
                     f" ({'x = y - r' if self.difference else 'rho = r / y'}), but a factor or family lies at {p.at}",
                 )
-        if form.extra:
-            raise NotImplementedError("the form of a Sampled kernel takes no extra families yet")
+        _families(form.extra, "x" if self.difference else "rho", point)
 
     def bind(self, grid: Grid, theta: float, first: int = 0, *, eps: float, folded: bool = False) -> Bound:
         """The kernel on the plan's grid, whose outputs lie theta steps past the nodes from node first on: its samples
@@ -175,6 +175,7 @@ class Bound(Kernel):
     """A Sampled kernel on the lattice of a plan: terms whose coefficient is the lattice (spec 6.4)."""
 
     lattice: Lattice
+    families: tuple[Power, ...]  # the form's extra families at r = y, which the planner corrects as the data's
 
     __eq__ = object.__eq__  # the lattice holds arrays
     __hash__ = object.__hash__
@@ -194,6 +195,7 @@ def _bound(kernel: Sampled, lattice: Lattice) -> Bound:
             terms.append(Term(_LogPart(lattice, rest), *parts))
     bound = Bound(*terms, support=kernel.support, difference=kernel.difference, homogeneous=kernel.homogeneous)
     object.__setattr__(bound, "lattice", lattice)
+    object.__setattr__(bound, "families", tuple(Power(p.alpha, own, p.odd, p.logs) for p in kernel.form.extra))
     return bound
 
 
@@ -279,6 +281,24 @@ class _LogPart:
         for c, k in self.parts:
             out = out * (c * (-np.log(np.asarray(y, float))) ** k)
         return out
+
+
+def _families(extra: tuple[Power, ...], variable: str, point: float) -> None:
+    """The checks of the data's extra families (spec 13), in the kernel's own variable."""
+    if len(extra) > MAX_FAMILIES:
+        raise ValueError(f"the form of a Sampled kernel takes at most {MAX_FAMILIES} extra families, got {len(extra)}")
+    for p in extra:
+        z = f"{variable} - {point:g}" if point else variable
+        if p.odd:
+            raise NotImplementedError(
+                f"extra families have no odd version: |{z}|^g sign({z}) is ({z}) |{z}|^(g - 1), so"
+                f" power({p.alpha - 1:g}, at={point:g}) declares it, with the samples times {z}",
+            )
+        if p.logs == 0 and p.alpha >= 0 and float(p.alpha).is_integer() and int(p.alpha) % 2 == 0:
+            raise ValueError(
+                f"the extra family with exponent {p.alpha:g} at {variable} = {point:g} is a polynomial in"
+                f" {variable}, which the samples hold: leave it out",
+            )
 
 
 def _factors(form: Form) -> list[Power]:

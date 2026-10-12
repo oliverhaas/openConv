@@ -17,6 +17,7 @@ from openconv import limits
 from openconv.backends import Curve, Layout, Points, Toeplitz
 from openconv.forms import Form
 from openconv.grids import Log, Uniform
+from openconv.kernels.sampled import Bound
 from openconv.kernels.terms import TOLERANCE, FoldedValue, Kernel, Power, Term, inside
 from openconv.meetings import constant
 from openconv.weights import COUNT, mixed, tables
@@ -189,8 +190,11 @@ class Sites:
         self.data = Form() if data is None else data
         self.result = Form() if result is None else result
         self.extra = extra_families(self.data.extra)
+        self.own = list(kernel.families) if isinstance(kernel, Bound) else []  # the kernel's, at r = y (spec 6.4)
         # exponents of k or more need no rows, but at order 0 an infinite family still needs its convergence check
-        self.mixing = [p for p in self.extra if Factor(p.alpha).alpha < order or family(p, Fraction(0)).singular]
+        self.mixing = [
+            p for p in [*self.extra, *self.own] if Factor(p.alpha).alpha < order or family(p, Fraction(0)).singular
+        ]
         self.kernel, self.grid, self.order = kernel, grid, order
         self.sampled = grid.r if sampled is None else sampled
         self.theta = theta
@@ -208,6 +212,7 @@ class Sites:
         powers = [*(p for d in self.declared for p, _ in d), *self.mixing]
         self.located = {p: self.locate(p) for p in dict.fromkeys(powers)}
         self.void: set[int] = set()  # nodes of extra families that the samples hold off 0: execute zeroes them
+        self.blocked: set[int] = set()  # at the output in planning, void too: the node of the kernel's families
         self.messages: list[str] = []  # warnings for the plan: mixed weights that lose digits to the samples' noise
         self.loud: list[tuple[float, float, float, int]] = []  # per chunk past GUARD: top weight, r, y, absorbers
         self.found: list[Site] = []  # the sites of the output in planning, which keep() then stores in groups
@@ -284,7 +289,8 @@ class Sites:
         """Finds the sites of output i, and returns the nodes that T leaves out for it (spec 10, steps 5 and 7)."""
         n, x_y = self.grid.n, self.at(i)
         at, distant = self.positions(i)
-        self.void |= self.unread(i, at)
+        self.void |= self.unread(i, at, [p for p in self.mixing if p not in self.own])
+        self.blocked = self.void | self.unread(i, at, [p for p in self.mixing if p in self.own])
         real = [x for x, lift in filter(None, at.values()) if not lift]
         left = {int(x) for x in self.ends if x.denominator == 1}
         left |= {int(x) for x in real if x.denominator == 1 and 0 <= x < n}
@@ -303,11 +309,11 @@ class Sites:
         self.keep(self.merge(i, self.found))
         return left
 
-    def unread(self, i: int, at: dict[Power, Point | None]) -> set[int]:
-        """The nodes of mixing families whose samples execute zeroes: all but those where the family is 0 in floats,
-        with a positive exponent, no log and its point on the r of the sample to the last bit (spec 7, 9.4)."""
+    def unread(self, i: int, at: dict[Power, Point | None], powers: list[Power]) -> set[int]:
+        """The nodes of the families whose samples the plan does not read: all but those where the family is 0 in
+        floats, with a positive exponent, no log and its point on the r of the sample to the last bit (spec 7, 9.4)."""
         out = set()
-        for p in self.mixing:
+        for p in powers:
             point = at[p]
             if point is None or point[1] or point[0].denominator != 1 or not 0 <= point[0] < self.grid.n:
                 continue
@@ -317,7 +323,7 @@ class Sites:
         return out
 
     def families(self, at: dict[Power, Point | None]) -> dict[Fraction, tuple[Factor, ...]]:
-        """The mixing families of the data by their position in steps, where it is near (spec 9.4)."""
+        """The mixing families of the data and of the kernel by their position in steps, where it is near (spec 9.4)."""
         out: dict[Fraction, tuple[Factor, ...]] = {}
         for p in self.mixing:
             point = at[p]
@@ -406,7 +412,7 @@ class Sites:
             host = places[j] if j in places else self.place(i, j, [])
             places[j] = replace(host, rank=min(host.rank, pair.rank), pairs=(*host.pairs, pair))
         for j in sorted(left):
-            if j in places or j in self.void or not lo <= j <= hi:
+            if j in places or j in self.blocked or not lo <= j <= hi:
                 continue
             if self.order == 0:
                 self.nodes.append((i, j, index, 0.5 if j in (lo, hi) else 1.0))
@@ -517,7 +523,7 @@ class Sites:
                 held = [*beyond, *near]
                 held += [q for *_, h in earlier for q in h if q in distant and q not in held]
             loose = [q for q in outer if q not in held] + later + [q for q in distant if q not in held]
-            base, offsets = self.stencil(i, place, singular(loose) | self.void, avoid)
+            base, offsets = self.stencil(i, place, singular(loose) | self.blocked, avoid)
             hull = (base + offsets[0], base + offsets[-1])
             for q in (q for q in outer if q not in held and spoils(q, hull)):
                 guard = lo if q.x < lo else hi
@@ -603,7 +609,7 @@ class Sites:
             place = replace(self.place(i, x, []), rank=DATA)
             covered = {f.at for f in (*mine, *settled)}  # the far sides of the others spoil its rows
             avoid = far_sides([y for y in outside if y not in covered], span, self.grid.n)
-            bad = singular(loose) | self.void
+            bad = singular(loose) | self.blocked
             more = mixed.EXTRA if all(abs(f.at - x) < 1 for f in own) else 0  # rows past k for families within a step
             base, offsets, extra = self.wide(i, place, on, (*mine, *settled), bad, avoid=avoid, extra=more)
             if extra and not all(base + offsets[0] <= f.at <= base + offsets[-1] for f in own):  # and on the stencil
@@ -689,8 +695,8 @@ class Sites:
         if short is None:
             return None
         raise ValueError(
-            f"the absorber at r = {place.sigma:.6g} (y = {self.y[i]:.6g}) takes extra families of the data, whose weights"
-            f" need {short[0]} nodes, but the grid has {short[1]} free ones: a lower order, fewer families or more nodes",
+            f"the absorber at r = {place.sigma:.6g} (y = {self.y[i]:.6g}) takes extra families, whose weights need"
+            f" {short[0]} nodes, but the grid has {short[1]} free ones: a lower order, fewer families or more nodes",
         )
 
     def near(
@@ -726,7 +732,7 @@ class Sites:
         outer, beyond, later, near = points
         a, b = summed(on, [])
         plain = [] if any(not q.trivial for q, *_ in earlier) else [q for q in outer if not a <= q.x - place.x <= b]
-        bad = singular([q for q in outer if q not in plain] + later) | self.void
+        bad = singular([q for q in outer if q not in plain] + later) | self.blocked
         base, offsets = self.stencil(i, place, bad, avoid)
         hull = (base + offsets[0], base + offsets[-1])
         kinks = [] if self.affine else [q for q in beyond if bends(q) and abs(q.x - place.x) * self.grid.h < KINK_REACH]
@@ -897,7 +903,7 @@ class Sites:
             with contextlib.suppress(ValueError):
                 return self.stencil(i, place, bad | avoid)
         base = math.ceil(place.x)
-        if place.x == base and base in self.void:  # off its own node, two more nodes keep its error near the plain one
+        if place.x == base and base in self.blocked:  # off its node, two more nodes keep the error of the plain rule
             with contextlib.suppress(ValueError):
                 return self.around(i, place, bad, min(self.order + mixed.EXTRA, COUNT - 1))
         return self.around(i, place, bad, self.order)
