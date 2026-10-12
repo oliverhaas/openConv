@@ -7,6 +7,7 @@ import pytest
 
 import openconv as oc
 from openconv.kernels import builtin, power
+from openconv.weights import mixed
 
 GRID = oc.grids.Uniform(h=0.05, n=21)
 FINE = oc.grids.Uniform(h=0.025, n=41)
@@ -17,6 +18,7 @@ Q = (0.5, 0.9, -0.6)
 RUNNING = builtin.running_integral()
 ABEL = builtin.abel()
 RIEMANN = oc.Kernel(oc.Term(1.0, power(-0.5, at=lambda y: y)), support="r < y")
+GAUSSIAN = oc.Kernel(oc.Term(lambda y, r: np.exp(-((y - r) ** 2))))
 
 
 def poly(r, c):
@@ -137,6 +139,21 @@ def test_samples_on_a_family_that_is_off_zero_there_are_not_read(grid, fam, node
     assert error(conv, x, f, running, [fam]) < 1e-12
 
 
+@pytest.mark.parametrize(
+    ("kernel", "gamma", "order", "parity"),
+    [(RUNNING, 6, 6, None), (RUNNING, 0.5, 0, None), (GAUSSIAN, 6, 6, "even")],
+    ids=["exponent-of-the-order", "order-0", "full-line"],
+)
+def test_a_nan_on_a_log_family_that_mixes_no_rows_names_its_node(kernel, gamma, order, parity):
+    """Such a family is 0 on its node, where the plan reads the sample: the 0 log 0 = nan of numpy there would make every
+    output nan."""
+    with np.errstate(divide="ignore", invalid="ignore"):
+        x = 1 + np.abs(GRID.r - NODE) ** gamma * np.log(np.abs(GRID.r - NODE))
+    conv = oc.Conv(kernel, GRID, order=order, parity=parity, data=oc.Form(extra=[power(gamma, at=NODE, logs=1)]))
+    with pytest.raises(ValueError, match=r"the sample at r = 0\.35 is nan: it lies on an extra family of the data"):
+        conv.execute(x)
+
+
 def test_execute_leaves_the_callers_samples_alone():
     x = samples(data((-0.5, NODE)), GRID)
     oc.Conv(RUNNING, GRID, data=oc.Form(extra=[power(-0.5, at=NODE)])).execute(x)
@@ -156,9 +173,17 @@ def test_the_site_on_a_family_it_cannot_read_keeps_the_error_of_the_plain_rule()
     assert with_family < 2 * plain
 
 
+def test_an_absorber_without_room_names_the_nodes_of_the_narrowest_width_short_of_them(monkeypatch):
+    """At order 6 the absorber at the grid start takes 12 conditions: 18 nodes at the measured width, 12 at the one
+    below. 12 fit, but there the system is singular (patched to be), so the message names the 18 (M5b)."""
+    monkeypatch.setattr(mixed, "singular", lambda *_args, **_kwargs: True)
+    with pytest.raises(ValueError, match=r"whose weights need 18 nodes, but the grid has 12 free ones: a lower order"):
+        oc.Conv(RUNNING, oc.grids.Uniform(h=0.05, n=12), order=6, data=oc.Form(extra=[power(0.5, at=0.0)]))
+
+
 @pytest.mark.parametrize(
     ("kernel", "more"),
-    [(RUNNING, 29), (oc.Kernel(oc.Term(lambda y, r: np.exp(-((y - r) ** 2)))), 30)],
+    [(RUNNING, 29), (GAUSSIAN, 30)],
     ids=["a-set-per-absorber", "one-set-for-all"],
 )
 def test_mixed_weights_that_lose_digits_to_the_samples_warn_once(kernel, more):
@@ -179,8 +204,9 @@ def test_mixed_weights_that_lose_digits_to_the_samples_warn_once(kernel, more):
         (ABEL, abel, (0.5, 0.0), {"output_shift": 0.5}),
         (ABEL, abel, (0.5, 0.33), {}),
         (RIEMANN, riemann, (0.5, 0.4), {"output_shift": 0.5}),
+        (RIEMANN, riemann, (0.5, float(GRID.r[10])), {}),  # its 1/2 cancels the kernel's -1/2 at y = 0.5
     ],
-    ids=["abel-at-zero", "abel-at-zero-shifted", "abel-between-nodes", "riemann-between-nodes"],
+    ids=["abel-at-zero", "abel-at-zero-shifted", "abel-between-nodes", "riemann-between-nodes", "riemann-on-y"],
 )
 def test_singular_kernels_sum_data_with_families_exactly(kernel, exact, fam, options):
     """Families where the kernel's points meet, and between nodes, where its sites take them as earlier ones."""

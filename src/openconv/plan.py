@@ -111,6 +111,8 @@ class Conv:
         self._mirror = line.mirror
         void = np.array(rule.void, dtype=int)  # the void nodes of extra families; under parity, the samples they take
         self._void = void if line.mirror is None else np.unique(line.mirror[void].indices)
+        zeros = np.array(rule.zeros, dtype=int)  # nodes on log families that mix no rows: the plan reads them
+        self._zeros = zeros if line.mirror is None else np.unique(line.mirror[zeros].indices)
         self._corrections = rule.corrections if line.mirror is None else (rule.corrections @ line.mirror).tocsr()
         clock.lap("weights and C")
         try:
@@ -135,6 +137,13 @@ class Conv:
         f = _samples(f)
         if f.ndim not in (1, 2) or f.shape[0] != self._n:
             raise ValueError(f"f must have shape (n,) or (n, m) with n = {self._n}, got shape {f.shape}")
+        bad = [j for j in self._zeros if not np.all(np.isfinite(f[j]))]
+        if bad:
+            raise ValueError(
+                f"the sample at r = {self._grid.r[bad[0]]:.6g} is {np.ravel(f[bad[0]])[0]}: it lies on an extra family"
+                f" of the data that is 0 there and mixes no rows at order {self._options['order']}, so the plan reads"
+                " the smooth part there, which numpy's 0 log 0 = nan is not (spec 9.4)",
+            )
         f[self._void] = 0  # a copy of the caller's samples: the plan reads none on the void nodes of extra families
         return self._backend.apply(f if self._mirror is None else self._mirror @ f) + self._corrections @ f
 

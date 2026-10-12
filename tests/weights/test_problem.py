@@ -170,6 +170,12 @@ def test_a_family_at_the_site_merges_into_its_factor():
     assert Problem(Factor(-HALF), HALF, (1,), family=Factor(HALF)).key == Problem(Factor(0), HALF, (1,)).key
 
 
+def test_a_factor_that_cancels_that_of_an_earlier_site_at_its_point_leaves_its_own_as_the_rest():
+    """A family 1/2 where a kernel's -1/2 sits: their product is trivial there, and the rest is the family (M5b)."""
+    kernel = Earlier.of(Problem(Factor(-HALF), 0, (1,)), Fraction(0), [0, 1, 2, 3], 4)
+    assert Problem(Factor(HALF), 0, (1,), earlier=[kernel]).rest(0) == [Factor(HALF)]
+
+
 def test_a_grid_end_key_depends_on_the_product_of_the_earlier_factors_only():
     def end(*earlier):
         return Problem(Factor(0), 0, (-1,), earlier=earlier).key

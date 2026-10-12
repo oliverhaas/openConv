@@ -46,11 +46,13 @@ type Done = tuple[Place, tuple[int, ...], tuple[int, ...], list[Place]]  # a sit
 @dataclass(frozen=True)
 class Rule:
     """T as points for a backend and C as a sparse matrix: the result is T f + C f (spec Section 10). The samples on
-    the void nodes, the nodes of extra families of the data not 0 there in floats, take no weight (spec 9.4)."""
+    the void nodes, the nodes of extra families of the data not 0 there in floats, take no weight (spec 9.4). Those
+    on the zeros, the nodes of log families that mix no rows, must be finite: the family is 0 there."""
 
     points: Points
     corrections: sparse.csr_array
     void: tuple[int, ...] = ()
+    zeros: tuple[int, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -645,12 +647,17 @@ class Sites:
         full = tuple(w for w in mixed.WIDTHS if w >= first)
         narrow = tuple(w for w in reversed(mixed.WIDTHS) if w < first)  # widest first: their weights grow
         tries = ((extra, avoid, full), (0, avoid, full), (0, frozenset(), full), (0, frozenset(), narrow))
-        *tries, last = (t for t in dict.fromkeys(tries) if t[2])
-        for more, off, widths in tries:
-            with contextlib.suppress(ValueError):
-                return (*self.nearest(i, place, families, bad | off, extra=more, widths=widths), more)
-        more, off, widths = last
-        return (*self.nearest(i, place, families, bad | off, extra=more, widths=widths), more)
+        where = f"the absorber at r = {place.sigma:.6g} (y = {self.y[i]:.6g})"
+        short = ValueError(f"{where} finds no regular stencil: a lower order, fewer families or more nodes")
+        for more, off, widths in dict.fromkeys(tries):
+            try:
+                found = self.nearest(i, place, families, bad | off, extra=more, widths=widths)
+            except ValueError as error:  # no room; a later try whose systems are all singular keeps this message
+                short = error
+            else:
+                if found is not None:
+                    return (*found, more)
+        raise short
 
     def nearest(  # noqa: PLR0913
         self,
@@ -661,12 +668,12 @@ class Sites:
         *,
         extra: int,
         widths: tuple[float, ...],
-    ) -> tuple[int, tuple[int, ...]]:
+    ) -> tuple[int, tuple[int, ...]] | None:
         """The nearest free nodes on both sides of an absorber, a width times as many as the conditions on them: the
-        first of the widths with room on the grid whose system is regular (spec 9.4)."""
+        first of the widths with room on the grid whose system is regular (spec 9.4). None if all are singular."""
         k, n, base, theta = self.order, self.grid.n, math.ceil(place.x), (-place.x) % 1
         moved_families = [f.moved(place.x) for f in families]
-        short = None  # the nodes that the last width without room needs, and the free ones
+        short = None  # the fewest nodes that a width without room needs, and the free ones
         for width in widths:
             size, offsets = k + extra, []
             while len(offsets) < size:
@@ -676,16 +683,15 @@ class Sites:
                     break
                 size = mixed.size(moved_families, k, [j + theta for j in offsets], width, extra)
             if len(offsets) < size:
-                short = (size, len(offsets))
+                short = min(short or (size, len(offsets)), (size, len(offsets)))
             elif width > 1 or not mixed.singular(moved_families, k, [j + theta for j in sorted(offsets)], extra):
                 return base, tuple(sorted(offsets))
-        where = f"the absorber at r = {place.sigma:.6g} (y = {self.y[i]:.6g})"
-        if short is not None:
-            raise ValueError(
-                f"{where} takes extra families of the data, whose weights need {short[0]} nodes, but the grid has"
-                f" {short[1]} free ones: a lower order, fewer families or more nodes",
-            )
-        raise ValueError(f"{where} finds no stencil for the extra families")  # square only up to order 5
+        if short is None:
+            return None
+        raise ValueError(
+            f"the absorber at r = {place.sigma:.6g} (y = {self.y[i]:.6g}) takes extra families of the data, whose weights"
+            f" need {short[0]} nodes, but the grid has {short[1]} free ones: a lower order, fewer families or more nodes",
+        )
 
     def near(
         self,
@@ -1137,7 +1143,9 @@ class Sites:
             toeplitz=self.toeplitz(weights, curves),
             support=supports.pop() if len(supports) == 1 else "all",
         )
-        return Rule(points, corrections.tocsr(), tuple(sorted(self.void)))
+        rest = [constant(p).real for p in self.extra if p.logs and p not in self.mixing]
+        zeros = sorted({int(j) for a in rest for j in np.flatnonzero(self.sampled == a)})
+        return Rule(points, corrections.tocsr(), tuple(sorted(self.void)), tuple(zeros))
 
     def weights(
         self,

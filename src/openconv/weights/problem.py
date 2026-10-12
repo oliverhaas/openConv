@@ -276,12 +276,13 @@ def merge(factors: Sequence[Factor]) -> tuple[Factor, ...]:
 
 
 def quotient(a: Sequence[Factor], b: Sequence[Factor]) -> list[Factor]:
-    """The factors of a over those of b, point by point: b holds no point and no log that a lacks."""
+    """The factors of a over those of b, point by point: b holds no log that a lacks. A point of b that a lacks has a
+    trivial factor in a, as where a family cancels the factor of a kernel."""
     mine = {f.point: f for f in merge(a)}
     out = dict(mine)
     for f in merge(b):
-        g = mine.get(f.point)
-        if g is None or g.logs < f.logs or (f.logs and g.logs > f.logs and g.unit != f.unit):
+        g = mine.get(f.point, Factor(0, f.at, lift=f.lift))  # merge drops the factors that cancel
+        if g.logs < f.logs or (f.logs and g.logs > f.logs and g.unit != f.unit):
             raise ValueError(f"an earlier site holds the factor {f} at {f.at}, which the site does not hold")
         out[f.point] = Factor(g.alpha - f.alpha, g.at, g.logs - f.logs, odd=g.odd != f.odd, unit=g.unit, lift=g.lift)
     return [f for f in out.values() if not f.trivial]
