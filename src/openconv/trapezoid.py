@@ -48,7 +48,7 @@ type Done = tuple[Place, tuple[int, ...], tuple[int, ...], list[Place]]  # a sit
 class Rule:
     """T as points for a backend and C as a sparse matrix: the result is T f + C f (spec Section 10). The samples on
     the void nodes, the nodes of extra families of the data not 0 there in floats, take no weight (spec 9.4). Those
-    on the zeros, the nodes of log families that mix no rows, must be finite: the family is 0 there."""
+    on the zeros, the other nodes of log families that mix no rows, must be finite: the family is 0 there."""
 
     points: Points
     corrections: sparse.csr_array
@@ -1150,7 +1150,7 @@ class Sites:
             support=supports.pop() if len(supports) == 1 else "all",
         )
         rest = [constant(p).real for p in self.extra if p.logs and p not in self.mixing]
-        zeros = sorted({int(j) for a in rest for j in np.flatnonzero(self.sampled == a)})
+        zeros = sorted({int(j) for a in rest for j in np.flatnonzero(self.sampled == a)} - self.void)
         return Rule(points, corrections.tocsr(), tuple(sorted(self.void)), tuple(zeros))
 
     def weights(

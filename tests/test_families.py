@@ -154,6 +154,20 @@ def test_a_nan_on_a_log_family_that_mixes_no_rows_names_its_node(kernel, gamma, 
         conv.execute(x)
 
 
+def test_a_nan_on_a_log_family_that_mixes_no_rows_is_not_read_on_a_void_node():
+    """An infinite family at the same point leaves the node void: the plan reads no sample there, so the nan of 0 log 0
+    is no error, and the outputs are those of the plan without the log family."""
+    d = np.abs(GRID.r - NODE)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        x = 1 + d**-0.5 + d**6 * np.log(d)
+    plans = [
+        oc.Conv(RUNNING, GRID, order=6, data=oc.Form(extra=[power(-0.5, at=NODE), *log]))
+        for log in ([power(6, at=NODE, logs=1)], [])
+    ]
+    with_log, without = (conv.execute(x) for conv in plans)
+    assert np.array_equal(with_log, without)
+
+
 def test_execute_leaves_the_callers_samples_alone():
     x = samples(data((-0.5, NODE)), GRID)
     oc.Conv(RUNNING, GRID, data=oc.Form(extra=[power(-0.5, at=NODE)])).execute(x)

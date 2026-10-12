@@ -139,8 +139,9 @@ def sampled(kernel: Bound, reach: int) -> list[str]:
         (
             f"the FMM interpolates the Sampled kernel between its samples with polynomials of degree {DEGREE}, which"
             f" miss eps at {np.count_nonzero(bad)} of its {n} samples, from {axis} = {z.min():.6g} to {z.max():.6g}:"
-            " it sums the pairs there directly, which takes more time and memory, and samples on a finer grid avoid"
-            " that (spec 6.4)"
+            " it sums the pairs there directly, which takes more time and memory. Where the kernel is smooth, samples on a"
+            " finer grid avoid that; noise in the samples, float32 rounding or a kink keep the polynomials from holding"
+            " them, and a larger eps lets them hold more (spec 6.4)"
         ),
     ]
 

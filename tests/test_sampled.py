@@ -141,10 +141,15 @@ def coarse(grid, theta):
     return Sampled(np.cos(2 * np.pi * x / (8 * grid.h)) * np.exp(-((x / 0.5) ** 2)))
 
 
+def rounded(grid, theta):
+    """The Gaussian in float32, whose rounding the polynomials of the FMM do not hold to eps: finer samples do not help."""
+    return Sampled(gaussian(grid, theta).values.astype(np.float32))
+
+
 @pytest.mark.parametrize(
     ("make", "backend", "warned"),
-    [(coarse, "fmm", True), (coarse, "dense", False), (gaussian, "fmm", False)],
-    ids=["coarse", "dense", "resolved"],
+    [(coarse, "fmm", True), (rounded, "fmm", True), (coarse, "dense", False), (gaussian, "fmm", False)],
+    ids=["coarse", "float32", "dense", "resolved"],
 )
 def test_sampled_warns_where_the_fmm_cannot_interpolate(make, backend, warned):
     with warnings.catch_warnings(record=True) as caught:
@@ -154,6 +159,7 @@ def test_sampled_warns_where_the_fmm_cannot_interpolate(make, backend, warned):
     assert len(found) == warned
     if warned:
         assert re.search(r"miss eps at \d+ of its 601 samples, from x = y - r = -[\d.]+ to [\d.]+", found[0])
+        assert "a larger eps" in found[0]
 
 
 def half_line(grid, theta):
@@ -267,17 +273,19 @@ def test_sampled_takes_an_extra_family_of_its_samples():
     assert errors[0] < errors[1] / 10
 
 
-def test_sampled_reads_no_sample_where_its_family_is_infinite():
-    """kappa = e^(-x^2 / 8) (1 + |x|^(-1/2)) is infinite at x = 0, where the plan reads no sample: any finite value
-    stands in for it."""
-    x = lattice(WIDE, 0.0)
+@pytest.mark.parametrize("backend", ["dense", "fmm"])
+@pytest.mark.parametrize(("grid", "point", "kwargs"), [(WIDE, 0, {}), (LOG, 1, {"homogeneous": 0})], ids=["x", "rho"])
+def test_sampled_reads_no_sample_where_its_family_is_infinite(grid, point, kwargs, backend):
+    """kappa = e^(-x^2 / 8) (1 + |x|^(-1/2)) is infinite at x = 0, and K(1, rho) = e^(-log^2 rho / 8) (1 + |rho -
+    1|^(-1/2)) at rho = 1, where the plan reads no sample: any finite value stands in for it, on either backend."""
+    z = lattice(grid, 0.0)
     with np.errstate(divide="ignore"):
-        values = np.exp(-(x**2) / 8) * (1 + np.abs(x) ** -0.5)
+        values = np.exp(-(z**2) / 8) * (1 + np.abs(np.expm1(z) if point else z) ** -0.5)
     out = []
     for placeholder in (0.0, 1e300):
-        values[WIDE.n - 1] = placeholder
-        conv = oc.Conv(Sampled(values, form=oc.Form(extra=[oc.power(-0.5, at=0)])), WIDE, order=6)
-        out.append(conv.execute(smooth(WIDE.r)))
+        values[grid.n - 1] = placeholder
+        kernel = Sampled(values, form=oc.Form(extra=[oc.power(-0.5, at=point)]), **kwargs)
+        out.append(oc.Conv(kernel, grid, order=6, backend=backend).execute(smooth(grid.r)))
     assert np.array_equal(out[0], out[1])
 
 

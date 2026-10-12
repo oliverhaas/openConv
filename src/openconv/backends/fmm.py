@@ -764,9 +764,12 @@ def diagonals(points: Points, tree: Tree, near: Pairs) -> tuple[Diagonals, Pair 
     rows, cols = left_out // n, left_out % n
     k = np.arange(size)
     a, d = near[0], near[1] - near[0]
+    by = np.argsort(d.astype(np.int64) * 2**tree.depth + a)
+    a, d = a[by], d[by]
+    offsets = np.unique(d)
     found, values, targets = [], [], []
-    for e in np.unique(d):
-        at = np.sort(a[d == e])
+    for e, lo, hi in zip(offsets, np.searchsorted(d, offsets), np.searchsorted(d, offsets, side="right"), strict=True):
+        at = a[lo:hi]
         u = (e * size + k[None, :] - k[:, None] - lay.theta) * lay.h  # t - s, the same at every target leaf
         with np.errstate(all="ignore"):
             v = np.array(np.broadcast_to(z.core(u), (size, size)), float)
@@ -786,8 +789,15 @@ def diagonals(points: Points, tree: Tree, near: Pairs) -> tuple[Diagonals, Pair 
         u = np.asarray(z.core(u[keep]), float)
     fin = np.isfinite(u)
     minus = sparse.csr_array((-u[fin], (rows[keep][fin], cols[keep][fin])), shape=(m, n))
-    offsets = tuple(int(e) for e in np.unique(d))
-    field = Diagonals(offsets, tuple(targets), tuple(values), minus, 2**tree.depth, size, slice(first, first + m))
+    field = Diagonals(
+        tuple(int(e) for e in offsets),
+        tuple(targets),
+        tuple(values),
+        minus,
+        2**tree.depth,
+        size,
+        slice(first, first + m),
+    )
     return field, min(found, default=None)
 
 

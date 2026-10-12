@@ -155,15 +155,14 @@ class Sampled(Kernel):
             samples = np.concatenate([mirrored, self.values])
         h = grid.h
         if self.homogeneous is None:  # a difference kernel
-            scale = max(abs(grid.r[0]), abs(grid.r[-1])) / h
+            tol = SNAP * max(1.0, max(abs(grid.r[0]), abs(grid.r[-1])) / h)
             start, sign = (lo + theta) * h, -1.0 if sum(p.odd for p in self.form.factors) % 2 else 1.0
-            return _bound(self, _lattice(samples, start, h, tol=SNAP * max(1.0, scale), sign=sign, power=None, eps=eps))
-        start = (-(n - 1) - theta) * h  # log(r / y) = (j - i - theta) h
+            samples = _unread(samples, -(lo + theta), tol, self.form.extra)
+            return _bound(self, _lattice(samples, start, h, tol=tol, sign=sign, power=None, eps=eps))
+        start, tol = (-(n - 1) - theta) * h, SNAP * max(1.0, n)  # log(r / y) = (j - i - theta) h
         alpha = sum(p.alpha for p in self.form.factors)
-        return _bound(
-            self,
-            _lattice(samples, start, h, tol=SNAP * max(1.0, n), sign=1.0, power=self.homogeneous - alpha, eps=eps),
-        )
+        samples = _unread(samples, n - 1 + theta, tol, self.form.extra)
+        return _bound(self, _lattice(samples, start, h, tol=tol, sign=1.0, power=self.homogeneous - alpha, eps=eps))
 
     def _check(self, got: int, need: int, what: str) -> None:
         if got != need:
@@ -197,6 +196,17 @@ def _bound(kernel: Sampled, lattice: Lattice) -> Bound:
     object.__setattr__(bound, "lattice", lattice)
     object.__setattr__(bound, "families", tuple(Power(p.alpha, own, p.odd, p.logs) for p in kernel.form.extra))
     return bound
+
+
+def _unread(samples: np.ndarray, at: float, tol: float, extra: tuple[Power, ...]) -> np.ndarray:
+    """The samples with 0 at the kernel's point, at steps from the first sample, where a family is infinite or takes a
+    log: no sum reads the sample there (spec 6.4), but the near field of the FMM adds it and takes it off again."""
+    c = round(at)
+    if not any(p.alpha <= 0 or p.logs for p in extra) or abs(at - c) > tol or not 0 <= c < len(samples):
+        return samples
+    out = np.array(samples)
+    out[c] = 0.0
+    return out
 
 
 def _lattice(  # noqa: PLR0913

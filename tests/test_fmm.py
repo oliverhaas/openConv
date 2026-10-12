@@ -11,7 +11,8 @@ from scipy import sparse
 from openconv import grids
 from openconv.backends import Layout, Points, Toeplitz
 from openconv.backends.dense import Dense, NotFiniteError, terms
-from openconv.backends.fmm import FMM, Blocks, Sparse, order
+from openconv.backends.fmm import FMM, Blocks, Sparse, diagonals, order
+from openconv.backends.fmm import tree as tree_of
 from openconv.forms import Form
 from openconv.kernels import Sampled, builtin, power
 from openconv.kernels.terms import inside
@@ -689,3 +690,19 @@ def test_every_output_meets_criterion_4_on_sampled_kernels(values, kwargs, grid,
     for eps in (MACHINE, 1e-8):
         points = rule(kernel.bind(grid, theta, eps=eps), grid, theta)
         Reference(points, f).check(FMM(points, eps).apply(f), eps)
+
+
+@pytest.mark.slow
+def test_the_near_field_of_every_pair_of_leaves_sets_up_in_seconds():
+    """Where the polynomials hold no sample, every pair of leaves is near: 16.8 million at n = 2^17. One sort by offset
+    takes seconds, where a pass over all pairs per offset took minutes (M5c)."""
+    n = 2**17
+    grid = grids.Uniform(h=1 / n, n=n)
+    x = offsets(grid, 0.0) * grid.h
+    kernel = Sampled(np.cos(2 * np.pi * x / (8 * grid.h)) * np.exp(-((x / 0.1) ** 2)))
+    points = rule(kernel.bind(grid, 0.0, eps=MACHINE), grid, 0.0)
+    tree = tree_of(points, order(MACHINE))
+    leaves = np.arange(2**tree.depth)
+    start = time.perf_counter()
+    diagonals(points, tree, (np.repeat(leaves, len(leaves)), np.tile(leaves, len(leaves))))
+    assert time.perf_counter() - start < 30
