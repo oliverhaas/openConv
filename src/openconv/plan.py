@@ -17,6 +17,7 @@ from openconv.diagnostics import Estimate
 from openconv.forms import Form
 from openconv.grids import Grid, Log
 from openconv.kernels.fitted import Fitted
+from openconv.kernels.sampled import Bound, Sampled
 from openconv.kernels.terms import Kernel
 from openconv.trapezoid import EPS, Sites
 
@@ -85,10 +86,15 @@ class Conv:
             messages += diagnostics.fitted(kernel, fit, line.grid)
             kernel = fit
             clock.lap("fit")
+        if isinstance(kernel, Sampled):
+            kernel = kernel.bind(line.grid, theta, line.first, folded=line.sign is not None)
+            options = {**options, "kernel": kernel}  # estimate_error's plans take the same samples
+            self._options = options
         sources = _sample(grid.r, SAMPLES[1])
         if line.negative:  # the flags must hold wherever the plan evaluates the kernel
             sources = np.concatenate([-sources[::-1], sources])
-        kernel.check_flags(_sample(self.output_grid.r, SAMPLES[0]), sources)
+        if not isinstance(kernel, Bound):  # a bound kernel is a function of y - r or of r / y by construction
+            kernel.check_flags(_sample(self.output_grid.r, SAMPLES[0]), sources)
         images = None
         if line.sign is not None:  # the kernel folded onto the grid: each term and its mirror image (spec 7)
             images, kernel = len(kernel.terms), mirrors.folded(kernel, line.sign)

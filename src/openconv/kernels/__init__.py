@@ -23,12 +23,14 @@ from openconv.kernels.builtin import (
     thin_disc,
 )
 from openconv.kernels.fitted import Fitted
+from openconv.kernels.sampled import Sampled
 from openconv.kernels.terms import Kernel, Power, Term, log, power
 
 __all__ = [
     "Fitted",
     "Kernel",
     "Power",
+    "Sampled",
     "Term",
     "abel",
     "abel_inverse_kernel",

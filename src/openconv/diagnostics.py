@@ -15,6 +15,7 @@ from openconv.backends.dense import Dense
 from openconv.grids import Atomic, Log
 from openconv.kernels.builtin import Builtin
 from openconv.kernels.fitted import Fitted, Panels, Piece
+from openconv.kernels.sampled import Bound, Sampled
 from openconv.trapezoid import DENOMINATOR
 from openconv.weights import cache, tables
 
@@ -222,6 +223,8 @@ def name(kernel: Kernel) -> str:
         return kernel.name
     if isinstance(kernel, Fitted):
         return "a Fitted kernel"
+    if isinstance(kernel, (Sampled, Bound)):
+        return "a Sampled kernel"
     count = len(kernel.terms)
     return f"a declared kernel of {count} term{'s' if count > 1 else ''}"
 
