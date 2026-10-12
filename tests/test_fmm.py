@@ -13,7 +13,7 @@ from openconv.backends import Layout, Points, Toeplitz
 from openconv.backends.dense import Dense, NotFiniteError, terms
 from openconv.backends.fmm import FMM, Blocks, Sparse, order
 from openconv.forms import Form
-from openconv.kernels import builtin, power
+from openconv.kernels import Sampled, builtin, power
 from openconv.kernels.terms import inside
 from openconv.trapezoid import Sites
 
@@ -657,3 +657,35 @@ def test_per_pair_operators_of_a_gaussian_meet_criterion_5_at_the_width_where_th
     i = np.arange(n)
     points = Points(i * h, i * h, np.full(n, h), gauss(steps * h), NONE, layout=Layout(0.0, h, 0.0))
     assert cost(points, eps)[2] <= most
+
+
+def offsets(grid, theta):
+    """The offsets y - r of a plan on the grid, in steps from -(n - 1) to n - 1 and theta past them (spec 6.4)."""
+    return np.arange(2 * grid.n - 1) - (grid.n - 1) + theta
+
+
+SAMPLED = {  # values from x = y - r, or from rho = r / y on the Log grid; the grid and the output shift
+    "gaussian": (lambda x: np.exp(-(x**2) / (2 * 0.05**2)), {}, UNIFORM, 0.25),
+    "lorentzian": (lambda x: 0.01 / (np.pi * (x**2 + 0.01**2)), {}, UNIFORM, 0.25),
+    "oscillating": (lambda x: np.cos(40 * x) * np.exp(-(np.abs(x) ** 1.5)), {}, UNIFORM, 0.0),
+    "coarse": (lambda x: np.cos(2 * np.pi * x / (8 / N)) * np.exp(-((x / 0.1) ** 2)), {}, UNIFORM, 0.0),
+    "hilbert": (lambda x: np.full_like(x, -1 / np.pi), {"form": Form(power(-1, at=0, odd=True))}, UNIFORM, 0.5),
+    "abel": (
+        lambda rho: 2 * rho / np.sqrt(rho + 1),
+        {"homogeneous": 0, "support": "r > y", "form": Form(power(-0.5, at=1))},
+        LOG,
+        0.25,
+    ),
+}
+
+
+@pytest.mark.parametrize(("values", "kwargs", "grid", "theta"), SAMPLED.values(), ids=SAMPLED.keys())
+def test_every_output_meets_criterion_4_on_sampled_kernels(values, kwargs, grid, theta):
+    """The far field interpolates the samples, or leaves a pair near where the polynomials do not hold them (spec 6.4):
+    the coarse kernel takes 8 samples a period."""
+    x = offsets(grid, -theta if "homogeneous" in kwargs else theta) * grid.h
+    kernel = Sampled(values(np.exp(x) if "homogeneous" in kwargs else x), **kwargs)
+    f = data(N)
+    for eps in (MACHINE, 1e-8):
+        points = rule(kernel.bind(grid, theta, eps=eps), grid, theta)
+        Reference(points, f).check(FMM(points, eps).apply(f), eps)

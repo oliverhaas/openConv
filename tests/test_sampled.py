@@ -1,6 +1,8 @@
 """Sampled kernels (spec Section 6.4): the kernel from its samples at the offsets of the plan, against the built-ins."""
 
 import math
+import re
+import warnings
 
 import numpy as np
 import pytest
@@ -122,6 +124,27 @@ def test_sampled_rejects(args, kwargs, error, message):
 def test_sampled_needs_the_lattice_of_its_plan(kernel, grid, theta, message):
     with pytest.raises(ValueError, match=message):
         oc.Conv(kernel, grid, order=ORDER, output_shift=theta)
+
+
+def coarse(grid, theta):
+    """8 samples a period, which the polynomials of the FMM do not hold between the samples."""
+    x = lattice(grid, theta)
+    return Sampled(np.cos(2 * np.pi * x / (8 * grid.h)) * np.exp(-((x / 0.5) ** 2)))
+
+
+@pytest.mark.parametrize(
+    ("make", "backend", "warned"),
+    [(coarse, "fmm", True), (coarse, "dense", False), (gaussian, "fmm", False)],
+    ids=["coarse", "dense", "resolved"],
+)
+def test_sampled_warns_where_the_fmm_cannot_interpolate(make, backend, warned):
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        oc.Conv(make(UNIFORM, 0.0), UNIFORM, order=ORDER, backend=backend)
+    found = [str(w.message) for w in caught if "polynomials of degree 16" in str(w.message)]
+    assert len(found) == warned
+    if warned:
+        assert re.search(r"miss eps at \d+ of its 601 samples, from x = y - r = -[\d.]+ to [\d.]+", found[0])
 
 
 def half_line(grid, theta):

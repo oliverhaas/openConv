@@ -15,7 +15,7 @@ from openconv.backends.dense import Dense
 from openconv.grids import Atomic, Log
 from openconv.kernels.builtin import Builtin
 from openconv.kernels.fitted import Fitted, Panels, Piece
-from openconv.kernels.sampled import Bound, Sampled
+from openconv.kernels.sampled import DEGREE, Bound, Sampled
 from openconv.trapezoid import DENOMINATOR
 from openconv.weights import cache, tables
 
@@ -121,6 +121,28 @@ def fitted(kernel: Fitted, fit: Kernel, grid: Grid) -> list[str]:
             f" {step:.3g}: refine the grid (spec 13)",
         )
     return out
+
+
+def sampled(kernel: Bound, reach: int) -> list[str]:
+    """A warning where the FMM's polynomials miss the samples of a Sampled kernel more than reach steps from its point,
+    past the near field of a leaf, and away from the ends: the FMM sums those pairs directly (spec 6.4)."""
+    lattice = kernel.lattice
+    n = len(lattice.held)
+    c = np.arange(n)
+    edge = DEGREE // 2  # the polynomials at the ends reach past the samples on one side only
+    bad = ~lattice.held & (np.abs(c + lattice.start / lattice.h) > reach) & (c >= edge) & (c < n - edge)
+    if not bad.any():
+        return []
+    z = lattice.start + c[bad] * lattice.h
+    axis = "x = y - r" if kernel.difference else "log(r / y)"
+    return [
+        (
+            f"the FMM interpolates the Sampled kernel between its samples with polynomials of degree {DEGREE}, which"
+            f" miss eps at {np.count_nonzero(bad)} of its {n} samples, from {axis} = {z.min():.6g} to {z.max():.6g}:"
+            " it sums the pairs there directly, which takes more time and memory, and samples on a finer grid avoid"
+            " that (spec 6.4)"
+        ),
+    ]
 
 
 def interpolation(panels: Panels, step: float) -> float:

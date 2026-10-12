@@ -87,7 +87,7 @@ class Conv:
             kernel = fit
             clock.lap("fit")
         if isinstance(kernel, Sampled):
-            kernel = kernel.bind(line.grid, theta, line.first, folded=line.sign is not None)
+            kernel = kernel.bind(line.grid, theta, line.first, eps=eps, folded=line.sign is not None)
             options = {**options, "kernel": kernel}  # estimate_error's plans take the same samples
             self._options = options
         sources = _sample(grid.r, SAMPLES[1])
@@ -125,6 +125,8 @@ class Conv:
             self._backend = choose(options["backend"], rule.points, eps)
         except NotFiniteError as err:
             raise sites.not_finite(err.target, err.source) from err
+        if isinstance(kernel, Bound) and isinstance(self._backend, fmm.FMM):  # leaves are near up to two leaves away
+            messages += diagnostics.sampled(kernel, 2 * (self._backend.tree.size or 1))
         clock.lap("T")
         self._n = grid.n
         self.y = sites.y

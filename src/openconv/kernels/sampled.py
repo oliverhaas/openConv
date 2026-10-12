@@ -13,6 +13,9 @@ from openconv.kernels.terms import Kernel, Power, Term
 PARITIES = {"even": 1, "odd": -1}
 SNAP = 1e-12  # in steps, as in trapezoid: an offset this near a sample takes the sample
 MAX_VALUES = 3 * MAX_NODES  # the full line under parity takes up to 3n - 1 samples
+DEGREE = 16  # the FMM's equidistant polynomials between samples, checked against degree DEGREE - 2 (spec 6.4)
+CHUNK = 2**16  # points per step of the interpolation, which bounds its memory
+MACHINE = float(np.finfo(float).eps)
 
 
 def own(y: np.ndarray) -> np.ndarray:
@@ -31,6 +34,8 @@ class Lattice:
     tol: float  # in steps: the rounding of z, from the size of the points
     sign: float  # -1 per odd factor of a difference kernel: x = y - r, but the factors take r - y
     power: float | None  # None for a difference kernel
+    scale: np.ndarray  # per sample: 1 or -1 where the polynomial around it takes log |values| of that sign, else 0
+    held: np.ndarray  # per sample: whether the polynomial around it holds the values to eps up to half a step away
 
     def __call__(self, y: np.ndarray, r: np.ndarray) -> np.ndarray:
         y, r = np.asarray(y, float), np.asarray(r, float)
@@ -40,14 +45,28 @@ class Lattice:
             return out if self.power is None else y**self.power * out
 
     def at(self, s: np.ndarray) -> np.ndarray:
-        """The values at s steps from the first sample: the sample itself on the lattice, and NaN elsewhere, which
-        leaves the pair to the near field of the FMM (spec 6.4)."""
+        """The values at s steps from the first sample: the sample itself on the lattice, the polynomial between samples
+        where it holds them, and NaN elsewhere, which leaves the pair to the near field of the FMM (spec 6.4)."""
         s = np.asarray(s, float)
+        out = np.full(s.shape, np.nan)
+        flat, got = s.reshape(-1), out.reshape(-1)
+        for lo in range(0, flat.size, CHUNK):
+            got[lo : lo + CHUNK] = self._at(flat[lo : lo + CHUNK])
+        return out
+
+    def _at(self, s: np.ndarray) -> np.ndarray:
         n = len(self.samples)
         with np.errstate(invalid="ignore"):
             inside = (s >= -self.tol) & (s <= n - 1 + self.tol)
         c = np.clip(np.rint(np.where(inside, s, 0.0)), 0, n - 1).astype(int)
-        return np.where(inside & (np.abs(s - c) <= self.tol), self.samples[c], np.nan)
+        on = inside & (np.abs(s - c) <= self.tol)
+        out = np.where(on, self.samples[c], np.nan)
+        between = np.flatnonzero(inside & ~on & self.held[c])
+        if len(between):
+            k = self.scale[c[between]]
+            p, _, _ = _polynomial(self.samples, self.scale, s[between], c[between], DEGREE)
+            out[between] = np.where(k != 0, k * np.exp(p), p)
+        return out
 
 
 @dataclass(frozen=True, init=False)
@@ -99,7 +118,7 @@ class Sampled(Kernel):
         if form.extra:
             raise NotImplementedError("the form of a Sampled kernel takes no extra families yet")
 
-    def bind(self, grid: Grid, theta: float, first: int = 0, *, folded: bool = False) -> Bound:
+    def bind(self, grid: Grid, theta: float, first: int = 0, *, eps: float, folded: bool = False) -> Bound:
         """The kernel on the plan's grid, whose outputs lie theta steps past the nodes from node first on: its samples
         must hold every offset between them (spec 6.4). Folded by parity, it would take K(y, -r) too."""
         if self.difference and not isinstance(grid, Uniform):
@@ -138,10 +157,13 @@ class Sampled(Kernel):
         if self.homogeneous is None:  # a difference kernel
             scale = max(abs(grid.r[0]), abs(grid.r[-1])) / h
             start, sign = (lo + theta) * h, -1.0 if sum(p.odd for p in self.form.factors) % 2 else 1.0
-            return _bound(self, Lattice(samples, start, h, SNAP * max(1.0, scale), sign, None))
+            return _bound(self, _lattice(samples, start, h, tol=SNAP * max(1.0, scale), sign=sign, power=None, eps=eps))
         start = (-(n - 1) - theta) * h  # log(r / y) = (j - i - theta) h
         alpha = sum(p.alpha for p in self.form.factors)
-        return _bound(self, Lattice(samples, start, h, SNAP * max(1.0, n), 1.0, self.homogeneous - alpha))
+        return _bound(
+            self,
+            _lattice(samples, start, h, tol=SNAP * max(1.0, n), sign=1.0, power=self.homogeneous - alpha, eps=eps),
+        )
 
     def _check(self, got: int, need: int, what: str) -> None:
         if got != need:
@@ -173,6 +195,76 @@ def _bound(kernel: Sampled, lattice: Lattice) -> Bound:
     bound = Bound(*terms, support=kernel.support, difference=kernel.difference, homogeneous=kernel.homogeneous)
     object.__setattr__(bound, "lattice", lattice)
     return bound
+
+
+def _lattice(  # noqa: PLR0913
+    samples: np.ndarray,
+    start: float,
+    h: float,
+    *,
+    tol: float,
+    sign: float,
+    power: float | None,
+    eps: float,
+) -> Lattice:
+    """The lattice with the scale of the polynomial around each sample, log where its samples have one sign and it
+    holds them there, and where it holds the values to eps."""
+    n = len(samples)
+    scale = np.zeros(n, np.int8)
+    if n > DEGREE:
+        lo = np.clip(np.arange(n) - DEGREE // 2, 0, n - DEGREE - 1)
+        for k, side in ((1, samples > 0), (-1, samples < 0)):
+            count = np.concatenate([[0], np.cumsum(side)])
+            scale[count[lo + DEGREE + 1] - count[lo] == DEGREE + 1] = k
+    log = (scale != 0) & _held(samples, scale, eps)  # near a zero of the samples the linear scale holds them better
+    scale = np.where(log, scale, 0).astype(np.int8)
+    held = log | _held(samples, np.zeros(n, np.int8), eps)
+    return Lattice(samples, start, h, tol, sign, power, scale, held)
+
+
+def _held(samples: np.ndarray, scale: np.ndarray, eps: float) -> np.ndarray:
+    """Whether the polynomial around each sample meets the one of degree DEGREE - 2 half a step to each side, to eps
+    relative to the samples, or to eps in log scale, above the rounding of the samples times its Lebesgue constant."""
+    n = len(samples)
+    held = np.zeros(n, bool)
+    if n <= DEGREE:
+        return held
+    for lo in range(0, n, CHUNK):
+        c = np.arange(lo, min(n, lo + CHUNK))
+        ok = np.ones(len(c), bool)
+        for half in (-0.5, 0.5):
+            inside = (c + half > 0) & (c + half < n - 1)
+            s = np.where(inside, c + half, c + 0.25)  # a point off the samples where the side lies past them
+            p, lebesgue, size = _polynomial(samples, scale, s, c, DEGREE)
+            q, _, _ = _polynomial(samples, scale, s, c, DEGREE - 2)
+            log = scale[c] != 0
+            floor = 4 * MACHINE * lebesgue * np.where(log, 1 + size, size)
+            with np.errstate(invalid="ignore"):
+                ok &= ~inside | (np.abs(p - q) <= np.where(log, eps, eps * size) + floor)
+        held[c] = ok
+    return held
+
+
+def _polynomial(
+    samples: np.ndarray,
+    scale: np.ndarray,
+    s: np.ndarray,
+    c: np.ndarray,
+    degree: int,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """At s off the samples, the polynomial through the degree + 1 samples around sample c, clamped to the samples, in
+    the scale of c; its Lebesgue constant; and the largest |value| it takes, in that scale."""
+    lo = np.clip(c - degree // 2, 0, len(samples) - degree - 1)
+    nodes = lo[:, None] + np.arange(degree + 1)
+    v = samples[nodes]
+    with np.errstate(divide="ignore", invalid="ignore"):
+        v = np.where(scale[c][:, None] != 0, np.log(np.abs(v)), v)
+        q = WEIGHTS[degree] / (s[:, None] - nodes)
+        total = q.sum(1)
+        return (q * v).sum(1) / total, np.abs(q).sum(1) / np.abs(total), np.abs(v).max(1)
+
+
+WEIGHTS = {d: np.array([(-1.0) ** k * math.comb(d, k) for k in range(d + 1)]) for d in (DEGREE, DEGREE - 2)}
 
 
 @dataclass(frozen=True)
