@@ -255,6 +255,13 @@ def test_end_reach_is_where_a_complex_point_costs_eps_at_an_end(k, steps):
     assert end_reach(k, EPS) == pytest.approx(steps, rel=1e-3)
 
 
+@pytest.mark.parametrize(("k", "eps", "steps"), [(2, EPS, 3.534e4), (6, EPS, 163.4), (10, EPS, 55.33), (6, 1e-2, 6)])
+def test_real_reach_is_where_a_real_point_costs_eps_at_a_range_end(k, eps, steps):
+    """A real point rho steps from a data point or range end that leaves it in u costs at most
+    C_k (rho - (k - 1) / 2)^-(k + 1) of the sum of |K D f|; within k steps C_k is not measured (spec 9.1)."""
+    assert trapezoid.real_reach(k, eps) == pytest.approx(steps, rel=1e-3)
+
+
 ROTATED = Kernel(Term(1.0, power(-2, at=lambda y: y * np.exp(3j))))  # on a Log grid 3 / h steps above the output
 
 
@@ -292,6 +299,87 @@ def test_range_ends_leave_real_points_off_the_axis_in_u():
     whole exponent, of which a pair would hold half. So no range end holds it, even at order 2, where end reach is
     7.7e4 steps, and like a real point outside the range it costs order k + 1 there (spec 9.1 and 10)."""
     assert held(ABEL, 1 / 32, 2, 257) == set()
+
+
+ROOT = Kernel(Term(1.0, power(-0.5, at=lambda y: y)))
+SIXTY = grids.Uniform(h=1 / 60, n=61)
+
+
+def holding(sites, rank):
+    """The outputs whose site of the rank holds the kernel's point y, by the place of the site in steps."""
+    outputs = {}
+    for s in (s for s in sites if s.held[0].rank == rank):
+        found = outputs.setdefault(round(float(s.held[0].x), 1), set())
+        if any(q.rank == trapezoid.KERNEL for q in s.held[1:]):
+            found.add(s.output)
+    return outputs
+
+
+@pytest.mark.parametrize(
+    ("alpha", "outputs"),
+    [(-0.5, {0: set(range(12)), 60: set(range(48, 61))}), (0.75, {0: set(range(60)), 60: set(range(61))})],
+)
+def test_range_ends_leave_the_point_y_in_u_past_real_reach(alpha, outputs):
+    """At eps = 1e-6 real reach is 11.8 steps at order 6: the ends hold |r - y|^(-1/2) within it, and the end at 60
+    guards the last output, past the range. LEAVE holds for exponents up to 1/2, so they hold |r - y|^(3/4) at every
+    distance (spec 9.1)."""
+    sites = every_site(Kernel(Term(1.0, power(alpha, at=lambda y: y))), SIXTY, order=K, theta=0.5, eps=1e-6)
+    assert holding(sites, trapezoid.END) == outputs
+
+
+def test_data_points_that_keep_one_another_keep_the_same_points():
+    """The data point at 28.3 steps keeps the one at 20.3, 8 steps away, within real reach. So the two hold y where
+    either does, and the problem of the first is a prefix of the problem of the second (spec 9.1)."""
+    data = Form(power(-0.5, at=20.3 / 60), power(-0.5, at=28.3 / 60))
+    sites = every_site(ROOT, SIXTY, order=K, theta=0.5, eps=1e-6, data=data)
+    assert holding(sites, trapezoid.DATA) == {20.3: set(range(8, 40)) | {60}, 28.3: set(range(8, 40)) | {60}}
+
+
+def test_range_ends_keep_the_points_within_their_stencils():
+    """At eps = 1e-3 real reach is 6 steps at order 6. The family at 0 makes node 0 void, so the stencil of the end at 0
+    spans nodes 1 to 8, and the end keeps y up to the output at 7.5 steps (spec 9.1 and 9.4)."""
+    sites = every_site(ROOT, GRID, order=K, theta=0.5, eps=1e-3, data=Form(extra=[power(-0.5, at=0)]))
+    assert holding(sites, trapezoid.END)[0] == set(range(8))
+
+
+def bump(y, r):
+    """log|r - y| + exp(-2 / (r - y)^2): the log alone near y, where the rest is flat to every order."""
+    with np.errstate(divide="ignore", invalid="ignore"):
+        x = r - y
+        return np.log(np.abs(x)) + np.where(x == 0, 0.0, np.exp(-2 / np.where(x == 0, 1.0, x) ** 2))
+
+
+@pytest.mark.parametrize(("data", "theta"), [(None, 0.5), (1.5, 0.0)], ids=["range-ends", "data-point"])
+def test_sites_past_real_reach_take_value(data, theta):
+    """The term log|r - y| falls short of value by up to 1 far from y. Range ends and data points past real reach,
+    11.8 steps, leave y in u, which takes value (rule 3 and spec 9.1)."""
+    kernel = Kernel(Term(1.0, log(at=lambda y: y)), value=bump)
+    grid = grids.Uniform(h=0.02, n=101)
+    form = None if data is None else Form(power(-0.5, at=data))
+    got = apply(planned(kernel, grid, theta=theta, eps=1e-6, data=form), 1 / (1 + grid.r))
+
+    def integrand(r, v):
+        rest = mp.exp(-2 / (r - v) ** 2) if r != v else 0
+        weight = 1 if data is None else abs(r - data) ** -0.5
+        return (mp.log(abs(r - v)) + rest) * weight / (1 + r)
+
+    def exact(v):
+        inside = [x for x in (v, data) if x is not None and 0 < x < 2]
+        return quad(partial(integrand, v=v), *sorted({0.0, 2.0, *inside}))
+
+    y = grid.shifted(theta).r
+    assert max(abs(g - exact(v)) for g, v in zip(got, y, strict=True)) < 1e-7  # at most 2.6e-8
+
+
+def test_a_finer_grid_needs_no_more_moment_problems_past_real_reach():
+    """At order 6 and the default eps real reach is 163 steps. Past it the sites leave y and the data point in u, so
+    800 steps need no more problems than 200, where every output lies within reach (spec 9.1)."""
+
+    def needed(n):
+        sites = Sites(ROOT, grids.Uniform(h=1 / (n - 1), n=n), order=K, theta=0.5, data=Form(power(-0.5, at=0.3001)))
+        return len(sites.needed())
+
+    assert needed(801) <= needed(201)
 
 
 def test_a_complex_point_moves_to_a_node_only_by_rounding():
@@ -756,6 +844,13 @@ def test_data_points_of_every_term_merge_into_one_site():
     sites = every_site(builtin.exponential(2.0), GRID, data=Form(power(0.5, at=0.0)))
     assert sites_at(sites, 2) == {(0, None), (2, 1), (20, None)}
     assert sites_at(sites, 0) == {(0, 0), (0, 1), (20, None)}
+
+
+def test_range_ends_keep_a_far_data_point_in_every_term_where_one_term_keeps_it():
+    """At eps = 1e-6 the grid ends lie past real reach of the data point at 30 steps. Kernel 4's kink term keeps it at
+    both ends through the kink at y, so the cosh term keeps it too, and the terms merge there (spec 9.1 and 10)."""
+    sites = every_site(builtin.exponential(2.0), SIXTY, eps=1e-6, data=Form(power(0.5, at=0.5)))
+    assert sites_at(sites, 20) == {(0, None), (20, 1), (30, None), (60, None)}
 
 
 UNIFORM = grids.Uniform(h=0.05, n=40, start=-1.0)

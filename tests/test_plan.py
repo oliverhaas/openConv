@@ -253,7 +253,12 @@ def twice_the_pole(y, r):
             (oc.Kernel(oc.Term(1.0, oc.power(-0.5, at=lambda y: y)), value=twice_the_pole), GRID),
             {},
             ValueError,
-            r"the terms add up to 4\.47214 but value is 8\.94427 at y = 0, r = 0\.05: the terms must add up to value",
+            (
+                r"the terms add up to 4\.47214 but value is 8\.94427 at y = 0, r = 0\.05: the terms must add up"
+                r" to value where the rule takes them one by one: near their points, at data points and range ends"
+                r" within 163\.4 steps of them, and at every distance from points outside the range \(rule 3 and"
+                r" spec 9\.1\)$"
+            ),
         ),
         (
             (oc.kernels.exponential(30.0), GRID),

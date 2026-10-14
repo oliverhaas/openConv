@@ -35,6 +35,27 @@ NOISE = 4 * np.finfo(float).eps  # in steps, like SNAP: complex points move only
 DENOMINATOR = 1000  # an output shift within SNAP of a fraction with this denominator or less is that fraction
 MAX_GROWTH = 100  # terms over value at the nodes of an output: past 150, kernel 4 at order 6 loses to order 0
 KINK_REACH = 1.0  # in t: nearer a range end, a kink bends u like (t - t_q)^alpha; farther, the map dominates
+LEAVE = (  # C_k for k = 1 to 19: a real point rho steps away that u takes costs C_k (rho - (k - 1) / 2)^-(k + 1)
+    0.099,
+    0.098,
+    0.16,
+    0.39,
+    1.5,
+    6.2,
+    32,
+    190,
+    1.4e3,
+    1.3e4,
+    1.5e5,
+    2e6,
+    2.8e7,
+    4.7e8,
+    7.6e9,
+    1.5e11,
+    2.9e12,
+    6.2e13,
+    1.4e15,
+)
 KERNEL, DATA, KINK, END = 0, 1, 2, 3  # the ranks of sites: kernel points, data points, kinks, range ends (spec 9.1)
 CHUNK = 1 << 14  # sites of a group that rule() computes at once: its arrays take a few MB each
 MAX_FAMILIES = 8  # extra families of a data form, mirror images included: each adds rows to the absorbers
@@ -206,6 +227,7 @@ class Sites:
         self.scale, self.limits = limits.scale(self)
         self.reach = math.log(2 / eps) / (2 * math.pi) * grid.h  # in t: mapped grids take farther complex points in u
         self.end_reach = end_reach(order, eps)  # in steps: range ends hold the farther ones nearer than this
+        self.real_reach = real_reach(order, eps)  # in steps: data points and range ends leave real points past this
         self.affine = isinstance(grid, Uniform)  # where r is affine in t, a kink is a polynomial in t too
         data_factors = [(p, False) for p in self.data.factors]
         self.declared = [[(p, True) for p in term.factors] + data_factors for term in kernel.terms]
@@ -303,9 +325,17 @@ class Sites:
         if i in self.limits:  # T's row is 0 there, and C's the limit row
             return left
         kinks = {x for g in groups for (x, lift), group in g.items() if not lift and kinked(*kernel_power(group))}
-        self.found = []
-        for index in range(len(self.declared)):
-            self.term(i, index, (at, distant), kinks, left)
+        self.pinned: set[tuple[Fraction, Fraction]] = set()
+        count, split = len(self.nodes), True
+        while split:  # a site keeps the points within its stencil, and a data point it keeps in one term in all
+            self.found, self.keeps, self.spoiled = [], {}, {}
+            del self.nodes[count:]
+            for index in range(len(self.declared)):
+                self.term(i, index, (at, distant), kinks, left)
+            kept = {pair for keeps in self.keeps.values() for pair, k in keeps.items() if k}
+            dropped = {pair for keeps in self.keeps.values() for pair, k in keeps.items() if not k}
+            split = kept & dropped | {pair for pairs in self.spoiled.values() for pair in pairs}
+            self.pinned |= split
         self.keep(self.merge(i, self.found))
         return left
 
@@ -507,12 +537,22 @@ class Sites:
         inner, outer, every = points
         ends = self.ends  # of two guards, the one inside the grid comes first: no point crosses it on-grid
         ordered = sorted(inner, key=lambda p: (p.x not in guards, p.x in guards and p.x in ends, p.rank, p.x))
+        gone = self.out_of_reach(ordered, guards)
+        self.keeps[index] = {  # the data points that the data points and range ends keep, by position
+            (s.x, q.x): q not in gone[n]
+            for n, s in enumerate(ordered)
+            if s.rank in (DATA, END)
+            for q in ordered[:n]
+            if q.rank == DATA
+        }
+        spoiled = self.spoiled[index] = set()  # the sites and the left points within their stencils, by position
         done: list[Done] = []
         out: list[Site] = []
         for number, place in enumerate(ordered):
             on = sides(place.x, lo, hi)
             later = [q for q in ordered[number + 1 :] if not q.trivial]
-            earlier = [d for d in done if not d[0].trivial or d[0].x in guards]
+            left = [q for q in ordered[:number] if q in gone[number]]
+            earlier = [d for d in done if (not d[0].trivial or d[0].x in guards) and d[0] not in gone[number]]
             a, b = summed(on, [(q.x - place.x, s) for q, s, *_ in earlier])
             beyond = [q for q in outer if not a <= q.x - place.x <= b]
             end = place.rank == END and place.x not in guards
@@ -522,7 +562,7 @@ class Sites:
             else:
                 held = [*beyond, *near]
                 held += [q for *_, h in earlier for q in h if q in distant and q not in held]
-            loose = [q for q in outer if q not in held] + later + [q for q in distant if q not in held]
+            loose = [q for q in outer if q not in held] + later + [q for q in distant if q not in held] + left
             base, offsets = self.stencil(i, place, singular(loose) | self.blocked, avoid)
             hull = (base + offsets[0], base + offsets[-1])
             for q in (q for q in outer if q not in held and spoils(q, hull)):
@@ -534,6 +574,7 @@ class Sites:
                     f" the site at r = {place.sigma:.6g} (y = {self.y[i]:.6g}), and no range end holds it: a lower"
                     " order makes the stencils smaller",
                 )
+            spoiled |= {(place.x, q.x) for q in left if spoils(q, hull)}
             late = bool(earlier) and any(on[0] * (q.x - place.x) < 0 for q in held)  # its problem is a later one
             kept: dict[Place, Place] = {}  # places whose kink goes into u, and their data factors, which stay in W
             if end and not late:  # no site takes this range end as an earlier one, so kinks off its stencil go into u
@@ -564,6 +605,37 @@ class Sites:
             loose_powers = (*(p.power() for q in loose for p in q.flat if not p.factor.trivial), *(p for p, _ in far))
             out.append(Site(i, index, problem, base, offsets, mine, loose_powers, tuple(data)))
         return out
+
+    def out_of_reach(self, ordered: list[Place], guards: set[Fraction]) -> list[set[Place]]:
+        """The earlier sites that each site leaves in u: a data point or range end other than a guard leaves those past
+        real reach (spec 9.1). A site that keeps an earlier one keeps what that one keeps, and that one keeps what the
+        site keeps, so the earlier problems are the prefixes of the later ones that weights.kinds rebuilds."""
+        earlier = [[q for q in ordered[:n] if not q.trivial or q.x in guards] for n in range(len(ordered))]
+        left = [
+            {
+                q
+                for q in earlier[n]
+                if q.x not in guards
+                and leavable(q)
+                and abs(q.x - s.x) >= self.real_reach
+                and (s.x, q.x) not in self.pinned
+            }
+            if s.rank in (DATA, END) and s.x not in guards and not s.pairs
+            else set()
+            for n, s in enumerate(ordered)
+        ]
+        number = {q: n for n, q in enumerate(ordered)}
+        changed = True
+        while changed:
+            changed = False
+            for n, before in enumerate(earlier):
+                for m in (number[q] for q in before if q not in left[n]):
+                    kept, undo = set(earlier[m]) - left[m], left[m] - left[n]
+                    if left[n] & kept or undo:
+                        left[n] -= kept
+                        left[m] -= undo
+                        changed = True
+        return left
 
     def check_sets(self, i: int, place: Place, problem: Problem) -> None:
         """A site's weights take one set per tuple of log powers of the factors it holds: at most MAX_LOG_SETS."""
@@ -1236,8 +1308,9 @@ class Sites:
             m = int(np.flatnonzero(bad)[0])
             raise ValueError(
                 f"the terms add up to {total[m]:.6g} but value is {k[m]:.6g} at y = {y[m]:.6g}, r = {r[m]:.6g}:"
-                " the terms must add up to value near their points and at the ends of the range, where the rule"
-                " takes them one by one (rule 3)",
+                " the terms must add up to value where the rule takes them one by one: near their points, at data"
+                f" points and range ends within {self.real_reach:.4g} steps of them, and at every distance from points"
+                " outside the range (rule 3 and spec 9.1)",
             )
         with np.errstate(all="ignore"):
             growth = top[0] / top[1]
@@ -1264,6 +1337,22 @@ class Sites:
         if self.kernel.homogeneous is not None and any(p.logs for t in self.kernel.terms for p in t.factors):
             return "the kernel is homogeneous, so units in which the grid ends near r = 1 make its log terms smaller"
         return "a finer grid or a lower order makes the terms smaller"
+
+
+def real_reach(k: int, eps: float) -> float:
+    """The steps from which a data point or range end of order k leaves a real point of the kernel or the data in u:
+    one rho steps away costs at most C_k (rho - (k - 1) / 2)^-(k + 1) of the sum of |K D f| (spec 9.1). Order 0 takes
+    no sites."""
+    if not k:
+        return math.inf
+    return max(k, (k - 1) / 2 + (LEAVE[k - 1] / eps) ** (1 / (k + 1)))
+
+
+def leavable(q: Place) -> bool:
+    """Whether a site can leave the place in u past real reach: LEAVE holds for such points only (spec 9.1)."""
+    f = q.factor
+    measured = -1 <= f.alpha <= Fraction(1, 2) and f.logs <= 2  # noqa: PLR2004
+    return q.rank in (KERNEL, DATA) and not q.pairs and not f.lift and measured
 
 
 def end_reach(k: int, eps: float) -> float:

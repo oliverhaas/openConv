@@ -470,6 +470,16 @@ def test_thin_disc_holds_its_terms_where_r_y_leaves_the_floats(y, r):
     assert np.isfinite(rest.coefficient_at(y, r)).all()
 
 
+def test_thin_disc_takes_value_at_range_ends_past_real_reach():
+    """On Log from r0 = 1e-6 with h = 1/8 the terms of kernel 20 reach 116 times value at the far range ends. Past real
+    reach, 163 steps, the ends take value, and within it the terms reach 87 times value (rule 3 and spec 9.1)."""
+    grid = oc.grids.Log(r0=1e-6, h=1 / 8, n=222)
+    got = oc.Conv(oc.kernels.thin_disc(), grid).execute(np.ones(grid.n))
+    with mp.workdps(20):
+        exact = np.array([float(disc(grid.r[-1], mp.mpf(y)) - disc(grid.r[0], mp.mpf(y))) for y in grid.r])
+    assert np.max(np.abs(got / exact - 1)) < 1e-7  # at most 5.3e-8
+
+
 @pytest.mark.parametrize("y", [0.3, 1.7])
 @pytest.mark.parametrize("name", CASES)
 def test_reference_agrees_with_quadrature(name, y):

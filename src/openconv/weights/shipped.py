@@ -20,7 +20,7 @@ if TYPE_CHECKING:
 ORDER = 6  # the default order, whose problems ship
 STEPS = 2 * tables.FIRST_ROW_GAP  # a problem with a point this far away, rows aside, belongs to one output: none ship
 STEP = 1 / 64
-N = 161  # outputs enough for every gap below STEPS on each grid
+N = 201  # outputs enough for every gap below STEPS on each grid, and range ends past real reach
 HALF = 0.5
 GRIDS = {  # of n nodes and step h
     "uniform": lambda n, h: grids.Uniform(h=h, n=n),
