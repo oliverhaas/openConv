@@ -257,8 +257,8 @@ def test_end_reach_is_where_a_complex_point_costs_eps_at_an_end(k, steps):
 
 @pytest.mark.parametrize(("k", "eps", "steps"), [(2, EPS, 3.534e4), (6, EPS, 163.4), (10, EPS, 55.33), (6, 1e-2, 6)])
 def test_real_reach_is_where_a_real_point_costs_eps_at_a_range_end(k, eps, steps):
-    """A real point rho steps from a data point or range end that leaves it in u costs at most
-    C_k (rho - (k - 1) / 2)^-(k + 1) of the sum of |K D f|; within k steps C_k is not measured (spec 9.1)."""
+    """A real point rho steps from a range end that leaves it in u costs at most C_k (rho - (k - 1) / 2)^-(k + 1) of the
+    sum of |K D f|; within k steps C_k is not measured (spec 9.1)."""
     assert trapezoid.real_reach(k, eps) == pytest.approx(steps, rel=1e-3)
 
 
@@ -327,12 +327,17 @@ def test_range_ends_leave_the_point_y_in_u_past_real_reach(alpha, outputs):
     assert holding(sites, trapezoid.END) == outputs
 
 
-def test_data_points_that_keep_one_another_keep_the_same_points():
-    """The data point at 28.3 steps keeps the one at 20.3, 8 steps away, within real reach. So the two hold y where
-    either does, and the problem of the first is a prefix of the problem of the second (spec 9.1)."""
-    data = Form(power(-0.5, at=20.3 / 60), power(-0.5, at=28.3 / 60))
-    sites = every_site(ROOT, SIXTY, order=K, theta=0.5, eps=1e-6, data=data)
-    assert holding(sites, trapezoid.DATA) == {20.3: set(range(8, 40)) | {60}, 28.3: set(range(8, 40)) | {60}}
+def test_a_data_point_holds_y_at_every_distance():
+    """The data point at 30.3 steps holds y at every output, past real reach too (spec 9.1)."""
+    sites = every_site(ROOT, SIXTY, order=K, theta=0.5, eps=1e-6, data=Form(power(-0.5, at=30.3 / 60)))
+    assert holding(sites, trapezoid.DATA) == {30.3: set(range(61))}
+
+
+def test_a_range_end_that_keeps_a_data_point_holds_y_with_it():
+    """The end at 0 keeps the data point at 5.3 steps and holds y at every distance. The end at 60 leaves the data
+    point and holds y within real reach (spec 9.1)."""
+    sites = every_site(ROOT, SIXTY, order=K, theta=0.5, eps=1e-6, data=Form(power(-0.5, at=5.3 / 60)))
+    assert holding(sites, trapezoid.END) == {0: set(range(60)), 60: set(range(48, 61))}
 
 
 def test_range_ends_keep_the_points_within_their_stencils():
@@ -349,37 +354,57 @@ def bump(y, r):
         return np.log(np.abs(x)) + np.where(x == 0, 0.0, np.exp(-2 / np.where(x == 0, 1.0, x) ** 2))
 
 
-@pytest.mark.parametrize(("data", "theta"), [(None, 0.5), (1.5, 0.0)], ids=["range-ends", "data-point"])
-def test_sites_past_real_reach_take_value(data, theta):
-    """The term log|r - y| falls short of value by up to 1 far from y. Range ends and data points past real reach,
-    11.8 steps, leave y in u, which takes value (rule 3 and spec 9.1)."""
+def test_range_ends_past_real_reach_take_value():
+    """Range ends past real reach leave y in u, which takes value where the term log|r - y| falls short of it."""
     kernel = Kernel(Term(1.0, log(at=lambda y: y)), value=bump)
     grid = grids.Uniform(h=0.02, n=101)
-    form = None if data is None else Form(power(-0.5, at=data))
-    got = apply(planned(kernel, grid, theta=theta, eps=1e-6, data=form), 1 / (1 + grid.r))
+    got = apply(planned(kernel, grid, theta=0.5, eps=1e-6), 1 / (1 + grid.r))
 
     def integrand(r, v):
         rest = mp.exp(-2 / (r - v) ** 2) if r != v else 0
-        weight = 1 if data is None else abs(r - data) ** -0.5
-        return (mp.log(abs(r - v)) + rest) * weight / (1 + r)
+        return (mp.log(abs(r - v)) + rest) / (1 + r)
 
     def exact(v):
-        inside = [x for x in (v, data) if x is not None and 0 < x < 2]
-        return quad(partial(integrand, v=v), *sorted({0.0, 2.0, *inside}))
+        return quad(partial(integrand, v=v), *sorted({0.0, 2.0, *([v] if 0 < v < 2 else [])}))
 
-    y = grid.shifted(theta).r
+    y = grid.shifted(0.5).r
     assert max(abs(g - exact(v)) for g, v in zip(got, y, strict=True)) < 1e-7  # at most 2.6e-8
 
 
-def test_a_finer_grid_needs_no_more_moment_problems_past_real_reach():
-    """At order 6 and the default eps real reach is 163 steps. Past it the sites leave y and the data point in u, so
-    800 steps need no more problems than 200, where every output lies within reach (spec 9.1)."""
+def test_range_ends_past_real_reach_need_fewer_moment_problems():
+    """On 801 nodes the range ends leave y and the data point at 240 steps in u past real reach (spec 9.1)."""
 
-    def needed(n):
-        sites = Sites(ROOT, grids.Uniform(h=1 / (n - 1), n=n), order=K, theta=0.5, data=Form(power(-0.5, at=0.3001)))
+    def needed():
+        sites = Sites(ROOT, grids.Uniform(h=1 / 800, n=801), order=K, theta=0.5, data=Form(power(-0.5, at=0.3001)))
         return len(sites.needed())
 
-    assert needed(801) <= needed(201)
+    left = needed()
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(trapezoid, "real_reach", lambda _k, _eps: math.inf)
+        assert left < needed() / 2  # 937 against 2438
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize(
+    ("factor", "k", "beta"),
+    [(power(-0.9, at=lambda y: y), 2, -0.9), (power(-0.5, at=lambda y: y, logs=2), 1, -0.5)],
+    ids=["-9/10", "-1/2-log2"],
+)
+def test_data_points_keep_the_bound_of_real_reach(factor, k, beta):
+    """With a data point, the plan stays within eps of the sum of |K D f| of the plan that holds every point at every
+    distance (spec 9.1)."""
+    kernel = Kernel(Term(1.0, factor))
+    grid = grids.Uniform(h=1 / 40, n=41)
+    f = 1 / (1 + grid.r)
+    options = {"order": k, "eps": 1e-2, "theta": 0.5, "data": Form(power(beta, at=0.5))}
+    got = apply(planned(kernel, grid, **options), f)
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(trapezoid, "real_reach", lambda _k, _eps: math.inf)
+        held = apply(planned(kernel, grid, **options), f)
+    d = np.abs(grid.r - 0.5)
+    weight = np.divide(f, d**-beta, out=np.zeros_like(f), where=d > 1e-9)
+    scale = grid.h * np.abs(kernel(grid.shifted(0.5).r[:, None], grid.r)) @ weight
+    assert np.max(np.abs(got - held) / scale) < 1e-2
 
 
 def test_a_complex_point_moves_to_a_node_only_by_rounding():

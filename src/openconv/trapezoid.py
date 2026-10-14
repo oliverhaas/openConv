@@ -227,7 +227,7 @@ class Sites:
         self.scale, self.limits = limits.scale(self)
         self.reach = math.log(2 / eps) / (2 * math.pi) * grid.h  # in t: mapped grids take farther complex points in u
         self.end_reach = end_reach(order, eps)  # in steps: range ends hold the farther ones nearer than this
-        self.real_reach = real_reach(order, eps)  # in steps: data points and range ends leave real points past this
+        self.real_reach = real_reach(order, eps)  # in steps: range ends leave real points past this
         self.affine = isinstance(grid, Uniform)  # where r is affine in t, a kink is a polynomial in t too
         data_factors = [(p, False) for p in self.data.factors]
         self.declared = [[(p, True) for p in term.factors] + data_factors for term in kernel.terms]
@@ -607,9 +607,9 @@ class Sites:
         return out
 
     def out_of_reach(self, ordered: list[Place], guards: set[Fraction]) -> list[set[Place]]:
-        """The earlier sites that each site leaves in u: a data point or range end other than a guard leaves those past
-        real reach (spec 9.1). A site that keeps an earlier one keeps what that one keeps, and that one keeps what the
-        site keeps, so the earlier problems are the prefixes of the later ones that weights.kinds rebuilds."""
+        """The earlier sites that each site leaves in u: a range end other than a guard leaves those past real reach
+        (spec 9.1). A site that keeps an earlier one keeps what that one keeps, and that one keeps what the site keeps,
+        so the earlier problems are the prefixes of the later ones that weights.kinds rebuilds."""
         earlier = [[q for q in ordered[:n] if not q.trivial or q.x in guards] for n in range(len(ordered))]
         left = [
             {
@@ -620,7 +620,7 @@ class Sites:
                 and abs(q.x - s.x) >= self.real_reach
                 and (s.x, q.x) not in self.pinned
             }
-            if s.rank in (DATA, END) and s.x not in guards and not s.pairs
+            if s.rank == END and s.x not in guards and not s.pairs
             else set()
             for n, s in enumerate(ordered)
         ]
@@ -1309,7 +1309,7 @@ class Sites:
             raise ValueError(
                 f"the terms add up to {total[m]:.6g} but value is {k[m]:.6g} at y = {y[m]:.6g}, r = {r[m]:.6g}:"
                 " the terms must add up to value where the rule takes them one by one: near their points, at data"
-                f" points and range ends within {self.real_reach:.4g} steps of them, and at every distance from points"
+                f" points, at range ends within {self.real_reach:.4g} steps of them, and at every distance from points"
                 " outside the range (rule 3 and spec 9.1)",
             )
         with np.errstate(all="ignore"):
@@ -1340,16 +1340,15 @@ class Sites:
 
 
 def real_reach(k: int, eps: float) -> float:
-    """The steps from which a data point or range end of order k leaves a real point of the kernel or the data in u:
-    one rho steps away costs at most C_k (rho - (k - 1) / 2)^-(k + 1) of the sum of |K D f| (spec 9.1). Order 0 takes
-    no sites."""
+    """The steps from which a range end of order k leaves a real point of the kernel or the data in u: one rho steps
+    away costs at most C_k (rho - (k - 1) / 2)^-(k + 1) of the sum of |K D f| (spec 9.1). Order 0 takes no sites."""
     if not k:
         return math.inf
     return max(k, (k - 1) / 2 + (LEAVE[k - 1] / eps) ** (1 / (k + 1)))
 
 
 def leavable(q: Place) -> bool:
-    """Whether a site can leave the place in u past real reach: LEAVE holds for such points only (spec 9.1)."""
+    """Whether a range end can leave the place in u past real reach: LEAVE holds for such points only (spec 9.1)."""
     f = q.factor
     measured = -1 <= f.alpha <= Fraction(1, 2) and f.logs <= 2  # noqa: PLR2004
     return q.rank in (KERNEL, DATA) and not q.pairs and not f.lift and measured

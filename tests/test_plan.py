@@ -255,7 +255,7 @@ def twice_the_pole(y, r):
             ValueError,
             (
                 r"the terms add up to 4\.47214 but value is 8\.94427 at y = 0, r = 0\.05: the terms must add up"
-                r" to value where the rule takes them one by one: near their points, at data points and range ends"
+                r" to value where the rule takes them one by one: near their points, at data points, at range ends"
                 r" within 163\.4 steps of them, and at every distance from points outside the range \(rule 3 and"
                 r" spec 9\.1\)$"
             ),
