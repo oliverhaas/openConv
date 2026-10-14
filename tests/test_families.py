@@ -154,6 +154,16 @@ def test_a_nan_on_a_log_family_that_mixes_no_rows_names_its_node(kernel, gamma, 
         conv.execute(x)
 
 
+def test_a_nan_in_a_later_column_of_two_dimensional_samples_is_named():
+    """Samples of shape (n, m) take one message for the node: it names the first sample there that is not finite."""
+    with np.errstate(divide="ignore", invalid="ignore"):
+        x = 1 + np.abs(GRID.r - NODE) ** 6 * np.log(np.abs(GRID.r - NODE))
+    conv = oc.Conv(RUNNING, GRID, data=oc.Form(extra=[power(6, at=NODE, logs=1)]))
+    two = np.stack([np.where(np.isnan(x), 1.0, x), x], axis=1)
+    with pytest.raises(ValueError, match=r"the sample at r = 0\.35 is nan"):
+        conv.execute(two)
+
+
 def test_a_nan_on_a_log_family_that_mixes_no_rows_is_not_read_on_a_void_node():
     """An infinite family at the same point leaves the node void: the plan reads no sample there, so the nan of 0 log 0
     is no error, and the outputs are those of the plan without the log family."""

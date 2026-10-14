@@ -147,8 +147,10 @@ class Conv:
             raise ValueError(f"f must have shape (n,) or (n, m) with n = {self._n}, got shape {f.shape}")
         bad = [j for j in self._zeros if not np.all(np.isfinite(f[j]))]
         if bad:
+            row = np.ravel(f[bad[0]])
+            value = row[~np.isfinite(row)][0]
             raise ValueError(
-                f"the sample at r = {self._grid.r[bad[0]]:.6g} is {np.ravel(f[bad[0]])[0]}: it lies on an extra family"
+                f"the sample at r = {self._grid.r[bad[0]]:.6g} is {value}: it lies on an extra family"
                 f" of the data that is 0 there and mixes no rows at order {self._options['order']}, so the plan reads"
                 " the smooth part there, which numpy's 0 log 0 = nan is not (spec 9.4)",
             )

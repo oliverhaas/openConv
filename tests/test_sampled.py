@@ -308,6 +308,15 @@ def test_sampled_family_among_the_nodes_of_a_limit_row_raises():
         oc.Conv(kernel, oc.grids.Uniform(h=0.2, n=11), order=4, data=data, result=result)
 
 
+def test_a_limit_row_that_reads_a_sampled_kernel_between_its_samples_raises():
+    """|r - y|^(-3/4) meets the data's |r - 0.7|^(-3/4) at the output y = 0.7, where the limit row takes the kernel at
+    r - y = 0, between its samples: 15 samples are too few for its polynomials of degree 16 (spec 6.4)."""
+    kernel = Sampled(np.ones(15), form=oc.Form(oc.power(-0.75, at=0)))
+    data, result = oc.Form(oc.power(-0.75, at=0.7)), oc.Form(oc.power(-0.5, at=0.7))
+    with pytest.raises(ValueError, match=r"the limit row at y = 0\.7 takes the kernel's coefficient at r = 0\.7"):
+        oc.Conv(kernel, oc.grids.Uniform(h=0.2, n=8), order=4, output_shift=0.5, data=data, result=result)
+
+
 def test_sampled_family_without_room_names_the_nodes_it_needs():
     """The absorbers at r = y take the nearest free nodes on both sides: at order 8 the first output finds 11 of 14."""
     kernel = Sampled(np.ones(21), form=oc.Form(extra=[oc.power(2, at=0, logs=1)]))
