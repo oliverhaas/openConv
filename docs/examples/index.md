@@ -38,6 +38,8 @@ Each shows one task on a problem with a closed form, and plots what the task sho
 
 - [example101_declared_kernel](example101.md): how-to example 1, a kernel of your own, declared by its singular
   points, and what the plan says to three declarations that each leave out one part.
+- [example102_fitted_black_box](example102.md): how-to example 2, a `Fitted` kernel from a function of SciPy, which the
+  plan calls only while it fits.
 - [example105_backends](example105.md): how-to example 5, the backends and their timing, with the error of the FFT at
   every output.
 
