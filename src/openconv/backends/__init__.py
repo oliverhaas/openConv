@@ -39,6 +39,7 @@ class Toeplitz:
     left: np.ndarray
     right: np.ndarray  # zero where the weights are zero
     offsets: tuple[complex, ...]  # tau(s) - s of each curve, the same at every target
+    power: float = 0.0  # left holds y^power: q + 1 for a homogeneous kernel on a log grid, else 0
 
 
 @dataclass(frozen=True)

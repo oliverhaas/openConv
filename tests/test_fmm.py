@@ -1,8 +1,10 @@
-"""The FMM backend (spec Section 11): far and near pairs of boxes, and the sum against the dense backend."""
+"""The FMM and FFT backends (spec Section 11): far and near pairs of boxes, and the sums against the dense backend and
+exact sums."""
 
 import gc
 import time
 import weakref
+from dataclasses import replace
 
 import numpy as np
 import pytest
@@ -11,6 +13,7 @@ from scipy import sparse
 from openconv import grids
 from openconv.backends import Layout, Points, Toeplitz
 from openconv.backends.dense import Dense, NotFiniteError, terms
+from openconv.backends.fft import FFT
 from openconv.backends.fmm import FMM, Blocks, Sparse, diagonals, order
 from openconv.backends.fmm import tree as tree_of
 from openconv.forms import Form
@@ -315,7 +318,7 @@ def reciprocal(u):
         return 1 / u
 
 
-def test_a_toeplitz_form_leaves_out_pairs_like_dense():
+def left_out_twice():
     """1 / u is infinite on the diagonal, left out there but at node 5 of weight zero; finite at 25 pairs listed twice."""
     n, h = 3000, 1 / 3000
     i = np.arange(n)
@@ -325,8 +328,12 @@ def test_a_toeplitz_form_leaves_out_pairs_like_dense():
     rows, cols = np.random.default_rng(4).integers(0, n, (2, 25))
     left_out = (np.concatenate([diagonal, rows, rows]), np.concatenate([diagonal, cols, cols]))
     z = Toeplitz(reciprocal, np.ones(n), weights, (0j,))
-    points = Points(i * h, i * h, weights, pole, left_out, layout=Layout(0.0, h, 0.0), toeplitz=z)
-    assert_close(points, FMM(points, EPS), data(n))
+    return Points(i * h, i * h, weights, pole, left_out, layout=Layout(0.0, h, 0.0), toeplitz=z)
+
+
+def test_a_toeplitz_form_leaves_out_pairs_like_dense():
+    points = left_out_twice()
+    assert_close(points, FMM(points, EPS), data(3000))
 
 
 def test_complex_data_and_columns_give_the_dense_result():
@@ -706,3 +713,70 @@ def test_the_near_field_of_every_pair_of_leaves_sets_up_in_seconds():
     start = time.perf_counter()
     diagonals(points, tree, (np.repeat(leaves, len(leaves)), np.tile(leaves, len(leaves))))
     assert time.perf_counter() - start < 30
+
+
+def assert_fft_close(points, f, got):
+    """Within 100 u of the largest output times R, divided by R at the output, under a result form R (spec 11)."""
+    exact = Reference(points, f).exact
+    scale = np.ones((len(exact), 1)) if points.scale is None else np.abs(points.scale)[:, None]
+    assert np.all(np.abs(got - exact) <= 100 * MACHINE * scale * (np.abs(exact) / scale).max(axis=0))
+
+
+TOEPLITZ_BUILT_INS = {name: case for name, case in BUILT_INS.items() if not name.endswith("sinh")}
+
+
+@pytest.mark.parametrize(("kernel", "grid", "theta"), TOEPLITZ_BUILT_INS.values(), ids=TOEPLITZ_BUILT_INS.keys())
+def test_the_fft_errs_by_the_largest_output_on_the_built_ins(kernel, grid, theta):
+    """On Log grids the core of a homogeneous kernel grows with the lag: the FFT moves y^(q + 1) into the terms."""
+    points = rule(kernel, grid, theta)
+    f = data(N)
+    assert_fft_close(points, f, FFT(points).apply(f))
+
+
+def test_the_fft_leaves_out_pairs_like_dense():
+    points = left_out_twice()
+    f = data(3000)
+    assert_fft_close(points, f, FFT(points).apply(f))
+
+
+def test_the_fft_zeroes_terms_outside_the_support_whatever_the_kernel_gives_there():
+    points = one_sided("toeplitz")
+    f = data(3000)
+    assert_fft_close(points, f, FFT(points).apply(f))
+
+
+def test_the_fft_takes_complex_data_and_columns():
+    points = rule(builtin.abel(), LOG, 0.25)
+    fft = FFT(points)
+    f = data(N) + 1j * data(N, seed=1)
+    got = fft.apply(f)
+    assert got.shape == (len(points.targets), 9)
+    assert fft.apply(f[:, 0]).shape == (len(points.targets),)
+    for part, value in ((f.real, got.real), (f.imag, got.imag)):
+        assert_fft_close(points, part, value)
+
+
+@pytest.mark.parametrize("core", [reciprocal, np.cos], ids=["core", "source-factor"])
+def test_the_fft_raises_at_the_same_pair_as_dense(core):
+    """1 / u is infinite on the diagonal, left out at node 0 only, and the factor of source 7 is infinite, left out at
+    target 0: the first pair the sum keeps is (1, 1) with 1 / u and (1, 7) with cos."""
+    points = bad("toeplitz")
+    right = points.toeplitz.right.copy()
+    right[7] = np.inf
+    z = replace(points.toeplitz, core=core, right=right)
+    points = replace(points, left_out=(np.array([0, 0]), np.array([0, 7])), toeplitz=z)
+    with pytest.raises(NotFiniteError) as dense:
+        Dense(points)
+    with pytest.raises(NotFiniteError) as fft:
+        FFT(points)
+    assert (fft.value.target, fft.value.source) == (dense.value.target, dense.value.source)
+
+
+def test_the_fft_rejects_a_factor_y_to_a_power_that_leaves_the_floats():
+    """y^3 moves into the terms as e^(3 (j - 299.5)) on 600 steps of h = 1, which overflows 237 steps from the middle."""
+    n = 600
+    i = np.arange(n, dtype=float)
+    z = Toeplitz(np.cos, np.ones(n), np.ones(n), (), power=3.0)
+    points = Points(i, i, np.ones(n), gauss(0.3), NONE, layout=Layout(0.0, 1.0, 0.0), toeplitz=z)
+    with pytest.raises(ValueError, match="leave the floats"):
+        FFT(points)

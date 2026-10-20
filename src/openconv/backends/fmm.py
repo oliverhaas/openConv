@@ -291,7 +291,7 @@ class FMM:
         else:
             self.close, bad = diagonals(points, self.tree, self.near)
             self.leaves = Slots(lay, self.tree, self.chebyshev, self.rates)
-        found = [x for x in (bad, _outer(self.left, self.right, points)) if x is not None]
+        found = [x for x in (bad, outer(self.left, self.right, points)) if x is not None]
         if found:
             raise NotFiniteError(*min(found))
         self.groups = [[_group(far, r, shared=self.shared) for r in range(len(self.rates))] for far in self.far]
@@ -868,7 +868,7 @@ def _first(rows: np.ndarray, cols: np.ndarray) -> Pair | None:
     return int(rows[k]), int(cols[k])
 
 
-def _outer(left: np.ndarray, right: np.ndarray, points: Points) -> Pair | None:
+def outer(left: np.ndarray, right: np.ndarray, points: Points) -> Pair | None:
     """The first pair the sum keeps where the factor of its target or of its source is not finite."""
     rows, cols = (np.asarray(x, int) for x in points.left_out)
     kept = np.flatnonzero(np.asarray(points.weights) != 0)

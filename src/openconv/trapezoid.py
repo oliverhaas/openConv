@@ -1196,20 +1196,20 @@ class Sites:
 
     def toeplitz(self, weights: np.ndarray, curves: tuple[Curve, ...]) -> Toeplitz | None:
         """The terms as a function of t - s: difference kernels on a uniform grid, homogeneous ones on a log grid."""
-        grid, kernel, q = self.grid, self.kernel, self.kernel.homogeneous
-        if isinstance(grid, Uniform) and kernel.difference:
-            left, core = self.scale, partial(difference_core, kernel)
-        elif isinstance(grid, Log) and q is not None and (grid.n + 1) * grid.h < MAX_EXP:
-            with np.errstate(all="ignore"):
-                left = self.y ** (q + 1) * self.scale
-            core = partial(homogeneous_core, kernel)
-        else:
+        grid, kernel, power = self.grid, self.kernel, toeplitz_power(self.kernel, self.grid)
+        if power is None:
             return None
+        if isinstance(grid, Uniform):
+            left, core = self.scale, partial(difference_core, kernel)
+        else:
+            with np.errstate(all="ignore"):
+                left = self.y**power * self.scale
+            core = partial(homogeneous_core, kernel)
         offsets = self.offsets(curves)
         if offsets is None or not np.all(np.isfinite(left) & (left != 0)):
             return None
         right = np.where(weights == 0, 0.0, grid.h * self.data(grid.r))
-        return Toeplitz(core, left, right, offsets)
+        return Toeplitz(core, left, right, offsets, power)
 
     def offsets(self, curves: tuple[Curve, ...]) -> tuple[complex, ...] | None:
         """tau(s) - s of each curve if it is one number at every output, else None; curves at infinity drop out."""
@@ -1616,6 +1616,16 @@ def curve(m: Map, p: Power, s: np.ndarray) -> np.ndarray:
 def diagonal(s: np.ndarray) -> np.ndarray:
     """tau(s) = s, where a support ends."""
     return np.asarray(s, complex)
+
+
+def toeplitz_power(kernel: Kernel, grid: Grid) -> float | None:
+    """The power of y in the target factor of the Toeplitz form: 0 for a difference kernel on a uniform grid, q + 1
+    for a homogeneous kernel on a log grid, and None where the terms are not a function of t - s."""
+    if isinstance(grid, Uniform) and kernel.difference:
+        return 0.0
+    if isinstance(grid, Log) and kernel.homogeneous is not None and (grid.n + 1) * grid.h < MAX_EXP:
+        return kernel.homogeneous + 1
+    return None
 
 
 def difference_core(kernel: Kernel, u: np.ndarray) -> np.ndarray:
