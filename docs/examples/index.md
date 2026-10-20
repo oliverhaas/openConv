@@ -32,6 +32,13 @@ reference and the error.
 - [example019_screened_multipole](example019.md): kernel 19, the screened multipole kernel.
 - [example020_thin_disc](example020.md): kernel 20, the thin disc.
 
+## How-to examples
+
+Each shows one task on a problem with a closed form, and plots what the task shows.
+
+- [example105_backends](example105.md): how-to example 5, the backends and their timing, with the error of the FFT at
+  every output.
+
 ## Chain examples
 
 Each declares the singular forms of its data and of its result, so that the next plan in a chain can take the result

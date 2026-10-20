@@ -15,7 +15,7 @@ pyplot = pytest.importorskip("matplotlib.pyplot")  # only the examples need it: 
 
 ROOT = Path(__file__).parents[1]
 EXAMPLES = sorted((ROOT / "examples").glob("example*.py"))
-KERNELS = [path for path in EXAMPLES if path.name.startswith("example0")]  # 0NN: kernel NN, 2NN: a chain
+KERNELS = [path for path in EXAMPLES if path.name.startswith("example0")]  # 0NN: kernel NN, 1NN: a how-to, 2NN: a chain
 BOUND = 1e-8  # the bound on the largest error of an example against its reference
 CHAIN = ROOT / "examples" / "example201_plane_convolution.py"
 
