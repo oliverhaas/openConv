@@ -32,44 +32,39 @@ jobs:
       - run: uv run ruff format --check
       - run: uv run ty check src tests
       - run: uv run pytest
-      # The moments of the archive, computed afresh before the wheels ship it.
+      # The moments of the archive, computed afresh before the wheel ships it.
       - run: uv run pytest -m slow tests/weights/test_shipped.py
 
-  build_wheels:
-    name: Wheels on ${{ matrix.os }}
-    needs: test
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest]
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ github.event.inputs.version && format('v{0}', github.event.inputs.version) || github.ref }}
-      - uses: astral-sh/setup-uv@v10.2.0
-      - uses: pypa/cibuildwheel@v4.3.0
-      - uses: actions/upload-artifact@v7
-        with:
-          name: wheels-${{ matrix.os }}
-          path: ./wheelhouse/*.whl
-
-  build_sdist:
+  build:
     needs: test
     runs-on: ubuntu-latest
+    env:
+      UV_PYTHON: "3.14"
     steps:
       - uses: actions/checkout@v7
         with:
           ref: ${{ github.event.inputs.version && format('v{0}', github.event.inputs.version) || github.ref }}
       - uses: astral-sh/setup-uv@v10.2.0
-      - run: uv build --sdist
+      - run: uv python install 3.14
+      # One pure Python wheel for every platform, and the sdist.
+      - run: uv build
+      # The tests of the package and of its shipped moments, on the wheel installed alone, without src/.
+      - run: >-
+          uv run --isolated --no-project --with dist/*.whl --with pytest==9.1.1
+          python -m pytest tests/test_package.py tests/weights/test_shipped.py
+      # The tests that read the tables in tests/data, run from the unpacked sdist on the wheel.
+      - run: mkdir sdist && tar -xzf dist/*.tar.gz -C sdist --strip-components=1
+      - working-directory: sdist
+        run: >-
+          uv run --isolated --no-project --with ../dist/*.whl --with pytest==9.1.1
+          python -m pytest tests/test_data.py tests/weights/test_stored_tables.py
       - uses: actions/upload-artifact@v7
         with:
-          name: sdist
-          path: ./dist/*.tar.gz
+          name: dist
+          path: ./dist/*
 
   publish:
-    needs: [build_wheels, build_sdist]
+    needs: build
     runs-on: ubuntu-latest
     environment:
       name: pypi

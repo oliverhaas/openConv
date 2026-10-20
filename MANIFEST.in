@@ -1,6 +1,6 @@
 include LICENSE README.md
-recursive-include src/openconv *.pyx *.pxd *.npy *.npz
+recursive-include src/openconv *.npz py.typed
 recursive-include tests *.py *.npy *.md
 recursive-include examples *.py
-recursive-include docs/examples *.md
-global-exclude *.c
+recursive-include docs *.md
+prune docs/superpowers

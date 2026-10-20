@@ -897,7 +897,7 @@ The listing of the meeting points is text in the report, not a `UserWarning`: th
 
 **Math first.** Each item of Section 18 is first a check in the notes, then a test. If a check fails, the last column of Section 18 says what changes. No case ships with lower accuracy than its check shows.
 
-**Examples.** The default run executes every example with the Agg backend, and checks that it saves its plot before it shows it and stays below an error of $10^{-8}$ against its reference, that a kernel example transforms the kernel it is named after, that every built-in has its example, and that the docs page of each embeds it. For chain example 1 they check criterion 6 (M5e): with exact data for each plan the chain stays within the largest of their errors, and on a Uniform grid from 0 to 16 with steps of $1/32$ the median order that `estimate_error` shows for plan 3 lies between 6 and 8 with both families declared, and between 1 and 3.5 without the family of the kernel or of the data. The wheel tests run without matplotlib and skip them, and an example that checks against openAbel skips where openAbel is missing, as the cross-check does (M5a). The source distribution carries the examples and their pages, so that its tests run them where matplotlib is installed.
+**Examples.** The default run executes every example with the Agg backend, and checks that it saves its plot before it shows it and stays below an error of $10^{-8}$ against its reference, that a kernel example transforms the kernel it is named after, that every built-in has its example, and that the docs page of each embeds it. For chain example 1 they check criterion 6 (M5e): with exact data for each plan the chain stays within the largest of their errors, and on a Uniform grid from 0 to 16 with steps of $1/32$ the median order that `estimate_error` shows for plan 3 lies between 6 and 8 with both families declared, and between 1 and 3.5 without the family of the kernel or of the data. The tests skip the examples where matplotlib is missing, and an example that checks against openAbel skips where openAbel is missing, as the cross-check does (M5a). The source distribution carries the tests, the examples and the docs pages, so that its tests run them where matplotlib is installed (M6d).
 
 **Docs pages.** The default run executes the code blocks of the README and of each page of the docs in order, as one script, with a `UserWarning` as an error, and checks that it prints the errors that the page quotes. The pages on forms and chains and on backends and accuracy compute moments that the package does not ship, for about 40 and 30 s with an empty cache (M6c).
 
@@ -906,7 +906,7 @@ The listing of the meeting points is text in the report, not a `UserWarning`: th
 - a lint job: `ruff check --no-fix`, `ruff format --check`, `ty check src tests`, `mkdocs build --strict`;
 - tests on Python 3.14, the only version supported, on Ubuntu and macOS;
 - a separate workflow, started by hand, for the whole suite with the slow jobs, on Ubuntu and macOS, stopped after 300 and 120 minutes, above the 2 to 3 hours and 40 to 60 minutes estimated for a run there (M5a);
-- in the publish workflow, the shipped moments computed afresh before the wheels are built.
+- in the publish workflow, the shipped moments computed afresh before the wheel is built, the tests of the package and of the shipped moments on the wheel installed alone, and the tests that read the tables in `tests/data`, run from the unpacked sdist on the wheel (M6d).
 
 ## 15. Examples and docs
 
@@ -958,14 +958,14 @@ The listing of the meeting points is text in the report, not a `UserWarning`: th
 - The 2020 coefficient tables, including the halfShift ones, move to `tests/data/` as references for the table tests (Section 9.6).
 - The openAbel tables that those tests use are copied to `tests/data/` too, so the table tests run without openAbel.
 
-**Package.** It is `openconv` in `src/`, imported as `import openconv as oc`. The PyPI name is checked at release. The license stays GPL version 3, declared as `GPL-3.0-or-later` as in openAbel 0.7.0.
+**Package.** It is `openconv` in `src/`, imported as `import openconv as oc`. The PyPI name `openconv` is free: a GET of `https://pypi.org/pypi/openconv/json` returned 404 on 2026-10-20 (M6d), and the author checks it again at release. The license stays GPL version 3, declared as `GPL-3.0-or-later` as in openAbel 0.7.0.
 
 **Dependencies.**
 
 - runtime: NumPy ($\ge 2.0$), SciPy ($\ge 1.13$), mpmath and platformdirs;
-- build: setuptools ($\ge 77$) and Cython ($\ge 3.1$), for modules that a benchmark moves to Cython (Section 5.2). v1 has none so far, so M6 settles the build requirements and whether the wheels need cibuildwheel;
+- build: setuptools ($\ge 77$), the first version that reads the license as an expression. v1 has no compiled modules, so it ships one pure Python wheel, `py3-none-any`, for every platform, built by `uv build` without cibuildwheel, which stops on a pure wheel (M6d). A module that a benchmark moves to Cython (Section 5.2) brings back Cython ($\ge 3.1$), a `setup.py` and cibuildwheel;
 - dependency groups, as in openAbel:
-  - `dev`: cython, pre-commit, pytest, ruff, setuptools, ty;
+  - `dev`: pre-commit, pytest, ruff, ty;
   - `docs`: mike, mkdocs, mkdocs-material;
   - `examples`: matplotlib, a default group, since the tests run the examples.
 
@@ -974,9 +974,8 @@ The listing of the meeting points is text in the report, not a `UserWarning`: th
 **Tooling.** As in openAbel 0.7.0:
 
 - the src layout;
-- a `setup.py` that cythonizes every `.pyx`;
-- `pyproject.toml` for uv;
-- the workflows `ci`, `docs`, `publish` (cibuildwheel), `tag` and `dependabot-automerge`, plus the manual slow workflow.
+- `pyproject.toml` for uv, without a `setup.py`, since v1 compiles nothing (M6d);
+- the workflows `ci`, `docs`, `publish` (one pure wheel and the sdist, M6d), `tag` and `dependabot-automerge`, plus the manual slow workflow.
 
 **Design documents.** `docs/superpowers/` holds this spec and the implementation plans.
 
