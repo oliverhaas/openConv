@@ -86,8 +86,9 @@ class Conv:
             messages += diagnostics.fitted(kernel, fit, line.grid)
             kernel = fit
             clock.lap("fit")
-        if isinstance(kernel, Sampled):
-            kernel = kernel.bind(line.grid, theta, line.first, order=order, eps=eps, folded=line.sign is not None)
+        if isinstance(kernel, Sampled):  # data factors keep the members of a split at every distance (spec 6.4)
+            folded, split = line.sign is not None, data is None or not data.factors
+            kernel = kernel.bind(line.grid, theta, line.first, order=order, eps=eps, folded=folded, split=split)
             options = {**options, "kernel": kernel}  # estimate_error's plans take the same samples
             self._options = options
         sources = _sample(grid.r, SAMPLES[1])

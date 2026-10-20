@@ -131,9 +131,11 @@ class Sampled(Kernel):
         order: int,
         eps: float,
         folded: bool = False,
+        split: bool = True,
     ) -> Bound:
         """The kernel on the plan's grid, whose outputs lie theta steps past the nodes from node first on: its samples
-        must hold every offset between them (spec 6.4). Folded by parity, it would take K(y, -r) too."""
+        must hold every offset between them (spec 6.4). Folded by parity, it would take K(y, -r) too. Without split,
+        as next to data factors, its extra families keep the absorbers."""
         if self.difference and not isinstance(grid, Uniform):
             raise ValueError(
                 f"a difference Sampled kernel needs a Uniform grid, got {type(grid).__name__}: the samples hold the"
@@ -170,8 +172,10 @@ class Sampled(Kernel):
         if self.homogeneous is None:  # a difference kernel
             tol = SNAP * max(1.0, max(abs(grid.r[0]), abs(grid.r[-1])) / h)
             start, sign = (lo + theta) * h, -1.0 if sum(p.odd for p in self.form.factors) % 2 else 1.0
-            if self.form.extra and not self.form.factors and self.support == "all":
-                return _split(self, samples, start, h, tol=tol, order=order, eps=eps)
+            if split and self.form.extra and not self.form.factors and self.support == "all":
+                bound = _split(self, samples, start, h, tol=tol, order=order, eps=eps)
+                if bound is not None:
+                    return bound
             samples = _unread(samples, -(lo + theta), tol, self.form.extra)
             return _bound(self, _lattice(samples, start, h, tol=tol, sign=sign, power=None, eps=eps))
         start, tol = (-(n - 1) - theta) * h, SNAP * max(1.0, n)  # log(r / y) = (j - i - theta) h
@@ -225,12 +229,16 @@ def _split(  # noqa: PLR0913
     tol: float,
     order: int,
     eps: float,
-) -> Bound:
+) -> Bound | None:
     """The kernel as g + sum c_i F_i, its family members F_i as factors at r = y and g, c_i fitted from the samples
-    nearest x = 0 (spec 6.4). Its value is the samples, with g(0) where the families take x = 0."""
+    nearest x = 0 (spec 6.4). Its value is the samples, with g(0) where the families take x = 0. None where the samples
+    are too few for the fit or for the reach that the order needs: the kernel keeps the absorbers."""
     steps = start / h + np.arange(len(samples))
     members = _members(kernel.form.extra)
-    m, near = _nearest(steps, tol, members)
+    nearest = _nearest(steps, tol, members, order)
+    if nearest is None:
+        return None
+    m, near = nearest
     x, width = steps[near] * h, m * h
     fits = [_fit(x, samples[near], members, polynomials, width) for polynomials in (SPLIT, SPLIT + 1)]
     reach, member = _reach(fits, np.abs(samples[near]).max(), [np.abs(f.of(x)).max() for f in members], m)
@@ -266,22 +274,13 @@ def _members(extra: tuple[Power, ...]) -> list[Power]:
     return out
 
 
-def _nearest(steps: np.ndarray, tol: float, members: list[Power]) -> tuple[int, np.ndarray]:
-    """The m samples nearest x = 0 on each side, which the fits take: the polynomial of g needs 2 at least."""
+def _nearest(steps: np.ndarray, tol: float, members: list[Power], order: int) -> tuple[int, np.ndarray] | None:
+    """The m samples nearest x = 0 on each side, which the fits take: the polynomial of g needs 2 at least, and the
+    reach, at most m steps, needs order + 2. None where a side holds fewer."""
     above, below = np.flatnonzero(steps > tol), np.flatnonzero(steps < -tol)[::-1]
-    count, need, f = min(len(above), len(below)), 2 + (SPLIT + 1) * len(members), len(members)
-    if need > FIT:
-        raise ValueError(
-            f"the fit of {f} family members of the Sampled kernel needs {need} samples on each side of x = 0, but it"
-            f" takes at most {FIT}: a form with fewer families or logs (spec 6.4)",
-        )
-    if count < need:
-        raise ValueError(
-            f"the plan holds {count} samples on each side of x = 0, but the fit of {f} family"
-            f" member{'s' if f > 1 else ''} of the Sampled kernel needs {need}: a grid of more nodes or a form without"
-            " the family (spec 6.4)",
-        )
-    m = min(FIT, count)
+    m = min(FIT, len(above), len(below))
+    if m < max(2 + (SPLIT + 1) * len(members), order + 2):
+        return None
     return m, np.concatenate([below[:m][::-1], above[:m]])
 
 

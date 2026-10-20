@@ -257,12 +257,14 @@ def with_family(x, scale):
         return np.exp(-scale * x**2) * (1 + np.where(x == 0, 0.0, x**2 * np.log(np.abs(x))))
 
 
-def with_family_exact(y, scale, top):
-    """The integral of e^(-scale (y - r)^2) (1 + (y - r)^2 log|y - r|) e^(-r) cos r over 0 < r < top, to 20 digits."""
+def with_family_exact(y, scale, top, power=0.0):
+    """The integral of e^(-scale (y - r)^2) (1 + (y - r)^2 log|y - r|) r^power e^(-r) cos r over 0 < r < top, to 20
+    digits."""
 
     def integrand(r):
         d = y - r
-        return mp.exp(-scale * d**2) * (1 + (0 if d == 0 else d**2 * mp.log(abs(d)))) * mp.exp(-r) * mp.cos(r)
+        kernel = mp.exp(-scale * d**2) * (1 + (0 if d == 0 else d**2 * mp.log(abs(d))))
+        return kernel * r**power * mp.exp(-r) * mp.cos(r)
 
     with mp.workdps(20):
         y = mp.mpf(float(y))
@@ -353,11 +355,32 @@ def test_a_family_splits_a_sampled_kernel_into_terms_that_add_up_to_its_samples(
     np.testing.assert_allclose(bound(np.zeros_like(x), -x), exact, rtol=1e-12)
 
 
-def test_a_sampled_family_on_too_few_samples_raises():
-    """The fit of a family's coefficient needs 7 samples on each side of x = 0, but a grid of 6 nodes holds 5."""
-    kernel = Sampled(np.ones(11), form=oc.Form(extra=[oc.power(0.5, at=0)]))
-    with pytest.raises(ValueError, match=r"holds 5 samples on each side of x = 0, but the fit of 1 family member"):
-        oc.Conv(kernel, oc.grids.Uniform(h=0.1, n=6), order=2)
+@pytest.mark.parametrize(
+    ("n", "order", "scale", "families", "power", "bound"),
+    [
+        (61, 6, 2, [2], 0.5, 5e-7),
+        (61, 15, 0.5, [2], 0.0, 3e-5),
+        (61, 6, 2, [2, 4, 6], 0.0, 4e-6),
+        (7, 4, 2, [2], 0.0, 4e-6),
+    ],
+    ids=["data point", "order 15", "three members", "seven nodes"],
+)
+def test_a_family_the_split_cannot_hold_keeps_its_absorbers(n, order, scale, families, power, *, bound):  # noqa: PLR0913
+    """kappa = e^(-scale x^2) (1 + x^2 log|x|) at h = 0.05: a data point keeps the members at every distance, order 15
+    needs a reach of 17 steps, three members need 17 samples a side and 7 nodes hold 6, where the fit takes at most 16.
+    There the absorbers correct the families, below the errors of the samples alone (spec 6.4)."""
+    grid = oc.grids.Uniform(h=0.05, n=n)
+    form = oc.Form(extra=[oc.power(a, at=0, logs=1) for a in families])
+    data = oc.Form(oc.power(power, at=0)) if power else None
+    conv = oc.Conv(
+        Sampled(with_family(lattice(grid, 0.5), scale), form=form),
+        grid,
+        order=order,
+        output_shift=0.5,
+        data=data,
+    )
+    expected = [with_family_exact(y, scale, float(grid.r[-1]), power) for y in conv.y]
+    assert np.max(np.abs(conv.execute(smooth(grid.r)) - expected)) < bound
 
 
 def test_a_sampled_family_whose_coefficient_the_samples_hold_too_briefly_raises():
