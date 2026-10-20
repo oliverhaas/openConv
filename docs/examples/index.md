@@ -2,7 +2,7 @@
 
 The scripts live in the [`examples/`](https://github.com/oliverhaas/openConv/tree/master/examples) folder of the
 repository and need matplotlib, which `uv sync` installs in a checkout. `uv run python examples/example001_gaussian.py`
-runs the first, and each saves its plot in the working folder. Examples 7, 15, 19, 201 and 202 compute moments that
+runs the first, and each saves its plot in the working folder. Examples 7, 15, 19, 103, 201 and 202 compute moments that
 the package does not ship, for their parameters, and cache them, so their first run takes 30 to 90 s, and longer on a
 busy machine.
 
@@ -40,6 +40,8 @@ Each shows one task on a problem with a closed form, and plots what the task sho
   points, and what the plan says to three declarations that each leave out one part.
 - [example102_fitted_black_box](example102.md): how-to example 2, a `Fitted` kernel from a function of SciPy, which the
   plan calls only while it fits.
+- [example103_mixed_grids](example103.md): how-to example 3, an Atomic grid and a Log grid for a density with two
+  scales.
 - [example105_backends](example105.md): how-to example 5, the backends and their timing, with the error of the FFT at
   every output.
 
