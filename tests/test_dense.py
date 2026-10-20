@@ -131,7 +131,7 @@ def test_fmm_on_a_few_points_gives_the_dense_sum():
 @pytest.mark.parametrize(
     ("name", "n", "error", "message"),
     [
-        ("fft", 5, NotImplementedError, "the FFT backend arrives in M6"),
+        ("fft", 5, ValueError, "backend 'fft' needs the same terms at every output"),
         ("direct", 5, ValueError, "backend must be one of 'auto', 'dense', 'fmm', 'fft'"),
     ],
 )

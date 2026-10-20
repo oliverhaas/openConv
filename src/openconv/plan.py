@@ -12,6 +12,7 @@ from openconv import diagnostics
 from openconv import parity as mirrors
 from openconv.backends import Layout, check, choose, fmm
 from openconv.backends.dense import NotFiniteError
+from openconv.backends.fft import TOEPLITZ
 from openconv.checks import as_float, count, real
 from openconv.diagnostics import Estimate
 from openconv.forms import Form
@@ -19,7 +20,7 @@ from openconv.grids import Grid, Log
 from openconv.kernels.fitted import Fitted
 from openconv.kernels.sampled import Bound, Sampled
 from openconv.kernels.terms import Kernel
-from openconv.trapezoid import EPS, Sites
+from openconv.trapezoid import EPS, Sites, toeplitz_power
 
 if TYPE_CHECKING:
     from numpy.typing import ArrayLike
@@ -99,6 +100,8 @@ class Conv:
         images = None
         if line.sign is not None:  # the kernel folded onto the grid: each term and its mirror image (spec 7)
             images, kernel = len(kernel.terms), mirrors.folded(kernel, line.sign)
+        if options["backend"] == "fft" and toeplitz_power(kernel, line.grid) is None:  # before the weights
+            raise ValueError(TOEPLITZ)
         sites = Sites(
             kernel,
             line.grid,
@@ -129,8 +132,7 @@ class Conv:
         if isinstance(kernel, Bound) and isinstance(self._backend, fmm.FMM):  # leaves are near up to two leaves away
             messages += diagnostics.sampled(kernel, 2 * (self._backend.tree.size or 1))
         clock.lap("T")
-        self._n = grid.n
-        self.y = sites.y
+        self._n, self.y = grid.n, sites.y
         self._report = diagnostics.report(sites, clock.times)
         return messages
 

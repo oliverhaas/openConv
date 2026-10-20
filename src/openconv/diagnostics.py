@@ -12,6 +12,7 @@ from scipy import sparse
 from openconv import meetings
 from openconv import parity as mirrors
 from openconv.backends.dense import Dense
+from openconv.backends.fft import FFT
 from openconv.grids import Atomic, Log
 from openconv.kernels.builtin import Builtin
 from openconv.kernels.fitted import Fitted, Panels, Piece
@@ -214,7 +215,7 @@ def report(sites: Sites, timings: dict[str, float]) -> Report:
 
 def summary(
     head: str,
-    backend: Dense | FMM,
+    backend: Dense | FMM | FFT,
     corrections: sparse.csr_array,
     mirror: sparse.csr_array | None,
     report: Report,
@@ -223,6 +224,10 @@ def summary(
     if isinstance(backend, Dense):
         rows, cols = backend.matrix.shape
         t = f"T: dense, a {rows:,} x {cols:,} matrix, {size(held(backend))}"
+    elif isinstance(backend, FFT):
+        largest = "the largest output" if backend.flat else "the largest output times R, divided by R at the output"
+        t = f"T: FFT of length {backend.length:,}, {size(held(backend))}; its error scales with {largest}: a comparison"
+        t += " only (spec 11)"
     else:
         own = sum(len(o.a) for o in backend.own)
         t = f"T: FMM with p = {backend.p}, {backend.tree.depth} levels and {'shared' if backend.shared else 'per-pair'}"

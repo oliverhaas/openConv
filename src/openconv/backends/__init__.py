@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from openconv.backends.dense import Dense
+from openconv.backends.fft import FFT
 from openconv.backends.fmm import FMM
 
 if TYPE_CHECKING:
@@ -62,13 +63,13 @@ def check(name: str) -> None:
     """Raises unless this version has a backend of that name, before any planning."""
     if name not in NAMES:
         raise ValueError(f"backend must be one of {', '.join(map(repr, NAMES))}, got {name!r}")
-    if name == "fft":
-        raise NotImplementedError("the FFT backend arrives in M6")
 
 
-def choose(name: str, points: Points, eps: float) -> Dense | FMM:
+def choose(name: str, points: Points, eps: float) -> Dense | FMM | FFT:
     """The backend of that name on the points; "auto" takes the dense one up to DENSE_LIMIT sources, else the FMM."""
     check(name)
+    if name == "fft":
+        return FFT(points)
     if name == "fmm" or (name == "auto" and len(points.sources) > DENSE_LIMIT):
         return FMM(points, eps)
     return Dense(points)

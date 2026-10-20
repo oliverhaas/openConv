@@ -246,6 +246,13 @@ def one_more_far_away(y, r):
         ((RL, GRID), {"output_shift": 10**400}, ValueError, "output_shift lies beyond the range of float64"),
         ((RL, GRID), {"parity": "both"}, ValueError, "parity must be None, 'even' or 'odd'"),
         ((RL, GRID), {"backend": "direct"}, ValueError, "backend must be one of"),
+        ((oc.kernels.abel(), GRID), {"backend": "fft"}, ValueError, "backend 'fft' takes Toeplitz sums only"),
+        (
+            (oc.kernels.gaussian(0.1), GRID),
+            {"backend": "fft", "result": oc.Form(oc.power(-1, at=0))},
+            ValueError,
+            "backend 'fft' needs the same terms at every output",
+        ),
         ((RL, GRID), {"data": oc.power(0.5, at=0)}, TypeError, "data must be a Form or None"),
         ((RL, GRID), {"result": 2.0}, TypeError, "result must be a Form or None"),
         (
@@ -360,6 +367,8 @@ def one_more_far_away(y, r):
         "shift-huge",
         "parity-name",
         "backend",
+        "backend-fft-toeplitz",
+        "backend-fft-same-terms",
         "data",
         "result",
         "logs",

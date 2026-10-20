@@ -183,6 +183,19 @@ def test_the_fmm_sums_the_full_line_like_the_dense_backend(full_line, sign):
 
 
 @pytest.mark.parametrize("sign", [1, -1], ids=["even", "odd"])
+@pytest.mark.parametrize("grid", ["uniform", "uniform_half"])
+def test_the_fft_sums_the_full_line_like_the_dense_backend(grid, sign):
+    """The full line of a Uniform grid is a Uniform grid, with the targets from its node n - 1 or n (spec 7)."""
+    kernel, theta, _, _ = CASES["hilbert"]
+    g = GRIDS[grid](STEPS[grid])
+    f = data(sign, g.r)
+    fft, dense = (
+        oc.Conv(kernel, g, output_shift=theta, parity=NAMES[sign], backend=b).execute(f) for b in ("fft", "dense")
+    )
+    assert relative(fft, dense) < 1e-13
+
+
+@pytest.mark.parametrize("sign", [1, -1], ids=["even", "odd"])
 @pytest.mark.parametrize("grid", ["uniform", "sinh"])
 def test_the_full_line_takes_the_principal_value_at_r_0(grid, sign):
     """On the full line the output y = 0 has nodes on both sides of its point r = y, where a fold raises (spec 7). The

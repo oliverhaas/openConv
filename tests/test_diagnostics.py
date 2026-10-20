@@ -248,6 +248,19 @@ def test_summary_reports_an_fmm_plan():
     assert "T: FMM with p = 19, 7 levels and shared operators" in text
 
 
+@pytest.mark.parametrize(
+    ("result", "scaled"),
+    [(None, False), (oc.Form(oc.power(1, at=-1)), True)],
+    ids=["flat", "form"],
+)
+def test_summary_reports_an_fft_plan(result, scaled):
+    """Under a result form R the outputs are g / R, and the error of g scales with the largest of g (spec 11)."""
+    text = oc.Conv(oc.kernels.abel(), LOG, backend="fft", result=result).summary()
+    assert "T: FFT" in text
+    assert "error scales with the largest output" in text
+    assert ("times R" in text) == scaled
+
+
 def test_summary_reports_the_map_onto_the_full_line():
     grid = oc.grids.Uniform(h=1 / 16, n=49)
     text = oc.Conv(oc.kernels.hilbert(), grid, parity="odd", output_shift=0.5).summary()
