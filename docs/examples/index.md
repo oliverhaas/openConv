@@ -2,9 +2,9 @@
 
 The scripts live in the [`examples/`](https://github.com/oliverhaas/openConv/tree/master/examples) folder of the
 repository and need matplotlib, which `uv sync` installs in a checkout. `uv run python examples/example001_gaussian.py`
-runs the first, and each saves its plot in the working folder. Examples 7, 15, 19, 103, 201 and 202 compute moments that
-the package does not ship, for their parameters, and cache them, so their first run takes 30 to 90 s, and longer on a
-busy machine.
+runs the first, and each saves its plot in the working folder. Examples 7, 15, 19, 103, 106, 201 and 202 compute moments
+that the package does not ship, for their parameters, and cache them, so their first run takes 30 to 90 s, and longer on
+a busy machine.
 
 ## Kernel examples
 
@@ -46,6 +46,8 @@ Each shows one task on a problem with a closed form, and plots what the task sho
   and without parity.
 - [example105_backends](example105.md): how-to example 5, the backends and their timing, with the error of the FFT at
   every output.
+- [example106_error_estimate](example106.md): how-to example 6, the estimate of the error and of its order, with and
+  without a declared zero of the data.
 
 ## Chain examples
 
