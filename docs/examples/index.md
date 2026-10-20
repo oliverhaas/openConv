@@ -2,9 +2,9 @@
 
 The scripts live in the [`examples/`](https://github.com/oliverhaas/openConv/tree/master/examples) folder of the
 repository and need matplotlib, which `uv sync` installs in a checkout. `uv run python examples/example001_gaussian.py`
-runs the first, and each saves its plot in the working folder. Examples 7, 15, 19 and 202 compute moments that the
-package does not ship, for their parameters, and cache them, so their first run takes 30 to 55 s, and longer on a busy
-machine.
+runs the first, and each saves its plot in the working folder. Examples 7, 15, 19, 201 and 202 compute moments that
+the package does not ship, for their parameters, and cache them, so their first run takes 30 to 90 s, and longer on a
+busy machine.
 
 ## Kernel examples
 
@@ -37,5 +37,7 @@ reference and the error.
 Each declares the singular forms of its data and of its result, so that the next plan in a chain can take the result
 as its data, and plots the result against a closed form and the error.
 
+- [example201_plane_convolution](example201.md): chain example 1, the self-convolution of $e^{-r}$ in the plane
+  through its projections, in four plans.
 - [example202_screened_hydrogen](example202.md): chain example 2, openAbel's mode $-2$ on the field of a hydrogen
   atom. It also needs openAbel, which `uv sync` installs as well.
