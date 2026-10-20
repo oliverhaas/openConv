@@ -17,7 +17,7 @@ from openconv.backends.fft import FFT
 from openconv.backends.fmm import FMM, Blocks, Sparse, diagonals, order
 from openconv.backends.fmm import tree as tree_of
 from openconv.forms import Form
-from openconv.kernels import Sampled, builtin, power
+from openconv.kernels import Kernel, Sampled, Term, builtin, power
 from openconv.kernels.terms import inside
 from openconv.trapezoid import Sites
 
@@ -780,3 +780,31 @@ def test_the_fft_rejects_a_factor_y_to_a_power_that_leaves_the_floats():
     points = Points(i, i, np.ones(n), gauss(0.3), NONE, layout=Layout(0.0, 1.0, 0.0), toeplitz=z)
     with pytest.raises(ValueError, match="leave the floats"):
         FFT(points)
+
+
+@pytest.mark.parametrize(
+    "kernel",
+    [
+        Kernel(Term(1.0, power(1.5, at=lambda y: y)), support="r < y", homogeneous=1.5),
+        Kernel(Term(lambda y, r: (y + r) ** 2), homogeneous=2),
+    ],
+    ids=["riemann-liouville-2.5", "square-of-the-sum"],
+)
+def test_the_fft_rejects_a_core_that_grows_toward_the_sums_it_drops(kernel):
+    """A homogeneous kernel of degree q > 0 that is not zero at r < y: with y^(q + 1) in the terms, its core grows like
+    (y / r)^q with the lag and meets the largest source factors only in the sums off the grid, which the FFT drops.
+    Their error spreads to every output, up to 3 times the largest one on 20 e-folds (M6a review)."""
+    points = rule(kernel, LOG, 0.25)
+    with pytest.raises(ValueError, match="off the grid"):
+        FFT(points)
+
+
+def test_the_fft_rejects_data_whose_sums_off_the_grid_exceed_the_outputs():
+    """The core of r / y on r > y grows toward r >> y with y in the terms, and data that fall like r^-3 meet it only
+    off the grid: the error of the outputs grows to 5 x 10^4 u, where f = 1 keeps it below 6 u (M6a review)."""
+    points = rule(Kernel(Term(lambda y, r: r / y), support="r > y", homogeneous=0), LOG, 0.25)
+    fft = FFT(points)
+    f = np.ones((LOG.n, 1))
+    assert_fft_close(points, f, fft.apply(f))
+    with pytest.raises(ValueError, match="for these data"):
+        fft.apply(f * (LOG.r[:, None] / LOG.r[0]) ** -3)

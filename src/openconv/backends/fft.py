@@ -21,6 +21,7 @@ SAME = (
     "backend 'fft' needs the same terms at every output: limit rows of the result form, singular curves that move with"
     " the output and target factors that are not finite break them (spec 11)"
 )
+SPREAD = 10.0  # the sums off the grid, which the FFT drops, may reach SPREAD times the largest output on it
 
 
 class FFT:
@@ -64,6 +65,8 @@ class FFT:
         wrapped = np.zeros(self.length)
         wrapped[lag % self.length] = core
         self.spectrum = fft.rfft(wrapped)
+        bound = fft.irfft(fft.rfft(np.abs(wrapped)) * fft.rfft(np.abs(right), self.length), self.length)
+        spread(bound[:, None], m, "with |f| = 1")
         self.left_out = sparse.csr_array((-core[rows - cols + n - 1], (rows, cols)), shape=(m, n))
         self.left, self.right = left, right
         scale = points.scale
@@ -77,10 +80,24 @@ class FFT:
             x = np.concatenate([x.real, x.imag], axis=1)
         g = self.right[:, None] * x
         out = fft.irfft(self.spectrum[:, None] * fft.rfft(g, self.length, axis=0), self.length, axis=0)
+        spread(out, len(self.left), "for these data")
         out = (out[: len(self.left)] + self.left_out @ g) * self.left[:, None]
         if np.iscomplexobj(f):
             out = out[:, : x.shape[1] // 2] + 1j * out[:, x.shape[1] // 2 :]
         return out.reshape((len(out), *f.shape[1:]))
+
+
+def spread(sums: np.ndarray, m: int, data: str) -> None:
+    """Raise where the circular sums of a column past row m, the outputs off the grid that the FFT drops, exceed
+    SPREAD times the largest on it: their error spreads to every output."""
+    past, at = np.abs(sums[m:]).max(axis=0, initial=0.0), np.abs(sums[:m]).max(axis=0, initial=0.0)
+    if (bad := past > SPREAD * at).any():
+        ratio = np.divide(past, at, out=np.full(past.shape, np.inf), where=at > 0)[bad].max()
+        raise ValueError(
+            f"backend 'fft' also sums outputs off the grid, which it drops: {data} they reach {ratio:.1e} times the"
+            " largest output on the grid, and their error spreads to every output: the dense and FMM backends take"
+            " it (spec 11)",
+        )
 
 
 def tilted(x: np.ndarray, a: np.ndarray) -> np.ndarray:
