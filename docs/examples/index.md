@@ -42,6 +42,8 @@ Each shows one task on a problem with a closed form, and plots what the task sho
   plan calls only while it fits.
 - [example103_mixed_grids](example103.md): how-to example 3, an Atomic grid and a Log grid for a density with two
   scales.
+- [example104_parity](example104.md): how-to example 4, data on the whole line from their samples on $r \ge 0$, with
+  and without parity.
 - [example105_backends](example105.md): how-to example 5, the backends and their timing, with the error of the FFT at
   every output.
 
