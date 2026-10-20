@@ -228,6 +228,8 @@ class Sites:
         self.reach = math.log(2 / eps) / (2 * math.pi) * grid.h  # in t: mapped grids take farther complex points in u
         self.end_reach = end_reach(order, eps)  # in steps: range ends hold the farther ones nearer than this
         self.real_reach = real_reach(order, eps)  # in steps: range ends leave real points past this
+        split = isinstance(kernel, Bound) and kernel.reach is not None
+        self.split_reach = max(round(kernel.reach / grid.h), order + 2) if split else None  # in steps (spec 6.4)
         self.affine = isinstance(grid, Uniform)  # where r is affine in t, a kink is a polynomial in t too
         data_factors = [(p, False) for p in self.data.factors]
         self.declared = [[(p, True) for p in term.factors] + data_factors for term in kernel.terms]
@@ -633,14 +635,7 @@ class Sites:
         so the earlier problems are the prefixes of the later ones that weights.kinds rebuilds."""
         earlier = [[q for q in ordered[:n] if not q.trivial or q.x in guards] for n in range(len(ordered))]
         left = [
-            {
-                q
-                for q in earlier[n]
-                if q.x not in guards
-                and leavable(q)
-                and abs(q.x - s.x) >= self.real_reach
-                and (s.x, q.x) not in self.pinned
-            }
+            {q for q in earlier[n] if q.x not in guards and self.left_by_end(s, q) and (s.x, q.x) not in self.pinned}
             if s.rank == END and s.x not in guards and not s.pairs
             else set()
             for n, s in enumerate(ordered)
@@ -657,6 +652,15 @@ class Sites:
                         left[m] -= undo
                         changed = True
         return left
+
+    def left_by_end(self, end: Place, q: Place) -> bool:
+        """Whether a range end leaves the earlier place q in u: past real reach, or the factor of a split kernel at y
+        past the reach of the split, where the samples hold the kernel (spec 6.4 and 9.1)."""
+        d = abs(q.x - end.x)
+        if leavable(q) and d >= self.real_reach:
+            return True
+        split = self.split_reach is not None and d >= self.split_reach
+        return split and q.rank == KERNEL and q.data.trivial and not q.pairs and not q.factor.lift
 
     def check_sets(self, i: int, place: Place, problem: Problem) -> None:
         """A site's weights take one set per tuple of log powers of the factors it holds: at most MAX_LOG_SETS."""
@@ -679,8 +683,54 @@ class Sites:
         far: tuple[Declared, ...],
         distant: tuple[Place, ...],
     ) -> list[Site]:
-        """The absorbers of one term after its usual sites, which hold every point the usual sites hold: each makes the
-        whole rule exact for its families and keeps it exact for the earlier ones (spec 9.4)."""
+        """The absorbers of one term after its usual sites (spec 9.4). Past the reach of a split from y, they take the
+        usual sites near their stations only, and u the factors of the others, unless a stencil comes near y."""
+        dropped = self.dropped(i, span, points, families, distant)
+        if dropped is not None:
+            out = self.absorber_sites(i, index, span, dropped[0], families, far=far, distant=dropped[1])
+            y = self.at(i)
+            if all(max(s.base + s.offsets[0] - y, y - s.base - s.offsets[-1]) >= self.order + 2 for s in out):
+                return out
+        return self.absorber_sites(i, index, span, points, families, far=far, distant=distant)
+
+    def dropped(
+        self,
+        i: int,
+        span: tuple[Fraction, Fraction],
+        points: tuple[list[Site], list[Place], list[Place]],
+        families: dict[Fraction, tuple[Factor, ...]],
+        distant: tuple[Place, ...],
+    ) -> tuple[tuple[list[Site], list[Place], list[Place]], tuple[Place, ...]] | None:
+        """The points and distant places of the absorbers past the reach of a split from y: the usual sites within reach
+        of a station, if none holds the factor at y, and the kernel places that the others hold go into u."""
+        usual, outer, every = points
+        y, reach = self.at(i), self.split_reach
+        stops = [x for x, _ in stations(families, span)]
+        if reach is None or any(abs(x - y) < reach for x in stops):
+            return None
+        kept = [s for s in usual if any(abs(s.held[0].x - x) < reach for x in stops)]
+        if any(f.at == y - s.held[0].x and not f.lift and not f.trivial for s in kept for f in s.problem.whole):
+            return None
+        mine = {q for s in kept for q in s.held}
+        ids = {id(s) for s in kept}
+        moved = [q for s in usual if id(s) not in ids for q in s.held if q not in mine and not q.kernel.trivial]
+        moved = list(dict.fromkeys(moved))
+        points = (kept, [q for q in outer if q not in moved], every)
+        return points, (*distant, *(q for q in moved if q not in distant))
+
+    def absorber_sites(  # noqa: PLR0913
+        self,
+        i: int,
+        index: int,
+        span: tuple[Fraction, Fraction],
+        points: tuple[list[Site], list[Place], list[Place]],
+        families: dict[Fraction, tuple[Factor, ...]],
+        *,
+        far: tuple[Declared, ...],
+        distant: tuple[Place, ...],
+    ) -> list[Site]:
+        """The absorbers after the usual sites, which hold every point the usual sites hold: each makes the whole rule
+        exact for its families and keeps it exact for the earlier ones (spec 9.4)."""
         usual, outer, every = points
         lo, hi = span
         outside = [x for x in families if not lo < x < hi]

@@ -1,5 +1,6 @@
 """Sampled kernels (spec Section 6.4): the kernel from its samples at the offsets of the plan, against the built-ins."""
 
+import itertools
 import math
 import re
 import warnings
@@ -7,7 +8,7 @@ import warnings
 import mpmath as mp
 import numpy as np
 import pytest
-from scipy import special
+from scipy import integrate, special
 
 import openconv as oc
 from openconv.kernels import Sampled, sampled
@@ -250,27 +251,92 @@ def smooth(r):
     return np.exp(-r) * np.cos(r)
 
 
+def with_family(x, scale):
+    """kappa = e^(-scale x^2) (1 + x^2 log|x|) at the offsets x."""
+    with np.errstate(divide="ignore", invalid="ignore"):
+        return np.exp(-scale * x**2) * (1 + np.where(x == 0, 0.0, x**2 * np.log(np.abs(x))))
+
+
+def with_family_exact(y, scale, top):
+    """The integral of e^(-scale (y - r)^2) (1 + (y - r)^2 log|y - r|) e^(-r) cos r over 0 < r < top, to 20 digits."""
+
+    def integrand(r):
+        d = y - r
+        return mp.exp(-scale * d**2) * (1 + (0 if d == 0 else d**2 * mp.log(abs(d)))) * mp.exp(-r) * mp.cos(r)
+
+    with mp.workdps(20):
+        y = mp.mpf(float(y))
+        return float(mp.quad(integrand, sorted({mp.mpf(0), mp.mpf(top), *([y] if 0 < y < top else [])})))
+
+
 def test_sampled_takes_an_extra_family_of_its_samples():
     """kappa = e^(-x^2 / 8) (1 + x^2 log|x|): declaring the family x^2 log|x| at x = 0 splits the kernel into
     g + c x^2 log|x|, with c fitted from the samples nearest x = 0, 1000 times closer than the samples alone (spec 6.4)."""
-    x = lattice(WIDE, 0.5)
-    with np.errstate(divide="ignore", invalid="ignore"):
-        values = np.exp(-(x**2) / 8) * (1 + np.where(x == 0, 0.0, x**2 * np.log(np.abs(x))))
-
-    def exact(y):
-        def integrand(r):
-            d = y - r
-            return mp.exp(-(d**2) / 8) * (1 + (0 if d == 0 else d**2 * mp.log(abs(d)))) * mp.exp(-r) * mp.cos(r)
-
-        with mp.workdps(20):
-            y = mp.mpf(float(y))
-            return float(mp.quad(integrand, sorted({mp.mpf(0), mp.mpf(2), *([y] if y < 2 else [])})))
-
+    values = with_family(lattice(WIDE, 0.5), 1 / 8)
     errors = []
     for form in (oc.Form(extra=[oc.power(2, at=0, logs=1)]), None):
         conv = oc.Conv(Sampled(values, form=form), WIDE, order=6, output_shift=0.5)
-        errors.append(np.max(np.abs(conv.execute(smooth(WIDE.r)) - [exact(y) for y in conv.y])))
+        expected = [with_family_exact(y, 1 / 8, 2.0) for y in conv.y]
+        errors.append(np.max(np.abs(conv.execute(smooth(WIDE.r)) - expected)))
     assert errors[0] < errors[1] / 1000
+
+
+def chain_kernel(grid, count):
+    """P = 2|x| K_1(|x|) of chain example 1, even, at the offsets 0 to count - 1 steps."""
+    x = np.arange(count) * grid.h
+    values = np.where(x == 0, 2.0, 2 * x * special.k1(np.where(x == 0, 1.0, x)))
+    return Sampled(values, parity="even", form=oc.Form(extra=[oc.power(2, at=0, logs=1)]))
+
+
+def chain_data(r):
+    """P' = -2 r K_0(|r|) of chain example 1, odd, with the family r log|r| at r = 0."""
+    a = np.abs(r)
+    return np.where(a == 0, 0.0, -2 * r * special.k0(np.where(a == 0, 1.0, a)))
+
+
+def chain_exact(y, lo, hi):
+    """The integral of P'(r) P(y - r) over lo < r < hi, cut at r = 0 and r = y."""
+
+    def integrand(r):
+        d = abs(y - r)
+        return float(chain_data(np.array(r))) * (2.0 if d == 0 else 2 * d * float(special.k1(d)))
+
+    cuts = sorted({lo, hi, *(c for c in (0.0, float(y)) if lo < c < hi)})
+    return sum(
+        integrate.quad(integrand, a, b, limit=400, epsabs=1e-13, epsrel=1e-12)[0] for a, b in itertools.pairwise(cuts)
+    )
+
+
+@pytest.mark.parametrize(("n", "bound"), [(65, 1e-5), (129, 5e-8)])
+def test_a_split_sampled_kernel_holds_the_order_of_its_plan(n, bound):
+    """F' = P' * P of chain example 1 on [-4, 4], with the family x^2 log|x| of P at r = y and log|r| of P' at r = 0:
+    range ends past the reach of the split take the samples, the terms nearer y (spec 6.4)."""
+    grid = oc.grids.Uniform(h=4 / (n - 1), n=n)
+    kernel = chain_kernel(grid, 2 * grid.n - 1)  # data parity takes the offsets of the full line
+    conv = oc.Conv(kernel, grid, order=6, parity="odd", data=oc.Form(extra=[oc.log(at=0)]))
+    got = conv.execute(chain_data(grid.r))
+    assert np.max(np.abs(got - [chain_exact(y, -4.0, 4.0) for y in conv.y])) < bound
+
+
+@pytest.mark.slow
+def test_a_split_sampled_kernel_keeps_the_factor_at_y_where_an_absorber_stencil_comes_near_y():
+    """F' = P' * P of chain example 1 on [0, 4] at h = 1/8, with log r at r = 0. Past the reach of the split the
+    absorbers leave the factor at y to u. Where a stencil comes within order + 2 steps of y they keep it (spec 9.4)."""
+    grid = oc.grids.Uniform(h=1 / 8, n=33)
+    conv = oc.Conv(chain_kernel(grid, grid.n), grid, order=6, data=oc.Form(extra=[oc.log(at=0)]))
+    got = conv.execute(chain_data(grid.r))
+    assert np.max(np.abs(got - [chain_exact(y, 0.0, 4.0) for y in conv.y])) < 1e-2
+
+
+@pytest.mark.parametrize(("theta", "bound"), [(0.0, 5e-8), (0.5, 5e-8)])
+def test_a_split_sampled_kernel_beats_its_samples_alone(theta, bound):
+    """kappa = e^(-2 x^2) (1 + x^2 log|x|) at h = 0.05 on [0, 3]: the split keeps order 6, where the samples alone
+    leave the family to the trapezoid rule, with 3e-5 and 1.6e-5 measured at theta 0 and 1/2 (spec 6.4)."""
+    grid = oc.grids.Uniform(h=0.05, n=61)
+    kernel = Sampled(with_family(lattice(grid, theta), 2), form=oc.Form(extra=[oc.power(2, at=0, logs=1)]))
+    conv = oc.Conv(kernel, grid, order=6, output_shift=theta)
+    got = conv.execute(smooth(grid.r))
+    assert np.max(np.abs(got - [with_family_exact(y, 2, 3.0) for y in conv.y])) < bound
 
 
 def test_a_family_splits_a_sampled_kernel_into_terms_that_add_up_to_its_samples():
@@ -298,10 +364,7 @@ def test_a_sampled_family_whose_coefficient_the_samples_hold_too_briefly_raises(
     """kappa = e^(-2 x^2) (1 + x^2 log|x|) at h = 0.1: the fits of the coefficient agree only 4 steps from x = 0, but
     order 6 corrects up to 8 steps from it (spec 6.4)."""
     grid = oc.grids.Uniform(h=0.1, n=31)
-    x = lattice(grid, 0.0)
-    with np.errstate(divide="ignore", invalid="ignore"):
-        values = np.exp(-2 * x**2) * (1 + np.where(x == 0, 0.0, x**2 * np.log(np.abs(x))))
-    kernel = Sampled(values, form=oc.Form(extra=[oc.power(2, at=0, logs=1)]))
+    kernel = Sampled(with_family(lattice(grid, 0.0), 2), form=oc.Form(extra=[oc.power(2, at=0, logs=1)]))
     with pytest.raises(ValueError, match=r"only 4 steps from x = 0, .* but order 6 needs 8: a finer grid"):
         oc.Conv(kernel, grid, order=6)
 
