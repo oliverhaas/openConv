@@ -224,6 +224,11 @@ def twice_the_pole(y, r):
     return 2 * np.abs(r - y) ** -0.5
 
 
+def one_more_far_away(y, r):
+    """|r - y|^(3/4), plus 1 past 0.9 from y: a range end holds the point at every distance, past real reach too."""
+    return np.abs(r - y) ** 0.75 + (np.abs(r - y) > 0.9)
+
+
 @pytest.mark.parametrize(
     ("args", "kwargs", "error", "message"),
     [
@@ -255,10 +260,19 @@ def twice_the_pole(y, r):
             ValueError,
             (
                 r"the terms add up to 4\.47214 but value is 8\.94427 at y = 0, r = 0\.05: the terms must add up"
-                r" to value where the rule takes them one by one: near their points, at data points, at range ends"
-                r" within 163\.4 steps of them, and at every distance from points outside the range \(rule 3 and"
-                r" spec 9\.1\)$"
+                r" to value where the rule takes them one by one: near their points, at data points, and at range"
+                r" ends, which leave them to value only past 163\.4 steps from kernel and data points on the axis with"
+                r" exponents from -1 to 1/2 and at most two log powers \(rule 3 and spec 9\.1\)$"
             ),
+        ),
+        (
+            (
+                oc.Kernel(oc.Term(1.0, oc.power(0.75, at=lambda y: y)), value=one_more_far_away),
+                oc.grids.Uniform(h=1 / 200, n=201),
+            ),
+            {},
+            ValueError,
+            r"at y = \S+, r = \S+: .* range ends, which leave them to value only past 163\.4 steps from kernel and data",
         ),
         (
             (oc.kernels.exponential(30.0), GRID),
@@ -270,7 +284,11 @@ def twice_the_pole(y, r):
             (oc.kernels.thin_disc(), oc.grids.Log(r0=1e-6, h=1 / 4, n=112)),
             {},
             ValueError,
-            r"the terms reach \S+ times value .* the kernel is homogeneous, so units in which the grid ends near r = 1",
+            (
+                r"the terms reach \S+ times value .* the kernel is homogeneous, so units in which the grid ends near"
+                r" r = 1 make its log terms smaller, or a finer grid puts the range ends past real reach, 163\.4 steps,"
+                r" where the rule takes value$"
+            ),
         ),
         (
             (oc.Kernel(oc.Term(lambda y, r: np.exp(-(y**2) - r**2)), difference=True), GRID),
@@ -346,6 +364,7 @@ def twice_the_pole(y, r):
         "result",
         "logs",
         "value",
+        "value-past-real-reach",
         "value-growth",
         "value-growth-units",
         "flags",

@@ -211,3 +211,12 @@ def test_limit_row_is_zero_where_g_grows_slower_than_r():
 def test_limit_rows_reject(kernel, grid, kwargs, error, message):
     with pytest.raises(error, match=message):
         Sites(kernel, grid, **kwargs)
+
+
+def test_a_limit_row_that_reads_a_coefficient_that_is_not_finite_names_no_sampled_kernel():
+    """The coefficient is nan at r = y, which T never reads off the outputs: the limit row at y = 0.7 reads it there."""
+    kernel = oc.Kernel(oc.Term(lambda y, r: np.where(abs(r - y) < 1e-9, np.nan, 1.0), oc.power(-0.75, at=lambda y: y)))
+    data, result = oc.Form(oc.power(-0.75, at=0.7)), oc.Form(oc.power(-0.5, at=0.7))
+    with pytest.raises(ValueError, match=r"at r = 0\.7, which is nan: the coefficients must be finite where") as error:
+        oc.Conv(kernel, oc.grids.Uniform(h=0.2, n=8), order=4, output_shift=0.5, data=data, result=result)
+    assert "Sampled" not in str(error.value)

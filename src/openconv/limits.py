@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, NamedTuple
 import numpy as np
 
 from openconv.forms import Form
+from openconv.kernels.sampled import Lattice
 from openconv.weights.problem import TIE
 from openconv.weights.routes import CTX, LOCK, Mp, num
 
@@ -155,11 +156,16 @@ def masses(sites: Sites, i: int, side: int) -> dict[Fraction, float]:
             check(group, alpha, r, limit)
             coefficient = float(term.coefficient_at(np.asarray(limit.c), np.asarray(r)))
             if not math.isfinite(coefficient):
+                why = (
+                    "a Sampled kernel is nan between samples that its polynomials of degree 16 do not hold, and with"
+                    " fewer than 17 samples it holds none (spec 6.4)"
+                    if isinstance(term.coefficient, Lattice)
+                    else "the coefficients must be finite where the rule takes them (spec 13)"
+                )
                 raise ValueError(
                     f"the limit row at y = {limit.c:.6g} takes the kernel's coefficient at r = {r:.6g}, which is"
-                    f" {coefficient}: a Sampled kernel is nan between samples that its polynomials of degree 16 do not"
-                    " hold, and with fewer than 17 samples it holds none (spec 6.4); an output_shift such as"
-                    f" output_shift={sites.other} moves the outputs off the points of R",
+                    f" {coefficient}: {why}; an output_shift such as output_shift={sites.other} moves the outputs off"
+                    " the points of R",
                 )
             weight = coefficient * limit.sides[side]
             for p, _ in (d for d in declared if d not in group):

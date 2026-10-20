@@ -3,6 +3,7 @@
 import gc
 import math
 import tracemalloc
+from collections import Counter
 from dataclasses import replace
 from functools import partial
 
@@ -876,6 +877,17 @@ def test_range_ends_keep_a_far_data_point_in_every_term_where_one_term_keeps_it(
     both ends through the kink at y, so the cosh term keeps it too, and the terms merge there (spec 9.1 and 10)."""
     sites = every_site(builtin.exponential(2.0), SIXTY, eps=1e-6, data=Form(power(0.5, at=0.5)))
     assert sites_at(sites, 20) == {(0, None), (20, 1), (30, None), (60, None)}
+
+
+def test_range_ends_find_the_data_points_they_keep_before_the_sites_take_their_problems(monkeypatch):
+    """Kernel 4 keeps the data point at 30 steps in both terms at the grid ends. The planner finds that before any
+    stencil, so each site of an output takes its problem once (spec 9.1)."""
+    built, found = [], []
+    check, merge = Sites.check_sets, Sites.merge
+    monkeypatch.setattr(Sites, "check_sets", lambda self, i, *args: built.append(i) or check(self, i, *args))
+    monkeypatch.setattr(Sites, "merge", lambda self, i, sites: found.extend([i] * len(sites)) or merge(self, i, sites))
+    Sites(builtin.exponential(2.0), SIXTY, order=K, eps=1e-6, data=Form(power(0.5, at=0.5)))
+    assert Counter(built) == Counter(found)
 
 
 UNIFORM = grids.Uniform(h=0.05, n=40, start=-1.0)
