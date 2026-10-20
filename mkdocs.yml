@@ -108,4 +108,5 @@ nav:
       - examples/example201.md
       - examples/example202.md
   - Reference:
+      - API reference: reference/api.md
       - Changelog: reference/changelog.md

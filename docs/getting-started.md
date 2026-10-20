@@ -113,3 +113,4 @@ a `ValueError` that names the output and suggests `output_shift=0.5`.
   set the error.
 - [The math](math.md) derives the corrections and their weights.
 - [The examples](examples/index.md) show each kernel and each of these tasks in a script with its plot.
+- [The API reference](reference/api.md) lists the signatures, the defaults and the errors.

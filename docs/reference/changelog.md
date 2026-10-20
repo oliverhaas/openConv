@@ -2,12 +2,56 @@
 
 ## 0.1.0.dev0 (unreleased)
 
+### Plans and backends
+
+- `oc.Conv(kernel, grid, ...)` plans one transform on one grid, and `execute` applies it to samples of shape `(n,)` or
+  `(n, m)`, real or complex. The plan corrects the trapezoidal sum near the singular points of the kernel and of the
+  data and at the grid ends, at orders 0 to 19, with weights from regularized moments that mpmath computes at 40 digits.
+- Three backends: a dense matrix up to 2000 nodes, a fast multipole method with Chebyshev interpolation above, and an
+  FFT for difference kernels on Uniform grids and homogeneous kernels on Log grids, as an opt-in comparison only.
+- `estimate_error` estimates the error and its order from the transform on every second and every fourth node, and
+  `summary` reports the backend, the memory, the sites of the corrections, the meeting points and the plan times.
+- The moments of the built-in kernels on their natural grids ship with the package, and other moments go to a cache on
+  disk, in `$OPENCONV_CACHE_DIR` or the user cache folder.
+
+### Kernels
+
+- 20 built-in kernels, from the Gaussian to the thin disc, each with its points declared and its natural grid.
+- `oc.Kernel`, `oc.Term`, `oc.power` and `oc.log` declare a kernel by its singular points: real and complex points,
+  powers with logs, kinks and jumps, one-sided supports, difference and homogeneous kernels, and the whole kernel as
+  `value` where the terms hold only near their points.
+- `oc.kernels.Fitted` takes a smooth function of one variable times declared factors, and fits it by piecewise Chebyshev
+  polynomials when the plan is made.
+- `oc.kernels.Sampled` takes a kernel from its values at the offsets of one grid, with its singular form and its extra
+  families.
+
+### Grids
+
+- Uniform, Log, Sinh, Atomic and Mapped grids, outputs a fixed fraction of a step past the nodes, and data that are even
+  or odd about $r = 0$, on the full line or folded onto the grid.
+
+### Forms and chains
+
+- Data forms and result forms declare the singular factors and the extra families of the data and of the result, so that
+  the result of one plan is the data of the next. Limit rows give the outputs where a result form is infinite, and
+  `summary` lists the meeting points of the result.
+
+### Examples and documentation
+
+- 28 example scripts with their plots: one for each built-in kernel, six how-to examples and two chain examples. The
+  tests run each one against its closed form.
+- The documentation: getting started, the kernel catalogue, grids, declaring kernels, forms and chains, backends and
+  accuracy, the math, the examples and the API reference. The tests run the code of each page.
+
 ### Packaging and tooling
 
 - New package `openconv` in a `src/` layout. It replaces the 2020 code, which stays in the git history at commit
-  0d44c57. The public API is empty until milestone M2 of the design spec.
-- Python 3.14; `pyproject.toml` for uv; `setup.py` compiles every `.pyx` under `src/openconv`.
-- pytest (tests marked `slow` are skipped by default), ruff, ty and pre-commit; GitHub Actions CI on Linux and macOS,
-  and a workflow started by hand for the slow tests.
+  0d44c57.
+- Pure Python 3.14 on NumPy, SciPy, mpmath and platformdirs, built with setuptools as one wheel for every platform and
+  an sdist that carries the tests, the examples and the documentation pages. The wheel ships the type hints of the
+  package for type checkers (`py.typed`).
+- pytest (tests marked `slow` are skipped by default), ruff, ty and pre-commit; GitHub Actions CI on Linux and macOS, a
+  workflow started by hand for the slow tests, and workflows that tag a release, publish it to PyPI and deploy the
+  documentation with mike.
 - Documentation with mkdocs-material. The design documents in `docs/superpowers/` are not part of the site.
 - The 2020 coefficient tables and the openAbel tables that the table tests use are in `tests/data/`.

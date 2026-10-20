@@ -947,7 +947,7 @@ The listing of the meeting points is text in the report, not a `UserWarning`: th
 - the API reference;
 - the changelog.
 
-`mkdocs.yml` excludes `superpowers/` with `exclude_docs`, and the strict build fails on a link to a missing heading too (M6c).
+The home page is the README. The API reference is written by hand: the plan, the declarations, the grids and the kernels, with their parameters, defaults, errors, limits and warnings (M6c). `mkdocs.yml` excludes `superpowers/` with `exclude_docs`, and the strict build fails on a link to a missing heading too (M6c).
 
 ## 16. Repository and tooling
 
