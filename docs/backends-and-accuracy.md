@@ -1,0 +1,145 @@
+# Backends and accuracy
+
+A plan computes $g = T f + C f$. $T$ is the trapezoidal sum over all pairs of nodes, and $C$ holds the corrections near
+the singular points and the grid ends, a few entries per output. The backend applies $T$, and `scipy.sparse` applies
+$C$. `execute` calls no kernel, so its cost is the cost of the two products.
+
+## The backends
+
+| backend | `"auto"` takes it | time per execute | memory |
+|---|---|---|---|
+| `"dense"` | up to $n = 2000$ | $n^2$ | $8 n^2$ bytes, 32 MB at $n = 2000$ |
+| `"fmm"` | above $n = 2000$ | $n p$ | a few hundred bytes to a few kB per node |
+| `"fft"` | never | $n \log n$ | $n$ |
+
+On the full line of data that are even or odd, `"auto"` counts its $2n - 1$ or $2n$ nodes
+([grids](grids.md#data-that-is-even-or-odd)).
+
+- **dense** stores $T$ as a matrix and sums it with NumPy, so its error is the rounding of the sums. The tests take it
+  as the reference.
+- **fmm** is a fast multipole method with Chebyshev interpolation of $p$ nodes per box, $p = 19$ at the default `eps`.
+  Where the kernel is a function of $y - r$ on a Uniform grid, or homogeneous on a Log grid, the boxes share their
+  operators, and the FMM takes a few hundred bytes per node. Other kernels store an operator per pair of boxes, 15 to 30
+  times $n p$ bytes, plus 0.5 to 2 kB per node near the diagonal. A narrow Gaussian on a grid that does not share
+  operators takes the most, up to about 10 kB per node.
+- **fft** is a comparison only. It applies to difference kernels on Uniform grids and homogeneous kernels on Log grids
+  where the terms are the same at every output, and raises otherwise, as at the limit rows of a result form. `"auto"`
+  never takes it. Its error scales with the largest output, not with each output. The convolution also sums outputs past
+  the end of the grid. The FFT drops them, but their error spreads to every output, so it raises where these sums exceed
+  10 times the largest output: at plan time for some homogeneous kernels of positive degree on Log grids, and at execute
+  time for data that fall fast where the kernel grows.
+
+The Gaussian $e^{-(y - r)^2 / (2 \sigma^2)}$ with $\sigma = 1/2$ applied to $e^{-r^2}$ on $[0, 8]$ shows the difference.
+The result peaks near 0.58 and falls to $3 \times 10^{-19}$ at $y = 8$:
+
+```python
+import numpy as np
+from scipy.special import erf
+
+import openconv as oc
+
+sigma = 0.5
+grid = oc.grids.Uniform(h=1 / 512, n=4097)  # from r = 0 to 8
+f = np.exp(-(grid.r**2))
+y = grid.r
+c, m = 1 + 1 / (2 * sigma**2), y / (1 + 2 * sigma**2)
+reference = np.exp(-c * m * (y - m)) * np.sqrt(np.pi / c) / 2 * (erf(np.sqrt(c) * (8 - m)) + erf(np.sqrt(c) * m))
+for backend in ["dense", "fmm", "fft"]:
+    g = oc.Conv(oc.kernels.gaussian(sigma), grid, backend=backend).execute(f)
+    print(f"{backend}: largest error divided by the result {np.max(np.abs(g - reference) / reference):.1e}")
+```
+
+It prints $6.4 \times 10^{-15}$ for the dense backend, $5.6 \times 10^{-15}$ for the FMM and 210 for the FFT. The FFT
+misses each output by up to $4.4 \times 10^{-16}$, about the rounding of the largest output, so the outputs near $y = 8$
+are off by up to 210 times their size. On the machine that built these pages the FMM planned in 0.6 s and executed in 3
+ms, and the dense backend took 1.2 s and 8 ms. [example105](examples/example105.md) plots the times to plan and to
+execute from 257 to 4097 nodes, and the error at every output.
+
+## Order and eps
+
+`order`, $k$ from 0 to 19, sets the corrections. Near a point with the exponent $\alpha$ the error falls like
+$h^{k + 1 + \alpha}$, and like $h^{k + 1}$ at a grid end with smooth data, so a higher order gains digits fast on data
+that are smooth on the scale of the steps. The Abel transform of [getting started](getting-started.md) on its Log grid
+misses by
+
+| `order` | 2 | 4 | 6 | 8 | 10 |
+|---|---|---|---|---|---|
+| largest error | $3.2 \times 10^{-5}$ | $1.1 \times 10^{-7}$ | $1.2 \times 10^{-9}$ | $2.1 \times 10^{-11}$ | $6.9 \times 10^{-13}$ |
+
+A grid needs $n \ge k + 2$ nodes, and data with features on the scale of a few steps gain little from a higher order.
+The default is 6.
+
+`eps`, from the machine epsilon to $10^{-2}$, is the accuracy goal of each output: about
+$\varepsilon \sum_j |K_{ij} f_j|$, plus the rounding of the points of the kernel. The default is $2.22 \times 10^{-15}$,
+ten times the machine epsilon. The dense backend and the corrections meet it by construction. The FMM takes its $p$ from
+it, 5 at $10^{-4}$, 10 at $10^{-8}$ and 19 at the default, and keeps every output within about ten times the goal, also
+in the tails of kernels that decay exponentially. `eps` also sets how far the corrections at the grid ends look for the
+points of the kernel: 163 steps at the default order and `eps`, 55 at order 10. The error of the corrections at order
+$k$ usually decides the accuracy, so a larger `eps` gains little.
+
+## The error estimate
+
+`estimate_error(f)` runs the transform again on every second and every fourth node, with the same kernel and options,
+and returns `Estimate(y, error, order)` at every fourth output, where the three grids share their outputs. With $g_1$,
+$g_2$ and $g_4$ the results on the three grids, the order is $\log_2 \left(|g_2 - g_4| / |g_1 - g_2|\right)$, and the
+error is $|g_1 - g_2| / (2^q - 1)$, with $q$ the order clipped to $[1, k + 2]$. The order is NaN where the differences
+reach the floor $\varepsilon \max |g_1|$.
+
+An order well below the order of the plan points to a singular point that the plan does not know of. The running
+integral of $\sqrt{r}\, e^{-r}$ has the point $r^{1/2}$ at the grid end:
+
+```python
+grid = oc.grids.Uniform(h=1 / 16, n=257)  # from r = 0 to 16
+r = grid.r
+undeclared = oc.Conv(oc.kernels.running_integral(), grid)
+declared = oc.Conv(oc.kernels.running_integral(), grid, data=oc.Form(oc.power(0.5, at=0)))
+for name, conv, samples in [("undeclared", undeclared, np.sqrt(r) * np.exp(-r)), ("declared", declared, np.exp(-r))]:
+    estimate = conv.estimate_error(samples)
+    print(f"{name}: largest estimate {estimate.error.max():.1e}, median order {np.nanmedian(estimate.order):.1f}")
+```
+
+Undeclared, it prints the largest estimate $1.2 \times 10^{-3}$ and the median order 1.5, the order of the corrections
+at the point $r^{1/2}$ that they treat as smooth. With the point declared in the data form ([forms and
+chains](forms-and-chains.md)) it prints $5.4 \times 10^{-12}$ and 7.1. The true errors are $1.2 \times 10^{-3}$ and
+$7.3 \times 10^{-12}$. The declared plan computes the moments of its corrections on its first run, for about half a
+minute. [example106](examples/example106.md) plots the estimates against the errors.
+
+How far the estimate holds:
+
+- With the outputs on the nodes, `output_shift=0`, the estimate follows the error. Measured on the built-in kernels at
+  order 6, the median of the estimate over the error lies between 1.0 and 1.8, and the largest estimate between 0.9 and
+  5.4 times the largest error. One exception: where the largest error lies at a grid end, as for `multipole(2)`, the
+  estimate can fall to a quarter of it.
+- With the outputs half a step off the nodes, the outputs lie a half, a quarter and an eighth of a step off the nodes of
+  the three grids, where the errors of the corrections differ. Then the estimate gives the order of magnitude: the
+  median of the estimate over the error lies between 0.2 and 12 there.
+- Within a few coarse steps of a grid end or a meeting point the order can fall to $k$ without a wrong declaration.
+- Where the errors reach the rounding of the result, the estimate is its floor, ten times the machine epsilon times the
+  largest output at the default `eps`.
+
+It needs $n - 1$ divisible by 4. Otherwise it uses the largest leading part of the grid that is, and warns. It raises
+below $4k + 5$ nodes, where every fourth node leaves fewer than $k + 2$. The plans on every second and every fourth node
+are built on the first call and kept, and they repeat the warnings of the plan, since every fourth node can leave the
+kernel short of steps where the grid itself resolves it. `summary()` lists them and their memory.
+
+## The cache
+
+The corrections come from the moments of the singular factors over the nodes near each site, computed with mpmath at 40
+digits. The moments depend on the local problem in units of the step: the types of the points near a site and their
+offsets from the nodes. So one set serves every grid with the same local problem, and every order up to 19.
+
+- **Shipped.** The built-in kernels ship the moments for their natural grids, with the outputs on the nodes or half a
+  step off them, so most of their plans compute none.
+- **Cached.** Other moments are computed at first use and written to `.npy` files in `$OPENCONV_CACHE_DIR`, or in
+  `platformdirs.user_cache_dir("openconv")` if it is not set. Files are written atomically, so parallel processes share
+  the cache. Deleting the directory clears it.
+
+`summary()` counts the local problems of the plan and where their moments came from, as in
+`moments of 67 problems: 1 shipped, 0 cached, 66 computed` for the declared plan above, which computes them in about
+half a minute. A later run reads them from the cache in milliseconds.
+
+## Memory and threads
+
+`summary()` gives the memory of $T$ and $C$ as the bytes of their arrays, the backend and its parameters, and the time
+each part of the plan took. A plan holds no state that `execute` changes, so threads can share one plan.
+`estimate_error` builds its plans once, under a lock, and `copy.deepcopy` copies a plan with them.

@@ -899,6 +899,8 @@ The listing of the meeting points is text in the report, not a `UserWarning`: th
 
 **Examples.** The default run executes every example with the Agg backend, and checks that it saves its plot before it shows it and stays below an error of $10^{-8}$ against its reference, that a kernel example transforms the kernel it is named after, that every built-in has its example, and that the docs page of each embeds it. For chain example 1 they check criterion 6 (M5e): with exact data for each plan the chain stays within the largest of their errors, and on a Uniform grid from 0 to 16 with steps of $1/32$ the median order that `estimate_error` shows for plan 3 lies between 6 and 8 with both families declared, and between 1 and 3.5 without the family of the kernel or of the data. The wheel tests run without matplotlib and skip them, and an example that checks against openAbel skips where openAbel is missing, as the cross-check does (M5a). The source distribution carries the examples and their pages, so that its tests run them where matplotlib is installed.
 
+**Docs pages.** The default run executes the code blocks of the README and of each page of the docs in order, as one script, with a `UserWarning` as an error, and checks that it prints the errors that the page quotes. The pages on forms and chains and on backends and accuracy compute moments that the package does not ship, for about 40 and 30 s with an empty cache (M6c).
+
 **CI.** As in openAbel:
 
 - a lint job: `ruff check --no-fix`, `ruff format --check`, `ty check src tests`, `mkdocs build --strict`;
@@ -945,7 +947,7 @@ The listing of the meeting points is text in the report, not a `UserWarning`: th
 - the API reference;
 - the changelog.
 
-`mkdocs.yml` excludes `superpowers/` with `exclude_docs`.
+`mkdocs.yml` excludes `superpowers/` with `exclude_docs`, and the strict build fails on a link to a missing heading too (M6c).
 
 ## 16. Repository and tooling
 
