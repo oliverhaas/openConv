@@ -36,6 +36,8 @@ reference and the error.
 
 Each shows one task on a problem with a closed form, and plots what the task shows.
 
+- [example101_declared_kernel](example101.md): how-to example 1, a kernel of your own, declared by its singular
+  points, and what the plan says to three declarations that each leave out one part.
 - [example105_backends](example105.md): how-to example 5, the backends and their timing, with the error of the FFT at
   every output.
 

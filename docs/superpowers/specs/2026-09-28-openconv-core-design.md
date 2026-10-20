@@ -912,7 +912,7 @@ The listing of the meeting points is text in the report, not a `UserWarning`: th
 
 **How-to examples, about 6:**
 
-- declaring your own kernel;
+- declaring your own kernel, `example101_declared_kernel`: the integral of $f(\sqrt{x^2 + y^2}) \cos(\omega x)$ over the line, with the kernel $2r \cos(\omega \sqrt{r^2 - y^2}) / \sqrt{r^2 - y^2}$ on $r > y$ declared as one term with a factor at each of the points $0$, $y$ and $-y$, at $\omega = 2$ for $e^{-r^2}$ on a Uniform grid from 0 to 6 with steps of $1/32$. It misses by $1.1 \times 10^{-9}$, and prints what the plan says to three declarations that each leave out one part: the point $y$, the zero at 0, and the continuation of the coefficient past the support (M6b);
 - a `Fitted` kernel from a black-box function;
 - the mixed grids;
 - parity;
