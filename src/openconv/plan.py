@@ -4,9 +4,10 @@ import dataclasses
 import numbers
 import threading
 import warnings
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 import numpy as np
+from numpy.typing import ArrayLike  # noqa: TC002
 
 from openconv import diagnostics
 from openconv import parity as mirrors
@@ -21,9 +22,6 @@ from openconv.kernels.fitted import Fitted
 from openconv.kernels.sampled import Bound, Sampled
 from openconv.kernels.terms import Kernel
 from openconv.trapezoid import EPS, Sites, toeplitz_power
-
-if TYPE_CHECKING:
-    from numpy.typing import ArrayLike
 
 MAX_ORDER = 19
 MACHINE = float(np.finfo(float).eps)
