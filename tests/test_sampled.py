@@ -7,6 +7,7 @@ import warnings
 import mpmath as mp
 import numpy as np
 import pytest
+from scipy import special
 
 import openconv as oc
 from openconv.kernels import Sampled, sampled
@@ -17,7 +18,7 @@ L, TOP = 3.0, 0.8
 ORDER = 10
 UNIFORM = oc.grids.Uniform(h=L / 300, n=301)
 LOG = oc.grids.Log(r0=TOP * math.exp(-8), h=1 / 16, n=129)
-WIDE = oc.grids.Uniform(h=0.1, n=21)  # the absorbers of a kernel's family span 18 nodes: the kernel is smooth there
+WIDE = oc.grids.Uniform(h=0.1, n=21)  # the fit of a kernel's family takes 16 samples a side: the kernel is smooth there
 
 
 def lattice(grid, theta):
@@ -250,9 +251,8 @@ def smooth(r):
 
 
 def test_sampled_takes_an_extra_family_of_its_samples():
-    """kappa = e^(-x^2 / 8) (1 + x^2 log|x|): declaring the family x^2 log|x| at x = 0 corrects for it at r = y, 10
-    times closer than the samples alone (spec 6.4), where the rest of the kernel and the data are smooth over the
-    18 nodes of its absorbers."""
+    """kappa = e^(-x^2 / 8) (1 + x^2 log|x|): declaring the family x^2 log|x| at x = 0 splits the kernel into
+    g + c x^2 log|x|, with c fitted from the samples nearest x = 0, 1000 times closer than the samples alone (spec 6.4)."""
     x = lattice(WIDE, 0.5)
     with np.errstate(divide="ignore", invalid="ignore"):
         values = np.exp(-(x**2) / 8) * (1 + np.where(x == 0, 0.0, x**2 * np.log(np.abs(x))))
@@ -270,7 +270,40 @@ def test_sampled_takes_an_extra_family_of_its_samples():
     for form in (oc.Form(extra=[oc.power(2, at=0, logs=1)]), None):
         conv = oc.Conv(Sampled(values, form=form), WIDE, order=6, output_shift=0.5)
         errors.append(np.max(np.abs(conv.execute(smooth(WIDE.r)) - [exact(y) for y in conv.y])))
-    assert errors[0] < errors[1] / 10
+    assert errors[0] < errors[1] / 1000
+
+
+def test_a_family_splits_a_sampled_kernel_into_terms_that_add_up_to_its_samples():
+    """kappa = 2 |x| K_1(|x|) = g + c x^2 log|x| (chain example 1): the terms add up to the samples, and the fit gives
+    g(0) where the family has its point, whatever the sample there holds (spec 6.4)."""
+    grid = oc.grids.Uniform(h=1 / 16, n=65)
+    x = np.arange(-(grid.n - 1), grid.n) * grid.h
+    exact = np.where(x == 0, 2.0, 2 * np.abs(x) * special.k1(np.where(x == 0, 1.0, np.abs(x))))
+    values = exact[grid.n - 1 :].copy()
+    values[0] = 0.0
+    kernel = Sampled(values, parity="even", form=oc.Form(extra=[oc.power(2, at=0, logs=1)]))
+    bound = kernel.bind(grid, 0.0, order=6, eps=1e-10)
+    np.testing.assert_allclose(bound.by_terms(np.zeros_like(x), -x), exact, rtol=1e-12)
+    np.testing.assert_allclose(bound(np.zeros_like(x), -x), exact, rtol=1e-12)
+
+
+def test_a_sampled_family_on_too_few_samples_raises():
+    """The fit of a family's coefficient needs 7 samples on each side of x = 0, but a grid of 6 nodes holds 5."""
+    kernel = Sampled(np.ones(11), form=oc.Form(extra=[oc.power(0.5, at=0)]))
+    with pytest.raises(ValueError, match=r"holds 5 samples on each side of x = 0, but the fit of 1 family member"):
+        oc.Conv(kernel, oc.grids.Uniform(h=0.1, n=6), order=2)
+
+
+def test_a_sampled_family_whose_coefficient_the_samples_hold_too_briefly_raises():
+    """kappa = e^(-2 x^2) (1 + x^2 log|x|) at h = 0.1: the fits of the coefficient agree only 4 steps from x = 0, but
+    order 6 corrects up to 8 steps from it (spec 6.4)."""
+    grid = oc.grids.Uniform(h=0.1, n=31)
+    x = lattice(grid, 0.0)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        values = np.exp(-2 * x**2) * (1 + np.where(x == 0, 0.0, x**2 * np.log(np.abs(x))))
+    kernel = Sampled(values, form=oc.Form(extra=[oc.power(2, at=0, logs=1)]))
+    with pytest.raises(ValueError, match=r"only 4 steps from x = 0, .* but order 6 needs 8: a finer grid"):
+        oc.Conv(kernel, grid, order=6)
 
 
 @pytest.mark.parametrize("backend", ["dense", "fmm"])
@@ -315,10 +348,3 @@ def test_a_limit_row_that_reads_a_sampled_kernel_between_its_samples_raises():
     data, result = oc.Form(oc.power(-0.75, at=0.7)), oc.Form(oc.power(-0.5, at=0.7))
     with pytest.raises(ValueError, match=r"the limit row at y = 0\.7 takes the kernel's coefficient at r = 0\.7"):
         oc.Conv(kernel, oc.grids.Uniform(h=0.2, n=8), order=4, output_shift=0.5, data=data, result=result)
-
-
-def test_sampled_family_without_room_names_the_nodes_it_needs():
-    """The absorbers at r = y take the nearest free nodes on both sides: at order 8 the first output finds 11 of 14."""
-    kernel = Sampled(np.ones(21), form=oc.Form(extra=[oc.power(2, at=0, logs=1)]))
-    with pytest.raises(ValueError, match=r"extra families, whose weights need 14 nodes, but the grid has 11 free"):
-        oc.Conv(kernel, oc.grids.Uniform(h=0.1, n=11), order=8, output_shift=0.5)

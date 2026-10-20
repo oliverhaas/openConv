@@ -5,6 +5,7 @@ import math
 from dataclasses import dataclass
 
 import numpy as np
+from numpy.polynomial import legendre
 
 from openconv.forms import Form
 from openconv.grids import MAX_NODES, Grid, Log, Uniform
@@ -17,6 +18,9 @@ DEGREE = 16  # the FMM's equidistant polynomials between samples, checked agains
 CHUNK = 2**16  # points per step of the interpolation, which bounds its memory
 MACHINE = float(np.finfo(float).eps)
 MAX_FAMILIES = 8  # extra families of the form, as for data forms: each adds rows to the absorbers at r = y
+FIT = 16  # samples on each side of x = 0 that fit the coefficients of the families of a difference kernel
+SPLIT = 4  # pairs of Legendre polynomials per coefficient; the fit with one pair more shows where it holds (spec 6.4)
+AGREE = 1e-2  # the two fits of a coefficient agree to this, relative to it, within the reach of the split
 
 
 def own(y: np.ndarray) -> np.ndarray:
@@ -118,7 +122,16 @@ class Sampled(Kernel):
                 )
         _families(form.extra, "x" if self.difference else "rho", point)
 
-    def bind(self, grid: Grid, theta: float, first: int = 0, *, eps: float, folded: bool = False) -> Bound:
+    def bind(  # noqa: PLR0913
+        self,
+        grid: Grid,
+        theta: float,
+        first: int = 0,
+        *,
+        order: int,
+        eps: float,
+        folded: bool = False,
+    ) -> Bound:
         """The kernel on the plan's grid, whose outputs lie theta steps past the nodes from node first on: its samples
         must hold every offset between them (spec 6.4). Folded by parity, it would take K(y, -r) too."""
         if self.difference and not isinstance(grid, Uniform):
@@ -157,6 +170,8 @@ class Sampled(Kernel):
         if self.homogeneous is None:  # a difference kernel
             tol = SNAP * max(1.0, max(abs(grid.r[0]), abs(grid.r[-1])) / h)
             start, sign = (lo + theta) * h, -1.0 if sum(p.odd for p in self.form.factors) % 2 else 1.0
+            if self.form.extra and not self.form.factors and self.support == "all":
+                return _split(self, samples, start, h, tol=tol, order=order, eps=eps)
             samples = _unread(samples, -(lo + theta), tol, self.form.extra)
             return _bound(self, _lattice(samples, start, h, tol=tol, sign=sign, power=None, eps=eps))
         start, tol = (-(n - 1) - theta) * h, SNAP * max(1.0, n)  # log(r / y) = (j - i - theta) h
@@ -171,10 +186,12 @@ class Sampled(Kernel):
 
 @dataclass(frozen=True, init=False)
 class Bound(Kernel):
-    """A Sampled kernel on the lattice of a plan: terms whose coefficient is the lattice (spec 6.4)."""
+    """A Sampled kernel on the lattice of a plan: terms whose coefficient is the lattice, or the split of a difference
+    kernel with extra families into g + sum c_i F_i, whose value is the lattice (spec 6.4)."""
 
     lattice: Lattice
     families: tuple[Power, ...]  # the form's extra families at r = y, which the planner corrects as the data's
+    reach: float | None  # in x, where the split's coefficients hold; None without a split
 
     __eq__ = object.__eq__  # the lattice holds arrays
     __hash__ = object.__hash__
@@ -195,7 +212,126 @@ def _bound(kernel: Sampled, lattice: Lattice) -> Bound:
     bound = Bound(*terms, support=kernel.support, difference=kernel.difference, homogeneous=kernel.homogeneous)
     object.__setattr__(bound, "lattice", lattice)
     object.__setattr__(bound, "families", tuple(Power(p.alpha, own, p.odd, p.logs) for p in kernel.form.extra))
+    object.__setattr__(bound, "reach", None)
     return bound
+
+
+def _split(  # noqa: PLR0913
+    kernel: Sampled,
+    samples: np.ndarray,
+    start: float,
+    h: float,
+    *,
+    tol: float,
+    order: int,
+    eps: float,
+) -> Bound:
+    """The kernel as g + sum c_i F_i, its family members F_i as factors at r = y and g, c_i fitted from the samples
+    nearest x = 0 (spec 6.4). Its value is the samples, with g(0) where the families take x = 0."""
+    steps = start / h + np.arange(len(samples))
+    members = _members(kernel.form.extra)
+    m, near = _nearest(steps, tol, members)
+    x, width = steps[near] * h, m * h
+    fits = [_fit(x, samples[near], members, polynomials, width) for polynomials in (SPLIT, SPLIT + 1)]
+    reach, member = _reach(fits, np.abs(samples[near]).max(), [np.abs(f.of(x)).max() for f in members], m)
+    if reach < order + 2:
+        raise ValueError(
+            f"the samples of the Sampled kernel hold the coefficient of its family member {_name(members[member])}"
+            f" only {max(reach, 0)} steps from x = 0, where the fits with {2 * SPLIT} and {2 * SPLIT + 2} Legendre"
+            f" polynomials agree, but order {order} needs {order + 2}: a finer grid, a lower order or a form without"
+            " the family (spec 6.4)",
+        )
+    g0, coefficients = fits[0]
+    at = steps * h
+    with np.errstate(divide="ignore", over="ignore", invalid="ignore"):
+        g = samples - sum(legendre.legval(at / width, c) * f.of(at) for c, f in zip(coefficients, members, strict=True))
+    value = np.array(samples)
+    g[np.abs(steps) <= tol] = value[np.abs(steps) <= tol] = g0
+    lattice = _lattice(value, start, h, tol=tol, sign=1.0, power=None, eps=eps)
+    smooth = _lattice(g, start, h, tol=tol, sign=1.0, power=None, eps=eps)
+    terms = [Term(_Legendre(tuple(c), width), f) for c, f in zip(coefficients, members, strict=True)]
+    bound = Bound(Term(smooth), *terms, value=lattice, support=kernel.support, difference=True)
+    object.__setattr__(bound, "lattice", lattice)
+    object.__setattr__(bound, "families", ())
+    object.__setattr__(bound, "reach", reach * h)
+    return bound
+
+
+def _members(extra: tuple[Power, ...]) -> list[Power]:
+    """The members |x|^alpha log^j|x|, j up to logs, of the families that are not polynomials: factors at r = y."""
+    out = []
+    for p in extra:
+        polynomial = p.alpha >= 0 and float(p.alpha).is_integer() and int(p.alpha) % 2 == 0  # g holds x^alpha
+        out += [Power(p.alpha, own, odd=False, logs=j) for j in range(1 if polynomial else 0, p.logs + 1)]
+    return out
+
+
+def _nearest(steps: np.ndarray, tol: float, members: list[Power]) -> tuple[int, np.ndarray]:
+    """The m samples nearest x = 0 on each side, which the fits take: the polynomial of g needs 2 at least."""
+    above, below = np.flatnonzero(steps > tol), np.flatnonzero(steps < -tol)[::-1]
+    count, need, f = min(len(above), len(below)), 2 + (SPLIT + 1) * len(members), len(members)
+    if need > FIT:
+        raise ValueError(
+            f"the fit of {f} family members of the Sampled kernel needs {need} samples on each side of x = 0, but it"
+            f" takes at most {FIT}: a form with fewer families or logs (spec 6.4)",
+        )
+    if count < need:
+        raise ValueError(
+            f"the plan holds {count} samples on each side of x = 0, but the fit of {f} family"
+            f" member{'s' if f > 1 else ''} of the Sampled kernel needs {need}: a grid of more nodes or a form without"
+            " the family (spec 6.4)",
+        )
+    m = min(FIT, count)
+    return m, np.concatenate([below[:m][::-1], above[:m]])
+
+
+def _fit(
+    x: np.ndarray,
+    values: np.ndarray,
+    members: list[Power],
+    polynomials: int,
+    width: float,
+) -> tuple[float, list[np.ndarray]]:
+    """g(0) and the Legendre series in x / width of each member's coefficient, from the least squares fit of the values
+    by a polynomial plus the members times polynomials, with each column scaled to 1."""
+    t = x / width
+    smooth = len(x) - 2 - 2 * polynomials * len(members)
+    columns = [f.of(x)[:, None] * legendre.legvander(t, 2 * polynomials - 1) for f in members]
+    a = np.hstack([legendre.legvander(t, smooth - 1), *columns])
+    norm = np.abs(a).max(0)
+    coefficients = np.linalg.lstsq(a / norm, values, rcond=None)[0] / norm
+    return float(legendre.legval(0.0, coefficients[:smooth])), np.split(coefficients[smooth:], len(members))
+
+
+def _reach(fits: list[tuple[float, list[np.ndarray]]], top: float, sizes: list[float], m: int) -> tuple[int, int]:
+    """The steps from x = 0 within which the two fits of each coefficient agree to AGREE, relative to the largest
+    |c_i| so far or to the samples over the member (top / size); and the member that holds the least."""
+    steps, out = np.arange(m + 1), (m, 0)
+    for i, size in enumerate(sizes):
+        for side in (1, -1):
+            first, second = (legendre.legval(side * steps / m, fit[1][i]) for fit in fits)
+            with np.errstate(divide="ignore", invalid="ignore"):  # samples of 0 give 0 / 0, which agrees
+                d = np.abs(first - second) / np.maximum(np.maximum.accumulate(np.abs(first)), top / size)
+            bad = np.flatnonzero(d > AGREE)
+            if len(bad) and bad[0] - 1 < out[0]:
+                out = (int(bad[0]) - 1, i)
+    return out
+
+
+def _name(f: Power) -> str:
+    logs = "" if not f.logs else " log|x|" if f.logs == 1 else f" log^{f.logs}|x|"
+    return (f"|x|^{f.alpha:g}" + logs) if f.alpha else logs.strip()
+
+
+@dataclass(frozen=True)
+class _Legendre:
+    """A family member's coefficient: a Legendre series in x / width at x = y - r."""
+
+    coefficients: tuple[float, ...]
+    width: float
+
+    def __call__(self, y: np.ndarray, r: np.ndarray) -> np.ndarray:
+        return legendre.legval((np.asarray(y, float) - np.asarray(r, float)) / self.width, self.coefficients)
 
 
 def _unread(samples: np.ndarray, at: float, tol: float, extra: tuple[Power, ...]) -> np.ndarray:

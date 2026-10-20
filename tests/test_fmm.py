@@ -688,7 +688,7 @@ def test_every_output_meets_criterion_4_on_sampled_kernels(values, kwargs, grid,
     kernel = Sampled(values(np.exp(x) if "homogeneous" in kwargs else x), **kwargs)
     f = data(N)
     for eps in (MACHINE, 1e-8):
-        points = rule(kernel.bind(grid, theta, eps=eps), grid, theta)
+        points = rule(kernel.bind(grid, theta, order=0, eps=eps), grid, theta)
         Reference(points, f).check(FMM(points, eps).apply(f), eps)
 
 
@@ -700,7 +700,7 @@ def test_the_near_field_of_every_pair_of_leaves_sets_up_in_seconds():
     grid = grids.Uniform(h=1 / n, n=n)
     x = offsets(grid, 0.0) * grid.h
     kernel = Sampled(np.cos(2 * np.pi * x / (8 * grid.h)) * np.exp(-((x / 0.1) ** 2)))
-    points = rule(kernel.bind(grid, 0.0, eps=MACHINE), grid, 0.0)
+    points = rule(kernel.bind(grid, 0.0, order=0, eps=MACHINE), grid, 0.0)
     tree = tree_of(points, order(MACHINE))
     leaves = np.arange(2**tree.depth)
     start = time.perf_counter()

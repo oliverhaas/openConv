@@ -87,7 +87,7 @@ class Conv:
             kernel = fit
             clock.lap("fit")
         if isinstance(kernel, Sampled):
-            kernel = kernel.bind(line.grid, theta, line.first, eps=eps, folded=line.sign is not None)
+            kernel = kernel.bind(line.grid, theta, line.first, order=order, eps=eps, folded=line.sign is not None)
             options = {**options, "kernel": kernel}  # estimate_error's plans take the same samples
             self._options = options
         sources = _sample(grid.r, SAMPLES[1])
