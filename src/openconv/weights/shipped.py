@@ -3,7 +3,6 @@
 import sys
 import time
 from concurrent.futures import ProcessPoolExecutor
-from fractions import Fraction
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -56,7 +55,7 @@ def shipping(problem: Problem) -> list[Problem]:
         if any(f.lift for f in points):
             continue
         if tables.by_rows(problem, q):
-            out += [tables.row(q, Fraction(i, tables.REFERENCE)) for i in range(tables.first_row(q), tables.ROWS)]
+            out += tables.row_problems(q)
         elif all(abs(f.at) < STEPS for f in points):
             out.append(q)
     return out

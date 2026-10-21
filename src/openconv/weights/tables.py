@@ -1,5 +1,5 @@
-"""Weights of a local problem (spec Section 9.3): solved from its moments, from rows in 1/n beyond 31 steps, or at a
-grid end after far complex points from a folded series."""
+"""Weights of a local problem (spec Section 9.3): solved from its moments, from rows in 1/n from 32 c steps on, with c
+set by the far factors, or at a grid end after far complex points from a folded series."""
 
 import itertools
 import math
@@ -19,15 +19,16 @@ from openconv.weights.solve import solve
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
-ROWS = 35  # rows at x = 1/n = i/1024, i = 0, ..., 34
+ROWS = 35  # rows at x = 1/n = i/(1024 c), i = 0, ..., 34, with c from spacing()
 REFERENCE = 1024
 DEGREE = 5
-FIRST_ROW_GAP = 32  # tables in n run up to n = 31
+FIRST_ROW_GAP = 32  # times c: tables in n run up to n = 32 c - 1
 FOLD_GAP = 12  # a grid end whose points all lie this many steps away or more on its summed side folds their series
 FOLD_TERMS = 40  # the terms fall like (m + r)! / (2 pi rho)^(m + r): 2e-21 of the weights at rho = 12, k = 19
 _ROWS: dict[tuple[str, tuple[int, ...], int], list[list[Mp]]] = {}
 _FLOAT_ROWS: dict[tuple[str, tuple[int, ...], int], np.ndarray] = {}
 _BASES: dict[tuple[Fraction, int, tuple[int, ...], int], list[list[Mp]]] = {}
+_SPACINGS: dict[tuple[tuple[Fraction, Fraction, int, bool], ...], int] = {}
 
 
 def far_points(problem: Problem) -> tuple[Factor, ...]:
@@ -73,13 +74,45 @@ def scale(problem: Problem) -> Mp:
     return value([replace(f, logs=0) for f in far_points(problem)], CTX.zero)
 
 
+def taylor(problem: Problem) -> list[Mp]:
+    """The Taylor coefficients up to the sixth of the far factors in xi / gap, scaled and with logs as in the rows."""
+    shape = gap(problem)
+    out = [CTX.one] + [CTX.zero] * (DEGREE + 1)
+    for f in far_points(problem):
+        d = abs(f.at / shape)
+        e = expansion(replace(f, unit=d), num(d), DEGREE + 2)
+        out = routes.product(out, [(-1) ** r * c for r, c in enumerate(e)] if f.at > 0 else e, DEGREE + 2)
+    return out
+
+
+def spacing(problem: Problem) -> int:
+    """The c of the rows: the least c >= 1 with c^6 >= |a_6| for the sixth coefficient a_6 of taylor() of each reduced
+    problem with far points. The rows then miss by at most about 1.6e-18 of the largest weight (spec 9.3)."""
+    shape = gap(problem)
+    key = tuple((f.alpha, f.at / shape, f.logs, f.odd) for f in far_points(problem))
+    if key not in _SPACINGS:
+        sixth = [abs(taylor(q)[DEGREE + 1]) for q in map(problem.reduced, powers(problem)) if far_points(q)]
+        _SPACINGS[key] = max((next(c for c in itertools.count(1) if c ** (DEGREE + 1) >= a) for a in sixth), default=1)
+    return _SPACINGS[key]
+
+
+def has_rows(problem: Problem) -> bool:
+    """Whether the weights of a problem come from rows: its far points lie 32 c steps away or more."""
+    return gap(problem) >= FIRST_ROW_GAP * spacing(problem)
+
+
+def row_problems(problem: Problem) -> list[Problem]:
+    """The rows whose moments row_weights() solves: all but row 0 where a far log makes it 0."""
+    c = spacing(problem)
+    return [row(problem, Fraction(i, REFERENCE * c)) for i in range(first_row(problem), ROWS)]
+
+
 def row_weights(problem: Problem, stencil: tuple[int, ...], k: int) -> list[list[Mp]]:
     """The weights of the rows, scaled by the far factors at the site so that row 0 holds the universal ones."""
-    key = (row(problem, Fraction(1, REFERENCE)).key, stencil, k)
+    key = (row(problem, Fraction(1, REFERENCE * spacing(problem))).key, stencil, k)
     if key not in _ROWS:
-        rows = [row(problem, Fraction(i, REFERENCE)) for i in range(first_row(problem), ROWS)]
         _ROWS[key] = [[CTX.zero] * len(stencil)] * first_row(problem) + [
-            solve([z / scale(p) for z in moments(p)], stencil, problem.theta, k) for p in rows
+            solve([z / scale(p) for z in moments(p)], stencil, problem.theta, k) for p in row_problems(problem)
         ]
     return _ROWS[key]
 
@@ -89,9 +122,10 @@ def interpolated(problem: Problem, stencil: tuple[int, ...], k: int) -> list[Mp]
 
     The logs at the far points take their distance as unit, as in the rows.
     """
+    c = spacing(problem)
     x = 1 / gap(problem)
-    start = min(max(math.floor(REFERENCE * x) - 2, 0), ROWS - 1 - DEGREE)
-    nodes = [Fraction(start + i, REFERENCE) for i in range(DEGREE + 1)]
+    start = min(max(math.floor(REFERENCE * c * x) - 2, 0), ROWS - 1 - DEGREE)
+    nodes = [Fraction(start + i, REFERENCE * c) for i in range(DEGREE + 1)]
     basis = [num(math.prod((x - b) / (a - b) for b in nodes if b != a)) for a in nodes]
     rows = row_weights(problem, stencil, k)[start : start + DEGREE + 1]
     size = scale(problem)
@@ -99,19 +133,18 @@ def interpolated(problem: Problem, stencil: tuple[int, ...], k: int) -> list[Mp]
 
 
 def family(problem: Problem) -> tuple[object, ...] | None:
-    """What the weights of a problem beyond 31 steps depend on besides its gap, None for a problem without rows: the
-    members of a family hold the same factors at positions in proportion to the gap."""
-    far = far_points(problem)
-    shape = gap(problem)
-    if shape < FIRST_ROW_GAP or not far:
+    """What the weights of a problem with rows depend on besides its gap, None for a problem without rows: the members
+    of a family hold the same factors at positions in proportion to the gap."""
+    if not has_rows(problem):
         return None
-    moved = tuple((f.alpha, f.at / shape, f.logs, f.odd) for f in far)
+    shape = gap(problem)
+    moved = tuple((f.alpha, f.at / shape, f.logs, f.odd) for f in far_points(problem))
     return (problem.kind, problem.factor, problem.theta, problem.sides, moved)
 
 
 def float_rows(problem: Problem, stencil: tuple[int, ...], k: int) -> np.ndarray:
     """The rows of row_weights() rounded to double: (row, stencil node)."""
-    key = (row(problem, Fraction(1, REFERENCE)).key, stencil, k)
+    key = (row(problem, Fraction(1, REFERENCE * spacing(problem))).key, stencil, k)
     if key not in _FLOAT_ROWS:
         _FLOAT_ROWS[key] = np.array([[float(w) for w in r] for r in row_weights(problem, stencil, k)])
     return _FLOAT_ROWS[key]
@@ -130,8 +163,9 @@ def batch(problem: Problem, gaps: np.ndarray, stencil: tuple[int, ...], k: int) 
             sets[p] = np.tile([float(w) for w in solve(moments(q), stencil, problem.theta, k)], (len(gaps), 1))
             continue
         x = 1 / (float(gap(q) / shape) * gaps)  # the rows of q, in its own gap: wider where a far log alone is gone
-        start = np.clip(np.floor(REFERENCE * x).astype(int) - 2, 0, ROWS - 1 - DEGREE)
-        t = REFERENCE * x - start
+        c = spacing(q)
+        start = np.clip(np.floor(REFERENCE * c * x).astype(int) - 2, 0, ROWS - 1 - DEGREE)
+        t = REFERENCE * c * x - start
         basis = np.stack([np.prod([(t - b) / (a - b) for b in nodes if b != a], axis=0) for a in nodes], axis=1)
         size = np.ones(len(gaps))
         for f in far:
@@ -196,17 +230,17 @@ def powers(problem: Problem) -> list[tuple[int, ...]]:
 
 
 def by_rows(problem: Problem, reduced: Problem) -> bool:
-    """Rows beyond 31 steps, decided on the full problem, for the reduced problems that keep far points."""
-    return gap(problem) >= FIRST_ROW_GAP and bool(far_points(reduced))
+    """Rows, decided on the full problem, for the reduced problems that keep far points."""
+    return has_rows(problem) and bool(far_points(reduced))
 
 
 def needed(problem: Problem) -> list[Problem]:
-    """The problems whose moments weights() loads: the rows beyond 31 steps, else one per tuple of log powers that
+    """The problems whose moments weights() loads: the rows from 32 c steps on, else one per tuple of log powers that
     does not fold."""
     out = []
     for q in map(problem.reduced, powers(problem)):
         if by_rows(problem, q):
-            out += [row(q, Fraction(i, REFERENCE)) for i in range(first_row(q), ROWS)]
+            out += row_problems(q)
         elif not folds(q):
             out.append(q)
     return out
@@ -230,7 +264,7 @@ def to_unit_one(problem: Problem, sets: dict[tuple[int, ...], list[Mp]]) -> dict
 
 
 def by_powers(problem: Problem, stencil: tuple[int, ...], k: int) -> dict[tuple[int, ...], list[Mp]]:
-    """The weights of the reduced problems, keyed by their log powers, with logs in unit 1: rows beyond 31 steps."""
+    """The weights of the reduced problems, keyed by their log powers, with logs in unit 1: rows from 32 c steps on."""
     out = {}
     for p in powers(problem):
         q = problem.reduced(p)
@@ -238,7 +272,7 @@ def by_powers(problem: Problem, stencil: tuple[int, ...], k: int) -> dict[tuple[
             out[p] = interpolated(q, stencil, k)
         else:
             out[p] = fold(q, stencil, k) if folds(q) else solve(moments(q), stencil, problem.theta, k)
-    return to_unit_one(problem, out) if gap(problem) >= FIRST_ROW_GAP else out
+    return to_unit_one(problem, out) if has_rows(problem) else out
 
 
 def weights(problem: Problem, stencil: Sequence[int], k: int | None = None) -> dict[tuple[int, ...], np.ndarray]:

@@ -9,7 +9,7 @@ import pytest
 
 from openconv.weights import Earlier, Factor, Problem, cache, compute, moments, prefetch, solve, tables, weights
 from openconv.weights.routes import CTX, first_node, side, value
-from openconv.weights.tables import REFERENCE, ROWS, by_powers, far_points, interpolated, needed, powers, row
+from openconv.weights.tables import by_powers, far_points, needed, powers
 
 HALF = Fraction(1, 2)
 
@@ -68,14 +68,14 @@ def interpolation_error(family, theta, ks, ns):
     """The largest difference over k and n, in units of the largest weight or the far factors at the site."""
     make, stencil, _ = FAMILIES[family]
     problems = [make(n, theta) for n in ns]
-    prefetch([row(problems[0], Fraction(i, REFERENCE)) for i in range(ROWS)] + problems)
+    prefetch([q for p in problems for q in needed(p)] + problems)
     worst = 0
     for p in problems:
         far = far_points(p)
         for k in ks:
             direct = solve(moments(p), stencil(k), theta, k)
             unit = max(value(far, CTX.zero), *(abs(d) for d in direct))
-            got = interpolated(p, tuple(stencil(k)), k)
+            got = by_powers(p, tuple(stencil(k)), k)[()]
             worst = max(worst, max(abs(a - b) for a, b in zip(got, direct, strict=True)) / unit)
     return worst
 
@@ -109,13 +109,32 @@ LOGS = {  # far logs, which take their distance as unit in the rows: the problem
         1e-18,
     ),
 }
+STEEP = {  # far factors |x + n|^25.5, whose sixth Taylor coefficient in x = 1/n is 2e5: finer rows from 256 steps on
+    "steep outside": (
+        lambda n, t: Problem(Factor(-HALF), t, (1,), outside=(Factor(Fraction(51, 2), -n),)),
+        s_plus,
+        2e-18,
+    ),
+    "steep end": (
+        lambda n, t: Problem(Factor(0), t, (-1,), earlier=(Earlier(Factor(Fraction(51, 2), -n), (1,), s_plus(6)),)),
+        lambda k: list(range(1 - k, 1)),
+        2e-18,
+    ),
+    "steep far logs": (
+        lambda n, t: Problem(Factor(-HALF), t, (1,), outside=(Factor(Fraction(51, 2), -n, logs=1),)),
+        s_plus,
+        2e-18,
+    ),
+}
+BY_POWERS = {**LOGS, **STEEP}
 
 
 @pytest.mark.parametrize("theta", [0, HALF])
-@pytest.mark.parametrize("family", LOGS)
-def test_rows_with_far_logs_match_the_solved_weights(family, theta):
-    """Every tuple of log powers, turned from the distance as unit into unit 1 (spec 9.3)."""
-    make, stencil, tolerance = LOGS[family]
+@pytest.mark.parametrize("family", BY_POWERS)
+def test_rows_match_the_solved_weights_for_each_log_power(family, theta):
+    """Every tuple of log powers, turned from the distance as unit into unit 1, and the gaps below finer rows solved
+    (spec 9.3)."""
+    make, stencil, tolerance = BY_POWERS[family]
     problems = [make(n, theta) for n in SAMPLE[1]]
     prefetch([q for p in problems for q in needed(p)] + [p.reduced(w) for p in problems for w in powers(p)])
     for p in problems:
@@ -237,17 +256,17 @@ def test_members_of_a_family_differ_only_in_the_gap():
     assert tables.family(lin(31, HALF)) is None
 
 
-AT_ONCE = {**FAMILIES, **{f"far logs {name}": case for name, case in LOGS.items()}}
+AT_ONCE = {**FAMILIES, **{f"far logs {name}": case for name, case in LOGS.items()}, **STEEP}
 GAPS = (32, Fraction(65, 2), 33, 50, 129, 1000, 5000, 100000)
 
 
 @pytest.mark.parametrize("theta", [0, HALF])
 @pytest.mark.parametrize("family", AT_ONCE)
 def test_rows_at_once_match_the_rows_at_40_digits(family, theta):
-    """The rows rounded to double and interpolated in double for every gap at once, against weights(), which
-    interpolates them at 40 digits (spec 9.3), relative to the largest weight or the far factors at the site."""
+    """The rows rounded to double and interpolated in double for every gap of the family at once, against weights(),
+    which interpolates them at 40 digits (spec 9.3), relative to the largest weight or the far factors at the site."""
     make, stencil, _ = AT_ONCE[family]
-    problems = [make(n, theta) for n in GAPS]
+    problems = [p for p in (make(n, theta) for n in GAPS) if tables.family(p) is not None]
     prefetch([q for p in problems for q in needed(p)])
     for k in (1, 6, 10, 19):
         got = tables.batch(problems[0], np.array([float(tables.gap(p)) for p in problems]), tuple(stencil(k)), k)
