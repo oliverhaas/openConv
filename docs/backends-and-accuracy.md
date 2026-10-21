@@ -9,7 +9,7 @@ $C$. `execute` calls no kernel, so its cost is the cost of the two products.
 | backend | `"auto"` takes it | time per execute | memory |
 |---|---|---|---|
 | `"dense"` | up to $n = 2000$ | $n^2$ | $8 n^2$ bytes, 32 MB at $n = 2000$ |
-| `"fmm"` | above $n = 2000$ | $n p$ | a few hundred bytes to a few kB per node |
+| `"fmm"` | above $n = 2000$ | $n p$ | a few hundred bytes to 10 kB per node, up to 130 kB for `eps` above $3.5 \times 10^{-4}$ |
 | `"fft"` | never | $n \log n$ | $n$ |
 
 On the full line of data that are even or odd, `"auto"` counts its $2n - 1$ or $2n$ nodes
@@ -20,8 +20,11 @@ On the full line of data that are even or odd, `"auto"` counts its $2n - 1$ or $
 - **fmm** is a fast multipole method with Chebyshev interpolation of $p$ nodes per box, $p = 19$ at the default `eps`.
   Where the kernel is a function of $y - r$ on a Uniform grid, or homogeneous on a Log grid, the boxes share their
   operators, and the FMM takes a few hundred bytes per node. Other kernels store an operator per pair of boxes, 15 to 30
-  times $n p$ bytes, plus 0.5 to 2 kB per node near the diagonal. A narrow Gaussian on a grid that does not share
-  operators takes the most, up to about 10 kB per node.
+  times $n p$ bytes, plus 0.5 to 2 kB per node near the diagonal. At the default `eps`, a narrow Gaussian on a grid that
+  does not share operators takes the most, up to about 10 kB per node. For `eps` above $3.5 \times 10^{-4}$ the FMM
+  interpolates with $p = 4$ and can keep far more, mostly near the diagonal, and a wide Gaussian takes the most: with
+  $\sigma = 0.05$ on a Sinh grid of 20000 nodes it keeps 56 kB per node, 14 times as much as at the default `eps`, and
+  up to about 130 kB per node at other widths.
 - **fft** is a comparison only. It applies to difference kernels on Uniform grids and homogeneous kernels on Log grids
   where the terms are the same at every output, and raises otherwise, as at the limit rows of a result form. `"auto"`
   never takes it. Its error scales with the largest output, not with each output. The convolution also sums outputs past
@@ -106,13 +109,16 @@ minute. [example106](examples/example106.md) plots the estimates against the err
 
 How far the estimate holds:
 
-- With the outputs on the nodes, `output_shift=0`, the estimate follows the error. Measured on the built-in kernels at
-  order 6, the median of the estimate over the error lies between 1.0 and 1.8, and the largest estimate between 0.9 and
-  5.4 times the largest error. One exception: where the largest error lies at a grid end, as for `multipole(2)`, the
-  estimate can fall to a quarter of it.
+- With the outputs on the nodes, `output_shift=0`, on a grid that does not start half a step from $r = 0$, the estimate
+  follows the error. Measured on the built-in kernels at order 6, the median of the estimate over the error lies
+  between 1.0 and 1.8, and the largest estimate between 0.9 and 5.4 times the largest error. One exception: where the
+  largest error lies at a grid end, as for `multipole(2)`, the estimate can fall to a quarter of it.
 - With the outputs half a step off the nodes, the outputs lie a half, a quarter and an eighth of a step off the nodes of
-  the three grids, where the errors of the corrections differ. Then the estimate gives the order of magnitude: the
-  median of the estimate over the error lies between 0.2 and 12 there.
+  the three grids, where the errors of the corrections differ. A grid that starts half a step from $r = 0$ has the same
+  effect, also with the outputs on the nodes, since its coarser grids start a quarter and an eighth of their step from
+  it. Then the estimate gives the order of magnitude: at order 6 the median of the estimate over the error lies between
+  0.06 and 12. For `screened_multipole` on an Atomic grid from half a step with $h = 1/16$ it is 0.1 or less, so the
+  estimate is ten times low at most outputs, but the largest estimate stays above the largest error.
 - Within a few coarse steps of a grid end or a meeting point the order can fall to $k$ without a wrong declaration.
 - Where the errors reach the rounding of the result, the estimate is its floor, ten times the machine epsilon times the
   largest output at the default `eps`.

@@ -104,15 +104,27 @@ Points meet in four ways: kernel points with data points, kernel points with eac
 support boundary, and complex points with the real axis.
 
 `summary()` lists the meeting points within a step of the outputs, the points that meet at each, and the exponents $e$
-of the terms $|y - y_*|^e$ that the result can carry there, with the families that the result form declares. For the
-first plan above it prints
+of the terms $|y - y_*|^e$ that the result can carry there, with the families that the result form declares. The
+summary of the first plan above
+
+```python
+print(first.summary())
+```
+
+has the lines
 
 ```text
 meeting points (spec 8), where the result can carry the terms |y - y*|^e:
   y* = 0: data point 0, grid end 0, support r < y; e = 3/2, 5/2, 7/2, 9/2, 11/2, 13/2; declared 3/2
 ```
 
-and for the mode $-2$ plan
+and the summary of the mode $-2$ plan
+
+```python
+print(mode.summary())
+```
+
+has the lines
 
 ```text
 meeting points (spec 8), where the result can carry the terms |y - y*|^e:
