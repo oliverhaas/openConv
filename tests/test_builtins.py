@@ -359,11 +359,22 @@ def test_builtins_reject(make, value, message):
     [
         (oc.kernels.riemann_liouville, 2.0, 1.0, 1 / math.factorial(170)),
         (oc.kernels.erdelyi_kober, 1.0, 2.0, 2 * 2 * 3.0**170 / math.factorial(170)),
+        (oc.kernels.erdelyi_kober, 0.5, 1.25, 2 * 1.25 * 1.3125**170 / math.factorial(170)),
+        (oc.kernels.erdelyi_kober, 0.5, 1.375, 2 * 1.375 * 1.640625**170 / math.factorial(170)),
+        (oc.kernels.erdelyi_kober, 0.5, 8.5, 17 * 72**170 / math.factorial(170)),
     ],
-    ids=["riemann-liouville", "erdelyi-kober"],
+    ids=[
+        "riemann-liouville",
+        "erdelyi-kober",
+        "erdelyi-kober-underflow",
+        "erdelyi-kober-subnormal-midway",
+        "erdelyi-kober-factors-overflow",
+    ],
 )
 def test_the_kernels_with_nu_take_it_up_to_171(make, y, r, exact):
-    """Past 171.35, 1 / Gamma(nu) is subnormal in float64; past 171.62, scipy's rgamma returns 0 (spec Section 13)."""
+    """Past 171.35, 1 / Gamma(nu) is subnormal in float64; past 171.62, scipy's rgamma returns 0 (spec Section 13).
+    At y = 0.5, 1 / Gamma(171) times r (r - y)^170 is 0 at r = 1.25 and subnormal at r = 1.375, while the factors alone
+    overflow at r = 8.5."""
     assert make(171)(np.array([y]), np.array([r]))[0] == pytest.approx(exact, rel=1e-13, abs=0)
 
 

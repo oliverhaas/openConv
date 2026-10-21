@@ -3,7 +3,7 @@
 import cmath
 import math
 import numbers
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 
 import numpy as np
@@ -16,7 +16,8 @@ type Coefficient = float | Callable[[np.ndarray, np.ndarray], np.ndarray | float
 
 SUPPORTS = ("all", "r > y", "r < y")
 TOLERANCE = 1e-6  # relative, for the flag checks on sample points
-SCALE = 1.25  # the factor lambda of the homogeneity check
+SCALE = 2.0  # the factor lambda of the homogeneity check: a power of 2, so that lambda y and lambda r keep r - y
+TINY, BIG = np.finfo(float).tiny, np.finfo(float).max  # the normal floats: a product within them keeps its digits
 
 
 @dataclass(frozen=True)
@@ -117,9 +118,15 @@ class Term:
     def __call__(self, y: np.ndarray, r: np.ndarray) -> np.ndarray:
         y, r = np.asarray(y, float), np.asarray(r, float)
         out = self.coefficient_at(y, r)
+        normal = np.abs(out) >= TINY
         with np.errstate(divide="ignore", over="ignore", invalid="ignore"):
             for factor in self.factors:
-                out = out * factor(y, r)
+                out *= factor(y, r)
+                normal &= np.abs(out) >= TINY  # a partial product below the normal floats loses digits for good
+            normal &= np.abs(out) <= BIG
+        if not np.all(normal):  # such as 1 / Gamma(171) times a factor below 1
+            a, b = (np.broadcast_to(v, out.shape)[~normal] for v in (y, r))
+            out[~normal] = wide_product(self.coefficient_at(a, b), (factor(a, b) for factor in self.factors))
         return out
 
 
@@ -190,18 +197,16 @@ class Kernel:
             here, moved = self(ym - c, rm - c), self(ym, rm)  # not K(y, r): y + c rounds, which moves y - r
             if (at := _mismatch(here, moved)) is not None:
                 yi, rj = y[at[0], 0], r[0, at[1]]
-                raise ValueError(
-                    f"difference=True does not hold: K({yi:.6g}, {rj:.6g}) = {here[at]:.6g} "
-                    f"but K({yi + c:.6g}, {rj + c:.6g}) = {moved[at]:.6g}",
-                )
+                (a, b), (ya, ra), (yb, rb) = _apart(here[at], moved[at]), _apart(yi, rj), _apart(yi + c, rj + c)
+                raise ValueError(f"difference=True does not hold: K({ya}, {ra}) = {a} but K({yb}, {rb}) = {b}")
         if self.homogeneous is not None:
             q = self.homogeneous
             scaled = self(SCALE * y, SCALE * r) / SCALE**q
             if (at := _mismatch(k, scaled)) is not None:
                 yi, rj = y[at[0], 0], r[0, at[1]]
+                (a, b), (ya, ra), (yb, rb) = _apart(k[at], scaled[at]), _apart(yi, rj), _apart(SCALE * yi, SCALE * rj)
                 raise ValueError(
-                    f"homogeneous={q:g} does not hold: K({yi:.6g}, {rj:.6g}) = {k[at]:.6g} "
-                    f"but K({SCALE * yi:.6g}, {SCALE * rj:.6g}) / {SCALE}^{q:g} = {scaled[at]:.6g}",
+                    f"homogeneous={q:g} does not hold: K({ya}, {ra}) = {a} but K({yb}, {rb}) / {SCALE:g}^{q:g} = {b}",
                 )
 
 
@@ -225,6 +230,23 @@ class FoldedValue:
             own = np.where(inside(self.support, y, r), self.value(y, r), 0.0)
             image = np.where(inside(self.support, y, -r), self.value(y, -r), 0.0)
         return own, image
+
+
+def wide_product(first: np.ndarray, rest: Iterable[np.ndarray]) -> np.ndarray:
+    """first times each array of rest, with the binary exponents summed apart: no partial product leaves the floats, so
+    the product rounds as the plain one where that stays normal, and is 0 or inf only where its value is."""
+    with np.errstate(all="ignore"):
+        m, e = np.frexp(first)
+        for value in rest:
+            fm, fe = np.frexp(value)
+            m, e = m * fm, e + fe
+        return np.ldexp(m, e)
+
+
+def _apart(a: float, b: float) -> tuple[str, str]:
+    """a and b with 6 digits, or with 17 where they differ but 6 digits tie."""
+    digits = 17 if a != b and f"{a:.6g}" == f"{b:.6g}" else 6
+    return f"{a:.{digits}g}", f"{b:.{digits}g}"
 
 
 def _mismatch(a: np.ndarray, b: np.ndarray) -> tuple[int, int] | None:

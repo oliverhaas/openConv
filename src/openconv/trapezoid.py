@@ -18,7 +18,7 @@ from openconv.backends import Curve, Layout, Points, Toeplitz
 from openconv.forms import Form
 from openconv.grids import Log, Uniform
 from openconv.kernels.sampled import Bound
-from openconv.kernels.terms import TOLERANCE, FoldedValue, Kernel, Power, Term, inside
+from openconv.kernels.terms import TOLERANCE, FoldedValue, Kernel, Power, Term, inside, wide_product
 from openconv.meetings import constant
 from openconv.weights import COUNT, mixed, tables
 from openconv.weights.problem import MAX_LOG_SETS, MAX_LOGS, Earlier, Factor, Problem, check_convergent, summed, tied
@@ -1092,25 +1092,25 @@ class Sites:
 
     def smooth(self, group: Group, chunk: Chunk) -> np.ndarray:
         """u without the data at the stencil nodes of a chunk of sites: coefficient, distortion, loose factors, phi' and
-        1/R (spec 10). Values that are not finite stay, and rule() raises for the first site that has one."""
+        1/R (spec 10), as one product with the exponents apart. Values that are not finite stay, and rule() raises for
+        the first site that has one."""
         grid, nodes = self.grid, chunk.nodes
         t, r, y = grid.t[nodes], grid.r[nodes], self.y[chunk.output][:, None]
         term = None if group.term is None else self.kernel.terms[group.term]
+        held, _, loose = group.split(chunk.points)
         with np.errstate(divide="ignore", over="ignore", invalid="ignore"):
             k = self.kernel(y, r) if term is None else term.coefficient_at(y, r)
-        u = k * grid.map.dphi(t) * self.scale[chunk.output][:, None]
-        held, _, loose = group.split(chunk.points)
-        with np.errstate(divide="ignore", invalid="ignore"):
+            factors = [grid.map.dphi(t), self.scale[chunk.output][:, None]]
             for (alpha, lifted), tau in zip(group.held, held.T, strict=True):
-                u = u * np.abs(grid.map.ratio(t, (tau if lifted else tau.real)[:, None])) ** alpha
+                factors.append(np.abs(grid.map.ratio(t, (tau if lifted else tau.real)[:, None])) ** alpha)
             points = iter(loose.T)
             for power, lifted in group.loose:
                 if lifted is None:
-                    u = u * power(y, r)
+                    factors.append(power(y, r))
                 else:
                     sigma = next(points)
-                    u = u * power.of(r - (sigma if lifted else sigma.real)[:, None])
-        return u
+                    factors.append(power.of(r - (sigma if lifted else sigma.real)[:, None]))
+        return wide_product(k, factors)
 
     def logs(self, group: Group, chunk: Chunk, sets: dict[tuple[int, ...], np.ndarray]) -> np.ndarray:
         """The weight sets times the powers of ell_c = log(h |r - sigma_c| / |t - tau_c|) at the nodes (spec 10).
@@ -1655,10 +1655,8 @@ def homogeneous_core(kernel: Kernel, u: np.ndarray) -> np.ndarray:
             return e * np.where(inside(kernel.support, np.zeros(u.shape), u), kernel.value(one, e), 0.0)
     out = np.zeros(u.shape)
     for term in kernel.terms:
-        value = term.coefficient_at(one, e)
-        with np.errstate(divide="ignore", over="ignore", invalid="ignore"):
-            for factor in term.factors:
-                value = value * factor.of(distance(factor.point(one), u, e))
+        factors = (factor.of(distance(factor.point(one), u, e)) for factor in term.factors)
+        value = wide_product(term.coefficient_at(one, e), factors)
         out += np.where(inside(kernel.support_of(term), np.zeros(u.shape), u), value, 0.0)
     return e * out
 

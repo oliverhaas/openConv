@@ -988,6 +988,22 @@ def test_homogeneous_core_keeps_its_digits_where_t_minus_s_is_small():
     assert np.allclose(toeplitz.core(u), 2 * np.exp(2 * u) / np.sqrt(np.expm1(2 * u)), rtol=1e-14, atol=0)
 
 
+def test_homogeneous_core_keeps_its_digits_where_the_coefficient_times_a_factor_underflows():
+    """The core of erdelyi_kober(171) at e^u = 1.5 is 2 (1.5)^2 (1.25)^170 / 170!, but 1 / 170! times 0.5^170 underflows."""
+    toeplitz = Sites(builtin.erdelyi_kober(171), grids.Log(r0=0.5, h=0.1, n=20), order=0).rule().points.toeplitz
+    assert toeplitz is not None
+    exact = 2 * 1.5**2 * 1.25**170 / math.factorial(170)
+    assert toeplitz.core(np.array([math.log(1.5)]))[0] == pytest.approx(exact, rel=1e-13, abs=0)
+
+
+def test_end_corrections_keep_their_digits_where_the_coefficient_times_a_factor_underflows():
+    """Near r = 1, 1e-300 times (1 + r)^-60 lies below the normal floats, before (2 + r)^130 lifts it again."""
+    grid = grids.Uniform(h=1 / 64, n=65)
+    f = np.exp(-(grid.r**2))
+    g = [apply(planned(Kernel(Term(c, power(-60, at=-1.0), power(130, at=-2.0))), grid), f) for c in (1e-300, 1.0)]
+    assert np.allclose(g[0] / 1e-300, g[1], rtol=1e-13, atol=0)
+
+
 def test_homogeneous_core_takes_value():
     """With value, the core is e^u value(1, e^u) = e^u (1 / e^u)^2 = e^(-u); the term 1 would give e^u."""
     kernel = Kernel(Term(1.0), value=lambda y, r: (y / r) ** 2, homogeneous=0)

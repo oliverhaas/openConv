@@ -1,9 +1,13 @@
 """Kernel declarations (spec Section 6.1): factors, terms, supports and the flags checked on samples."""
 
+import re
+
 import numpy as np
 import pytest
 
+from openconv.grids import Log, Uniform
 from openconv.kernels import Kernel, Power, Term, log, power
+from openconv.kernels.builtin import abel, erdelyi_kober
 from openconv.weights.problem import MAX_LOGS
 
 Y = np.array([[0.3], [1.1], [2.0]])
@@ -103,6 +107,50 @@ def test_difference_flag_passes_where_the_move_rounds_y_minus_r(factor):
     r = np.array([1.0, 1e10])
     y = np.exp(5 * np.log(10) / 799) * r  # half a step of h = 10 ln 10 / 799
     Kernel(Term(1.0, factor), difference=True).check_flags(y, np.concatenate([-r[::-1], r]))
+
+
+@pytest.mark.parametrize(
+    ("kernel", "grid"),
+    [
+        (abel(), Uniform(h=1e-3, n=100, start=1e8)),
+        (erdelyi_kober(0.5), Uniform(h=1e-2, n=100, start=1e12)),
+        (abel(), Log(r0=1.0, h=1e-12, n=100)),
+    ],
+    ids=["abel-at-1e8", "erdelyi-kober-at-1e12", "abel-at-step-1e-12"],
+)
+def test_homogeneous_flag_passes_where_r_minus_y_is_small_against_y(kernel, grid):
+    """Where r - y is small against y, rounding 1.25 y and 1.25 r moves their difference; 2 y and 2 r are exact."""
+    kernel.check_flags(grid.r, grid.r)
+
+
+@pytest.mark.parametrize(
+    ("kernel", "y", "r", "message"),
+    [
+        (
+            Kernel(Term(lambda y, _r: 1 + 3e-6 * np.log(y)), homogeneous=0),
+            1.0,
+            0.5,
+            "homogeneous=0 does not hold: K(1, 0.5) = 1 but K(2, 1) / 2^0 = 1.0000020794415416",
+        ),
+        (
+            Kernel(Term(lambda y, _r: 1 + 1e-5 * y), difference=True),
+            1.0,
+            0.5,
+            "difference=True does not hold: K(1, 0.5) = 1.0000100000000001 but K(1.225, 0.725) = 1.0000122499999999",
+        ),
+        (
+            Kernel(Term(lambda y, _r: y), homogeneous=0),
+            1e8,
+            1e8 + 1e-3,
+            "K(100000000, 100000000.001) = 1e+08 but K(200000000, 200000000.002) / 2^0 = 2e+08",
+        ),
+    ],
+    ids=["homogeneous", "difference", "far-samples"],
+)
+def test_false_flags_print_apart_what_differs(kernel, y, r, message):
+    """Numbers that differ but tie in 6 digits print with 17: the two values, and y and r."""
+    with pytest.raises(ValueError, match=re.escape(message)):
+        kernel.check_flags(np.array([y]), np.array([r]))
 
 
 @pytest.mark.parametrize(
