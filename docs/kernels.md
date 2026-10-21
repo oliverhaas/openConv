@@ -170,10 +170,10 @@ $$
 K(y, r) = \frac{(y - r)^{\nu - 1}}{\Gamma(\nu)} \quad \text{for } r < y, \qquad 0 \quad \text{for } r > y
 $$
 
-`riemann_liouville(nu)`, for $\nu > 0$, is the fractional integral of order $\nu$. Its one-sided power at $y$ meets the
-grid start at $y = a$. It is a difference kernel and supports Uniform grids. A first plan computes the moments of its
-exponent. [example008](examples/example008.md) applies it with $\nu = 1/2$ to $e^r$ on a Uniform grid from 0 to 3,
-against $e^y P(\nu, y)$, with the regularized incomplete gamma function $P$.
+`riemann_liouville(nu)`, for $0 < \nu \le 171$, is the fractional integral of order $\nu$. Its one-sided power at $y$
+meets the grid start at $y = a$. It is a difference kernel and supports Uniform grids. A first plan computes the moments
+of its exponent. [example008](examples/example008.md) applies it with $\nu = 1/2$ to $e^r$ on a Uniform grid from 0 to
+3, against $e^y P(\nu, y)$, with the regularized incomplete gamma function $P$.
 
 ![Kernel 8: the result against the reference, and the error.](examples/example008_riemann_liouville.png)
 
@@ -265,7 +265,7 @@ $$
 K(y, r) = \frac{2r\, (r^2 - y^2)^{\nu - 1}}{\Gamma(\nu)} \quad \text{for } r > y, \qquad 0 \quad \text{for } r < y
 $$
 
-`erdelyi_kober(nu)`, for $\nu > 0$, is the fractional integral of order $\nu$ in $r^2$, and $\nu = 1/2$ gives
+`erdelyi_kober(nu)`, for $0 < \nu \le 171$, is the fractional integral of order $\nu$ in $r^2$, and $\nu = 1/2$ gives
 $1/\sqrt{\pi}$ times kernel 12. It has powers at $y$ and $-y$, and declares the zero of $2r$ at $r = 0$. It is
 homogeneous of degree $2\nu - 1$ and supports the grids of kernel 12. A first plan computes the moments of its exponent.
 [example015](examples/example015.md) applies it with $\nu = 1/4$ to $e^{-r^2}$ on a Log grid from $10^{-3}$ to 8.1,

@@ -250,7 +250,7 @@ The 20 built-in kernels of [the catalogue](../kernels.md):
 |---|---|
 | `gaussian(sigma)`, `lorentzian(a)`, `soft_coulomb(eps)`, `exponential(kappa)`, `causal_exponential(tau)` | positive numbers |
 | `riesz(alpha)` | $0 < \alpha < 1$ |
-| `riemann_liouville(nu)`, `erdelyi_kober(nu)` | $\nu > 0$ |
+| `riemann_liouville(nu)`, `erdelyi_kober(nu)` | $0 < \nu \le 171$ |
 | `cormack(n)`, `multipole(l)` | integers from 0 to 1000 |
 | `screened_multipole(l, kappa)` | an integer from 0 to 1000 and $\kappa > 0$ |
 | `running_integral()`, `logarithmic()`, `hilbert()`, `finite_hilbert()`, `abel()`, `abel_inverse_kernel()`, `stieltjes()`, `kramers_kronig()`, `thin_disc()` | none |
@@ -313,6 +313,7 @@ Every count and size has an upper limit, and a value past it raises a `ValueErro
 | extra families of a data form or of the form of a Sampled kernel | 8 |
 | panels of the fit of a `Fitted` kernel | $10^6$ |
 | `n` of `cormack`, `l` of `multipole` and `screened_multipole` | 1000 |
+| `nu` of `riemann_liouville` and `erdelyi_kober` | 171 |
 
 ## Warnings
 

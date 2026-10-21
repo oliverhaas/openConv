@@ -17,6 +17,7 @@ if TYPE_CHECKING:
 
 MAX_CORMACK = 1000  # past about 1000, r^n or r^(1 - n) overflows on every grid that spans a factor of 4 in r
 MAX_MULTIPOLE = 1000  # past about 1000, y^l or r^-(l + 1) overflows on every grid that spans a factor of 4 in r
+MAX_NU = 171  # past 171.35, 1 / Gamma(nu) is subnormal in float64; past 171.62, scipy's rgamma returns 0
 RESCALE = 1e200  # the polynomial of k_l rescales past this, a step before it could overflow
 ORIGIN = frozenset({Fraction(0), Fraction(-1, 2)})  # grids that start at r = 0 or half a step from it (spec 7)
 
@@ -159,9 +160,16 @@ def running_integral() -> Builtin:
 
 def riemann_liouville(nu: float) -> Builtin:
     """Kernel 8: (y - r)^(nu - 1) / Gamma(nu) for r < y, a one-sided power at y that meets the grid start."""
-    v = positive("nu", nu)
+    v = _nu(nu)
     term = Term(float(rgamma(v)), power(v - 1, at=lambda y: y))
     return Builtin(f"riemann_liouville({v:.6g})", UNIFORM, term, support="r < y", difference=True)
+
+
+def _nu(nu: float) -> float:
+    v = positive("nu", nu)
+    if v > MAX_NU:
+        raise ValueError(f"nu must be at most {MAX_NU}, where 1 / Gamma(nu) is a normal float64, got {nu!r}")
+    return v
 
 
 def riesz(alpha: float) -> Builtin:
@@ -237,7 +245,7 @@ def cormack(n: int) -> Builtin:
 
 def erdelyi_kober(nu: float) -> Builtin:
     """Kernel 15: 2r (r^2 - y^2)^(nu - 1) / Gamma(nu) for r > y, powers at y and -y, with the zero of 2r at 0 declared."""
-    v = positive("nu", nu)
+    v = _nu(nu)
     return Builtin(
         f"erdelyi_kober({v:.6g})",
         ABEL,

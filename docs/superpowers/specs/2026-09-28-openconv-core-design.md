@@ -824,6 +824,7 @@ Grids and kernels check their own parameters when they are made, and every count
 - at most 121 sets of weights at one site, one for each tuple of log powers of the site and the points it holds: two points with 10 log factors. Each further such point takes 11 times the weight problems (4125 for three points on 41 nodes);
 - $n \le 1000$ for `cormack`. Past about 1000, $r^n$ or $r^{1 - n}$ overflows on every grid that spans a factor of 4 in $r$.
 - $l \le 1000$ for `multipole` and `screened_multipole`. Past about 1000, $y^l$ or $r^{-(l + 1)}$ overflows on every grid that spans a factor of 4 in $r$.
+- $\nu \le 171$ for `riemann_liouville` and `erdelyi_kober`. Past 171.35, $1 / \Gamma(\nu)$ is subnormal in float64 and keeps too few digits; past 171.62, scipy's `rgamma` returns 0, and the kernel would be 0.
 - at most $10^6$ panels in the fit of a `Fitted` kernel, 200 MB of coefficients.
 - at most $3 \times 10^{11}$ values of a `Sampled` kernel, three times the node limit, since the full line takes up to $3n - 1$.
 

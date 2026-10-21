@@ -342,11 +342,29 @@ def test_builtins_are_their_formulas(kernel, formula):
         (oc.kernels.riesz, "x", "alpha must be a number between 0 and 1, got 'x'"),
         (oc.kernels.riemann_liouville, np.nan, "nu must be a positive finite number, got nan"),
         (oc.kernels.riemann_liouville, True, "nu must be a positive finite number, got True"),
+        (
+            oc.kernels.riemann_liouville,
+            172,
+            "nu must be at most 171, where 1 / Gamma[(]nu[)] is a normal float64, got 172",
+        ),
     ],
 )
 def test_builtins_reject(make, value, message):
     with pytest.raises(ValueError, match=message):
         make(value)
+
+
+@pytest.mark.parametrize(
+    ("make", "y", "r", "exact"),
+    [
+        (oc.kernels.riemann_liouville, 2.0, 1.0, 1 / math.factorial(170)),
+        (oc.kernels.erdelyi_kober, 1.0, 2.0, 2 * 2 * 3.0**170 / math.factorial(170)),
+    ],
+    ids=["riemann-liouville", "erdelyi-kober"],
+)
+def test_the_kernels_with_nu_take_it_up_to_171(make, y, r, exact):
+    """Past 171.35, 1 / Gamma(nu) is subnormal in float64; past 171.62, scipy's rgamma returns 0 (spec Section 13)."""
+    assert make(171)(np.array([y]), np.array([r]))[0] == pytest.approx(exact, rel=1e-13, abs=0)
 
 
 def quadrature(case, y):

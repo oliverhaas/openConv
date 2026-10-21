@@ -241,6 +241,7 @@ def test_cormack_converges_at_y_0(n):
         pytest.param(oc.kernels.cormack, 10**400, "n must be an integer from 0 to 1,000", id="cormack-10**400"),
         (oc.kernels.erdelyi_kober, 0.0, "nu must be a positive finite number, got 0.0"),
         (oc.kernels.erdelyi_kober, np.inf, "nu must be a positive finite number, got inf"),
+        (oc.kernels.erdelyi_kober, 171.5, "nu must be at most 171, where 1 / Gamma[(]nu[)] is a normal float64"),
     ],
 )
 def test_builtins_reject(make, value, message):
