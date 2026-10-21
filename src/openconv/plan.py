@@ -156,6 +156,15 @@ class Conv:
                 " the smooth part there, which numpy's 0 log 0 = nan is not (spec 9.4)",
             )
         f[self._void] = 0  # a copy of the caller's samples: the plan reads none on the void nodes of extra families
+        bad = np.argwhere(~np.isfinite(f))
+        if len(bad):
+            j, *column = bad[0]
+            where = f" in column {column[0]}" if column else ""
+            hint = "; f holds f / S, so give the limit of f / S where S is 0 or infinite"
+            raise ValueError(
+                f"the sample at r = {self._grid.r[j]:.6g}{where} is {f[tuple(bad[0])]}: the plan reads it, so it must"
+                f" be finite{hint if self._options['data'] is not None else ''}",
+            )
         return self._backend.apply(f if self._mirror is None else self._mirror @ f) + self._corrections @ f
 
     def summary(self) -> str:
@@ -299,7 +308,11 @@ def _samples(f: object) -> np.ndarray:
         raise TypeError(f"f must be a numeric array, got {type(f).__name__}") from err
     if a.dtype.kind not in "biufc":
         raise TypeError(f"f must be a numeric array, got {type(f).__name__} of dtype {a.dtype}")
-    return a.astype(complex if a.dtype.kind == "c" else float)
+    with np.errstate(over="ignore"):
+        out = a.astype(complex if a.dtype.kind == "c" else float)
+    if a.dtype.itemsize > out.dtype.itemsize and np.any(np.isfinite(a) & ~np.isfinite(out)):  # long doubles
+        raise ValueError(f"f holds numbers beyond the range of float64, got {type(f).__name__} of dtype {a.dtype}")
+    return out
 
 
 def _numbers(a: np.ndarray) -> np.ndarray:

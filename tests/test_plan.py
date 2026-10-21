@@ -128,14 +128,45 @@ def test_execute_takes_complex_data_and_columns(plan, request):
         ([0.5] * 20 + [None], TypeError, "f must be a numeric array, got list"),
         (np.array(["1"] * 21, dtype=object), TypeError, "f must be a numeric array, got ndarray"),
         ([10**400] * 21, ValueError, "f holds numbers beyond the range of float64"),
+        pytest.param(
+            np.full(21, np.longdouble("1e400")),
+            ValueError,
+            "f holds numbers beyond the range of float64",
+            marks=pytest.mark.skipif(bool(np.finfo(np.longdouble).max <= np.finfo(float).max), reason="no long double"),
+        ),
+        ([0.5] * 20 + [np.nan], ValueError, "the sample at r = 1 is nan"),
+        (np.stack([np.ones(21), np.r_[np.ones(10), -np.inf, np.ones(10)]], axis=1), ValueError, "r = 0.5 in column 1"),
         (np.ones(20), ValueError, r"f must have shape \(n,\) or \(n, m\) with n = 21, got shape \(20,\)"),
         (np.ones((21, 2, 2)), ValueError, r"got shape \(21, 2, 2\)"),
         (1.0, ValueError, r"got shape \(\)"),
     ],
-    ids=["callable", "strings", "ragged", "callables", "none", "object-strings", "huge", "length", "three-d", "scalar"],
+    ids=[
+        "callable",
+        "strings",
+        "ragged",
+        "callables",
+        "none",
+        "object-strings",
+        "huge",
+        "long-double",
+        "nan",
+        "inf-in-column",
+        "length",
+        "three-d",
+        "scalar",
+    ],
 )
 def test_execute_rejects(conv, f, error, message):
     with pytest.raises(error, match=message):
+        conv.execute(f)
+
+
+def test_execute_asks_for_the_limit_of_f_over_s_where_the_data_form_is_0():
+    """f / S by division is nan at the point of S = r^(1/2), where the plan reads the smooth part (spec Section 12)."""
+    conv = oc.Conv(RL, GRID, data=oc.Form(oc.power(0.5, at=0)))
+    with np.errstate(invalid="ignore"):
+        f = np.sqrt(GRID.r) / np.sqrt(GRID.r)
+    with pytest.raises(ValueError, match=r"the sample at r = 0 is nan: .* the limit of f / S"):
         conv.execute(f)
 
 

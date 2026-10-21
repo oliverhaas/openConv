@@ -77,9 +77,9 @@ g = conv.execute(f)
 Returns $g = T f + C f$ at the outputs `conv.y`, as a new array of the shape of `f`. `f` holds the samples at `grid.r`,
 of shape `(n,)`, or `(n, m)` for $m$ data sets at once, real or complex. `execute` copies `f` and never changes it. With
 a data form, `f` holds the samples of $f / S$, and with a result form, `g` holds the samples of $g / R$. Raises
-`ValueError` for a wrong shape, for a sample that is not finite on a node where the plan reads the smooth part of an
-extra family of the data form, and, with `backend="fft"`, for data whose sums past the end of the grid exceed 10 times
-the largest output.
+`ValueError` for a wrong shape, for numbers beyond the range of float64, for a sample that is not finite, since the
+plan reads every sample but those on the point of an extra family of the data form that is not 0 there, and, with
+`backend="fft"`, for data whose sums past the end of the grid exceed 10 times the largest output.
 
 ### `Conv.estimate_error`
 
