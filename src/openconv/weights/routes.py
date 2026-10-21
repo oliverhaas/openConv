@@ -24,7 +24,9 @@ COUNT = 20  # moments m < 20 serve every k <= 19
 SERIES_GAP = 30  # the large-gap series serves when every other point lies on the axis at least this many steps away
 SERIES_TERMS = 200
 MIN_TERMS = 4
+CANCEL = 4  # digits the hump of an asymptotic series may cancel before Abel-Plana takes the moment
 EM_GAP = 20  # the Euler-Maclaurin route sums about 2 dps / 5 steps past every point, which costs extra_digits of that
+TAIL = [CTX.ldexp(1, k) for k in range(-2, 7)]  # Abel-Plana's tail in octaves of t: all of [0, inf] keeps 32 digits
 
 
 def num(x: Fraction | int) -> Mp:
@@ -83,18 +85,23 @@ def shifted(t: Sequence[Mp], origin: Fraction) -> list[Mp]:
     return [CTX.fsum(math.comb(m, i) * o ** (m - i) * t[i] for i in range(m + 1)) for m in range(len(t))]
 
 
-def cut_sum(terms: Callable[[int], Mp], length: int = SERIES_TERMS) -> Mp:
-    """Sum of an asymptotic series, stopped when the envelope of term pairs grows or falls below eps of the sum."""
-    total, last, envelope = CTX.zero, CTX.zero, CTX.inf
+def cut_sum(terms: Callable[[int], Mp], length: int = SERIES_TERMS) -> Mp | None:
+    """Sum of an asymptotic series past the hump of its first terms, stopped where the envelope of term pairs falls
+    below eps of the sum; None where the envelope grows again before, or the hump cancels more than CANCEL digits."""
+    total, last, envelope, peak, falling = CTX.zero, CTX.zero, CTX.inf, CTX.zero, False
     for r in range(length):
         t = terms(r)
         e = max(abs(t), abs(last))
-        if r >= MIN_TERMS and (e > envelope or e <= CTX.eps * abs(total)):
+        if r >= MIN_TERMS and e <= CTX.eps * abs(total):
             if e <= envelope:
                 total += t
-            break
-        total, last, envelope = total + t, t, min(envelope, e) if r else CTX.inf
-    return total
+            return total if peak <= CTX.mpf(10) ** CANCEL * abs(total) else None
+        if r >= MIN_TERMS and falling and e > envelope:
+            return None
+        falling = falling or (r > 1 and e < envelope)
+        total, last, peak = total + t, t, max(peak, abs(t))
+        envelope = min(envelope, e) if falling else e if r else CTX.inf
+    return None
 
 
 def product(a: Sequence[Mp], b: Sequence[Mp], count: int = SERIES_TERMS) -> list[Mp]:
@@ -127,8 +134,9 @@ def expansion(f: Factor, d: Mp, count: int = SERIES_TERMS) -> list[Mp]:
     return [x / rho**r for r, x in enumerate(c[:count])]
 
 
-def series(own: Factor, far: Sequence[tuple[Fraction, Factor]], a: Fraction, sgn: int) -> list[Mp]:
-    """T_l, l < COUNT, of sgn x^alpha (log x)^logs prod F_d(x) x^l from the Taylor series of the far factors at 0."""
+def series(own: Factor, far: Sequence[tuple[Fraction, Factor]], a: Fraction, sgn: int) -> list[Mp | None]:
+    """T_l, l < COUNT, of sgn x^alpha (log x)^logs prod F_d(x) x^l from the Taylor series of the far factors at 0, None
+    where cut_sum finds no sum."""
     c = [CTX.one] + [CTX.zero] * (SERIES_TERMS - 1)
     scale = CTX.one
     for d, f in far:
@@ -143,35 +151,81 @@ def series(own: Factor, far: Sequence[tuple[Fraction, Factor]], a: Fraction, sgn
             zeta[i + r] = hurwitz(-al - i - r, aa, own.logs)
         return c[r] * zeta[i + r]
 
-    return [sgn * scale * cut_sum(lambda r, i=i: term(i, lead + r), SERIES_TERMS - lead) for i in range(COUNT)]
+    sums = [cut_sum(lambda r, i=i: term(i, lead + r), SERIES_TERMS - lead) for i in range(COUNT)]
+    return [None if x is None else sgn * scale * x for x in sums]
 
 
-def abel_plana(g: Callable[[Mp], Mp], a: Fraction, alpha: Fraction, logs: int = 0) -> Mp:
-    """reg[sum_{i >= 0} f(a + i) - int_0^inf f] for f = x^alpha (log x)^logs g, g analytic for Re x >= 0.
+def far_product(far: Sequence[tuple[Fraction, Factor]], sgn: int) -> Callable[[Mp], Mp]:
+    """sgn prod F_d(x) for the factors d steps behind x = 0, continued off the axis."""
+    parts = [(num(d), num(f.alpha), f.logs, num(f.unit)) for d, f in far]
 
-    The head integral substitutes x = v^q, q = 1/(1 + alpha), since tanh-sinh keeps few digits on x^alpha. At
-    alpha = -1 it is the finite part, which drops the powers of log eps as the Stieltjes constants do.
+    def g(x: Mp) -> Mp:
+        v = CTX.mpf(sgn)
+        for d, e, logs, unit in parts:
+            v *= (x + d) ** e
+            if logs:
+                v *= CTX.log((x + d) / unit) ** logs
+        return v
+
+    return g
+
+
+def abel_plana(  # noqa: PLR0913, PLR0917
+    g: Callable[[Mp], Mp],
+    a: Fraction,
+    alpha: Fraction,
+    logs: int = 0,
+    origin: Fraction = Fraction(0),
+    s: int = 1,
+) -> list[Mp]:
+    """reg[sum_{i >= 0} F(a + i) - int_0^inf F], m < COUNT, for F = x^alpha (log x)^logs g (origin + s x)^m.
+
+    g is analytic for Re x >= 0. The head substitutes x = v^q, q = 1/(1 + alpha), since tanh-sinh keeps few digits
+    on x^alpha. At alpha = -1 it is the finite part, which drops the powers of log eps as the Stieltjes constants do.
     """
-    aa, al = num(a), num(alpha)
+    aa, al, o = num(a), num(alpha), num(origin)
 
     def f(x: Mp) -> Mp:
         return x**al * (CTX.log(x) ** logs if logs else 1) * g(x)
 
+    def tail(t: Mp) -> list[Mp]:
+        x = aa + 1j * t
+        return [CTX.im(y) for y in monomials(o + s * x, f(x) / CTX.expm1(2 * CTX.pi * t))]
+
     if alpha == -1:
-        g0 = g(CTX.zero)
-        head = g0 * CTX.log(aa) ** (logs + 1) / (logs + 1)
-        head += CTX.quad(lambda x: (CTX.log(x) ** logs if logs else 1) * (g(x) - g0) / x, [0, aa])
+        lead = monomials(o, g(CTX.zero))
+
+        def finite(x: Mp) -> list[Mp]:
+            lg = CTX.log(x) ** logs if logs else 1
+            return [lg * (y - y0) / x for y, y0 in zip(monomials(o + s * x, g(x)), lead, strict=True)]
+
+        part = CTX.log(aa) ** (logs + 1) / (logs + 1)
+        head = [h + y0 * part for h, y0 in zip(quad(finite, [CTX.zero, aa]), lead, strict=True)]
     else:
         q = 1 / (1 + al)
-        head = CTX.quad(lambda v: q * ((q * CTX.log(v)) ** logs if logs else 1) * g(v**q), [0, aa ** (1 / q)])
-    tail = CTX.quad(lambda t: CTX.im(f(aa + 1j * t)) / CTX.expm1(2 * CTX.pi * t), [0, CTX.inf])
-    return f(aa) / 2 - 2 * tail - head
+        head = quad(
+            lambda v: monomials(o + s * v**q, q * ((q * CTX.log(v)) ** logs if logs else 1) * g(v**q)),
+            [CTX.zero, aa ** (1 / q)],
+        )
+    near, top = quad(tail, [CTX.zero, *TAIL]), TAIL[-1]
+    far = quad(lambda u: [top / u**2 * y for y in tail(top / u)], [CTX.zero, CTX.one])
+    ends = monomials(o + s * aa, f(aa))
+    return [e / 2 - 2 * (n + r) - h for e, n, r, h in zip(ends, near, far, head, strict=True)]
 
 
-def quad(f: Callable[[Mp], tuple[Mp, Mp]], points: Sequence[Mp], count: int = COUNT) -> list[Mp]:
-    """int y x^l dv, l < count, over the intervals between points, for (x, y) = f(v): tanh-sinh on nodes all l share.
+def monomials(x: Mp, y: Mp, count: int = COUNT) -> list[Mp]:
+    """y x^l, l < count."""
+    out = []
+    for _ in range(count):
+        out.append(y)
+        y *= x
+    return out
 
-    An interval stops at the degree where mpmath's error estimate is below eps of int |y x^l| for every l.
+
+def quad(f: Callable[[Mp], Sequence[Mp]], points: Sequence[Mp], count: int = COUNT) -> list[Mp]:
+    """int f(v)_l dv, l < count, over the intervals between points: tanh-sinh on nodes all l share.
+
+    An interval stops at the degree where mpmath's error estimate is below eps of int |f(v)_l| for every l.
     """
     rule, prec = CTX._tanh_sinh, CTX.prec  # noqa: SLF001
     total = [CTX.zero] * count
@@ -181,12 +235,9 @@ def quad(f: Callable[[Mp], tuple[Mp, Mp]], points: Sequence[Mp], count: int = CO
             raw, mass, results = [CTX.zero] * count, [CTX.zero] * count, []
             for degree in range(1, rule.guess_degree(prec) + 3):
                 for t, w in rule.get_nodes(-1, 1, degree, prec):
-                    x, y = f(mid + half * t)
-                    y *= w
-                    for i in range(count):
-                        raw[i] += y
-                        mass[i] += abs(y)
-                        y *= x
+                    for i, y in enumerate(f(mid + half * t)):
+                        raw[i] += w * y
+                        mass[i] += abs(w * y)
                 step = CTX.ldexp(half, -degree)
                 results.append([step * r for r in raw])
                 if degree > 2 and all(converged(results, i, step * mass[i]) for i in range(count)):  # noqa: PLR2004
@@ -224,19 +275,23 @@ def head(own: Factor, rest: Sequence[Factor], end: Mp, sgn: int) -> list[Mp]:
         return sgn * value(rest, x)
 
     if own.trivial:
-        return quad(lambda x: (x, g(x)), points)
+        return quad(lambda x: monomials(x, g(x)), points)
     first, al, logs, unit = points[1], num(own.alpha), own.logs, CTX.log(num(own.unit))
-    tail = quad(lambda x: (x, g(x) * x**al * (CTX.log(x) - unit) ** logs), points[1:])
+    tail = quad(lambda x: monomials(x, g(x) * x**al * (CTX.log(x) - unit) ** logs), points[1:])
     if own.alpha == -1:
         g0 = g(CTX.zero)
-        near = [g0 * (CTX.log(first) - unit) ** (logs + 1) / (logs + 1)]
-        near[0] += CTX.quad(lambda x: (CTX.log(x) - unit) ** logs * (g(x) - g0) / x, [0, first])
-        near += quad(lambda x: (x, g(x) * (CTX.log(x) - unit) ** logs), [CTX.zero, first], COUNT - 1)
+
+        def finite(x: Mp) -> list[Mp]:
+            lg, gx = (CTX.log(x) - unit) ** logs, g(x)
+            return [lg * (gx - g0) / x, *monomials(x, lg * gx, COUNT - 1)]
+
+        near = quad(finite, [CTX.zero, first])
+        near[0] += g0 * (CTX.log(first) - unit) ** (logs + 1) / (logs + 1)
     else:
         q = 1 / (1 + min(al, 0))
         near = quad(
-            lambda v: (v**q, q * v ** (q * (1 + al) - 1) * g(v**q) * (q * CTX.log(v) - unit) ** logs),
-            [0, first ** (1 / q)],
+            lambda v: monomials(v**q, q * v ** (q * (1 + al) - 1) * g(v**q) * (q * CTX.log(v) - unit) ** logs),
+            [CTX.zero, first ** (1 / q)],
         )
     return [a + b for a, b in zip(near, tail, strict=True)]
 
@@ -286,7 +341,7 @@ def euler_maclaurin(own: Factor, far: Sequence[tuple[Fraction, Factor]], a: Frac
     for f in local:
         w = product(w, [size(f, x0 - num(f.at)) * x for x in expansion(f, x0 - num(f.at), len(w))], len(w))
     bernoulli = [CTX.bernoulli(2 * k) / (2 * k) for k in range(1, terms + 1)]
-    tol = CTX.eps * max(abs(w[0]), 1)
+    tol = CTX.eps * abs(w[0])
     tail = []
     for i in range(COUNT):
         total, last = w[0] / 2 if i == 0 else CTX.zero, CTX.inf
@@ -321,21 +376,13 @@ def side(origin: Fraction, s: int, a: Fraction, own: Factor, others: Sequence[Fa
         return shifted(t, origin)
     if min(d for d, _ in far) >= SERIES_GAP and not any(f.lift for _, f in far):
         t = series(own, far, a, sgn)
+        if any(x is None for x in t):
+            plana = abel_plana(far_product(far, sgn), a, own.alpha, own.logs)
+            t = [p if x is None else x for x, p in zip(t, plana, strict=True)]
         return shifted([s**i * x for i, x in enumerate(t)], origin)
     if any(f.lift for _, f in far):
         ahead = max(0, *(-d for d, f in far if f.lift))  # the sums run past the points ahead
         with CTX.extradps(extra_digits(math.ceil(ahead) + EM_GAP)):
             t = euler_maclaurin(own, far, a, sgn)
         return shifted([s**i * +x for i, x in enumerate(t)], origin)
-    o = num(origin)
-    parts = [(num(d), num(f.alpha), f.logs, num(f.unit)) for d, f in far]
-
-    def g(x: Mp) -> Mp:
-        v = CTX.mpf(sgn)
-        for d, e, logs, unit in parts:
-            v *= (x + d) ** e
-            if logs:
-                v *= CTX.log((x + d) / unit) ** logs
-        return v
-
-    return [abel_plana(lambda x, m=m: g(x) * (o + s * x) ** m, a, own.alpha, own.logs) for m in range(COUNT)]
+    return abel_plana(far_product(far, sgn), a, own.alpha, own.logs, origin, s)

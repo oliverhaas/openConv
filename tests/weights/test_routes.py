@@ -36,15 +36,15 @@ FAMILIES = {
 }
 
 
-def both(*cases):
+def both(*cases, default=2):
     """The first cases run by default, all of them in the slow job."""
-    return [pytest.param(*c, marks=() if i < 2 else pytest.mark.slow) for i, c in enumerate(cases)]
+    return [pytest.param(*c, marks=() if i < default else pytest.mark.slow) for i, c in enumerate(cases)]
 
 
 @pytest.mark.parametrize(("alpha", "theta"), both((-HALF, HALF), (-THIRD, THIRD), (-HALF, 0), (HALF, 0), (HALF, HALF)))
 def test_abel_plana_matches_hurwitz(alpha, theta):
     a, al = first_node(theta, 1), num(alpha)
-    plana = [abel_plana(lambda x, m=m: x**m, a, alpha) for m in range(COUNT)]
+    plana = abel_plana(lambda _: CTX.one, a, alpha)
     assert worst(plana, [hurwitz(-al - m, num(a), 0) for m in range(COUNT)]) < 1e-38
 
 
@@ -101,10 +101,7 @@ def test_one_side_matches_the_lorentzian_closed_form(c, lam, theta):
 def test_one_side_matches_abel_plana_at_branch_points(c, lam, theta):
     """The soft Coulomb factor, whose branch points lie behind the first node, where Abel-Plana holds."""
     cc, la = num(c), num(lam)
-    reference = [
-        abel_plana(lambda x, m=m: ((x - cc) ** 2 + la**2) ** CTX.mpf(-0.5) * x**m, first_node(theta, 1), Fraction(0))
-        for m in range(COUNT)
-    ]
+    reference = abel_plana(lambda x: ((x - cc) ** 2 + la**2) ** CTX.mpf(-0.5), first_node(theta, 1), Fraction(0))
     problem = Problem(Factor(0), theta, (1,), outside=(Factor(-1, c, lift=lam),))
     assert worst(compute(problem), reference) < 1e-36
 
@@ -113,16 +110,67 @@ def test_one_side_with_a_far_pair_matches_abel_plana_next_to_a_real_point():
     """A branch point half a step behind the grid end and a soft Coulomb pair 40 steps behind it: the nodes run past
     both before the Euler-Maclaurin series starts (spec 9.2)."""
     c, b = num(-HALF), num(-40)
-    reference = [
-        abel_plana(
-            lambda x, m=m: (x - c) ** CTX.mpf(-0.5) * ((x - b) ** 2 + 4) ** CTX.mpf(-0.5) * x**m,
-            first_node(Fraction(0), 1),
-            Fraction(0),
-        )
-        for m in range(COUNT)
-    ]
+    reference = abel_plana(
+        lambda x: (x - c) ** CTX.mpf(-0.5) * ((x - b) ** 2 + 4) ** CTX.mpf(-0.5),
+        first_node(Fraction(0), 1),
+        Fraction(0),
+    )
     problem = Problem(Factor(0), 0, (1,), outside=(Factor(-HALF, -HALF), Factor(-1, -40, lift=2)))
     assert worst(compute(problem), reference) < 1e-36
+
+
+def far_power(alpha, gap, a):
+    """Z_m of one side for |x + gap|^alpha, nodes x = a + i: in powers of x + gap the sum is Hurwitz's zeta at
+    a + gap, and the integral is gap^(m + alpha + 1) B(m + 1, -alpha - m - 1), both continued in alpha."""
+    with CTX.workdps(160):
+        al, d, aa = num(alpha), num(gap), num(a)
+        zeta = [CTX.zeta(-al - i, aa + d) for i in range(COUNT)]
+        sums = [CTX.fsum(math.comb(m, i) * (-d) ** (m - i) * zeta[i] for i in range(m + 1)) for m in range(COUNT)]
+        beta = [d ** (m + al + 1) * CTX.gamma(m + 1) * CTX.gamma(-al - m - 1) / CTX.gamma(-al) for m in range(COUNT)]
+        return [s - b for s, b in zip(sums, beta, strict=True)]
+
+
+def relative(got, reference):
+    return max(abs(a / b - 1) for a, b in zip(got, reference, strict=True))
+
+
+@pytest.mark.parametrize(
+    ("alpha", "gap", "theta"),
+    both(
+        (Fraction(51, 2), 30, 0),
+        (Fraction(-201, 2), 5, 0),
+        (HALF, 5, HALF),
+        (Fraction(-51, 2), 30, 0),
+        (Fraction(201, 2), 30, 0),
+        (Fraction(501, 2), 64, 0),
+        default=3,
+    ),
+)
+def test_one_side_matches_the_hurwitz_form_behind_a_far_power(alpha, gap, theta):
+    """The series past the hump of its first terms and where it stops short of 40 digits, and Abel-Plana on a far
+    factor far from 1 and on its tail from a half step."""
+    first = first_node(theta, 1)
+    got = routes.side(Fraction(0), 1, first, Factor(0), (Factor(alpha, -gap),))
+    assert relative(got, far_power(alpha, gap, first)) < 1e-36
+
+
+def test_one_side_holds_a_point_off_the_axis_far_below_1():
+    """Euler-Maclaurin stops its series by the size of the factor where it starts, here 4e-100, against Abel-Plana at
+    80 digits."""
+    first = first_node(Fraction(0), 1)
+    with CTX.workdps(80):
+        c, lam, alpha = num(-3), num(30), num(-60)
+        reference = abel_plana(lambda x: ((x - c) ** 2 + lam**2) ** (alpha / 2), first, Fraction(0))
+    got = routes.side(Fraction(0), 1, first, Factor(0), (Factor(-60, -3, lift=30),))
+    assert relative(got, reference) < 1e-36
+
+
+def test_the_finite_part_holds_a_factor_far_below_1():
+    """At alpha = -1, head's integral near 0 by the size of the factor there, 2e-48."""
+    got = routes.head(Factor(-1), [Factor(-100, -3)], num(2), 1)
+    with CTX.workdps(200):
+        reference = routes.head(Factor(-1), [Factor(-100, -3)], num(2), 1)
+    assert relative(got, reference) < 1e-36
 
 
 def test_value_holds_the_logs():
