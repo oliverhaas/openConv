@@ -17,7 +17,7 @@ from openconv.backends.fft import TOEPLITZ
 from openconv.checks import as_float, count, real
 from openconv.diagnostics import Estimate
 from openconv.forms import Form
-from openconv.grids import Grid, Log
+from openconv.grids import Grid, Log, Uniform
 from openconv.kernels.fitted import Fitted
 from openconv.kernels.sampled import Bound, Sampled
 from openconv.kernels.terms import Kernel
@@ -54,6 +54,7 @@ class Conv:
                 raise TypeError(f"{name} must be a Form or None, got {form!r}")
         order, theta, eps = _order(order, grid.n), _shift(output_shift), _eps(eps)
         check(backend)
+        _nodes(grid)
         options = {
             "kernel": kernel,
             "order": order,
@@ -277,6 +278,27 @@ def _order(order: int, n: int) -> int:
     if n < k + 2:
         raise ValueError(f"order {k} needs n >= {k + 2} nodes, but the grid has n = {n}: lower the order or add nodes")
     return k
+
+
+def _nodes(grid: Grid) -> None:
+    """Refuses nodes that are not finite, and nodes that repeat in float64, which the plan would take as h apart (spec
+    Section 7)."""
+    with np.errstate(over="ignore"):  # nodes past float64 become inf, which the check names
+        r = grid.r
+    finite = np.isfinite(r)
+    if not finite.all():
+        j = int(np.argmin(finite))
+        why = "" if isinstance(grid, Uniform) else ", and the map's exponential overflows float64 there"
+        raise ValueError(
+            f"the node r[{j}] of the grid, at t = {grid.t[j]:.6g}, is {r[j]}: the plan needs finite nodes{why}",
+        )
+    same = np.flatnonzero(r[1:] <= r[:-1])
+    if len(same):
+        j = int(same[0])
+        raise ValueError(
+            f"the nodes r[{j}] and r[{j + 1}] of the grid are both {float(r[j])!r} in float64: the step {grid.h:g} lies"
+            " below the spacing of the floats there",
+        )
 
 
 def _shift(theta: float) -> float:

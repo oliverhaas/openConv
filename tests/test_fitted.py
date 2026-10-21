@@ -264,9 +264,9 @@ def test_homogeneous_fitted_needs_a_log_grid():
             "the offsets x that the plan takes reach inf, beyond float64",
         ),
         (
-            Fitted(lambda x: np.exp(-(x**2)), difference=True),
-            oc.grids.Uniform(h=1.0, n=30, start=1e17),
-            "steps of the grid round to 0 in float64 at r = 1e\\+17",
+            Fitted(lambda x: np.exp(-(x**2)), homogeneous=0),
+            oc.grids.Log(r0=1e300, h=1e-15, n=30),
+            "steps of the grid round to 0 in float64 at r = 1e\\+300",
         ),
     ],
     ids=[

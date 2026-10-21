@@ -472,6 +472,7 @@ oc.grids.Mapped(phi, dphi, inverse, h=0.01, n=1000, t0=0.0)
 **Nodes and maps.**
 
 - Every grid has nodes $t_j = t_0 + jh$ for $j = 0, \dots, n - 1$ and a map $r = \varphi(t)$.
+- A plan raises `ValueError` where a node is not finite in float64, as where the exponential of Log, Sinh or Atomic overflows although $r_0 e^t$ is finite, and where two nodes are the same float, since $h$ lies below the spacing of the floats there: the plan would take them as $h$ apart. `Mapped` checks its nodes when it is made, the other grids when a plan computes them, since $n$ goes up to $10^{11}$.
 - `Sinh` and `Atomic` take `t0 = h/2` for grids that start half a step from $r = 0$ in $t$. For `Uniform`, `start` is $t_0$.
 - A grid exposes `t`, `r`, `h`, `n` and its map as `grid.map`, an object with $\varphi$, $\varphi'$ and $\varphi^{-1}$ that other node layouts can reuse (Section 19). `grid.shifted(theta)` gives the grid of the outputs.
 - A user map gives $\varphi$, $\varphi'$ and $\varphi^{-1}$. All three are vectorized and analytic and accept complex arguments, and $\varphi$ is increasing on the real axis. Complex arguments are needed because declared points can be complex or map to complex $t$.

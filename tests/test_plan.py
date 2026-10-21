@@ -392,6 +392,12 @@ def one_more_far_away(y, r):
             ValueError,
             r"coefficient of a term is not finite at y = 0\.35, r = 0\.5, past the support of the term: stencils reach",
         ),
+        (
+            (RL, oc.grids.Uniform(h=0.5, n=21, start=1e16)),
+            {},
+            ValueError,
+            r"the nodes r\[0\] and r\[1\] of the grid are both 1e\+16 in float64: the step 0\.5 lies below the spacing",
+        ),
     ],
     ids=[
         "kernel",
@@ -425,11 +431,35 @@ def one_more_far_away(y, r):
         "factor-overflow",
         "nan",
         "past-the-support",
+        "repeated-nodes",
     ],
 )
 def test_conv_rejects(args, kwargs, error, message):
     with pytest.raises(error, match=message):
         oc.Conv(*args, **kwargs)
+
+
+@pytest.mark.filterwarnings("error::RuntimeWarning")
+@pytest.mark.parametrize(
+    ("grid", "message"),
+    [
+        (
+            oc.grids.Log(r0=1e-200, h=0.5, n=1421),
+            r"r\[1420\] of the grid, at t = 710, is inf: .* exponential overflows",
+        ),
+        (oc.grids.Sinh(r0=1e-300, h=1.0, n=21, t0=-720.0), r"r\[0\] of the grid, at t = -720, is -inf: .* exponential"),
+        (
+            oc.grids.Uniform(h=1e307, n=21, start=1.7e308),
+            r"r\[1\] of the grid, at t = inf, is inf: the plan needs finite",
+        ),
+    ],
+    ids=["log", "sinh", "uniform"],
+)
+def test_a_grid_whose_nodes_overflow_float64_does_not_plan(grid, message):
+    """On Log r0 e^t is 2e108 at t = 710, but e^t overflows there: the plan names the node, without a warning of NumPy
+    (spec Section 7)."""
+    with pytest.raises(ValueError, match=message):
+        oc.Conv(RL, grid)
 
 
 @pytest.mark.parametrize(

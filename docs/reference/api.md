@@ -237,9 +237,10 @@ Grids are frozen dataclasses with these attributes:
 | `shifted(theta)` | method | The grid of the outputs $\theta$ steps past the nodes in $t$. |
 
 The grids raise `ValueError` for a step or an $r_0$ that is not positive, for $n$ outside 2 to $10^{11}$, and, for
-`Mapped`, for a map that is not increasing and finite on the grid. `oc.grids.linear()`, `exponential(r0)`,
-`hyperbolic(r0)` and `shifted_exponential(r0)` return the maps of the built-in grids. [Grids](../grids.md) gives the
-uses of each grid and the conditions on a map of your own.
+`Mapped`, for a map that is not increasing and finite on the grid. A plan raises it for the other grids where a node
+overflows float64, or where two nodes are the same float since the step lies below the spacing of the floats there.
+`oc.grids.linear()`, `exponential(r0)`, `hyperbolic(r0)` and `shifted_exponential(r0)` return the maps of the built-in
+grids. [Grids](../grids.md) gives the uses of each grid and the conditions on a map of your own.
 
 ## `openconv.kernels`
 
