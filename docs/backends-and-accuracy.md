@@ -26,11 +26,14 @@ On the full line of data that are even or odd, `"auto"` counts its $2n - 1$ or $
   $\sigma = 0.05$ on a Sinh grid of 20000 nodes it keeps 56 kB per node, 14 times as much as at the default `eps`, and
   up to about 130 kB per node at other widths.
 - **fft** is a comparison only. It applies to difference kernels on Uniform grids and homogeneous kernels on Log grids
-  where the terms are the same at every output, and raises otherwise, as at the limit rows of a result form. `"auto"`
-  never takes it. Its error scales with the largest output, not with each output. The convolution also sums outputs past
-  the end of the grid. The FFT drops them, but their error spreads to every output, so it raises where these sums exceed
-  10 times the largest output: at plan time for some homogeneous kernels of positive degree on Log grids, and at execute
-  time for data that fall fast where the kernel grows.
+  where the terms are the same at every output. It raises otherwise and names the dense and FMM backends, which take
+  these sums: on a Log grid with $(n + 1) h$ above 709.78, at the limit rows of a result form, where $y^{q + 1}$ of a
+  homogeneous kernel of degree $q$, over $R$, leaves the normal floats, and where the kernel is finite at a pair but its
+  value as a function of $t - s$ overflows, as for `cormack(n)` of high order. `"auto"` never takes it. Its error scales
+  with the largest output, not with each output. The convolution also sums outputs past the end of the grid. The FFT
+  drops them, but their error spreads to every output, so it raises where these sums exceed 10 times the largest output:
+  at plan time for some homogeneous kernels of positive degree on Log grids, and at execute time for data that fall fast
+  where the kernel grows.
 
 The Gaussian $e^{-(y - r)^2 / (2 \sigma^2)}$ with $\sigma = 1/2$ applied to $e^{-r^2}$ on $[0, 8]$ shows the difference.
 The result peaks near 0.58 and falls to $3 \times 10^{-19}$ at $y = 8$:

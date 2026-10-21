@@ -13,7 +13,7 @@ from openconv import diagnostics
 from openconv import parity as mirrors
 from openconv.backends import Layout, check, choose, fmm
 from openconv.backends.dense import NotFiniteError
-from openconv.backends.fft import TOEPLITZ
+from openconv.backends.fft import SAME, TOEPLITZ
 from openconv.checks import as_float, count, real
 from openconv.diagnostics import Estimate
 from openconv.forms import Form
@@ -99,21 +99,7 @@ class Conv:
         images = None
         if line.sign is not None:  # the kernel folded onto the grid: each term and its mirror image (spec 7)
             images, kernel = len(kernel.terms), mirrors.folded(kernel, line.sign)
-        if options["backend"] == "fft" and toeplitz_power(kernel, line.grid) is None:  # before the weights
-            raise ValueError(TOEPLITZ)
-        sites = Sites(
-            kernel,
-            line.grid,
-            order=order,
-            theta=theta,
-            eps=eps,
-            data=data,
-            result=options["result"],
-            first=line.first,
-            start=line.start,
-            images=images,
-            sampled=line.sampled,
-        )
+        sites = _sites(kernel, line, theta, options, data=data, images=images)
         clock.lap("sites")
         rule = sites.rule()
         messages += sites.messages
@@ -271,6 +257,38 @@ def _fit(kernel: Fitted, grid: Grid, theta: float, order: int, eps: float, *, fo
     start, width = fmm.root(Layout(grid.t0, grid.h, theta), grid.n, fmm.order(eps))
     lo, hi = (float(x) for x in grid.map.phi(np.array([start, start + width])))
     return kernel.fit(grid.r, (-hi, hi) if folded else (lo, hi), order)
+
+
+def _sites(  # noqa: PLR0913
+    kernel: Kernel,
+    line: mirrors.Parity,
+    theta: float,
+    options: dict[str, Any],
+    *,
+    data: Form | None,
+    images: int | None,
+) -> Sites:
+    """The sites of the plan (spec 10). Backend "fft" refuses sums without a Toeplitz form here, before the weights of
+    the sites, which take most of the time of a plan (spec 11)."""
+    fft = options["backend"] == "fft"
+    if fft and toeplitz_power(kernel, line.grid) is None:
+        raise ValueError(TOEPLITZ)
+    sites = Sites(
+        kernel,
+        line.grid,
+        order=options["order"],
+        theta=theta,
+        eps=options["eps"],
+        data=data,
+        result=options["result"],
+        first=line.first,
+        start=line.start,
+        images=images,
+        sampled=line.sampled,
+    )
+    if fft and isinstance(why := sites.toeplitz(), str):
+        raise ValueError(f"{SAME}, but {why}: the dense and FMM backends take these sums (spec 11)")
+    return sites
 
 
 def _order(order: int, n: int) -> int:

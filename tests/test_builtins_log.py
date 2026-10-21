@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 import mpmath as mp
 import numpy as np
 import pytest
+from scipy import special
 
 import openconv as oc
 from openconv.trapezoid import Sites
@@ -249,9 +250,45 @@ def test_builtins_reject(make, value, message):
         make(value)
 
 
-def test_cormack_takes_n_up_to_1000():
-    """Past about 1000, r^n or r^(1 - n) overflows on every grid that spans a factor of 4 in r."""
-    assert [f for f in oc.kernels.cormack(1000).terms[0].factors if f.at == 0] == [oc.power(-999, at=0)]
+@pytest.mark.filterwarnings("error::RuntimeWarning")
+@pytest.mark.parametrize("n", [600, 1000])
+def test_cormack_takes_n_up_to_1000(n):
+    """Past about 1000, r^n or r^(1 - n) overflows on every grid that spans a factor of 4 in r. Below, the plan takes
+    the kernel at the pairs, where the core e^u K(1, e^u) of the Toeplitz form overflows."""
+    grid = oc.grids.Log(r0=0.5, h=1 / 16, n=23)
+    f = np.zeros(grid.n)
+    f[12] = 1.0  # away from the sites of the first outputs and from the end of the grid
+    g = oc.Conv(oc.kernels.cormack(n), grid, order=2).execute(f)[:5]
+    y, r = grid.r[:5], grid.r[12]
+    assert np.allclose(g, grid.h * r * 2 * r * np.cos(n * np.arccos(y / r)) / np.sqrt(r**2 - y**2), rtol=1e-11, atol=0)
+
+
+@pytest.mark.parametrize("backend", ["dense", "fmm"])
+@pytest.mark.parametrize(
+    ("grid", "f", "exact", "rows"),
+    [
+        (
+            oc.grids.Log(r0=8.65e-9, h=0.02, n=900),
+            lambda r: np.exp(-((r / 0.02) ** 2)),
+            lambda y, _end: 0.02**40 * np.exp(-((y / 0.02) ** 2)),
+            slice(0, 81),
+        ),
+        (
+            oc.grids.Log(r0=1e-6, h=0.05, n=400),
+            lambda r: np.exp(-(r**2)),
+            lambda y, end: np.exp(-(y**2)) * special.gammainc(20, end**2 - y**2),
+            slice(0, 300),
+        ),
+    ],
+    ids=["y-to-the-40-subnormal", "core-overflows"],
+)
+def test_erdelyi_kober_keeps_its_digits_where_the_toeplitz_form_leaves_the_floats(grid, f, exact, rows, backend):
+    """erdelyi_kober(20) on Gaussian data, up to the grid's end: y^40 falls below the normal floats at the first outputs
+    of the first grid, and e^u K(1, e^u) passes float64 on the second, where the kernel stays finite. Order 0 needs no
+    moments and is exact here, since (r^2 - y^2)^19 vanishes to order 19 at r = y."""
+    conv = oc.Conv(oc.kernels.erdelyi_kober(20), grid, order=0, backend=backend)
+    g = conv.execute(f(grid.r))
+    assert np.allclose(g[rows], exact(conv.y, grid.r[-1])[rows], rtol=1e-13, atol=0)
 
 
 @pytest.mark.parametrize("y", [0.3, 1.7])

@@ -48,7 +48,7 @@ defaults.
 | `output_shift` | `float` | $\theta$, from 0 to below 1, default 0: the outputs lie $\theta$ steps past the nodes in $t$. A shift within $10^{-12}$ of a fraction with a denominator up to 1000 is that fraction. |
 | `eps` | `float` | The accuracy goal of each output, from the machine epsilon to $10^{-2}$, default ten times the machine epsilon. It sets the interpolation order of the FMM and how far the corrections at the grid ends look for points of the kernel. |
 | `parity` | `str` or `None` | `"even"` or `"odd"` declares the data even or odd about $r = 0$, and the integral runs over both halves of the line. Default `None`. |
-| `backend` | `str` | `"auto"`, the default, takes `"dense"` up to $n = 2000$ and `"fmm"` above. `"fft"` is a comparison only, for difference kernels on Uniform grids and homogeneous kernels on Log grids. It raises `ValueError` where the sums that it drops past the end of the grid exceed 10 times the largest output. |
+| `backend` | `str` | `"auto"`, the default, takes `"dense"` up to $n = 2000$ and `"fmm"` above. `"fft"` is a comparison only, for difference kernels on Uniform grids and homogeneous kernels on Log grids where the terms are the same at every output. It raises `ValueError` otherwise, and where the sums that it drops past the end of the grid exceed 10 times the largest output ([backends and accuracy](../backends-and-accuracy.md)). |
 | `data` | `Form` or `None` | The singular form $S$ of the data: `execute` then takes the samples of $f / S$. |
 | `result` | `Form` or `None` | The form $R$ of the result: `execute` then returns the samples of $g / R$. |
 

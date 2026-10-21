@@ -15,12 +15,9 @@ if TYPE_CHECKING:
 
 TOEPLITZ = (
     "backend 'fft' takes Toeplitz sums only: difference kernels on Uniform grids and homogeneous kernels on Log"
-    " grids (spec 11)"
+    " grids of span (n + 1) h below 709.78 (spec 11)"
 )
-SAME = (
-    "backend 'fft' needs the same terms at every output: limit rows of the result form, singular curves that move with"
-    " the output and target factors that are not finite break them (spec 11)"
-)
+SAME = "backend 'fft' needs the same terms at every output"
 SPREAD = 10.0  # the sums off the grid, which the FFT drops, may reach SPREAD times the largest output on it
 
 
@@ -31,7 +28,7 @@ class FFT:
     def __init__(self, points: Points) -> None:
         z, lay = points.toeplitz, points.layout
         if z is None or lay is None:
-            raise ValueError(SAME)
+            raise ValueError(f"{SAME}, and these points have no Toeplitz form on a layout (spec 11)")
         m, n = len(points.targets), len(points.sources)
         lag = np.arange(-(n - 1), m)  # i - j
         u = (-lag - lay.first - lay.theta) * lay.h  # t - s at each lag

@@ -224,8 +224,9 @@ def cormack(n: int) -> Builtin:
 
     def chebyshev(y: np.ndarray, r: np.ndarray) -> np.ndarray:
         before, now = np.ones_like(y), y  # P_0 and P_1, with P_j = r^j T_j(y / r) = 2y P_(j-1) - r^2 P_(j-2)
-        for _ in range(m - 1):
-            before, now = now, 2 * y * now - r**2 * before
+        with np.errstate(over="ignore", invalid="ignore"):  # r^j overflows far past y: the plan checks what it keeps
+            for _ in range(m - 1):
+                before, now = now, 2 * y * now - r**2 * before
         return now if m else before
 
     points = (power(-0.5, at=lambda y: y), power(-0.5, at=lambda y: -y))

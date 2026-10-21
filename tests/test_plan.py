@@ -1,6 +1,7 @@
 """The plan (spec Sections 5.3, 12 and 13): Conv checks its inputs and builds T and C, and execute applies them."""
 
 import math
+import time
 from concurrent.futures import ThreadPoolExecutor
 from fractions import Fraction
 
@@ -292,7 +293,25 @@ def one_more_far_away(y, r):
             (oc.kernels.gaussian(0.1), GRID),
             {"backend": "fft", "result": oc.Form(oc.power(-1, at=0))},
             ValueError,
-            "backend 'fft' needs the same terms at every output",
+            r"backend 'fft' needs the same terms at every output, but the output at y = 0 is a limit row of the result",
+        ),
+        (
+            (oc.kernels.stieltjes(), oc.grids.Log(r0=1e-200, h=0.5, n=1419)),
+            {"backend": "fft"},
+            ValueError,
+            r"homogeneous kernels on Log grids of span \(n \+ 1\) h below 709\.78",
+        ),
+        (
+            (oc.kernels.erdelyi_kober(20), oc.grids.Log(r0=8.65e-9, h=0.02, n=900)),
+            {"backend": "fft"},
+            ValueError,
+            r"needs the same terms at every output, but y\^40 is \S+e-323 at y = 8\.65e-09, outside the normal floats: the",
+        ),
+        (
+            (oc.kernels.erdelyi_kober(20), oc.grids.Log(r0=1e-6, h=0.05, n=400)),
+            {"backend": "fft"},
+            ValueError,
+            r"needs the same terms at every output, but the core e\^u K\(1, e\^u\) is inf at u = \S+, where the kernel at y",
         ),
         ((RL, GRID), {"data": oc.power(0.5, at=0)}, TypeError, "data must be a Form or None"),
         ((RL, GRID), {"result": 2.0}, TypeError, "result must be a Form or None"),
@@ -416,6 +435,9 @@ def one_more_far_away(y, r):
         "backend",
         "backend-fft-toeplitz",
         "backend-fft-same-terms",
+        "backend-fft-long-log",
+        "backend-fft-subnormal-left",
+        "backend-fft-core-overflows",
         "data",
         "result",
         "logs",
@@ -437,6 +459,26 @@ def one_more_far_away(y, r):
 def test_conv_rejects(args, kwargs, error, message):
     with pytest.raises(error, match=message):
         oc.Conv(*args, **kwargs)
+
+
+def test_backend_fft_refuses_before_the_weights(monkeypatch):
+    """Sites.rule() computes the weights of the sites, which take most of the time of a plan: backend "fft" raises
+    before it where the terms are not the same at every output (spec 11)."""
+    monkeypatch.setattr(Sites, "rule", lambda _self: pytest.fail("the plan computed the weights"))
+    with pytest.raises(ValueError, match="backend 'fft' needs the same terms at every output"):
+        oc.Conv(oc.kernels.gaussian(0.1), GRID, backend="fft", result=oc.Form(oc.power(-1, at=0)))
+
+
+@pytest.mark.slow
+def test_a_core_that_overflows_far_below_y_is_found_in_seconds():
+    """In the core e^u K(1, e^u), (e^u)^-40 overflows where y / r passes e^17.75, from half the grid on. One search per
+    output finds the first such pair, where a pass over every lag per output took 50 s."""
+    n = 10**5
+    kernel = oc.Kernel(oc.Term(1.0, oc.power(-40, at=0)), homogeneous=-40)
+    start = time.perf_counter()
+    with pytest.raises(ValueError, match=r"the core e\^u K\(1, e\^u\) is inf at u = -17\.74"):
+        oc.Conv(kernel, oc.grids.Log(r0=math.exp(-17.7), h=35 / n, n=n), order=0, backend="fft")
+    assert time.perf_counter() - start < 10
 
 
 @pytest.mark.filterwarnings("error::RuntimeWarning")

@@ -18,7 +18,7 @@ from openconv.backends import Curve, Layout, Points, Toeplitz
 from openconv.forms import Form
 from openconv.grids import Log, Uniform
 from openconv.kernels.sampled import Bound
-from openconv.kernels.terms import TOLERANCE, FoldedValue, Kernel, Power, Term, inside, wide_product
+from openconv.kernels.terms import TINY, TOLERANCE, FoldedValue, Kernel, Power, Term, inside, wide_product
 from openconv.meetings import constant
 from openconv.weights import COUNT, mixed, tables
 from openconv.weights.problem import MAX_LOG_SETS, MAX_LOGS, Earlier, Factor, Problem, check_convergent, summed, tied
@@ -1204,22 +1204,69 @@ class Sites:
             out.append(diagonal)
         return tuple(out)
 
-    def toeplitz(self, weights: np.ndarray, curves: tuple[Curve, ...]) -> Toeplitz | None:
-        """The terms as a function of t - s: difference kernels on a uniform grid, homogeneous ones on a log grid."""
+    def toeplitz(self) -> Toeplitz | str:
+        """The terms as a function of t - s (difference kernels on a uniform grid, homogeneous ones on a log grid), or why
+        they are not: the factors must be normal floats, and the core finite at each pair that the sum keeps (spec 11)."""
         grid, kernel, power = self.grid, self.kernel, toeplitz_power(self.kernel, self.grid)
         if power is None:
-            return None
+            return "the terms are no function of t - s"
+        offsets = self.offsets(self.curves())
+        if offsets is None:
+            return "a point of the kernel does not keep its distance in t from the outputs"
+        if self.limits:
+            return f"the output at y = {self.y[min(self.limits)]:.6g} is a limit row of the result form"
         if isinstance(grid, Uniform):
-            left, core = self.scale, partial(difference_core, kernel)
+            left, core, name = self.scale, partial(difference_core, kernel), "K(0, u)"
         else:
             with np.errstate(all="ignore"):
                 left = self.y**power * self.scale
-            core = partial(homogeneous_core, kernel)
-        offsets = self.offsets(curves)
-        if offsets is None or not np.all(np.isfinite(left) & (left != 0)):
-            return None
+            core, name = partial(homogeneous_core, kernel), "e^u K(1, e^u)"
+        normal = np.isfinite(left) & (np.abs(left) >= TINY)
+        if not normal.all():
+            i = int(np.argmin(normal))
+            factor = ("1" if not power else f"y^{power:g}") + ("/R(y)" if self.result.factors else "")
+            return f"{factor} is {left[i]:.3g} at y = {self.y[i]:.6g}, outside the normal floats"
+        weights, _ = self.node_weights()
+        lag = np.arange(-(grid.n - 1), len(self.y))  # i - j
+        u = (-lag - self.first - self.theta) * grid.h  # t - s at each lag
+        with np.errstate(all="ignore"):
+            values = np.asarray(core(u), float)
+        pair = self.kept_pair(lag[~np.isfinite(values)], weights)
+        if pair is not None:
+            i, j = pair
+            with np.errstate(all="ignore"):
+                finite = np.isfinite(kernel(self.y[i : i + 1], grid.r[j : j + 1])).all()
+            if not finite:  # the sum keeps a pair where the kernel is not finite
+                raise self.not_finite(i, j)
+            e = i - j + grid.n - 1
+            return (
+                f"the core {name} is {values[e]:.3g} at u = {u[e]:.6g}, where the kernel at y = {self.y[i]:.6g},"
+                f" r = {grid.r[j]:.6g} is finite"
+            )
         right = np.where(weights == 0, 0.0, grid.h * self.data(grid.r))
         return Toeplitz(core, left, right, offsets, power)
+
+    def kept_pair(self, lags: np.ndarray, weights: np.ndarray) -> tuple[int, int] | None:
+        """The first pair at one of the ascending lags i - j that the sum keeps, by output and then by node: its weight
+        is not zero, and no site leaves it out."""
+        n, zero = self.grid.n, set(np.flatnonzero(weights == 0).tolist())
+        rows = np.arange(len(self.left))
+        lo, hi = np.searchsorted(lags, rows - n + 1), np.searchsorted(lags, rows, side="right")  # 0 <= j = i - e < n
+        for i in np.flatnonzero(hi > lo).tolist():
+            for e in lags[lo[i] : hi[i]][::-1].tolist():  # j from the smallest
+                j = i - e
+                if j not in zero and j not in self.left[i]:
+                    return i, j
+        return None
+
+    def node_weights(self) -> tuple[np.ndarray, set[int]]:
+        """h phi'(t) S(r) at the nodes, zero at the nodes that every output leaves out, and these nodes."""
+        grid = self.grid
+        everywhere = set(range(grid.n)).intersection(*self.left)
+        with np.errstate(all="ignore"):
+            weights = grid.h * grid.map.dphi(grid.t) * self.data(grid.r)
+        weights[sorted(everywhere)] = 0.0
+        return weights, everywhere
 
     def offsets(self, curves: tuple[Curve, ...]) -> tuple[complex, ...] | None:
         """tau(s) - s of each curve if it is one number at every output, else None; curves at infinity drop out."""
@@ -1280,16 +1327,14 @@ class Sites:
             (np.concatenate(vals), (np.concatenate(rows), np.concatenate(cols))),
             shape=(len(self.y), n),
         )
-        everywhere = set(range(n)).intersection(*self.left)
-        with np.errstate(all="ignore"):
-            weights = h * grid.map.dphi(grid.t) * self.data(grid.r)
-        weights[sorted(everywhere)] = 0.0
+        weights, everywhere = self.node_weights()
         pairs = np.array([(i, j) for i, left in enumerate(self.left) for j in sorted(left - everywhere)], int)
         pairs = pairs.reshape(-1, 2)
         curves = self.curves()
         supports = {self.kernel.support_of(term) for term in self.kernel.terms}
         if self.kernel.value is not None:
             supports = {self.kernel.support}
+        form = self.toeplitz()
         points = Points(
             self.targets,
             grid.t,
@@ -1299,7 +1344,7 @@ class Sites:
             scale=self.scale,
             curves=curves,
             layout=Layout(grid.t0, h, self.theta, self.first),
-            toeplitz=self.toeplitz(weights, curves),
+            toeplitz=form if isinstance(form, Toeplitz) else None,
             support=supports.pop() if len(supports) == 1 else "all",
         )
         rest = [constant(p).real for p in self.extra if p.logs and p not in self.mixing]
