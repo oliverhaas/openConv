@@ -62,6 +62,16 @@ def test_execute_is_exact_for_polynomials(shift):
     assert np.allclose(conv.y, conv.output_grid.r, rtol=1e-14, atol=0)
 
 
+def test_a_shift_that_snaps_to_0_puts_the_outputs_on_the_nodes():
+    """output_shift 1e-13 is the shift 0 (spec 10, step 5), so y[0] is 0, where the plan computes g: at y = 5e-15 the
+    result differs by 2.4e-8."""
+    conv = oc.Conv(RL, GRID, output_shift=1e-13)
+    gammas = [math.gamma(m + 1) / math.gamma(m + 1.5) for m in range(len(POLY))]
+    exact = [sum(a * v ** (m + 0.5) * g for m, (a, g) in enumerate(zip(POLY, gammas, strict=True))) for v in conv.y]
+    assert np.max(np.abs(conv.execute(poly(GRID.r)) - exact)) < 1e-14
+    assert conv.output_grid == GRID
+
+
 @pytest.mark.parametrize(
     "f",
     [

@@ -93,8 +93,11 @@ $-\sigma$. An odd factor at $r = 0$, such as `power(1, at=0, odd=True)`, flips t
 
 `Mapped(phi, dphi, inverse, h, n, t0)` takes the map $\varphi$, its derivative and its inverse. All three must be
 vectorized and analytic, and accept complex arguments, since the points of a kernel can be complex or map to complex
-$t$. $\varphi$ must be increasing on the real axis, or the grid raises. `oc.grids.linear()`, `exponential(r0)`,
-`hyperbolic(r0)` and `shifted_exponential(r0)` are the maps of the built-in grids.
+$t$. $\varphi$ must be increasing on the real axis, or the grid raises. The inverse must invert $\varphi$ to the
+rounding of float64: the plan places the points of a kernel in $t$ with it, and a point lies on a node where it meets
+the node within $10^{-12}$ steps, or within the rounding of $t$, $t_0$ and $r / \varphi'(t)$ where that is larger.
+`oc.grids.linear()`, `exponential(r0)`, `hyperbolic(r0)` and `shifted_exponential(r0)` are the maps of the built-in
+grids.
 
 The map $\varphi(t) = \tanh t$ puts the nodes close together near both ends of $(-1, 1)$, where the data
 $1/\sqrt{1 - r^2}$ are steep, while $f(\varphi(t))\, \varphi'(t) = 1/\cosh t$ is smooth in $t$. A kernel of your own

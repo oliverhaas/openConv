@@ -21,7 +21,7 @@ from openconv.grids import Grid, Log
 from openconv.kernels.fitted import Fitted
 from openconv.kernels.sampled import Bound, Sampled
 from openconv.kernels.terms import Kernel
-from openconv.trapezoid import EPS, Sites, toeplitz_power
+from openconv.trapezoid import EPS, Sites, exact_shift, toeplitz_power
 
 MAX_ORDER = 19
 MACHINE = float(np.finfo(float).eps)
@@ -273,7 +273,7 @@ def _order(order: int, n: int) -> int:
 def _shift(theta: float) -> float:
     if not (real(theta) and 0 <= as_float("output_shift", theta) < 1):
         raise ValueError(f"output_shift must be a number from 0 to below 1, got {theta!r}")
-    return float(theta)
+    return float(exact_shift(float(theta))[0])  # where the outputs lie: a shift this near a fraction is the fraction
 
 
 def _eps(eps: float) -> float:

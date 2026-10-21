@@ -17,7 +17,6 @@ if TYPE_CHECKING:
     from openconv.kernels.terms import Power, Term
     from openconv.trapezoid import Declared, Sites
 
-SNAP = 1e-12  # in steps, as in trapezoid: a point of R this near an output lies on it
 STEP = 1e-6  # relative: the step of the central differences that give the slopes of the points
 SLOPE = 1e-8  # a slope this near a fraction with a denominator up to DENOMINATOR is that fraction
 DENOMINATOR = 1000
@@ -74,7 +73,7 @@ def scale(sites: Sites) -> tuple[np.ndarray, dict[int, Limit]]:
 
 
 def output(sites: Sites, c: float) -> int | None:
-    """The output at r = c, if one lies there within SNAP steps."""
+    """The output at r = c, if one lies there within the window in which positions snap."""
     grid = sites.grid
     with np.errstate(all="ignore"):
         t = complex(grid.map.inverse(np.array(c)))
@@ -82,7 +81,8 @@ def output(sites: Sites, c: float) -> int | None:
         return None
     x = (t.real - grid.t0) / grid.h - sites.first - float(sites.shift)
     i = round(x)
-    tol = SNAP * max(1.0, (abs(t.real) + abs(grid.t0)) / grid.h)
+    with np.errstate(all="ignore"):
+        tol = float(sites.window(np.asarray(t.real), np.asarray(abs(c / float(grid.map.dphi(np.asarray(t.real)))))))
     return i if abs(x - i) <= tol and 0 <= i < len(sites.y) else None
 
 

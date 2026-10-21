@@ -417,6 +417,31 @@ def test_a_complex_point_moves_to_a_node_only_by_rounding():
     assert abs(got / exact - 1) < 1e-9  # 6.6e-11, and 3.2e-7 at the node
 
 
+@pytest.mark.parametrize(("r0", "h", "tolerance"), [(1.0, 3e-5, 1e-12), (0.01, 1e-5, 1e-12), (1.0, 1e-8, 1e-9)])
+def test_the_point_at_y_snaps_onto_its_node_on_log_grids_of_small_steps(r0, h, tolerance):
+    """On Log, t = log(y / r0) carries a rounding of up to eps / 2 in t, whatever t is: up to 4e-12 steps at h = 3e-5,
+    past the 1e-12 of SNAP, and 1e-8 steps at h = 1e-8, where the rounding of y alone moves g by 1e-10 of g (spec 10,
+    step 6)."""
+    grid = grids.Log(r0=r0, h=h, n=101)
+    got = apply(planned(builtin.abel(), grid), np.ones(grid.n))
+    top, y = grid.r[-1], grid.r
+    exact = 2 * np.sqrt((top - y) * (top + y))
+    assert np.max(np.abs(got - exact)) < tolerance * exact[0]
+
+
+def test_an_output_near_the_grid_end_keeps_its_own_y():
+    """At output_shift 1 - 3e-11 the point y of output 39 lies 3e-11 steps before the last node, beyond rounding, so it
+    does not snap onto the node: there g differs by 1e-6 (spec 10, step 6)."""
+    grid, theta = grids.Uniform(h=0.025, n=41), 1 - 3e-11
+    got = apply(planned(builtin.riesz(0.5), grid, theta=theta), np.cos(grid.r))[39]
+    y = mp.mpf(grid.h * (39 + theta))
+    exact = mp.quad(lambda u: 2 * mp.cos(y - u**2), [0, mp.sqrt(y)]) + mp.quad(
+        lambda u: 2 * mp.cos(y + u**2),
+        [0, mp.sqrt(1 - y)],
+    )
+    assert abs(got - exact) < 1e-10
+
+
 def test_data_point_is_a_site_of_every_output():
     kernel = Kernel(Term(lambda y, r: 1 + (y - r) ** 2))
     got = apply(planned(kernel, GRID, data=Form(power(0.5, at=0.4))), poly(GRID.r, POLY[:3]))

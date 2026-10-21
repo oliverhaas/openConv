@@ -30,7 +30,8 @@ if TYPE_CHECKING:
 
 EPS = 10 * np.finfo(float).eps
 MAX_EXP = math.log(np.finfo(float).max)  # e^u is finite below this
-SNAP = 1e-12  # in steps: points and nodes closer than this coincide (spec 10, step 7)
+SNAP = 1e-12  # in steps: points and nodes this near coincide, or within their rounding if larger (spec 10, step 7)
+ROUNDING = 16 * np.finfo(float).eps  # relative: the rounding of a position, from t, t0 and r through the map
 NOISE = 4 * np.finfo(float).eps  # in steps, like SNAP: complex points move only by rounding, a move s costs s / lift
 DENOMINATOR = 1000  # an output shift within SNAP of a fraction with this denominator or less is that fraction
 MAX_GROWTH = 100  # terms over value at the nodes of an output: past 150, kernel 4 at order 6 loses to order 0
@@ -218,11 +219,11 @@ class Sites:
         ]
         self.kernel, self.grid, self.order = kernel, grid, order
         self.sampled = grid.r if sampled is None else sampled
-        self.theta = theta
         self.shift, self.lattice = exact_shift(theta)
+        self.theta = float(self.shift)  # the outputs lie where the plan computes them, also where theta snaps
         self.other = "0" if self.shift == Fraction(1, 2) else "0.5"  # the output shift that hints suggest
         self.first, self.ends, self.images = first, (start, Fraction(grid.n - 1)), images
-        self.targets = grid.t0 + (first + np.arange(grid.n - first) + theta) * grid.h
+        self.targets = grid.t0 + (first + np.arange(grid.n - first) + self.theta) * grid.h
         self.y = grid.map.phi(self.targets)
         self.scale, self.limits = limits.scale(self)
         self.reach = math.log(2 / eps) / (2 * math.pi) * grid.h  # in t: mapped grids take farther complex points in u
@@ -246,10 +247,10 @@ class Sites:
         self.left = [self.output(i) for i in range(grid.n - first)]
         self.limited = limits.rows(self)  # after the errors of the other outputs
 
-    def locate(self, power: Power) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-        """The point in r and in t at every output, and where it is far: at infinite t, or off the real axis at order 0
-        or beyond reach of a mapped grid, where the trapezoidal rule takes it in u (spec 10). A real point that the map
-        sends off the axis is always far, and raises within reach."""
+    def locate(self, power: Power) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+        """The point in r and in t at every output, where it is far (at infinite t, or off the axis at order 0 or beyond
+        reach of a mapped grid, as the rule takes it in u) and the window in which it snaps (spec 10). A real point that
+        the map sends off the axis is always far, and raises within reach."""
         y = self.y
         sigma = power.point(y)
         bad = ~np.isfinite(sigma)
@@ -262,6 +263,7 @@ class Sites:
             raise ValueError(f"the odd version needs a real point, got {sigma[pair][0]:.6g} at y = {y[pair][0]:.6g}")
         with np.errstate(all="ignore"):
             tau = np.asarray(self.grid.map.inverse(sigma))
+            size = np.abs(sigma / self.grid.map.dphi(tau))
         lost = np.isnan(tau)
         if lost.any():
             raise ValueError(
@@ -278,7 +280,14 @@ class Sites:
                 f" {y[near][0]:.6g}: a step h below {abs(np.imag(tau[near][0])) * self.grid.h / self.reach:.3g} moves"
                 " it beyond reach",
             )
-        return sigma, tau, (lifted & (not self.order or beyond | sent)) | np.isinf(tau)
+        far = (lifted & (not self.order or beyond | sent)) | np.isinf(tau)
+        return sigma, tau, far, self.window(np.real(tau), size, lifted=lifted)
+
+    def window(self, t: np.ndarray, size: np.ndarray, *, lifted: np.ndarray | bool = False) -> np.ndarray:
+        """The distance in steps within which a position at t snaps: SNAP, or NOISE for a complex one, or the rounding
+        that t, t0 and size = |r / phi'(t)| carry into it where that is larger (spec 10, steps 6 and 7)."""
+        scale = (np.abs(t) + abs(self.grid.t0) + size) / self.grid.h
+        return np.where(lifted, NOISE * np.maximum(1.0, scale), np.maximum(SNAP, ROUNDING * scale))
 
     def positions(self, i: int) -> tuple[dict[Power, Point | None], dict[Power, Point]]:
         """The exact positions in steps of the points at output i with their lifts, None for far ones, and those of the
@@ -287,13 +296,12 @@ class Sites:
         known = [self.at(i)]
         out: dict[Power, Point | None] = {}
         distant: dict[Power, Point] = {}
-        for power, (sigma, tau, far) in self.located.items():
+        for power, (sigma, tau, far, window) in self.located.items():
             out[power] = None
             if not np.isfinite(tau[i]):
                 continue
             t, lift = float(np.real(tau[i])), abs(float(np.imag(tau[i]))) / h
-            x = (t - t0) / h
-            tol = (NOISE if lift else SNAP) * max(1.0, (abs(t) + abs(t0)) / h)
+            x, tol = (t - t0) / h, float(window[i])
             on = Fraction(round(x * self.lattice), self.lattice)
             at = on if abs(x - on) <= tol else next((p for p in known if abs(x - p) <= tol), Fraction(x))
             if at not in known:
@@ -395,7 +403,7 @@ class Sites:
         Data points rank with kinks where a term has a kink, so that every term orders its sites alike (spec 9.1).
         """
         if group:
-            sigma, tau, _ = self.located[group[0][0]]
+            sigma, tau, *_ = self.located[group[0][0]]
             where, r = (
                 (complex(tau[i]), complex(sigma[i])) if lift else (float(np.real(tau[i])), float(np.real(sigma[i])))
             )
@@ -1017,7 +1025,9 @@ class Sites:
                 return False
             if sigma.imag or tau.imag or np.isinf(tau):
                 continue
-            x, tol = (tau.real - t0) / h, SNAP * max(1.0, (abs(tau.real) + abs(t0)) / h)
+            with np.errstate(all="ignore"):
+                size = abs(sigma.real / float(self.grid.map.dphi(np.asarray(tau.real))))
+            x, tol = (tau.real - t0) / h, float(self.window(np.asarray(tau.real), np.asarray(size)))
             if lo - tol <= x <= hi + tol:
                 return False
         return True
