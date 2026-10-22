@@ -222,10 +222,20 @@ def test_mixed_weights_that_lose_digits_to_the_samples_warn_once(kernel, more):
     """At order 12 on 31 nodes the absorbers of a family at the grid start take weights near 1e11 at each output, and
     one warning names the largest and counts the others, also those with the same weights."""
     grid = oc.grids.Uniform(h=1 / 30, n=31)
-    with pytest.warns(UserWarning, match=r"the mixed weights of the absorber at r = 0 \(y = .*\) reach") as caught:
+    with pytest.warns(UserWarning, match=r"absorber at r = 0 \(y = .*\)") as caught:
         oc.Conv(kernel, grid, order=12, data=oc.Form(extra=[power(0.5, at=0.0)]))
     assert len(caught) == 1
-    assert f"and those of {more} more absorbers pass" in str(caught[0].message)
+    assert f"those of {more} more absorbers" in str(caught[0].message)
+
+
+@pytest.mark.parametrize("alpha", [5, 30], ids=["weights-past-the-guard", "weights-past-singular"])
+def test_mixed_weights_as_large_as_the_moments_they_match_neither_warn_nor_refuse(alpha):
+    """A held far point (r + 40)^alpha scales the mixed weights at 0 with the moments they match, to 3e17 and 5e89
+    here: about 5e4 times those, they keep their digits."""
+    f = data((0.5, 0.0))
+    conv = oc.Conv(oc.Kernel(oc.Term(1.0, power(alpha, at=-40.0))), GRID, data=oc.Form(extra=[declared(0.5, 0.0)]))
+    exact = quad(lambda r: (r + 40) ** alpha * f(r), 0.0, 1.0, [0.0])
+    assert np.abs(conv.execute(samples(f, GRID)) - exact).max() < 1e-12 * exact
 
 
 @pytest.mark.slow

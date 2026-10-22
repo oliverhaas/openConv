@@ -30,7 +30,7 @@ def test_mixed_weights_meet_each_row(families, settled, extra):
     the extra rows of xi^m, and zero on the rows of a family that earlier sites settled."""
     site = Problem(Factor(0), HALF, (1,))
     stencil = range(10)
-    d = mixed.by_powers(site, families, stencil, K, settled, extra=extra)[()]
+    d = mixed.by_powers(site, families, stencil, K, settled, extra=extra)[0][()]
     nodes = [num(j + HALF) for j in stencil]
     smooth, family = moments(site), moments(site.with_family(Factor(HALF)))
     for m in range(K + extra):

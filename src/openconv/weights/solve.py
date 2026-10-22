@@ -14,7 +14,7 @@ if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
 
 MAX_SOLVERS = 64  # factored systems of mixed weights kept: a later site reuses an earlier site's for each of its rows
-SINGULAR = 1e30  # mixed weights this large come from a singular system: check U's regular ones reach 6e4
+SINGULAR = 1e30  # an amplification this large comes from a singular system: check U's regular ones reach 6e4
 CHECK = 133  # bits: a square system whose determinant moves at this much more precision is singular
 MOVED = 1e-3  # relative: singular ones move by 1e39 or more in check U, regular ones by 1e-59 at k <= 7, 4e-16 at 19
 
@@ -132,12 +132,18 @@ def solver(conditions: tuple[Row, ...], nodes: tuple[Fraction, ...], prec: int) 
         return Solver(a, tuple(scales), lu)
 
 
-def mixed(rows_moments: Sequence[Mp], conditions: Sequence[Row], nodes: Sequence[Fraction]) -> list[Mp]:
-    """Mixed weights on the nodes from Z of each row, at the context's precision; ValueError where singular."""
+def mixed(rows_moments: Sequence[Mp], conditions: Sequence[Row], nodes: Sequence[Fraction]) -> tuple[list[Mp], Mp]:
+    """Mixed weights on the nodes from Z of each row, at the context's precision, and how many times they amplify the
+    rounding of the samples: their largest over the largest scaled Z, or over 1 where all are smaller."""
     found = solver(tuple(conditions), tuple(nodes), CTX.prec)
     if found is None:
         raise ValueError("the system of mixed weights is singular: a wider stencil takes it")
     out = found(rows_moments)
-    if max(abs(d) for d in out) > SINGULAR:
-        raise ValueError(f"the mixed weights reach {CTX.nstr(max(abs(d) for d in out), 3)}: the system is singular")
-    return out
+    scaled = (abs(z / s) for z, s in zip(rows_moments, found.scales, strict=True))
+    amplification = max(abs(d) for d in out) / max(CTX.one, *scaled)
+    if amplification > SINGULAR:
+        raise ValueError(
+            f"the mixed weights amplify the rounding of the samples {CTX.nstr(amplification, 3)} times: the system is"
+            " singular",
+        )
+    return out, amplification

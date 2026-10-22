@@ -149,5 +149,5 @@ def earlier_weights(derived: Problem, e: Earlier) -> list[Mp]:
         if f not in found:
             found[f] = [CTX.zero] * COUNT if f in zero else compute(derived if f is None else derived.with_family(f))
     with CTX.extradps(DPS):
-        out = mixed(targets(found, conditions, e.k), conditions, nodes)
+        out, _ = mixed(targets(found, conditions, e.k), conditions, nodes)
     return [+d for d in out]

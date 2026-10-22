@@ -22,7 +22,7 @@ END |= dict.fromkeys(range(15, 20), 12)  # one-sided sites: stencil sizes in mul
 LINE = {**dict.fromkeys(range(1, 8), 1), 8: 1.5, 9: 2, 10: 2, 11: 3, 12: 3, 13: 3, 14: 3}
 LINE |= dict.fromkeys(range(15, 20), 6)  # two-sided sites
 WIDTHS = (1, 1.5, 2, 3, 4, 6, 8, 12)  # where a width is singular, the next one up serves
-GUARD = 1e9  # mixed weights above this lose more than 7 digits to the noise of the samples: a lower order beats them
+GUARD = 1e9  # an amplification of the samples past this leaves fewer than 7 digits: a lower order beats it
 EXTRA = 2  # rows of xi^m past k for an absorber at its families, in a pair: one alone is singular round a void node
 
 
@@ -45,12 +45,13 @@ def by_powers(  # noqa: PLR0913
     settled: Sequence[Factor] = (),
     *,
     extra: int = 0,
-) -> dict[tuple[int, ...], list[Mp]]:
-    """The mixed weights of the reduced problems, keyed by their log powers: each set from the moments of the reduced
-    problem and of it times each family's row, solved with DPS more digits than the moments hold (spec 9.4)."""
+) -> tuple[dict[tuple[int, ...], list[Mp]], float]:
+    """The mixed weights of the reduced problems, keyed by their log powers, and their largest amplification: each set
+    from the moments of the reduced problem and of it times each family's row, solved with DPS more digits than the
+    moments hold (spec 9.4)."""
     nodes = [j + problem.theta for j in stencil]
     conditions = rows([*families, *settled], k, nodes, extra)
-    zero, out = quiet(settled), {}
+    zero, out, amplification = quiet(settled), {}, 0.0
     for p in powers(problem):
         q = problem.reduced(p)
         kinds = dict.fromkeys(f for f, _ in conditions)
@@ -58,9 +59,10 @@ def by_powers(  # noqa: PLR0913
         found |= {f: [CTX.zero] * len(found[None]) for f in kinds if f in zero}
         with LOCK:
             with CTX.extradps(DPS):
-                sets = mixed(targets(found, conditions, k), conditions, nodes)
+                sets, amplified = mixed(targets(found, conditions, k), conditions, nodes)
             out[p] = [+d for d in sets]
-    return out
+        amplification = max(amplification, float(amplified))
+    return out, amplification
 
 
 def weights(  # noqa: PLR0913
@@ -71,10 +73,11 @@ def weights(  # noqa: PLR0913
     settled: Sequence[Factor] = (),
     *,
     extra: int = 0,
-) -> tuple[dict[tuple[int, ...], np.ndarray], int]:
-    """The mixed weights rounded to double as tables.scaled: one set per tuple p of powers of the logged factors, and
-    the power of 2 apart."""
-    return rounded(problem, by_powers(problem, families, stencil, k, settled, extra=extra))
+) -> tuple[dict[tuple[int, ...], np.ndarray], int, float]:
+    """The mixed weights rounded to double as tables.scaled: one set per tuple p of powers of the logged factors, the
+    power of 2 apart, and their largest amplification of the samples."""
+    found, amplification = by_powers(problem, families, stencil, k, settled, extra=extra)
+    return *rounded(problem, found), amplification
 
 
 def needed(

@@ -321,7 +321,7 @@ All warnings are `UserWarning`s, and the messages name the cause and the remedy:
 
 - a built-in kernel on a grid that its accuracy tests do not cover;
 - a built-in or `Fitted` kernel that changes faster than the steps of the grid resolve;
-- mixed weights that lose digits to the noise of the samples of a `Sampled` kernel;
+- mixed weights of extra families that lose digits to the rounding of the samples;
 - a `Sampled` kernel that the FMM cannot interpolate between its samples, so the FMM sums those pairs directly;
 - `estimate_error` on the leading nodes only, and the warnings of its plans on every fourth node;
 - a cache file that cannot be read, or a cache folder that is not writable.

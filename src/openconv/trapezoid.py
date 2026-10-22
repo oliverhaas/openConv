@@ -240,7 +240,7 @@ class Sites:
         self.void: set[int] = set()  # nodes of extra families that the samples hold off 0: execute zeroes them
         self.blocked: set[int] = set()  # at the output in planning, void too: the node of the kernel's families
         self.messages: list[str] = []  # warnings for the plan: mixed weights that lose digits to the samples' noise
-        self.loud: list[tuple[float, float, float, int]] = []  # per chunk past GUARD: top weight, r, y, absorbers
+        self.loud: list[tuple[float, float, float, int]] = []  # per chunk past GUARD: amplification, r, y, absorbers
         self.found: list[Site] = []  # the sites of the output in planning, which keep() then stores in groups
         self.groups: dict[tuple[object, ...], Group] = {}
         self.count = 0  # the sites stored, numbered in the order that rule() and its errors follow
@@ -1317,7 +1317,7 @@ class Sites:
             _, i, j, index = min(bad, key=lambda b: b[0])
             raise self.not_finite(int(i), int(j), None if index is None else self.kernel.terms[index])
         rows, cols, vals = ([a] for a in self.limited)
-        solved: dict[tuple[object, ...], tuple[dict[tuple[int, ...], np.ndarray], int]] = {}
+        solved: dict[tuple[object, ...], tuple[dict[tuple[int, ...], np.ndarray], int, float]] = {}
         for (group, chunk), u in zip(chunks, smooth, strict=True):
             sets, twos = self.weights(group, chunk, solved)
             _, i, j = entries([chunk])
@@ -1374,7 +1374,7 @@ class Sites:
         self,
         group: Group,
         chunk: Chunk,
-        solved: dict[tuple[object, ...], tuple[dict[tuple[int, ...], np.ndarray], int]],
+        solved: dict[tuple[object, ...], tuple[dict[tuple[int, ...], np.ndarray], int, float]],
     ) -> tuple[dict[tuple[int, ...], np.ndarray], np.ndarray | int]:
         """The weight sets of a chunk of sites and their power of 2 apart: from rows for a family of problems, else once
         per problem and stencil, mixed for an absorber (spec 9.4)."""
@@ -1392,20 +1392,19 @@ class Sites:
                     extra=group.extra,
                 )
             else:
-                solved[key] = tables.scaled(group.problem, group.offsets)
+                solved[key] = (*tables.scaled(group.problem, group.offsets), 0.0)
+        sets, twos, amplification = solved[key]
         if group.families:  # each chunk, also one whose weights an earlier chunk solved
-            self.guard(group, chunk, *solved[key])
-        return solved[key]
+            self.guard(group, chunk, amplification)
+        return sets, twos
 
-    def guard(self, group: Group, chunk: Chunk, sets: dict[tuple[int, ...], np.ndarray], twos: int) -> None:
-        """Notes the absorbers of a chunk whose mixed weights pass GUARD: they take that many times the rounding of the
-        samples (spec 9.4)."""
-        with np.errstate(over="ignore"):
-            top = float(np.ldexp(max(np.abs(w).max() for w in sets.values()), twos))
-        if top > mixed.GUARD:
+    def guard(self, group: Group, chunk: Chunk, amplification: float) -> None:
+        """Notes the absorbers of a chunk whose mixed weights amplify the rounding of the samples past GUARD (spec
+        9.4)."""
+        if amplification > mixed.GUARD:
             x = chunk.nodes[0, 0] - group.offsets[0] - float(group.problem.theta)  # the absorber, in steps
             r, y = float(self.grid.map.phi(np.asarray(self.grid.t0 + x * self.grid.h))), self.y[chunk.output[0]]
-            self.loud.append((top, r, float(y), len(chunk.number)))
+            self.loud.append((amplification, r, float(y), len(chunk.number)))
 
     def plain(self) -> list[tuple[Term | None, tuple[np.ndarray, np.ndarray, np.ndarray]]]:
         """The left-out nodes where C adds the plain rule: outputs, nodes and shares, per term or for all at once.
@@ -1541,13 +1540,15 @@ def extra_families(extra: Sequence[Power]) -> list[Power]:
 
 
 def loudest(loud: list[tuple[float, float, float, int]]) -> str:
-    """The warning where mixed weights pass GUARD: the largest, and how many more absorbers do (spec 9.4)."""
+    """The warning where mixed weights pass GUARD: the largest amplification, and how many more absorbers pass (spec
+    9.4)."""
     top, r, y, _ = max(loud)
     count = sum(c for *_, c in loud) - 1
-    more = f", and those of {count} more absorbers pass {mixed.GUARD:g}" if count else ""
+    more = f", and those of {count} more absorbers more than {mixed.GUARD:g} times" if count else ""
     return (
-        f"the mixed weights of the absorber at r = {r:.6g} (y = {y:.6g}) reach {top:.3g}, so the extra families lose up"
-        f" to {math.log10(top):.0f} digits to the rounding of the samples{more}: a lower order loses fewer"
+        f"the mixed weights of the absorber at r = {r:.6g} (y = {y:.6g}) amplify the rounding of the samples"
+        f" {top:.3g} times, so the extra families lose up to {math.log10(top):.0f} digits{more}: a lower order"
+        " loses fewer"
     )
 
 
