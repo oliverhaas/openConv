@@ -511,7 +511,7 @@ class Sites:
         """The sites of one term in the order of spec 9.1, each with its problem, stencil and split of the factors.
 
         lifted holds the complex points outside the range, which act as outside points, and distant the far ones. A
-        range end with outside points beyond it that are no kinks in t is a guard: its site comes first and holds them.
+        range end with points beyond it other than linear kinks in t is a guard: its site comes first and holds them.
         """
         lo, hi = span
         avoid = far_sides([x for x in families if not lo < x < hi], span, self.grid.n)
@@ -519,7 +519,9 @@ class Sites:
         inner += [self.place(i, x, []) for x in span if x not in places]
         outer = [p for x, p in places.items() if not lo <= x <= hi and not p.factor.trivial] + list(lifted)
         every = [q for p in (*places.values(), *lifted, *distant) for q in p.flat]
-        guards = {x for x in span if any(not (self.affine and bends(q)) and (q.x < lo) == (x == lo) for q in outer)}
+        guards = {
+            x for x in span if any(not (self.affine and linear(q.factor)) and (q.x < lo) == (x == lo) for q in outer)
+        }
         if dry:
             self.kept(index, inner, guards)
             return
@@ -594,12 +596,12 @@ class Sites:
             spoiled |= {(place.x, q.x) for q in left if spoils(q, hull)}
             late = bool(earlier) and any(on[0] * (q.x - place.x) < 0 for q in held)  # its problem is a later one
             kept: dict[Place, Place] = {}  # places whose kink goes into u, and their data factors, which stay in W
-            if end and not late:  # no site takes this range end as an earlier one, so kinks off its stencil go into u
+            if end and not late:  # no site takes this end as an earlier one, so linear kinks off its stencil go into u
                 taken = (*(d[0] for d in earlier), *held)
                 kept = {  # on Uniform grids: on the others a kink is no polynomial in t (spec 9.1)
                     q: replace(q, factor=q.data)
                     for q in taken
-                    if q.kink and self.affine and not hull[0] <= q.x <= hull[1]
+                    if self.affine and linear(q.kernel) and not hull[0] <= q.x <= hull[1]
                 }
                 earlier = [
                     (kept.get(q, q), s, o, h) for q, s, o, h in earlier if not kept.get(q, q).trivial or q.x in guards
@@ -1638,9 +1640,15 @@ def kinked(alpha: Fraction, logs: int) -> bool:
 
 
 def bends(q: Place) -> bool:
-    """Whether the factors at an outside point are a polynomial in r on each side of it: a kink, which u takes where
-    no stencil straddles it on Uniform grids (Sites.affine)."""
+    """Whether the factors at an outside point are a polynomial in r on each side of it: a kink, which spoils only
+    the stencils that straddle it (spec 9.1)."""
     return not q.factor.lift and kinked(q.factor.alpha, q.factor.logs)
+
+
+def linear(f: Factor) -> bool:
+    """Whether factors are |xi|, a line on each side of their point: the kinks that range ends on Uniform grids leave
+    in u off their stencils. Higher powers vary faster than the steps resolve near their point (spec 9.1)."""
+    return f.alpha == 1 and not f.logs and not f.lift
 
 
 def spoils(q: Place, hull: tuple[int, int]) -> bool:

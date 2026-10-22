@@ -491,6 +491,25 @@ def test_kinks_at_r_0_stay_in_w_on_mapped_grids(t0, theta):
     assert np.abs(got[inside] - exact).max() < 1e-6
 
 
+def test_range_ends_keep_earlier_kinks_of_degree_above_1_on_uniform_grids():
+    """(y - r)^4 is a polynomial on the range, but near y it varies faster than the steps resolve. The grid start keeps
+    it in W, as mapped grids do, and the rule stays exact for polynomials (spec 9.1)."""
+    kernel = Kernel(Term(1.0, power(4, at=lambda y: y)), support="r < y")
+    got = apply(planned(kernel, GRID), poly(GRID.r))
+    for i, v in enumerate(GRID.r):
+        exact = quad(lambda r, v=v: (v - r) ** 4 * poly(r), 0, v)
+        assert abs(got[i] - exact) < 1e-14
+
+
+def test_grid_ends_guard_kinks_of_degree_above_1_beyond_them_on_uniform_grids():
+    """Kinks of degree 2 lie a step past each end of a Uniform grid. The ends hold them as guards, as they hold other
+    outside points, and the rule stays exact for polynomials (spec 9.1)."""
+    kernel = Kernel(Term(1.0, power(2, at=-0.05), power(2, at=1.05)))
+    got = apply(planned(kernel, GRID), poly(GRID.r))
+    exact = quad(lambda r: (r + 0.05) ** 2 * (r - 1.05) ** 2 * poly(r), 0, 1)
+    assert np.abs(got - exact).max() < 1e-14
+
+
 @pytest.mark.parametrize("length", [0.75, 1.5])
 def test_grid_ends_hold_kinks_on_mapped_grids_only_within_kink_reach(length):
     """ABEL's kink at r = 0 lies length kink reaches below the end of an Atomic grid. Within reach it bends u at the end
