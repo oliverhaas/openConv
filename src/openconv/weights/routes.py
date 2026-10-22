@@ -260,10 +260,10 @@ def converged(results: list[list[Mp]], i: int, size: Mp) -> bool:
 def head(own: Factor, rest: Sequence[Factor], end: Mp, sgn: int) -> list[Mp]:
     """int_0^end W x^l, l < COUNT, for W = sgn own rest, own at 0 and the rest behind it or off the axis.
 
-    One factor off the axis alone takes its closed form; else tanh-sinh, with the intervals graded towards the points
-    off the axis, and x = v^q or the finite part at alpha = -1 near 0 as in abel_plana.
+    One factor off the axis alone takes its closed form where its point lies over [0, end]; else tanh-sinh, graded
+    towards the points off the axis, and x = v^q or the finite part at alpha = -1 near 0 as in abel_plana.
     """
-    if own.trivial and len(rest) == 1 and rest[0].lift and not rest[0].logs:
+    if own.trivial and len(rest) == 1 and rest[0].lift and not rest[0].logs and 0 <= num(rest[0].at) <= end:
         return [sgn * x for x in lifted_integral(rest[0], end)]
     cuts = {CTX.zero, end}
     for f in (f for f in rest if f.lift):
@@ -297,7 +297,8 @@ def head(own: Factor, rest: Sequence[Factor], end: Mp, sgn: int) -> list[Mp]:
 
 
 def lifted_integral(f: Factor, end: Mp) -> list[Mp]:
-    """int_0^end x^l ((x - c)^2 + lam^2)^(alpha/2), l < COUNT: hypergeometric functions, then a recurrence in l."""
+    """int_0^end x^l ((x - c)^2 + lam^2)^(alpha/2), l < COUNT: hypergeometric functions, then a recurrence in l. For c
+    off [0, end] both ends lie on one side of c, and the difference of their values cancels digits."""
     c, lam, al = num(f.at), num(f.lift), num(f.alpha)
 
     def moments(b: Mp) -> list[Mp]:

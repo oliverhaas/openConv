@@ -270,13 +270,14 @@ def two_ends(lo, hi, w, w_lo, length):
     rule = CTX.fsum(w(x) * f(x) for x in range(1, length))
     rule += CTX.fsum(d * w(j) / w_lo(j) * f(j) for d, j in zip(d0, range(K), strict=True))
     rule += CTX.fsum(d * f(length + j) for d, j in zip(d1, range(1 - K, 1), strict=True))
-    return rule, CTX.quad(lambda x: w(x) * f(x), [0, length])
+    mid = w(CTX.mpf(length) / 2)  # mpmath's quad stops at an absolute error of eps, so it integrates w / w(mid)
+    return rule, mid * CTX.quad(lambda x: w(x) / mid * f(x), [0, length])
 
 
-def guarded(case):
+def guarded(case, far=None):
     """Range ends at 0 and 8 that hold the points beyond them (spec 9.1). "both": p = -1/2 and q = 17/2, the end at 0
-    first, leaving q in u; "right": q alone, the end at 8 first, then the end at 0 holds it too."""
-    length, p, q = 8, Factor(-HALF, -HALF), Factor(-HALF, 17 * HALF)
+    first, leaving q in u; "right": q or far alone, the end at 8 first, then the end at 0 holds it too."""
+    length, p, q = 8, Factor(-HALF, -HALF), far or Factor(-HALF, 17 * HALF)
     shift = Fraction(length)
     if case == "both":
         q = Factor(1, q.at)  # in u at the end at 0: (q - r) f is a polynomial there
@@ -292,6 +293,14 @@ def guarded(case):
 @pytest.mark.parametrize("case", ["both", "right"])
 def test_range_ends_that_hold_the_points_beyond_them_are_exact_for_polynomials(case):
     lo, hi, points, held, length = guarded(case)
+    rule, exact = two_ends(lo, hi, lambda x: value(points, CTX.mpf(x)), lambda x: value(held, CTX.mpf(x)), length)
+    assert abs(rule / exact - 1) < 1e-30
+
+
+@pytest.mark.parametrize("alpha", [-60])
+def test_range_ends_hold_a_pair_with_a_large_exponent_beyond_them(alpha):
+    """The right case of guarded with a pair 40 steps past the end at 8 and a step off the axis."""
+    lo, hi, points, held, length = guarded("right", Factor(alpha, 48, lift=1))
     rule, exact = two_ends(lo, hi, lambda x: value(points, CTX.mpf(x)), lambda x: value(held, CTX.mpf(x)), length)
     assert abs(rule / exact - 1) < 1e-30
 

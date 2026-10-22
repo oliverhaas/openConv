@@ -139,6 +139,17 @@ def test_complex_point_is_exact_for_polynomials(kind, lam, theta):
     assert np.max(np.abs(got[inside] - exact)) < 1e-13 * np.max(np.abs(exact))
 
 
+@pytest.mark.parametrize(("alpha", "gap"), [(-60, 40)])
+def test_a_pair_with_a_large_exponent_far_behind_the_start_is_exact_for_polynomials(alpha, gap):
+    """|r - z|^alpha for z gap steps behind the start and a step off the axis: the start holds the pair (spec 9.1), and
+    the far end leaves it in u, where it is negligible here."""
+    grid = grids.Uniform(h=1 / 32, n=81)  # a binary step keeps z exact, whose rounding |alpha| would amplify
+    z = complex(-gap, 1) * grid.h
+    got = apply(planned(Kernel(Term(1.0, power(alpha, at=z))), grid), poly(grid.r))
+    exact = quad(lambda r: abs(r - z) ** alpha * poly(r), 0, 0.05, 0.2, 0.5, grid.r[-1])
+    assert np.max(np.abs(got / exact - 1)) < 1e-14
+
+
 def test_complex_data_point_is_a_site_of_every_output():
     """The data factor at 0.4 +- 0.01 i takes a site at the node 0.4, the ends hold it (spec 8 and 10)."""
     kernel = Kernel(Term(lambda y, r: 1 + (y - r) ** 2))
