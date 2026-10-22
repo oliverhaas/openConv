@@ -1004,6 +1004,51 @@ def test_end_corrections_keep_their_digits_where_the_coefficient_times_a_factor_
     assert np.allclose(g[0] / 1e-300, g[1], rtol=1e-13, atol=0)
 
 
+@pytest.mark.parametrize(
+    ("factors", "h"),
+    [
+        (((-70, -1.0), (150, -2.0)), 2.0**-12),  # a far factor overflows, and so do the weights
+        (((110.5, -32.0),), 2.0**-10),  # the weights overflow, h^111.5 underflows
+        (((-200.5, -16.0),), 2.0**-14),  # the weights underflow, h^-199.5 overflows
+        (((25.5, -(2.0**-23)),), 2.0**-40),  # h^26.5 is subnormal
+        (((-27.5, -(2.0**-23)),), 2.0**-40),  # h^-26.5 overflows
+    ],
+)
+def test_end_corrections_keep_their_digits_where_the_weights_or_powers_of_h_leave_the_floats(factors, h):
+    """The weights and h^(1 + p) leave the floats, but their product, about the kernel, does not."""
+    grid = grids.Uniform(h=h, n=65)
+    kernel = Kernel(Term(1.0, *(power(a, at=s) for a, s in factors)))
+    exact = quad(lambda r: mp.fprod(abs(r - s) ** a for a, s in factors) * mp.exp(-(r**2)), 0, grid.r[-1])
+    g = apply(planned(kernel, grid), np.exp(-(grid.r**2)))
+    assert np.allclose(g, exact, rtol=1e-12, atol=0)
+
+
+def test_end_corrections_keep_their_digits_where_their_solved_weights_leave_the_floats():
+    """The range ends hold y of |r - y|^250.5, whose weights pass 10^308 from 17 steps on, while h^251.5 underflows."""
+    grid = grids.Uniform(h=1 / 32, n=33)
+    g = apply(planned(Kernel(Term(1.0, power(250.5, at=lambda y: y))), grid), np.ones(grid.n))
+    assert np.allclose(g, (grid.r**251.5 + (1 - grid.r) ** 251.5) / 251.5, rtol=1e-12, atol=0)
+
+
+def peak(size):
+    return Term(lambda y, r: size * np.exp(-((r - y) ** 2) - (r - 32) ** 2))
+
+
+@pytest.mark.parametrize(
+    "kernel",
+    [
+        Kernel(Term(1.7e308, power(-0.5, at=lambda y: y))),
+        Kernel(Term(1.0, power(-0.5, at=lambda y: y)), peak(1.7e308)),
+        Kernel(Term(1.0, power(-0.5, at=lambda y: y)), peak(3e307), peak(3e307)),
+    ],
+)
+def test_plans_refuse_a_kernel_that_overflows_with_its_weights(kernel):
+    """1.7e308 overflows times the weights at y and times h = 4 in the plain rule at r = y = 32, two terms of 3e307 in
+    their sum there."""
+    with pytest.raises(ValueError, match=r"times its weights overflows at y = .*: scale the kernel into the range"):
+        planned(kernel, grids.Uniform(h=4.0, n=17))
+
+
 def test_homogeneous_core_takes_value():
     """With value, the core is e^u value(1, e^u) = e^u (1 / e^u)^2 = e^(-u); the term 1 would give e^u."""
     kernel = Kernel(Term(1.0), value=lambda y, r: (y / r) ** 2, homogeneous=0)

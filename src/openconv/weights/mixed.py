@@ -4,16 +4,16 @@ on a stencil wider than their conditions, from moments of 40 digits solved at 80
 import math
 from typing import TYPE_CHECKING
 
-import numpy as np
-
 from openconv.weights.cache import moments
 from openconv.weights.routes import CTX, DPS, LOCK, Mp
 from openconv.weights.solve import mixed, quiet, rows, solver, targets
-from openconv.weights.tables import powers
+from openconv.weights.tables import powers, rounded
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
     from fractions import Fraction
+
+    import numpy as np
 
     from openconv.weights.problem import Factor, Problem
 
@@ -71,15 +71,10 @@ def weights(  # noqa: PLR0913
     settled: Sequence[Factor] = (),
     *,
     extra: int = 0,
-) -> dict[tuple[int, ...], np.ndarray]:
-    """The mixed weights rounded to double, one set per tuple p of powers of the logged factors, as tables.weights."""
-    sets = by_powers(problem, families, stencil, k, settled, extra=extra)
-    top = tuple(f.logs for f in problem.logged)
-    out = {}
-    for p in powers(problem):
-        c = math.prod(map(math.comb, top, p, strict=True))
-        out[p] = np.array([float(c * d) for d in sets[tuple(a - b for a, b in zip(top, p, strict=True))]])
-    return out
+) -> tuple[dict[tuple[int, ...], np.ndarray], int]:
+    """The mixed weights rounded to double as tables.scaled: one set per tuple p of powers of the logged factors, and
+    the power of 2 apart."""
+    return rounded(problem, by_powers(problem, families, stencil, k, settled, extra=extra))
 
 
 def needed(

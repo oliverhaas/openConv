@@ -232,15 +232,15 @@ class FoldedValue:
         return own, image
 
 
-def wide_product(first: np.ndarray, rest: Iterable[np.ndarray]) -> np.ndarray:
-    """first times each array of rest, with the binary exponents summed apart: no partial product leaves the floats, so
-    the product rounds as the plain one where that stays normal, and is 0 or inf only where its value is."""
+def wide_product(first: np.ndarray, rest: Iterable[np.ndarray], twos: np.ndarray | int = 0) -> np.ndarray:
+    """first times each array of rest and 2^twos, with the binary exponents summed apart: no partial product leaves the
+    floats, so the product rounds as the plain one where that stays normal, and is 0 or inf only where its value is."""
     with np.errstate(all="ignore"):
         m, e = np.frexp(first)
         for value in rest:
             fm, fe = np.frexp(value)
             m, e = m * fm, e + fe
-        return np.ldexp(m, e)
+        return np.ldexp(m, e + twos)
 
 
 def _apart(a: float, b: float) -> tuple[str, str]:

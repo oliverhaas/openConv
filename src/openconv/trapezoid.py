@@ -18,10 +18,11 @@ from openconv.backends import Curve, Layout, Points, Toeplitz
 from openconv.forms import Form
 from openconv.grids import Log, Uniform
 from openconv.kernels.sampled import Bound
-from openconv.kernels.terms import TINY, TOLERANCE, FoldedValue, Kernel, Power, Term, inside, wide_product
+from openconv.kernels.terms import BIG, TINY, TOLERANCE, FoldedValue, Kernel, Power, Term, inside, wide_product
 from openconv.meetings import constant
 from openconv.weights import COUNT, mixed, tables
 from openconv.weights.problem import MAX_LOG_SETS, MAX_LOGS, Earlier, Factor, Problem, check_convergent, summed, tied
+from openconv.weights.routes import CTX
 
 if TYPE_CHECKING:
     from collections.abc import Iterator, Sequence
@@ -1128,6 +1129,19 @@ class Sites:
             np.zeros(t.shape),
         )
 
+    def finite(self, corrections: sparse.csr_array) -> sparse.csr_array:
+        """C, refused where an entry is not finite: its factors are, so a product or a sum at a node leaves the
+        floats."""
+        bad = np.flatnonzero(~np.isfinite(corrections.data))
+        if bad.size:
+            i = int(np.searchsorted(corrections.indptr, bad[0], side="right")) - 1
+            y, r = self.y[i], self.grid.r[corrections.indices[bad[0]]]
+            raise ValueError(
+                f"the kernel times its weights overflows at y = {y:.6g}, r = {r:.6g}: scale the kernel into the range"
+                " of float64",
+            )
+        return corrections
+
     def not_finite(self, i: int, j: int, term: Term | None = None) -> ValueError:
         """The error for a value at output i and node j that is not finite, by its cause (spec Section 13). The image
         terms and the value of a folded kernel take it at -r, so their errors name that r and the kernel's own points
@@ -1303,13 +1317,15 @@ class Sites:
             _, i, j, index = min(bad, key=lambda b: b[0])
             raise self.not_finite(int(i), int(j), None if index is None else self.kernel.terms[index])
         rows, cols, vals = ([a] for a in self.limited)
-        solved: dict[tuple[object, ...], dict[tuple[int, ...], np.ndarray]] = {}
+        solved: dict[tuple[object, ...], tuple[dict[tuple[int, ...], np.ndarray], int]] = {}
         for (group, chunk), u in zip(chunks, smooth, strict=True):
-            sets = self.weights(group, chunk, solved)
+            sets, twos = self.weights(group, chunk, solved)
             _, i, j = entries([chunk])
+            m, e = step(h, 1 + group.p)
+            v = wide_product(np.full(u.shape, m), (self.logs(group, chunk, sets), u), e + np.reshape(twos, (-1, 1)))
             rows.append(i)
             cols.append(j)
-            vals.append((h ** (1 + group.p) * self.logs(group, chunk, sets) * u).ravel())
+            vals.append(v.ravel())
         if self.loud:
             self.messages.append(loudest(self.loud))
         for term, (i, j, share) in plain:
@@ -1322,10 +1338,13 @@ class Sites:
                 raise self.not_finite(int(i[bad][0]), int(j[bad][0]), term)
             rows.append(i)
             cols.append(j)
-            vals.append(h * share * v)
-        corrections = sparse.coo_array(
-            (np.concatenate(vals), (np.concatenate(rows), np.concatenate(cols))),
-            shape=(len(self.y), n),
+            with np.errstate(over="ignore"):
+                vals.append(h * share * v)
+        corrections = self.finite(
+            sparse.coo_array(
+                (np.concatenate(vals), (np.concatenate(rows), np.concatenate(cols))),
+                shape=(len(self.y), n),
+            ).tocsr(),
         )
         weights, everywhere = self.node_weights()
         pairs = np.array([(i, j) for i, left in enumerate(self.left) for j in sorted(left - everywhere)], int)
@@ -1349,16 +1368,16 @@ class Sites:
         )
         rest = [constant(p).real for p in self.extra if p.logs and p not in self.mixing]
         zeros = sorted({int(j) for a in rest for j in np.flatnonzero(self.sampled == a)} - self.void)
-        return Rule(points, corrections.tocsr(), tuple(sorted(self.void)), tuple(zeros))
+        return Rule(points, corrections, tuple(sorted(self.void)), tuple(zeros))
 
     def weights(
         self,
         group: Group,
         chunk: Chunk,
-        solved: dict[tuple[object, ...], dict[tuple[int, ...], np.ndarray]],
-    ) -> dict[tuple[int, ...], np.ndarray]:
-        """The weight sets of a chunk of sites: from rows for a family of problems, else once per problem and stencil,
-        mixed for an absorber (spec 9.4)."""
+        solved: dict[tuple[object, ...], tuple[dict[tuple[int, ...], np.ndarray], int]],
+    ) -> tuple[dict[tuple[int, ...], np.ndarray], np.ndarray | int]:
+        """The weight sets of a chunk of sites and their power of 2 apart: from rows for a family of problems, else once
+        per problem and stencil, mixed for an absorber (spec 9.4)."""
         if group.rows:
             return tables.batch(group.problem, chunk.gap, group.offsets, len(group.offsets))
         key = (group.problem.key, group.offsets, group.families, group.settled, group.extra)
@@ -1373,15 +1392,16 @@ class Sites:
                     extra=group.extra,
                 )
             else:
-                solved[key] = tables.weights(group.problem, group.offsets)
+                solved[key] = tables.scaled(group.problem, group.offsets)
         if group.families:  # each chunk, also one whose weights an earlier chunk solved
-            self.guard(group, chunk, solved[key])
+            self.guard(group, chunk, *solved[key])
         return solved[key]
 
-    def guard(self, group: Group, chunk: Chunk, sets: dict[tuple[int, ...], np.ndarray]) -> None:
+    def guard(self, group: Group, chunk: Chunk, sets: dict[tuple[int, ...], np.ndarray], twos: int) -> None:
         """Notes the absorbers of a chunk whose mixed weights pass GUARD: they take that many times the rounding of the
         samples (spec 9.4)."""
-        top = max(float(np.abs(w).max()) for w in sets.values())
+        with np.errstate(over="ignore"):
+            top = float(np.ldexp(max(np.abs(w).max() for w in sets.values()), twos))
         if top > mixed.GUARD:
             x = chunk.nodes[0, 0] - group.offsets[0] - float(group.problem.theta)  # the absorber, in steps
             r, y = float(self.grid.map.phi(np.asarray(self.grid.t0 + x * self.grid.h))), self.y[chunk.output[0]]
@@ -1644,6 +1664,16 @@ def split(site: Site) -> tuple[tuple[object, ...], list[complex]]:
     )
     logged = [tau[site.held[0].x + f.at, f.lift] for f in site.problem.logged]
     return shared, [q.tau for q in held] + logged + [p.at for p in site.loose if not callable(p.at)]
+
+
+def step(h: float, q: float) -> tuple[float, int]:
+    """h^q as m 2^e: in double where it is a normal float, else at 40 digits."""
+    with contextlib.suppress(OverflowError):
+        v = h**q
+        if TINY <= v <= BIG:
+            return math.frexp(v)
+    m, e = CTX.frexp(CTX.mpf(h) ** CTX.mpf(q))
+    return float(m), int(e)
 
 
 def entries(chunks: list[Chunk]) -> tuple[np.ndarray, np.ndarray, np.ndarray]:

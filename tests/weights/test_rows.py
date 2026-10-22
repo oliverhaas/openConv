@@ -269,8 +269,8 @@ def test_rows_at_once_match_the_rows_at_40_digits(family, theta):
     problems = [p for p in (make(n, theta) for n in GAPS) if tables.family(p) is not None]
     prefetch([q for p in problems for q in needed(p)])
     for k in (1, 6, 10, 19):
-        got = tables.batch(problems[0], np.array([float(tables.gap(p)) for p in problems]), tuple(stencil(k)), k)
+        got, twos = tables.batch(problems[0], np.array([float(tables.gap(p)) for p in problems]), tuple(stencil(k)), k)
         for number, p in enumerate(problems):
             want = weights(p, stencil(k), k)
             unit = max(abs(float(value(far_points(p), CTX.zero))), *(np.abs(w).max() for w in want.values()))
-            assert max(np.abs(got[w][number] - want[w]).max() for w in want) / unit < 1e-14
+            assert max(np.abs(np.ldexp(got[w][number], twos[number]) - want[w]).max() for w in want) / unit < 1e-14

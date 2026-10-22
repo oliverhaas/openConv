@@ -25,6 +25,7 @@ DEGREE = 5
 FIRST_ROW_GAP = 32  # times c: tables in n run up to n = 32 c - 1
 FOLD_GAP = 12  # a grid end whose points all lie this many steps away or more on its summed side folds their series
 FOLD_TERMS = 40  # the terms fall like (m + r)! / (2 pi rho)^(m + r): 2e-21 of the weights at rho = 12, k = 19
+TINY, BIG = np.finfo(float).tiny, np.finfo(float).max  # the normal floats
 _ROWS: dict[tuple[str, tuple[int, ...], int], list[list[Mp]]] = {}
 _FLOAT_ROWS: dict[tuple[str, tuple[int, ...], int], np.ndarray] = {}
 _BASES: dict[tuple[Fraction, int, tuple[int, ...], int], list[list[Mp]]] = {}
@@ -150,29 +151,57 @@ def float_rows(problem: Problem, stencil: tuple[int, ...], k: int) -> np.ndarray
     return _FLOAT_ROWS[key]
 
 
-def batch(problem: Problem, gaps: np.ndarray, stencil: tuple[int, ...], k: int) -> dict[tuple[int, ...], np.ndarray]:
+def normal(x: np.ndarray) -> np.ndarray:
+    """Where x is a normal float."""
+    return (np.abs(x) >= TINY) & (np.abs(x) <= BIG)
+
+
+def sizes(far: Sequence[Factor], shape: Fraction, gaps: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """scale() of the members at the gaps as m 2^e: in double where each factor and partial product stays normal, else
+    at 40 digits."""
+    m, wide = np.ones(len(gaps)), np.zeros(len(gaps), bool)
+    with np.errstate(over="ignore", under="ignore", invalid="ignore"):
+        for f in far:
+            ratio = float(f.at / shape)
+            factor = np.abs(ratio * gaps) ** float(f.alpha) * (-np.sign(ratio) if f.odd else 1.0)
+            m = m * factor
+            wide |= ~normal(factor) | ~normal(m)
+    e = np.zeros(len(gaps), int)
+    for g in np.flatnonzero(wide):
+        member = [replace(f, at=f.at * Fraction(gaps[g]) / shape, logs=0) for f in far]
+        mantissa, e[g] = CTX.frexp(value(member, CTX.zero))
+        m[g] = float(mantissa)
+    return m, e
+
+
+def batch(
+    problem: Problem,
+    gaps: np.ndarray,
+    stencil: tuple[int, ...],
+    k: int,
+) -> tuple[dict[tuple[int, ...], np.ndarray], np.ndarray]:
     """weights() of the members of the family of problem at the gaps, all at once: the rows rounded to double and
-    interpolated in double, an array (gap, stencil node) per tuple of log powers (spec Section 9.3)."""
+    interpolated in double, an array (gap, stencil node) per tuple of log powers, times 2^twos per gap (spec 9.3)."""
     shape = gap(problem)
     nodes = np.arange(DEGREE + 1)
-    sets = {}
+    sets, twos = {}, {}
     for p in powers(problem):
         q = problem.reduced(p)
         far = far_points(q)
         if not far:  # the far factors lost their logs and are gone: the same weights at every gap
             sets[p] = np.tile([float(w) for w in solve(moments(q), stencil, problem.theta, k)], (len(gaps), 1))
+            twos[p] = np.zeros(len(gaps), int)
             continue
         x = 1 / (float(gap(q) / shape) * gaps)  # the rows of q, in its own gap: wider where a far log alone is gone
         c = spacing(q)
         start = np.clip(np.floor(REFERENCE * c * x).astype(int) - 2, 0, ROWS - 1 - DEGREE)
         t = REFERENCE * c * x - start
         basis = np.stack([np.prod([(t - b) / (a - b) for b in nodes if b != a], axis=0) for a in nodes], axis=1)
-        size = np.ones(len(gaps))
-        for f in far:
-            ratio = float(f.at / shape)
-            size = size * np.abs(ratio * gaps) ** float(f.alpha) * (-np.sign(ratio) if f.odd else 1.0)
+        size, twos[p] = sizes(far, shape, gaps)
         rows = float_rows(q, stencil, k)[start[:, None] + nodes]
         sets[p] = size[:, None] * np.einsum("gn,gns->gs", basis, rows)
+    common = np.max(list(twos.values()), axis=0)
+    sets = {p: np.ldexp(w, (twos[p] - common)[:, None]) for p, w in sets.items()}
     shift = [np.log(abs(float(f.at / shape)) * gaps) if f.at else None for f in problem.logged]
     out = {}
     for p in sets:
@@ -183,10 +212,11 @@ def batch(problem: Problem, gaps: np.ndarray, stencil: tuple[int, ...], k: int) 
             total = total + np.reshape(c, (-1, 1)) * sets[j]
         out[p] = total
     top = tuple(f.logs for f in problem.logged)
-    return {
+    sets = {
         p: math.prod(map(math.comb, top, p, strict=True)) * out[tuple(a - b for a, b in zip(top, p, strict=True))]
         for p in powers(problem)
     }
+    return sets, common
 
 
 def folds(problem: Problem) -> bool:
@@ -275,17 +305,34 @@ def by_powers(problem: Problem, stencil: tuple[int, ...], k: int) -> dict[tuple[
     return to_unit_one(problem, out) if has_rows(problem) else out
 
 
+def rounded(problem: Problem, sets: dict[tuple[int, ...], list[Mp]]) -> tuple[dict[tuple[int, ...], np.ndarray], int]:
+    """The sets by powers times their binomials, rounded to double as set 2^twos: twos is 0 where every weight is a
+    normal float, else the binary exponent of the largest, so that no weight leaves the floats for its far factors."""
+    top = tuple(f.logs for f in problem.logged)
+    out = {}
+    for p in powers(problem):
+        c = math.prod(map(math.comb, top, p, strict=True))
+        out[p] = [c * d for d in sets[tuple(a - b for a, b in zip(top, p, strict=True))]]
+    found = [abs(d) for w in out.values() for d in w if d]
+    twos = 0 if all(TINY <= d <= BIG for d in found) else max(int(CTX.frexp(d)[1]) for d in found)
+    return {p: np.array([float(CTX.ldexp(d, -twos)) for d in w]) for p, w in out.items()}, twos
+
+
+def scaled(
+    problem: Problem,
+    stencil: Sequence[int],
+    k: int | None = None,
+) -> tuple[dict[tuple[int, ...], np.ndarray], int]:
+    """weights() as sets and a power of 2 apart: the weights are set 2^twos."""
+    stencil = tuple(int(j) for j in stencil)
+    return rounded(problem, by_powers(problem, stencil, len(stencil) if k is None else k))
+
+
 def weights(problem: Problem, stencil: Sequence[int], k: int | None = None) -> dict[tuple[int, ...], np.ndarray]:
     """The weights rounded to double, one set per tuple p of powers of the logged factors (spec Section 9.1).
 
     The planner adds prod_c ell_c^p_c set[p], with ell_c = log(h |r - sigma_c| / |t - tau_c|) per node (Section 10).
     """
-    stencil = tuple(int(j) for j in stencil)
-    k = len(stencil) if k is None else k
-    sets = by_powers(problem, stencil, k)
-    top = tuple(f.logs for f in problem.logged)
-    out = {}
-    for p in powers(problem):
-        c = math.prod(map(math.comb, top, p, strict=True))
-        out[p] = np.array([float(c * d) for d in sets[tuple(a - b for a, b in zip(top, p, strict=True))]])
-    return out
+    sets, twos = scaled(problem, stencil, k)
+    with np.errstate(over="ignore", under="ignore"):
+        return {p: np.ldexp(w, twos) for p, w in sets.items()}
