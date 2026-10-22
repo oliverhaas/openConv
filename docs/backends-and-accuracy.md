@@ -80,8 +80,10 @@ $\varepsilon \sum_j |K_{ij} f_j|$, plus the rounding of the points of the kernel
 ten times the machine epsilon. The dense backend and the corrections meet it by construction. The FMM takes its $p$ from
 it, 5 at $10^{-4}$, 10 at $10^{-8}$ and 19 at the default, and keeps every output within about ten times the goal, also
 in the tails of kernels that decay exponentially. `eps` also sets how far the corrections at the grid ends look for the
-points of the kernel: 163 steps at the default order and `eps`, 55 at order 10. The error of the corrections at order
-$k$ usually decides the accuracy, so a larger `eps` gains little.
+points of the kernel in the range: 163 steps at the default order and `eps`, 55 at order 10. They hold a point
+beyond the other end of the range only within their stencils, and in $u$ it costs order $k + 1$ there
+([the math](math.md#sites-with-several-points)). The error of the corrections at order $k$ usually decides the
+accuracy, so a larger `eps` gains little.
 
 ## The error estimate
 

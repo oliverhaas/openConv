@@ -139,7 +139,12 @@ complex points $\lambda$ steps from the axis changes the result by about $2 e^{-
 grids, where the pairs move with the output, a site leaves the pairs farther than $\ln(2/\varepsilon)/(2\pi)$ steps in
 $u$, 5.5 at the default `eps`, and a range end holds more. A real point $\rho$ steps from a range end changes the result
 in $u$ by at most $C_k (\rho - (k - 1)/2)^{-(k + 1)}$ of the sum of the magnitudes of the terms, the order of a regular
-end, so a range end holds the points within 163 steps at the default order and `eps`, and within 55 at order 10.
+end, so a range end holds the points of its range within 163 steps at the default order and `eps`, and within 55 at
+order 10. It holds the points beyond the other end of the range, such as $-y$ of Abel's kernel at the far end, only
+within its stencil, as openAbel does, since their moments would depend on two gaps. In $u$ they cost order $k + 1$
+there: $\lvert r + 0.3 \rvert^{-2}$ with data of degree 5 on Uniform grids from $r = 0$ with $h = 0.025$, at order 6,
+misses by $4.9 \times 10^{-11}$ of the largest output on 41 nodes, where the far end lies 52 steps from the point,
+and by $1.1 \times 10^{-15}$ on 161 nodes.
 
 ## Computing the moments
 
