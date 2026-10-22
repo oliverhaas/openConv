@@ -194,6 +194,7 @@ FOLDED = {
 @pytest.mark.parametrize("problem", FOLDED.values(), ids=FOLDED.keys())
 def test_a_grid_end_after_far_complex_points_folds_their_series(problem):
     """The Taylor series of the earlier factors summed term by term beyond the end, against the moments (spec 9.3)."""
+    assert tables.folds(problem)
     z = compute(problem)
     for k in (1, 2, 6, 10, 19):
         stencil = tuple(range(k)) if problem.sides == (1,) else tuple(range(1 - k, 1))
@@ -214,6 +215,23 @@ def test_a_grid_end_that_folds_needs_no_moments(tmp_path, monkeypatch):
     problem = FOLDED["Lorentzian at the fold gap"]
     assert needed(problem) == []
     weights(problem, range(6))
+
+
+@pytest.mark.parametrize(
+    "problem",
+    [
+        after(0, Factor(-10, 12, lift=Fraction(1, 10**4))),
+        Problem(Factor(0), 0, (1,), outside=(Factor(-30, 0, lift=12),)),
+    ],
+    ids=["exponent -10", "exponent -30 over the end"],
+)
+def test_a_grid_end_after_steep_complex_points_matches_the_solved_weights(problem):
+    """Points 12 steps away whose series falls too slowly to fold at k = 19: the weights come from the moments (spec
+    9.3)."""
+    stencil = tuple(range(19))
+    got = by_powers(problem, stencil, 19)[()]
+    direct = solve(compute(problem), stencil, problem.theta, 19)
+    assert max(abs(a - b) for a, b in zip(got, direct, strict=True)) / max(abs(d) for d in direct) < 1e-20
 
 
 def poisson(m, at, lift, theta, terms=40):

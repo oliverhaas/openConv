@@ -23,8 +23,9 @@ ROWS = 35  # rows at x = 1/n = i/(1024 c), i = 0, ..., 34, with c from spacing()
 REFERENCE = 1024
 DEGREE = 5
 FIRST_ROW_GAP = 32  # times c: tables in n run up to n = 32 c - 1
-FOLD_GAP = 12  # a grid end whose points all lie this many steps away or more on its summed side folds their series
-FOLD_TERMS = 40  # the terms fall like (m + r)! / (2 pi rho)^(m + r): 2e-21 of the weights at rho = 12, k = 19
+FOLD_GAP = 12  # the least distance of the points whose series a grid end folds, on its summed side or above it
+FOLD_TERMS = 40  # Lorentzian terms fall like (m + r)! / (2 pi rho)^(m + r): 2e-21 of the weights at rho = 12, k = 19
+FOLD_DIGITS = 25  # the fall of the majorant to term FOLD_TERMS that folds: the weights at k = 19 then keep 1e-20
 TINY, BIG = np.finfo(float).tiny, np.finfo(float).max  # the normal floats
 _ROWS: dict[tuple[str, tuple[int, ...], int], list[list[Mp]]] = {}
 _FLOAT_ROWS: dict[tuple[str, tuple[int, ...], int], np.ndarray] = {}
@@ -221,11 +222,30 @@ def batch(
 
 def folds(problem: Problem) -> bool:
     """Whether a grid end that holds complex points takes the folded series: every point it holds lies on its summed
-    side or straight above it, at least FOLD_GAP steps away."""
+    side or straight above it, at least FOLD_GAP steps away, and the series falls by FOLD_DIGITS to term FOLD_TERMS."""
     if problem.kind != "boundary" or not any(f.lift for f in problem.product):
         return False
     s = -problem.sides[0]
-    return all(-s * f.at >= 0 and math.hypot(-s * f.at, f.lift) >= FOLD_GAP for f in problem.product)
+    if any(-s * f.at < 0 for f in problem.product):
+        return False
+    rho = [math.hypot(-s * f.at, f.lift) for f in problem.product]
+    return min(rho) >= FOLD_GAP and fall(problem.product, rho) >= FOLD_DIGITS
+
+
+def fall(factors: Sequence[Factor], rho: Sequence[float]) -> float:
+    """Digits from the first term of the folded series to term FOLD_TERMS of its majorant: prod (1 - t/rho)^-|alpha|
+    (|log(rho / unit)| - log(1 - t/rho))^logs of the factors, times r! / (2 pi)^r of the sums of x^r beyond the end."""
+    near, count = min(rho), FOLD_TERMS + 1
+    c, first = [1.0] + [0.0] * FOLD_TERMS, 1.0
+    for f, r in zip(factors, rho, strict=True):
+        x, a = near / r, abs(float(f.alpha))
+        p = np.cumprod([1.0, *((a + i - 1) / i * x for i in range(1, count))])
+        log = abs(math.log(r / f.unit))
+        for _ in range(f.logs):
+            p = np.convolve(p, [log, *(x**i / i for i in range(1, count))])[:count]
+        c, first = np.convolve(c, p)[:count], first * log**f.logs
+    tail = math.lgamma(count) - FOLD_TERMS * math.log(2 * math.pi * near)
+    return math.log10(first) - math.log10(c[-1]) - tail / math.log(10) if first else 0.0
 
 
 def bases(theta: Fraction, s: int, stencil: tuple[int, ...], k: int) -> list[list[Mp]]:
