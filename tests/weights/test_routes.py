@@ -165,6 +165,16 @@ def test_one_side_holds_a_point_off_the_axis_far_below_1():
     assert relative(got, reference) < 1e-36
 
 
+@pytest.mark.parametrize("alpha", [-100, -200])
+def test_one_side_matches_abel_plana_behind_a_pair_of_a_large_exponent(alpha):
+    """A pair 33 steps behind the first node and a step off the axis: the Euler-Maclaurin series starts where its
+    smallest term falls below 10^-dps for a factor this steep (spec 9.2)."""
+    c, half = num(-33), num(alpha) / 2
+    reference = abel_plana(lambda x: ((x - c) ** 2 + 1) ** half, first_node(Fraction(0), 1), Fraction(0))
+    problem = Problem(Factor(0), 0, (1,), outside=(Factor(alpha, -33, lift=1),))
+    assert relative(compute(problem), reference) < 1e-36
+
+
 def test_the_finite_part_holds_a_factor_far_below_1():
     """At alpha = -1, head's integral near 0 by the size of the factor there, 2e-48."""
     got = routes.head(Factor(-1), [Factor(-100, -3)], num(2), 1)

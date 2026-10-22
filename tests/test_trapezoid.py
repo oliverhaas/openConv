@@ -139,7 +139,7 @@ def test_complex_point_is_exact_for_polynomials(kind, lam, theta):
     assert np.max(np.abs(got[inside] - exact)) < 1e-13 * np.max(np.abs(exact))
 
 
-@pytest.mark.parametrize(("alpha", "gap"), [(-60, 40)])
+@pytest.mark.parametrize(("alpha", "gap"), [(-60, 40), (-100, 33), (-200, 33)])
 def test_a_pair_with_a_large_exponent_far_behind_the_start_is_exact_for_polynomials(alpha, gap):
     """|r - z|^alpha for z gap steps behind the start and a step off the axis: the start holds the pair (spec 9.1), and
     the far end leaves it in u, where it is negligible here."""

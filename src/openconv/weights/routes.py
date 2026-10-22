@@ -326,18 +326,29 @@ def lifted_integral(f: Factor, end: Mp) -> list[Mp]:
     return [CTX.fsum(math.comb(m, i) * c ** (m - i) * (top[i] - bottom[i]) for i in range(m + 1)) for m in range(COUNT)]
 
 
+def em_reach(growth: float) -> float:
+    """Steps from the nearest point past which the smallest Euler-Maclaurin term is below 10^-dps of w, for negative
+    exponents adding up to -growth: N - A - A log(N / A) = dps log(10), N = 2 pi steps, A = growth."""
+    target = CTX.dps * math.log(10)
+    n = target + growth + math.sqrt(2 * growth * target)
+    if growth:
+        for _ in range(8):
+            n -= (n - growth - growth * math.log(n / growth) - target) / (1 - growth / n)
+    return n / (2 * math.pi) + 2
+
+
 def euler_maclaurin(own: Factor, far: Sequence[tuple[Fraction, Factor]], a: Fraction, sgn: int) -> list[Mp]:
     """T_l, l < COUNT, of sgn x^alpha (log x)^logs prod F_d(x) x^l over the nodes x = a + i: the nodes up to X, the
     Euler-Maclaurin series beyond, less the integral up to X. X lies far enough from every point for 10^-dps."""
     own = replace(own, at=Fraction(0), odd=False)
     rest = [replace(f, at=-d, odd=False) for d, f in far if not f.trivial]
     local = rest if own.trivial else [own, *rest]
-    reach = CTX.dps * math.log(10) / (2 * math.pi) + 2
+    growth = float(sum(max(0, -f.alpha) for f in local))
+    reach = em_reach(growth)
     start = max([0 if own.trivial else reach] + [reach + float(f.at) for f in rest])
     nodes = max(0, math.ceil(start - a))
     x0 = num(a + nodes)
-    rho = min(CTX.hypot(x0 - num(f.at), num(f.lift)) for f in local)
-    terms = int(math.pi * min(float(rho), reach)) + 1  # past reach the terms fall below eps sooner
+    terms = int(math.pi * reach - growth / 2) + 1  # k of the smallest term at that distance: 2 k = 2 pi reach - growth
     w = [CTX.mpf(sgn)] + [CTX.zero] * (2 * terms + COUNT)
     for f in local:
         w = product(w, [size(f, x0 - num(f.at)) * x for x in expansion(f, x0 - num(f.at), len(w))], len(w))

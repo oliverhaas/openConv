@@ -297,7 +297,7 @@ def test_range_ends_that_hold_the_points_beyond_them_are_exact_for_polynomials(c
     assert abs(rule / exact - 1) < 1e-30
 
 
-@pytest.mark.parametrize("alpha", [-60])
+@pytest.mark.parametrize("alpha", [-60, -100])
 def test_range_ends_hold_a_pair_with_a_large_exponent_beyond_them(alpha):
     """The right case of guarded with a pair 40 steps past the end at 8 and a step off the axis."""
     lo, hi, points, held, length = guarded("right", Factor(alpha, 48, lift=1))
