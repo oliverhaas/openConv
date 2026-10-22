@@ -4,7 +4,7 @@ import math
 from collections.abc import Callable
 from dataclasses import Field, dataclass, field, replace
 from functools import cached_property
-from typing import Any, ClassVar, Self
+from typing import TYPE_CHECKING, Any, ClassVar, Self
 
 import numpy as np
 from scipy.special import exprel
@@ -140,10 +140,16 @@ class Grid:
     """n nodes t_j = t0 + j h and their points r_j = phi(t_j) (spec Section 7)."""
 
     __dataclass_fields__: ClassVar[dict[str, Field[Any]]]
-    h: float
-    n: int
-    t0: float
-    map: Map
+    if TYPE_CHECKING:  # read-only, as the grids are frozen dataclasses
+
+        @property
+        def h(self) -> float: ...
+        @property
+        def n(self) -> int: ...
+        @property
+        def t0(self) -> float: ...
+        @property
+        def map(self) -> Map: ...
 
     @cached_property
     def t(self) -> np.ndarray:
