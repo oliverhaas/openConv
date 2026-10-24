@@ -17,7 +17,7 @@ from scipy.special import gammaln, kve
 from openconv import limits
 from openconv.backends import Curve, Layout, Points, Toeplitz
 from openconv.forms import Form
-from openconv.grids import Log, Uniform
+from openconv.grids import Log, Sinh, Uniform
 from openconv.kernels.sampled import Bound
 from openconv.kernels.terms import BIG, TINY, TOLERANCE, FoldedValue, Kernel, Power, Term, inside, wide_product
 from openconv.meetings import constant
@@ -1541,15 +1541,23 @@ class Sites:
 
     def smaller(self, parts: np.ndarray) -> str:
         """What makes the terms smaller, from their values at the nodes of an output. Under parity, where the kernel's
-        own terms stay within MAX_GROWTH of their sum, its image cancels it there (spec 7)."""
+        terms and its image's terms each stay within MAX_GROWTH of their sum, the image cancels the kernel (spec 7)."""
         if self.images is not None:
-            own = parts[: self.images]
             with np.errstate(all="ignore"):
-                if np.max(np.sum(np.abs(own), axis=0)) <= MAX_GROWTH * np.max(np.abs(np.sum(own, axis=0))):
-                    return (
-                        "parity adds the kernel at -r, which cancels it here; on a Uniform or Sinh grid that starts at"
-                        " r = 0 or half a step past it, parity sums over the full line instead"
-                    )
+                apart = [
+                    np.max(np.sum(np.abs(side), axis=0)) <= MAX_GROWTH * np.max(np.abs(np.sum(side, axis=0)))
+                    for side in (parts[: self.images], parts[self.images :])
+                ]
+            if all(apart):
+                grid = (
+                    "a grid"
+                    if isinstance(self.grid, (Uniform, Sinh))
+                    else f"a Uniform or Sinh grid in place of this {type(self.grid).__name__} grid,"
+                )
+                return (
+                    "parity adds the kernel at -r, which cancels it here; parity sums over the full line instead on"
+                    f" {grid} from r = 0 or half a step past it"
+                )
         if self.kernel.homogeneous is not None and any(p.logs for t in self.kernel.terms for p in t.factors):
             return (
                 "the kernel is homogeneous, so units in which the grid ends near r = 1 make its log terms smaller, or a"

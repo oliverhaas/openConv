@@ -446,11 +446,29 @@ def test_the_fold_points_to_the_full_line_where_the_image_cancels_the_kernel(ker
     with pytest.raises(
         ValueError,
         match=(
-            rf"at y = {y} the terms reach .*: parity adds the kernel at -r, which cancels it here; on a Uniform or"
-            r" Sinh grid that starts at r = 0 or half a step past it, parity sums over the full line instead$"
+            rf"(?m)at y = {y} the terms reach .*: parity adds the kernel at -r, which cancels it here; parity sums over the"
+            r" full line instead on a Uniform or Sinh grid in place of this Log grid, from r = 0 or half a step past it$"
         ),
     ):
         oc.Conv(kernel, LOG, parity=NAMES[sign])
+
+
+@pytest.mark.filterwarnings("ignore:the accuracy tests of")  # kernels on grids outside their accuracy tests
+@pytest.mark.parametrize(
+    ("kernel", "grid", "y"),
+    [
+        (oc.kernels.exponential(1.0), oc.grids.Log(r0=R0, h=1 / 32, n=250), r"2\.25015"),
+        (oc.kernels.exponential(4.0), oc.grids.Atomic(r0=0.1, h=1 / 16, n=40), r"0\.1117"),
+    ],
+    ids=["log", "atomic"],
+)
+def test_the_fold_blames_no_cancellation_where_the_image_grows_by_itself(kernel, grid, y):
+    """The even image e^{-kappa (r + y)} cancels nothing, but its terms cosh and sinh grow past it (spec 7)."""
+    with pytest.raises(
+        ValueError,
+        match=rf"(?m)at y = {y} the terms reach .*: a finer grid or a lower order makes the terms smaller$",
+    ):
+        oc.Conv(kernel, grid, parity="even")
 
 
 def overflowing_below_0(_y, r):
