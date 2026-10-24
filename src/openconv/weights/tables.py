@@ -3,6 +3,7 @@ set by the far factors, or at a grid end after far complex points from a folded 
 
 import itertools
 import math
+import operator
 from dataclasses import replace
 from fractions import Fraction
 from functools import partial, reduce
@@ -344,7 +345,7 @@ def scaled(
     k: int | None = None,
 ) -> tuple[dict[tuple[int, ...], np.ndarray], int]:
     """weights() as sets and a power of 2 apart: the weights are set 2^twos."""
-    stencil = tuple(int(j) for j in stencil)
+    stencil = tuple(operator.index(j) for j in stencil)
     return rounded(problem, by_powers(problem, stencil, len(stencil) if k is None else k))
 
 

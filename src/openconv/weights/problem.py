@@ -2,6 +2,7 @@
 
 import functools
 import hashlib
+import operator
 from dataclasses import dataclass
 from fractions import Fraction
 from functools import cached_property
@@ -33,7 +34,11 @@ def exact(x: object) -> Fraction:
     if isinstance(x, Rational):
         return Fraction(int(x.numerator), int(x.denominator))
     if isinstance(x, Real):
-        return Fraction(float(x))
+        ratio = getattr(x, "as_integer_ratio", None)  # exact for long doubles and mpf too, which float() rounds
+        try:
+            return Fraction(*ratio()) if ratio else Fraction(float(x))
+        except OverflowError, ValueError:
+            raise ValueError(f"expected a finite real number, got {x}") from None
     raise TypeError(f"expected a real number, got {type(x).__name__}")
 
 
@@ -163,7 +168,7 @@ class Earlier:
         problem: Problem | None = None,
         carried: bool = False,
     ) -> None:
-        stencil = tuple(int(j) for j in stencil)
+        stencil = tuple(operator.index(j) for j in stencil)
         k = k or len(stencil)
         if not 1 <= k <= len(stencil) or len(set(stencil)) != len(stencil):
             raise ValueError(f"an earlier site needs 1 <= k <= {len(stencil)} distinct stencil nodes, got k = {k}")

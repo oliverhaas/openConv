@@ -5,7 +5,7 @@ from fractions import Fraction
 import numpy as np
 import pytest
 
-from openconv.weights import Earlier, Factor, Problem
+from openconv.weights import Earlier, Factor, Problem, weights
 
 HALF = Fraction(1, 2)
 EARLIER = (Earlier(Factor(-HALF, -3), (1, -1), [0]),)
@@ -33,6 +33,17 @@ def test_factor_takes_real_exponents_only(alpha, error):
 def test_factor_takes_log_powers_from_0_to_10(logs):
     with pytest.raises(ValueError, match="logs must be an integer from 0 to 10"):
         Factor(0, logs=logs)
+
+
+@pytest.mark.parametrize("alpha", [float("inf"), float("nan"), np.longdouble("inf")])
+def test_factor_takes_finite_exponents_only(alpha):
+    with pytest.raises(ValueError, match="finite"):
+        Factor(alpha)
+
+
+@pytest.mark.skipif(np.finfo(np.longdouble).nmant <= np.finfo(float).nmant, reason="long double is double here")
+def test_a_long_double_exponent_keeps_its_digits():
+    assert abs(Factor(np.longdouble(1) / 3).alpha - Fraction(1, 3)) < Fraction(1, 2**62)
 
 
 def test_a_log_takes_a_positive_unit_which_is_1_without_logs():
@@ -130,6 +141,17 @@ def test_an_earlier_site_takes_complex_points_off_the_axis_only():
 def test_earlier_site_needs_distinct_nodes_and_k_within_them(stencil, k):
     with pytest.raises(ValueError, match="distinct stencil nodes"):
         Earlier(Factor(-HALF, -3), (1, -1), stencil, k)
+
+
+@pytest.mark.parametrize(
+    "build",
+    [lambda s: Earlier(Factor(-HALF, -3), (1,), s), lambda s: weights(Problem(Factor(-HALF)), s)],
+    ids=["earlier site", "weights"],
+)
+@pytest.mark.parametrize("stencil", [[0, 1, 2.5], [0, 1.9, 2]])
+def test_stencils_take_integer_nodes_only(build, stencil):
+    with pytest.raises(TypeError, match="integer"):
+        build(stencil)
 
 
 def test_outside_factors_at_the_site_merge_into_its_own():
