@@ -26,6 +26,7 @@ from openconv.trapezoid import EPS, Sites, exact_shift, toeplitz_power
 MAX_ORDER = 19
 MACHINE = float(np.finfo(float).eps)
 MAX_EPS = 1e-2
+BIG = float(np.finfo(float).max)
 SAMPLES = (9, 11)  # the outputs and grid points on which the flags are checked (spec Section 13)
 
 
@@ -255,7 +256,10 @@ def _fit(kernel: Fitted, grid: Grid, theta: float, order: int, eps: float, *, fo
             " leaves undefined. Declare the kernel with Kernel and Term instead",
         )
     start, width = fmm.root(Layout(grid.t0, grid.h, theta), grid.n, fmm.order(eps))
-    lo, hi = (float(x) for x in grid.map.phi(np.array([start, start + width])))
+    with np.errstate(over="ignore"):
+        lo, hi = (float(x) for x in grid.map.phi(np.array([start, start + width])))
+    # no node lies past the floats, and the FMM sums the pairs whose samples are not finite directly
+    lo, hi = max(lo, -BIG), min(hi, BIG)
     return kernel.fit(grid.r, (-hi, hi) if folded else (lo, hi), order)
 
 

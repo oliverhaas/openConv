@@ -161,10 +161,10 @@ def interpolation(panels: Panels, step: float) -> float:
     """The largest error of the panels interpolated on six samples a step apart, halfway between the middle two,
     relative to their largest value: the panels at every half step, each predicted from its neighbours."""
     lo, half = float(panels.edges[0]), step / 2
-    count = int((float(panels.edges[-1]) - lo) / half) + 1
+    count = int(float(panels.edges[-1]) / half - lo / half) + 1  # in halves: edges near the largest float
     worst = top = 0.0
     for start in range(0, count, CHUNK):
-        w = panels(lo + half * np.arange(max(start - 5, 0), min(start + CHUNK + 5, count)))
+        w = panels((lo / half + np.arange(max(start - 5, 0), min(start + CHUNK + 5, count))) * half)
         top = max(top, float(np.abs(w).max()))
         if len(w) > SPAN:
             p = (3 * (w[:-10] + w[10:]) - 25 * (w[2:-8] + w[8:-2]) + 150 * (w[4:-6] + w[6:-4])) / 256

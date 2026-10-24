@@ -261,7 +261,7 @@ def test_homogeneous_fitted_needs_a_log_grid():
         (
             Fitted(lambda x: np.exp(-(x**2)), difference=True),
             oc.grids.Uniform(h=6e306, n=30, start=-8.9e307),
-            "the offsets x that the plan takes reach inf, beyond float64",
+            "the offsets x that the plan takes reach inf, beyond float64: take units of r",
         ),
         (
             Fitted(lambda x: np.exp(-(x**2)), homogeneous=0),
@@ -305,6 +305,36 @@ def test_fit_stops_at_max_panels(monkeypatch):
     monkeypatch.setattr(fitted, "MAX_PANELS", 20)
     with pytest.raises(ValueError, match="the fit of s needs more than MAX_PANELS = 20 panels"):
         oc.Conv(Fitted(lambda x: np.cos(100 * x), difference=True), UNIFORM)
+
+
+@pytest.mark.filterwarnings("error::RuntimeWarning")
+def test_offsets_near_the_largest_float_fit_as_at_unit_scale():
+    """The midpoints of panels out to 1.5e308 passed the largest float, and the fit read s at nan."""
+    got = [
+        oc.Conv(
+            Fitted(lambda x, scale=scale: np.exp(-((x / (1e7 * scale)) ** 2)), difference=True),
+            oc.grids.Uniform(h=1.5e5 * scale, n=1000, start=-7.4e7 * scale),
+            backend="dense",
+        ).execute(np.ones(1000))
+        / scale
+        for scale in (1.0, 1e300)
+    ]
+    assert np.max(np.abs(got[1] - got[0])) / np.max(np.abs(got[0])) < 1e-14
+
+
+def test_a_log_grid_whose_root_box_passes_the_floats_plans():
+    """Nodes from 1e-250 to 5e53, 699 steps in log r: the FMM's root box ends at e^716 r0, past the floats. The first
+    half of the grid holds every pair that the kernel does not round to 0 at the outputs compared."""
+    kernel = Fitted(lambda x: np.exp(-((x / 5) ** 2)), homogeneous=0)
+    full, half = (oc.Conv(kernel, oc.grids.Log(r0=1e-250, h=0.7, n=n)).execute(np.ones(n))[:400] for n in (1000, 500))
+    assert np.max(np.abs(full - half) / half) < 1e-14
+
+
+@pytest.mark.filterwarnings("error::RuntimeWarning")
+def test_a_tail_far_steeper_than_the_steps_asks_for_a_finer_grid():
+    kernel = Fitted(lambda x: np.exp(-1e5 * np.abs(x)), difference=True, tail=1e5)
+    with pytest.raises(ValueError, match="refine the grid"):
+        oc.Conv(kernel, oc.grids.Uniform(h=0.1, n=50))
 
 
 def test_one_fitted_kernel_plans_on_two_grids_and_stays_unchanged():

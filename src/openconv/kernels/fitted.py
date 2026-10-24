@@ -15,7 +15,7 @@ SAMPLES = 2 * DEGREE  # samples per panel: the coefficients past DEGREE measure 
 FIRST = 32 * math.sqrt(2)  # in steps: the first panel on each side of 0, then doubling; irrational, so that no edge
 # lies on a kink of s, such as at x = 1, which the halving then finds
 FINE = 1024  # panels narrower than a step / FINE hold g to their largest sample, and must resolve it
-MAX_PANELS = 10**6  # 200 MB of coefficients
+MAX_PANELS = 10**6  # on each side of 0: 200 MB of coefficients
 CHUNK = 4096  # panels per batch of samples
 SMALL = 128  # points up to which a series is summed in closed form, past which Clenshaw is faster
 MACHINE = float(np.finfo(float).eps)
@@ -51,7 +51,7 @@ class Panels:
         e = self.edges
         i = np.clip(np.searchsorted(e, x, side="right") - 1, 0, len(e) - 2)
         a, b = e[i], e[i + 1]
-        xi = np.clip((2 * x - a - b) / (b - a), -1.0, 1.0)
+        xi = np.clip((x - a / 2 - b / 2) / (b / 2 - a / 2), -1.0, 1.0)  # in halves: edges near the largest float
         if np.size(x) <= SMALL:  # T_k(xi) = cos(k arccos xi): few operations for the nodes of a stencil
             return np.sum(np.cos(np.arccos(xi)[..., None] * ORDERS) * self.coefficients[i], axis=-1)
         columns = self.coefficients.T  # Clenshaw, which needs no DEGREE values per point
@@ -139,9 +139,12 @@ class Fitted(Kernel):
         if self.homogeneous is None:
             u, extent, plus = r, ends[1] - ends[0], "r < y"  # x = y - r > 0 where r < y
         else:
-            u, extent, plus = np.log(r), math.log(ends[1] / ends[0]), "r > y"  # x = log(r / y)
+            u, extent, plus = np.log(r), math.log(ends[1]) - math.log(ends[0]), "r > y"  # x = log(r / y)
         if not math.isfinite(extent):
-            raise ValueError(f"the offsets x that the plan takes reach {extent}, beyond float64")
+            raise ValueError(
+                f"the offsets x that the plan takes reach {extent}, beyond float64: take units of r in which the grid"
+                " spans less than the largest float",
+            )
         minus = "r > y" if plus == "r < y" else "r < y"
         inner = {1: self.support in ("all", plus), -1: self.support in ("all", minus)}  # the sides in the support
         steps = np.diff(u)
@@ -255,7 +258,7 @@ def _resolved(  # noqa: PLR0913, PLR0917
     with np.errstate(divide="ignore", invalid="ignore"):
         log = np.log(a)
         spread = np.where(one, log.max(1) - log.min(1), (g.max(1) - g.min(1)) / np.where(size > 0, size, 1.0))
-    condition = (np.abs(lo + hi) / 2 + width) / width  # the size of the coordinates, in panel widths
+    condition = (np.abs(lo / 2 + hi / 2) + width) / width  # the size of the coordinates, in panel widths
     floor = np.maximum(max(tol, 4 * MACHINE), (condition * spread + 1) * MACHINE)
     tail = np.abs(c[:, DEGREE:]).max(1)
     return c[:, :DEGREE], tail <= np.maximum(floor * size, least)
@@ -277,7 +280,7 @@ def _check_across(  # noqa: PLR0913, PLR0917
         x = w * NODES[None, :]
         exponent = np.where(x > 0, rates[0] * x, -rates[1] * x)
         g = _samples(smooth, x, exponent)
-        with np.errstate(under="ignore"):
+        with np.errstate(over="ignore", under="ignore"):
             least = TINY * np.exp(exponent.min(1))
         vanishes = bool(np.abs(g).max() * tol <= least[0])
         rounding = np.abs((g @ TRANSFORM.T)[0, DEGREE:]).max() <= 8 * MACHINE * np.abs(g).max()
@@ -315,14 +318,14 @@ def _fit_side(  # noqa: PLR0913, PLR0917
             raise ValueError(f"the fit of s needs more than MAX_PANELS = {MAX_PANELS:,} panels: s is not smooth enough")
         batch, todo = todo[:CHUNK], todo[CHUNK:]
         lo, hi = (np.array(v) for v in zip(*batch, strict=True))
-        z = (lo + hi)[:, None] / 2 + (hi - lo)[:, None] / 2 * NODES
+        z = (lo / 2 + hi / 2)[:, None] + (hi - lo)[:, None] / 2 * NODES
         g = _samples(smooth, side * z, rate * z)
         with np.errstate(over="ignore", under="ignore"):
             least = TINY * np.exp(np.minimum(rate * lo, rate * hi))
         c, ok = _resolved(g, lo, hi, tol, low, least)
         done += [(lo[j], hi[j], c[j]) for j in np.flatnonzero(ok)]
         for j in np.flatnonzero(~ok):
-            mid = (lo[j] + hi[j]) / 2
+            mid = lo[j] / 2 + hi[j] / 2
             if hi[j] - lo[j] <= max(low, 128 * MACHINE * hi[j]):
                 raise ValueError(
                     f"s is not smooth near x = {side * mid:.6g} on the scale of the grid steps, where the plan fits it"
