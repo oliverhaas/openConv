@@ -1286,7 +1286,14 @@ class Sites:
                 else f"overflows at {where}: scale it into the range of float64"
             )
         else:
-            cause = f"is not finite at {where}, away from its declared points: declare the point with power or log"
+            with np.errstate(all="ignore"):
+                declared = any(p.point(y) == r for s in terms for p in s.factors)
+            cause = (
+                f"is not finite at {where}, because its coefficient is not finite there: declare each singular factor"
+                " with power or log, so that the coefficient stays finite at the declared points"
+                if declared
+                else f"is not finite at {where}, away from its declared points: declare the point with power or log"
+            )
         return ValueError(f"the kernel {cause}")
 
     def kernel_in_t(self, s: np.ndarray, t: np.ndarray) -> np.ndarray:

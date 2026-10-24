@@ -1377,3 +1377,10 @@ def test_a_value_that_is_not_finite_is_named_at_the_first_site():
 
     with pytest.raises(ValueError, match=r"the kernel is not finite at y = 0\.2, r = 0, away from its declared points"):
         Sites(Kernel(Term(coefficient, power(-0.5, at=lambda y: y))), GRID, order=K).rule()
+
+
+def test_a_coefficient_that_is_not_finite_at_a_declared_point_is_named_as_such():
+    """The factor r at 0 declares the node r = 0, where the coefficient |r - y|^(-1/2) is infinite at y = 0."""
+    kernel = Kernel(Term(lambda y, r: 1 / np.sqrt(np.abs(r - y)), power(1, at=0)), support="r > y")
+    with pytest.raises(ValueError, match=r"not finite at y = 0, r = 0, because its coefficient is not finite there"):
+        Sites(kernel, GRID, order=K).rule()

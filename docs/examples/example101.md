@@ -16,7 +16,8 @@ The stencils of the plan reach a few nodes past $r = y$, so the coefficient must
 support: for $r < y$ the script continues $\cos(\omega \sqrt{r^2 - y^2})$ by $\cosh(\omega \sqrt{y^2 - r^2})$. It then
 plans three declarations that each leave out one part, and prints what the plan says to each:
 
-- without the factor at $y$, the kernel is not finite at a node away from its declared points;
+- without the factor at $y$, the coefficient is not finite at $y = r = 0$, a declared point, so the plan asks to
+  declare each singular factor with `power` or `log`;
 - without the zero $r$ at 0, the powers $-1/2$ at $y$ and at $-y$ meet at $y = 0$, where the exponents add up to $-1$
   and the integral diverges;
 - without the continuation, the coefficient is not finite past the support.
