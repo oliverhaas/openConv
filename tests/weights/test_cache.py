@@ -4,7 +4,9 @@ import contextlib
 import os
 import subprocess
 import sys
+import warnings
 from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures.process import BrokenProcessPool
 from fractions import Fraction
 from pathlib import Path
 from typing import Any
@@ -95,6 +97,26 @@ def test_an_unwritable_cache_keeps_the_moments_in_memory(tmp_path, monkeypatch, 
         parent.chmod(0o700)
 
 
+@NOT_ROOT
+def test_a_cache_folder_that_refuses_files_warns_in_the_same_words_for_every_problem(tmp_path, monkeypatch):
+    """The text names the folder and the cause, not the random file, so the default filter warns once."""
+    folder = tmp_path / "cache"
+    folder.mkdir(mode=0o555)
+    monkeypatch.setenv("OPENCONV_CACHE_DIR", str(folder))
+    monkeypatch.setattr(cache, "_MEMO", {})
+    monkeypatch.setattr(cache, "packaged", dict)
+    try:
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            for problem in (PROBLEM, Problem(Factor(Fraction(-1, 3)), Fraction(1, 3))):
+                moments(problem)
+    finally:
+        folder.chmod(0o700)
+    assert [str(w.message) for w in caught] == [
+        f"openconv keeps its moments in memory only, since {folder} is not writable: Permission denied",
+    ] * 2
+
+
 def zeroed(path):
     """The header kept and zeros for the data: a file whose data never reached the disk."""
     n = np.load(path).nbytes
@@ -172,6 +194,19 @@ def test_prefetch_from_a_script_without_a_main_guard_names_the_fix(tmp_path):
     )
     assert run.returncode != 0
     assert 'if __name__ == "__main__":' in run.stderr.splitlines()[-1]
+
+
+@pytest.mark.usefixtures("fresh")
+def test_prefetch_names_a_worker_that_died_as_a_cause_too(monkeypatch):
+    """A worker killed for lack of memory breaks the pool as a script without a main guard does."""
+
+    class Broken(ProcessPoolExecutor):
+        def submit(self, *_args, **_kwargs):
+            raise BrokenProcessPool("A child process terminated abruptly")
+
+    monkeypatch.setattr(cache, "ProcessPoolExecutor", Broken)
+    with pytest.raises(RuntimeError, match="a worker died, for example killed for lack of memory"):
+        prefetch([PROBLEM], workers=1)
 
 
 def test_prefetch_runs_while_another_thread_holds_the_lock(tmp_path):

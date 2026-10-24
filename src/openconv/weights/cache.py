@@ -28,8 +28,9 @@ DIGITS = 50  # round-trips the 136 bits of 40 digits
 SHIPPED = "shipped.npz"  # package data: python -m openconv.weights.shipped writes it
 _MEMO: dict[str, tuple[tuple[Mp, ...], str]] = {}  # the moments in memory, and whether shipped, cached or computed
 GUARD = (
-    "prefetch could not run its worker processes. They import the main module, so a script that calls prefetch"
-    ' at top level needs if __name__ == "__main__":'
+    "prefetch could not run its worker processes: a worker died, for example killed for lack of memory, or the main"
+    " module ran prefetch again. Workers import the main module, so a script that calls prefetch at top level needs"
+    ' if __name__ == "__main__":'
 )
 # not fork: a forked worker holds every lock that another thread held, and waits for it forever
 START = multiprocessing.get_context("spawn" if sys.platform in ("darwin", "win32") else "forkserver")
@@ -123,7 +124,11 @@ def store(key: str, strings: list[str]) -> None:
     except OSError as err:
         with contextlib.suppress(OSError):
             temporary.unlink()
-        warnings.warn(f"openconv keeps its moments in memory only, since {folder} is not writable: {err}", stacklevel=2)
+        cause = err.strerror or type(err).__name__  # not the name of the file, so that the default filter warns once
+        warnings.warn(
+            f"openconv keeps its moments in memory only, since {folder} is not writable: {cause}",
+            stacklevel=2,
+        )
 
 
 def prefetch(problems: Iterable[Problem], workers: int | None = None) -> None:
