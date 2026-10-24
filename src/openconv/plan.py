@@ -65,18 +65,18 @@ class Conv:
             "data": data,
             "result": result,
         }
-        for message in diagnostics.support(kernel, grid, parity):  # before a plan that might raise
-            warnings.warn(message, stacklevel=2)
+        for message in diagnostics.support(kernel, grid, parity) + diagnostics.resolution(kernel, grid):
+            warnings.warn(message, stacklevel=2)  # before a plan that might raise
         for message in self._plan(grid, theta, options):
             warnings.warn(message, stacklevel=2)
 
     def _plan(self, grid: Grid, theta: float, options: dict[str, Any]) -> list[str]:
-        """Builds T and C, and returns the warnings where the steps of the grid do not resolve the kernel, or where
-        mixed weights lose digits (spec 13)."""
+        """Builds T and C, and returns the warnings where the steps of the grid do not resolve a Fitted or Sampled
+        kernel, or where mixed weights lose digits (spec 13)."""
         self._grid, self._theta, self._options = grid, theta, options
         self._coarse, self._lock = None, threading.Lock()
         kernel, order, eps, data = options["kernel"], options["order"], options["eps"], options["data"]
-        messages = diagnostics.resolution(kernel, grid)
+        messages = []
         clock = diagnostics.Clock()
         self.output_grid = grid.shifted(theta)
         line = mirrors.resolve(kernel, grid, options["parity"], data)
@@ -230,7 +230,8 @@ class Conv:
             plan = Conv.__new__(Conv)
             coarse = dataclasses.replace(grid, h=step * grid.h, n=(m - 1) // step + 1)
             try:
-                messages = plan._plan(coarse, theta / step, self._options)  # noqa: SLF001
+                messages = diagnostics.resolution(self._options["kernel"], coarse)
+                messages += plan._plan(coarse, theta / step, self._options)  # noqa: SLF001
             except ValueError as err:  # the class itself: a subclass, such as the user's own, can take other arguments
                 raise ValueError(f"estimate_error could not plan on {nodes}: {err}") from err
             except NotImplementedError as err:

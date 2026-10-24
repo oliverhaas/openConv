@@ -4,6 +4,7 @@ conv.estimate_error(f)."""
 import copy
 import gc
 import math
+import re
 import warnings
 import weakref
 from concurrent.futures import ThreadPoolExecutor
@@ -175,6 +176,23 @@ def test_length_scales_warn_past_their_threshold(kernel, rule):
     quiet(kernel, oc.grids.Uniform(h=0.125, n=41))
     with pytest.warns(UserWarning, match=f"needs steps in r of at most {rule} = 0.125, .* steps by 0.128"):
         oc.Conv(kernel, oc.grids.Uniform(h=0.1275, n=41))
+
+
+@pytest.mark.parametrize(
+    ("kernel", "grid", "error"),
+    [
+        (oc.kernels.exponential(1e300), oc.grids.Uniform(h=0.05, n=41), "overflows"),
+        (oc.kernels.causal_exponential(1e-6), oc.grids.Uniform(h=0.05, n=41), "past the support"),
+        (oc.kernels.screened_multipole(0, 1e300), oc.grids.Log(r0=0.01, h=0.1, n=41), "NaN"),
+    ],
+    ids=["exponential", "causal_exponential", "screened_multipole"],
+)
+def test_a_length_scale_warns_also_where_the_plan_then_raises(kernel, grid, error):
+    with (
+        pytest.warns(UserWarning, match=rf"{re.escape(kernel.name)} needs steps in r of at most"),
+        pytest.raises(ValueError, match=error),
+    ):
+        oc.Conv(kernel, grid)
 
 
 @pytest.mark.parametrize("name", MULTIPOLE)

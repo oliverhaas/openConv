@@ -6,6 +6,7 @@ points move with the output.
 
 import functools
 import math
+import warnings
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -325,6 +326,18 @@ def test_builtins_are_their_formulas(kernel, formula):
     assert np.allclose(got, expected, rtol=1e-15, atol=0, equal_nan=True)
     assert kernel.difference
     kernel.check_flags(np.linspace(0.05, 2.0, 9), np.linspace(0.02, 2.5, 11))
+
+
+@pytest.mark.parametrize(
+    ("sigma", "limit"),
+    [(1e-170, lambda y, r: np.where(y == r, 1.0, 0.0)), (1e300, lambda y, r: np.ones_like(y - r))],
+    ids=["narrow", "wide"],
+)
+def test_gaussians_whose_sigma_squared_leaves_float64_take_their_limits(sigma, limit):
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        got = oc.kernels.gaussian(sigma)(Y, R)
+    assert np.array_equal(got, limit(Y, R))
 
 
 @pytest.mark.parametrize(

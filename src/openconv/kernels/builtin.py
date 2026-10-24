@@ -75,10 +75,15 @@ class Builtin(Kernel):
 def gaussian(sigma: float) -> Builtin:
     """Kernel 1: exp(-(y - r)^2 / (2 sigma^2)), with no singular points."""
     s = positive("sigma", sigma)
+
+    def coefficient(y: np.ndarray, r: np.ndarray) -> np.ndarray:
+        with np.errstate(over="ignore", under="ignore"):  # sigma^2 itself can leave float64
+            return np.exp(-0.5 * ((y - r) / s) ** 2)
+
     return Builtin(
         f"gaussian({s:.6g})",
         UNIFORM,
-        Term(lambda y, r: np.exp(-((y - r) ** 2) / (2 * s**2))),
+        Term(coefficient),
         scales=(Scale("r", s / 2, "sigma / 2"),),
         difference=True,
     )

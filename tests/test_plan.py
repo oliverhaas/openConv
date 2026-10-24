@@ -491,6 +491,7 @@ def one_more_far_away(y, r):
         "repeated-nodes",
     ],
 )
+@pytest.mark.filterwarnings(r"ignore:\S+ needs (steps|the last six steps)")
 def test_conv_rejects(args, kwargs, error, message):
     with pytest.raises(error, match=message):
         oc.Conv(*args, **kwargs)
