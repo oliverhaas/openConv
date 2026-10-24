@@ -4,11 +4,13 @@ import itertools
 import math
 from collections.abc import Callable
 from dataclasses import dataclass
+from fractions import Fraction
 
 import numpy as np
 
 from openconv.checks import as_float, kind, positive, real
 from openconv.kernels.terms import Kernel, Power, Term
+from openconv.weights.problem import tied
 
 DEGREE = 24  # Chebyshev coefficients that a panel keeps
 SAMPLES = 2 * DEGREE  # samples per panel: the coefficients past DEGREE measure its error
@@ -195,18 +197,26 @@ def _check_pieces(factors: tuple[Power, ...], r: np.ndarray) -> None:
     for p in factors:
         with np.errstate(all="ignore"):
             at_y = bool(np.all(p.point(r) == r))
-        if at_y and p.alpha <= -1:
+        if at_y and (alpha := tied(Fraction(p.alpha))) <= -1:
             raise ValueError(
                 f"with tail, a Fitted kernel fits each side of r = y as a term of its own, and the factor with exponent"
-                f" {p.alpha:g} at r = y diverges on each side alone: declare the kernel with Kernel and Term instead",
+                f" {float(alpha):g} at r = y diverges on each side alone: declare the kernel with Kernel and Term instead",
             )
 
 
 def _values(smooth: Smooth, x: np.ndarray) -> np.ndarray:
     """s at x from the black box, as real numbers of the shape of x."""
-    s = np.asarray(smooth(x))
+    try:
+        s = np.asarray(smooth(x))
+    except (TypeError, ValueError) as err:
+        raise ValueError(
+            f"smooth failed on an array of x ({type(err).__name__}: {err}): Fitted calls smooth with numpy arrays, so"
+            " it needs numpy functions such as np.exp and np.where in place of math.exp and if",
+        ) from err
     if np.iscomplexobj(s):
         raise ValueError("smooth returned complex values, but kernels are real")
+    if s.dtype.kind == "f" and s.dtype.itemsize < np.dtype(float).itemsize:
+        raise ValueError(f"smooth must return float64 values, got {s.dtype}: the fit needs their 16 digits")
     try:
         return np.broadcast_to(s.astype(float), np.shape(x))
     except ValueError:
