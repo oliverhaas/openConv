@@ -1889,19 +1889,24 @@ def difference_core(kernel: Kernel, u: np.ndarray) -> np.ndarray:
 def homogeneous_core(kernel: Kernel, u: np.ndarray) -> np.ndarray:
     """e^u K(1, e^u): a homogeneous kernel times phi'(t) / y^(q + 1) at t - s = u on a log grid.
 
-    Each factor takes e^u - sigma(1) from expm1, so that the kernel keeps its digits where t - s is small.
+    Each factor takes e^u - sigma(1) from expm1, so that the kernel keeps its digits where t - s is small. Where a
+    coefficient overflows past u = 0, the core is e^((q + 1) u) K(e^-u, 1).
     """
     u = np.asarray(u, float)
     e, one = np.exp(u), np.ones(u.shape)
-    if kernel.value is not None:
-        with np.errstate(divide="ignore", over="ignore", invalid="ignore"):
-            return e * np.where(inside(kernel.support, np.zeros(u.shape), u), kernel.value(one, e), 0.0)
-    out = np.zeros(u.shape)
-    for term in kernel.terms:
-        factors = (factor.of(distance(factor.point(one), u, e)) for factor in term.factors)
-        value = wide_product(term.coefficient_at(one, e), factors)
-        out += np.where(inside(kernel.support_of(term), np.zeros(u.shape), u), value, 0.0)
-    return e * out
+    with np.errstate(divide="ignore", over="ignore", invalid="ignore"):
+        if kernel.value is not None:
+            out = np.where(inside(kernel.support, np.zeros(u.shape), u), kernel.value(one, e), 0.0)
+        else:
+            out = np.zeros(u.shape)
+            for term in kernel.terms:
+                factors = (factor.of(distance(factor.point(one), u, e)) for factor in term.factors)
+                value = wide_product(term.coefficient_at(one, e), factors)
+                out += np.where(inside(kernel.support_of(term), np.zeros(u.shape), u), value, 0.0)
+        q, far = kernel.homogeneous, (u > 0) & ~np.isfinite(out)
+        if q is not None and far.any():
+            out[far] = np.exp(q * u[far]) * kernel(np.exp(-u[far]), one[far])
+        return e * out
 
 
 def distance(sigma: np.ndarray, u: np.ndarray, e: np.ndarray) -> np.ndarray:

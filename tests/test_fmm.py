@@ -412,8 +412,10 @@ SHARED = [
     (builtin.causal_exponential(0.01), UNIFORM, 0.0),
     (builtin.riemann_liouville(0.5), UNIFORM, 0.0),
     (builtin.abel(), grids.Log(r0=1e-4, h=12 / N, n=N), 0.25),
+    # the core at y = 1 meets r^100 T_100(1 / r), which overflows past r = 1200, inside the span of 8100
+    (builtin.cormack(100), grids.Log(r0=1e-3, h=np.log(8100) / 999, n=1000), 0.25),
 ]
-IDS = ["gaussian", "causal", "riemann-liouville", "abel"]
+IDS = ["gaussian", "causal", "riemann-liouville", "abel", "cormack"]
 
 
 @pytest.mark.parametrize(("kernel", "grid", "theta"), SHARED, ids=IDS)
@@ -422,7 +424,7 @@ def test_shared_operators_give_the_dense_sum(kernel, grid, theta):
     points = rule(kernel, grid, theta)
     fmm = FMM(points, EPS)
     assert fmm.shared
-    assert_close(points, fmm, data(N))
+    assert_close(points, fmm, data(grid.n))
 
 
 @pytest.mark.parametrize(("kernel", "grid", "theta"), SHARED, ids=IDS)
