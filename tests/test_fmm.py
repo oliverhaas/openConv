@@ -437,6 +437,7 @@ def test_far_pairs_at_the_same_offset_share_one_operator(kernel, grid, theta):
 
 LOG = grids.Log(r0=1e-4, h=12 / N, n=N)
 SINH = grids.Sinh(r0=0.01, h=8 / N, n=N)
+ATOMIC = grids.Atomic(r0=0.01, h=8 / N, n=N)
 BUILT_INS = {
     "gaussian": (builtin.gaussian(0.05), UNIFORM, 0.25),
     "exponential": (builtin.exponential(20.0), UNIFORM, 0.0),
@@ -453,6 +454,13 @@ BUILT_INS = {
     "erdelyi-kober": (builtin.erdelyi_kober(0.25), LOG, 0.0),
     "abel-sinh": (builtin.abel(), SINH, 0.25),  # no Toeplitz form: an operator per pair
     "gaussian-sinh": (builtin.gaussian(0.05), SINH, 0.25),
+    "lorentzian": (builtin.lorentzian(0.01), SINH, 0.0),
+    "soft-coulomb": (builtin.soft_coulomb(0.1), SINH, 0.5),
+    "kramers-kronig": (builtin.kramers_kronig(), SINH, 0.5),
+    "stieltjes": (builtin.stieltjes(), LOG, 0.0),
+    "thin-disc": (builtin.thin_disc(), LOG, 0.5),
+    "multipole": (builtin.multipole(1), ATOMIC, 0.5),  # off y = 0, where every term vanishes (spec criterion 4)
+    "screened-multipole": (builtin.screened_multipole(1, 2.0), ATOMIC, 0.5),
 }
 
 
@@ -762,7 +770,9 @@ def assert_fft_close(points, f, got):
     assert np.all(np.abs(got - exact) <= 100 * MACHINE * scale * (np.abs(exact) / scale).max(axis=0))
 
 
-TOEPLITZ_BUILT_INS = {name: case for name, case in BUILT_INS.items() if not name.endswith("sinh")}
+TOEPLITZ_BUILT_INS = {
+    name: case for name, case in BUILT_INS.items() if not isinstance(case[1], grids.Sinh | grids.Atomic)
+}
 
 
 @pytest.mark.parametrize(("kernel", "grid", "theta"), TOEPLITZ_BUILT_INS.values(), ids=TOEPLITZ_BUILT_INS.keys())
