@@ -56,7 +56,7 @@ class FFT:
             if not (np.isfinite(left).all() and np.isfinite(right).all() and np.isfinite(core).all()):
                 raise ValueError(
                     f"backend 'fft' moves the factor y^{z.power:g} of the targets into the terms, and on this grid of"
-                    f" {n} steps of {lay.h:.3g} they leave the floats: the dense and FMM backends take it (spec 11)",
+                    f" {n} nodes with steps of {lay.h:.3g} they leave the floats: the dense and FMM backends take it (spec 11)",
                 )
         self.length = fft.next_fast_len(m + n - 1, real=True)
         wrapped = np.zeros(self.length)

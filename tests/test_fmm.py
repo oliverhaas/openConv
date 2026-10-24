@@ -811,12 +811,12 @@ def test_the_fft_raises_at_the_same_pair_as_dense(core):
 
 
 def test_the_fft_rejects_a_factor_y_to_a_power_that_leaves_the_floats():
-    """y^3 moves into the terms as e^(3 (j - 299.5)) on 600 steps of h = 1, which overflows 237 steps from the middle."""
+    """y^3 moves into the terms as e^(3 (j - 299.5)) on 600 nodes, h = 1 apart, which overflows 237 steps from the middle."""
     n = 600
     i = np.arange(n, dtype=float)
     z = Toeplitz(np.cos, np.ones(n), np.ones(n), (), power=3.0)
     points = Points(i, i, np.ones(n), gauss(0.3), NONE, layout=Layout(0.0, 1.0, 0.0), toeplitz=z)
-    with pytest.raises(ValueError, match="leave the floats"):
+    with pytest.raises(ValueError, match="on this grid of 600 nodes with steps of 1 they leave the floats"):
         FFT(points)
 
 
