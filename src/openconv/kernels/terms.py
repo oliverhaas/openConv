@@ -37,7 +37,15 @@ class Power:
         return np.broadcast_to(np.asarray(self.at(y) if callable(self.at) else self.at), y.shape)
 
     def __call__(self, y: np.ndarray, r: np.ndarray) -> np.ndarray:
-        return self.of(np.asarray(r, float) - self.point(y))
+        y, sigma = np.asarray(y, float), self.point(y)
+        if self.odd and np.iscomplexobj(sigma):
+            pair = np.imag(sigma) != 0
+            if pair.any():
+                raise ValueError(
+                    f"the odd version needs a real point, got {sigma[pair][0]:.6g} at y = {y[pair][0]:.6g}",
+                )
+            sigma = sigma.real
+        return self.of(np.asarray(r, float) - sigma)
 
     def of(self, d: np.ndarray) -> np.ndarray:
         """The factor at r - sigma(y) = d."""

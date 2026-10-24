@@ -52,6 +52,12 @@ def test_complex_point_stands_for_the_conjugate_pair():
     assert np.allclose(log(at=s)(Y, R), 0.5 * np.log(pair), rtol=1e-14, atol=0)
 
 
+def test_an_odd_factor_at_a_callable_complex_point_names_the_point():
+    kernel = Kernel(Term(1.0, power(-0.5, at=lambda y: y + 0.5j, odd=True)))
+    with pytest.raises(ValueError, match=r"the odd version needs a real point, got 0\.5\+0\.5j at y = 0\.5"):
+        kernel(np.array([0.5]), np.array([0.25]))
+
+
 def test_term_is_the_coefficient_times_its_factors():
     term = Term(lambda _y, _r: 2.0, power(1, at=0), power(-0.5, at=lambda y: y))
     with np.errstate(divide="ignore"):
