@@ -34,6 +34,8 @@ def test_extra_families_are_kept_as_declared():
         ((), (2.0,), TypeError, "the factors of a form must come from power or log"),
         ((), (power(1, at=lambda y: y),), TypeError, "forms need constant points"),
         (tuple(power(1, at=m) for m in range(17)), (), ValueError, "a form takes at most 16 factors, got 17"),
+        ((), power(4, at=0), TypeError, "extra must be an iterable of factors from power or log, got Power"),
+        ((), None, TypeError, "extra must be an iterable of factors from power or log, got None"),
     ],
 )
 def test_form_rejects(factors, extra, error, message):

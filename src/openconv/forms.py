@@ -1,6 +1,6 @@
 """Data and result forms (spec Section 8): power and log factors at constant points, and extra families."""
 
-from collections.abc import Iterable  # noqa: TC003
+from collections.abc import Iterable
 from dataclasses import dataclass
 
 import numpy as np
@@ -28,6 +28,8 @@ class Form:
     def __init__(self, *factors: Power, extra: Iterable[Power] = ()) -> None:
         if len(factors) > MAX_FACTORS:
             raise ValueError(f"a form takes at most {MAX_FACTORS} factors, got {len(factors)}")
+        if not isinstance(extra, Iterable):
+            raise TypeError(f"extra must be an iterable of factors from power or log, got {extra!r}")
         object.__setattr__(self, "factors", _constant(factors))
         object.__setattr__(self, "extra", _constant(extra))
 
