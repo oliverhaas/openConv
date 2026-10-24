@@ -271,7 +271,7 @@ LOG = oc.grids.Log(r0=R0, h=0.1, n=61)
         (
             (oc.grids.Sinh(r0=1.0, h=0.05, n=61, t0=0.015),),
             {"parity": "even"},
-            r"got Sinh with its first node at r = 0\.0150006$",
+            r"(?m)got Sinh with its first node at r = 0\.0150006$",
         ),
         ((oc.grids.Atomic(r0=1.0, h=0.05, n=61, t0=0.015),), {"parity": "odd"}, r"got Atomic with its first node at"),
         (
@@ -412,7 +412,7 @@ def test_parity_reads_a_family_on_a_node_at_both_images_or_at_neither(sign, alph
             oc.grids.Uniform(h=0.05, n=61),
             0.5,
             (
-                r"the integral diverges at y = 0\.025: the exponents at r = -0\.025 add up to -1: parity sums over"
+                r"(?m)the integral diverges at y = 0\.025: the exponents at r = -0\.025 add up to -1: parity sums over"
                 r" the full line, r < 0 included$"
             ),
         ),
@@ -513,7 +513,7 @@ ROOT = oc.Kernel(oc.Term(lambda y, r: np.sqrt(np.abs(r)) * np.exp(-((y - r) ** 2
             oc.grids.Uniform(h=0.1, n=61, start=0.05),
             1,
             (
-                r"the kernel is NaN at y = 0\.05, r = -0\.15: parity takes the kernel at r < 0, so its coefficient"
+                r"(?m)the kernel is NaN at y = 0\.05, r = -0\.15: parity takes the kernel at r < 0, so its coefficient"
                 r" must have a finite value there$"
             ),
         ),
@@ -549,7 +549,7 @@ ROOT = oc.Kernel(oc.Term(lambda y, r: np.sqrt(np.abs(r)) * np.exp(-((y - r) ** 2
             oc.grids.Uniform(h=0.1, n=61),
             1,
             (
-                r"the kernel is not finite at y = 0, r = -0\.2, but it is at y = 0\.025: an output_shift such as"
+                r"(?m)the kernel is not finite at y = 0, r = -0\.2, but it is at y = 0\.025: an output_shift such as"
                 r" output_shift=0\.5 moves the outputs off y = 0$"
             ),
         ),

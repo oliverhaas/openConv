@@ -150,10 +150,11 @@ def test_the_warnings_name_the_line_that_plans():
     assert {w.filename for w in record} == {__file__}
 
 
-def test_the_support_warning_comes_before_a_plan_that_raises():
+def test_the_support_warning_comes_before_a_plan_that_raises_and_is_a_note_of_its_error():
+    """The NaN is in a coefficient the user did not write, so the error names the grids the kernel is tested on."""
     with (
         pytest.warns(UserWarning, match="the accuracy tests of thin_disc"),
-        pytest.raises(ValueError, match="the kernel is NaN at y = 0, r = 0"),
+        pytest.raises(ValueError, match=r"(?s)the kernel is NaN at y = 0, r = 0.*\nthe accuracy tests of thin_disc"),
     ):
         oc.Conv(oc.kernels.thin_disc(), oc.grids.Uniform(h=0.1, n=31))
 

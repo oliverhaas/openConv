@@ -65,9 +65,16 @@ class Conv:
             "data": data,
             "result": result,
         }
-        for message in diagnostics.support(kernel, grid, parity) + diagnostics.resolution(kernel, grid):
+        untested = diagnostics.support(kernel, grid, parity)
+        for message in untested + diagnostics.resolution(kernel, grid):
             warnings.warn(message, stacklevel=2)  # before a plan that might raise
-        for message in self._plan(grid, theta, options):
+        try:
+            messages = self._plan(grid, theta, options)
+        except ValueError as err:
+            for message in untested:  # the error may lie in a built-in coefficient, which the user cannot see
+                err.add_note(message)
+            raise
+        for message in messages:
             warnings.warn(message, stacklevel=2)
 
     def _plan(self, grid: Grid, theta: float, options: dict[str, Any]) -> list[str]:
