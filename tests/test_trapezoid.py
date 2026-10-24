@@ -1215,6 +1215,17 @@ def test_plans_refuse_a_kernel_that_overflows_with_its_weights(kernel):
         planned(kernel, grids.Uniform(h=4.0, n=17))
 
 
+@pytest.mark.filterwarnings("error::RuntimeWarning")
+@pytest.mark.parametrize("slope", [1e307, 1e308])
+def test_a_point_past_the_floats_in_steps_is_far(slope):
+    """At 1e307 y the position of the point in steps times the lattice of the shift overflows, at 1e308 y the position
+    itself. The factor is smooth on the grid, with the integral 2 |s|^-1/2."""
+    grid = grids.Uniform(h=0.1, n=21, start=-1.0)
+    plan = planned(Kernel(Term(1.0, power(-0.5, at=lambda y: slope * y + 0.5))), grid, theta=0.5)
+    s = slope * (grid.r + 0.05) + 0.5
+    assert np.allclose(apply(plan, np.ones(grid.n)), 2 / np.sqrt(np.abs(s)), rtol=1e-14, atol=0)
+
+
 def test_homogeneous_core_takes_value():
     """With value, the core is e^u value(1, e^u) = e^u (1 / e^u)^2 = e^(-u); the term 1 would give e^u."""
     kernel = Kernel(Term(1.0), value=lambda y, r: (y / r) ** 2, homogeneous=0)

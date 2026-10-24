@@ -293,12 +293,14 @@ class Sites:
     def window(self, t: np.ndarray, size: np.ndarray, *, lifted: np.ndarray | bool = False) -> np.ndarray:
         """The distance in steps within which a position at t snaps: SNAP, or NOISE for a complex one, or the rounding
         that t, t0 and size = |r / phi'(t)| carry into it where that is larger (spec 10, steps 6 and 7)."""
-        scale = (np.abs(t) + abs(self.grid.t0) + size) / self.grid.h
+        with np.errstate(over="ignore"):  # past the floats in steps: positions() takes the point as far
+            scale = (np.abs(t) + abs(self.grid.t0) + size) / self.grid.h
         return np.where(lifted, NOISE * np.maximum(1.0, scale), np.maximum(SNAP, ROUNDING * scale))
 
     def positions(self, i: int) -> tuple[dict[Power, Point | None], dict[Power, Point]]:
-        """The exact positions in steps of the points at output i with their lifts, None for far ones, and those of the
-        far complex points, which range ends hold within end reach (spec 10, step 5)."""
+        """The exact positions in steps of the points at output i with their lifts, None for far ones and those past the
+        floats in steps, and those of the far complex points, which range ends hold within end reach (spec 10, step
+        5)."""
         h, t0 = self.grid.h, self.grid.t0
         known = [self.at(i)]
         out: dict[Power, Point | None] = {}
@@ -309,6 +311,8 @@ class Sites:
                 continue
             t, lift = float(np.real(tau[i])), abs(float(np.imag(tau[i]))) / h
             x, tol = (t - t0) / h, float(window[i])
+            if not (math.isfinite(x * self.lattice) and math.isfinite(lift)):
+                continue
             on = Fraction(round(x * self.lattice), self.lattice)
             at = on if abs(x - on) <= tol else next((p for p in known if abs(x - p) <= tol), Fraction(x))
             if at not in known:
