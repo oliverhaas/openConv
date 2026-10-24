@@ -1545,7 +1545,7 @@ class Sites:
                 if np.max(np.sum(np.abs(own), axis=0)) <= MAX_GROWTH * np.max(np.abs(np.sum(own, axis=0))):
                     return (
                         "parity adds the kernel at -r, which cancels it here; on a Uniform or Sinh grid that starts at"
-                        " r = 0 or half a step from it, parity sums over the full line instead"
+                        " r = 0 or half a step past it, parity sums over the full line instead"
                     )
         if self.kernel.homogeneous is not None and any(p.logs for t in self.kernel.terms for p in t.factors):
             return (

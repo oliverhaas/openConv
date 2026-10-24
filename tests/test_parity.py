@@ -249,9 +249,14 @@ LOG = oc.grids.Log(r0=R0, h=0.1, n=61)
             (oc.grids.Uniform(h=0.1, n=61, start=0.03),),
             {"parity": "even"},
             (
-                r"parity needs a grid that starts at r = 0 or half a step from it, or a Log grid, got Uniform with"
-                r" its first node at r = 0\.03$"
+                r"parity needs a grid whose first node lies at r = 0 or half a step past it \(start or t0 = h/2\), or"
+                r" a Log grid, got Uniform with its first node at r = 0\.03$"
             ),
+        ),
+        (
+            (oc.grids.Uniform(h=0.1, n=61, start=-0.05),),
+            {"parity": "even"},
+            r"half a step past it \(start or t0 = h/2\), or a Log grid, got Uniform with its first node at r = -0\.05$",
         ),
         (
             (oc.grids.Sinh(r0=1.0, h=0.05, n=61, t0=0.015),),
@@ -277,6 +282,7 @@ LOG = oc.grids.Log(r0=R0, h=0.1, n=61)
         "name",
         "type",
         "uniform-start",
+        "uniform-start-before-zero",
         "sinh-start",
         "atomic-start",
         "unpaired-data-form",
@@ -441,7 +447,7 @@ def test_the_fold_points_to_the_full_line_where_the_image_cancels_the_kernel(ker
         ValueError,
         match=(
             rf"at y = {y} the terms reach .*: parity adds the kernel at -r, which cancels it here; on a Uniform or"
-            r" Sinh grid that starts at r = 0 or half a step from it, parity sums over the full line instead$"
+            r" Sinh grid that starts at r = 0 or half a step past it, parity sums over the full line instead$"
         ),
     ):
         oc.Conv(kernel, LOG, parity=NAMES[sign])

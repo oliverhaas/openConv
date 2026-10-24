@@ -71,7 +71,8 @@ def start(grid: Grid) -> Fraction:
         if abs(r[0]) <= SNAP * (r[2] - r[0]):
             return Fraction(-1, 2)
     raise ValueError(
-        "parity needs a grid that starts at r = 0 or half a step from it, or a Log grid, got"
+        "parity needs a grid whose first node lies at r = 0 or half a step past it (start or t0 = h/2), or a Log"
+        " grid, got"
         f" {type(grid).__name__} with its first node at r = {grid.r[0]:.6g}",
     )
 

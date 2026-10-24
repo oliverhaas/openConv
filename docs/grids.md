@@ -82,12 +82,12 @@ It prints a largest error of $2.4 \times 10^{-16}$. The plan uses one of two met
   plan: at $h = 1/64$ and order 6 the fold misses by $6.2 \times 10^{-11}$ where the full line misses by
   $6.6 \times 10^{-14}$. A Log grid leaves out $[-r_0, r_0]$.
 
-Parity needs a grid that starts at $r = 0$ or half a step from it, or a Log grid. A kernel that is zero for $r < y$,
-such as kernels 12 to 15, never reaches $r < 0$ from the outputs, and parity leaves it as it is. Near $r = 0$ the image
-can cancel the kernel, as the odd fold of `exponential(1)` does at small $y$, and then the plan raises and points to the
-full line. On the full line a data form must be even or odd too: a factor at $\sigma \ne 0$ needs an equal factor at
-$-\sigma$. An odd factor at $r = 0$, such as `power(1, at=0, odd=True)`, flips the parity of the samples.
-[example104](examples/example104.md) compares the full line, the fold and the half line.
+Parity needs a grid that starts at $r = 0$ or half a step past it (`start` or `t0` $= h/2$), or a Log grid. A kernel
+that is zero for $r < y$, such as kernels 12 to 15, never reaches $r < 0$ from the outputs, and parity leaves it as it
+is. Near $r = 0$ the image can cancel the kernel, as the odd fold of `exponential(1)` does at small $y$, and then the
+plan raises and points to the full line. On the full line a data form must be even or odd too: a factor at
+$\sigma \ne 0$ needs an equal factor at $-\sigma$. An odd factor at $r = 0$, such as `power(1, at=0, odd=True)`, flips
+the parity of the samples. [example104](examples/example104.md) compares the full line, the fold and the half line.
 
 ## Maps of your own
 
