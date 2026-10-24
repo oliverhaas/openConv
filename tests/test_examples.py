@@ -36,15 +36,43 @@ def run(path, tmp_path, monkeypatch):
         pyplot.close("all")
 
 
+def declared_kernel(_names, out):
+    """Each declaration that leaves out one part gets the message for that part."""
+    messages = dict(line.split(": ", 1) for line in out.splitlines() if line.startswith("without"))
+    assert "power" in messages["without the point y"]
+    assert "diverges" in messages["without the zero at 0"]
+    assert "support" in messages["without the continuation"]
+
+
+def fitted_black_box(names, _out):
+    assert len(names["offsets"]) == names["calls"]
+
+
+def backends(names, _out):
+    relative = names["relative"]
+    assert max(relative["dense"].max(), relative["fmm"].max()) < 1e-14
+    assert 50 < relative["fft"].max() < 1000
+
+
+def error_estimate(names, _out):
+    assert 6.5 < np.nanmedian(names["estimate"].order) < 8
+    assert np.nanmedian(names["undeclared_estimate"].order) < 2.5
+
+
+LESSONS = {"101": declared_kernel, "102": fitted_black_box, "105": backends, "106": error_estimate}
+
+
 @pytest.mark.parametrize("path", EXAMPLES, ids=lambda path: path.stem)
-def test_example_plots_its_result_against_its_reference(path, tmp_path, monkeypatch):
-    """A kernel example plans the built-in it is named after. Each saves its plot before it shows it: an interactive
-    backend closes the figure with its window."""
+def test_example_plots_its_result_against_its_reference(path, tmp_path, monkeypatch, capsys):
+    """A kernel example plans the built-in it is named after, and a how-to example shows what its page says. Each saves
+    its plot before it shows it: an interactive backend closes the figure with its window."""
     names, shown = run(path, tmp_path, monkeypatch)
     assert shown == [True]
     assert names["error"].max() < BOUND
     if path in KERNELS:
         assert names["conv"].summary().startswith(f"{path.stem.split('_', 1)[1]}(")
+    if lesson := LESSONS.get(path.stem.split("_")[0].removeprefix("example")):
+        lesson(names, capsys.readouterr().out)
 
 
 @pytest.mark.parametrize("path", EXAMPLES, ids=lambda path: path.stem)
