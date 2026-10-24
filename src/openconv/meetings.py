@@ -1,7 +1,9 @@
 """Meeting points (spec Section 8): the y* where declared points meet as y varies, and the terms |y - y*|^e that the
 result can carry there, which summary lists next to the families of the result form."""
 
+import cmath
 import itertools
+import math
 from fractions import Fraction
 from typing import TYPE_CHECKING, NamedTuple, cast
 
@@ -95,14 +97,19 @@ class Listing:
             return Fraction(0), complex(p.at)
         y = self.sites.y if len(self.sites.y) > 1 else np.array([self.sites.y[0], self.sites.y[0] + 1.0])
         sigma = np.asarray(p.point(y), complex)
-        a = complex((sigma[-1] - sigma[0]) / (y[-1] - y[0]))
-        b = complex(sigma[0] - a * y[0])
-        size = np.abs(sigma) + np.abs(a * y) + abs(b) + self.step
-        tiny = SAME * (float(np.max(np.abs(sigma))) + self.step)  # the rounding of the fit
-        b = complex(0.0 if abs(b.real) <= tiny else b.real, 0.0 if abs(b.imag) <= tiny else b.imag)
-        if abs(a.imag) > SAME * abs(a) or np.any(np.abs(sigma - (a.real * y + b)) > SAME * size):
-            return None
-        return snap(a.real), b
+        largest = float(np.max(np.maximum(np.abs(sigma.real), np.abs(sigma.imag))))
+        c = 2.0 ** -max(math.frexp(largest)[1], 0)  # exact: the differences of sigma times c stay finite
+        sigma, step = c * sigma, c * self.step
+        with np.errstate(all="ignore"):
+            a = complex((sigma[-1] - sigma[0]) / (y[-1] - y[0]))
+            b = complex(sigma[0] - a * y[0])
+            size = np.abs(sigma) + np.abs(a * y) + abs(b) + step
+            tiny = SAME * (float(np.max(np.abs(sigma))) + step)  # the rounding of the fit
+            b = complex(0.0 if abs(b.real) <= tiny else b.real, 0.0 if abs(b.imag) <= tiny else b.imag)
+            if abs(a.imag) > SAME * abs(a) or np.any(np.abs(sigma - (a.real * y + b)) > SAME * size):
+                return None
+            a, b = a / c, b / c
+        return (snap(a.real), b) if cmath.isfinite(a) and cmath.isfinite(b) else None
 
     def meetings(self, terms: list[tuple[Term, list[Point]]]) -> list[tuple[complex, Meeting]]:
         """The meeting points within a step of the outputs, in the upper half plane, which mirrors the lower one."""

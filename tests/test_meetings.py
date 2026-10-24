@@ -118,6 +118,15 @@ def test_a_log_at_a_grid_end_takes_no_second_log():
     ]
 
 
+def test_a_slope_past_the_floats_over_the_outputs_meets_a_grid_end():
+    """1.05e306 y + 0.5 moves by 2e308 over the outputs from -95 to 105, past the largest float. The fit rounds 0.5
+    away, and the meeting with the other end lies as near y = 0, so as the same y*."""
+    kernel = oc.Kernel(oc.Term(1.0, oc.power(-0.5, at=lambda y: 1.05e306 * y + 0.5)))
+    conv = oc.Conv(kernel, oc.grids.Uniform(h=10.0, n=21, start=-100.0), output_shift=0.5)
+    found = [line.split(";")[0] for line in listing(conv)[1:]]
+    assert found == ["  y* = -9.52381e-305: kernel point 1.05e+306y, grid end -100"]
+
+
 def test_the_fold_of_a_folded_plan_is_no_grid_end():
     """Under parity the images go on below the first node, so only the last one meets the kernel points."""
     grid = oc.grids.Log(r0=1e-3, h=1 / 16, n=129)
