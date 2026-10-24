@@ -1,5 +1,6 @@
 """Grids and maps (spec Section 7): nodes, maps, complex inverses, difference quotients and output grids."""
 
+from decimal import Decimal
 from fractions import Fraction
 
 import mpmath as mp
@@ -132,6 +133,12 @@ def test_log_output_grid_is_a_fixed_ratio():
         (grids.Uniform, {"h": np.inf}, ValueError, "h must be a positive finite number"),
         (grids.Uniform, {"h": True}, ValueError, "h must be a positive finite number, got True"),
         (grids.Uniform, {"h": "0.1"}, ValueError, "h must be a positive finite number, got '0.1'"),
+        (
+            grids.Uniform,
+            {"h": Decimal("0.05")},
+            ValueError,
+            r"number, got Decimal\('0\.05'\) \(a real number is .* or Decimal\)$",
+        ),
         (grids.Uniform, {"h": 10**400}, ValueError, "h lies beyond the range of float64"),
         (grids.Uniform, {"n": 1}, ValueError, "n must be an integer from 2 to 100,000,000,000, got 1"),
         (grids.Uniform, {"n": 2.5}, ValueError, "n must be an integer from 2 to 100,000,000,000, got 2.5"),
@@ -140,6 +147,12 @@ def test_log_output_grid_is_a_fixed_ratio():
         (grids.Log, {"n": 10**400}, ValueError, "n must be an integer from 2 to 100,000,000,000"),
         (grids.Uniform, {"start": np.nan}, ValueError, "start must be a finite real number"),
         (grids.Uniform, {"start": 1j}, ValueError, r"start must be a finite real number, got 1j"),
+        (
+            grids.Uniform,
+            {"start": Decimal("0.5")},
+            ValueError,
+            r"real number, got Decimal\('0\.5'\) \(a real number is .* or Decimal\)$",
+        ),
         (grids.Uniform, {"start": -(10**400)}, ValueError, "start lies beyond the range of float64"),
         (grids.Log, {"r0": 0.0}, ValueError, "r0 must be a positive finite number"),
         (grids.Log, {"r0": None}, ValueError, "r0 must be a positive finite number, got None"),

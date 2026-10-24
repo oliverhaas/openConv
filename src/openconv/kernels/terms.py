@@ -8,7 +8,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from openconv.checks import as_float, count, finite, flag, real
+from openconv.checks import as_float, count, finite, flag, kind, real
 from openconv.weights.problem import MAX_LOGS
 
 type Point = float | complex | Callable[[np.ndarray], np.ndarray]
@@ -110,7 +110,9 @@ class Term:
         if not (
             callable(coefficient) or (real(coefficient) and math.isfinite(as_float("the coefficient", coefficient)))
         ):
-            raise ValueError(f"the coefficient must be a real number or a callable of (y, r), got {coefficient!r}")
+            raise ValueError(
+                f"the coefficient must be a real number or a callable of (y, r), got {coefficient!r}{kind(coefficient)}",
+            )
         for factor in factors:
             if not isinstance(factor, Power):
                 raise TypeError(f"the factors of a term must come from power or log, got {factor!r}")
@@ -173,7 +175,9 @@ class Kernel:
         if value is not None and not callable(value):
             raise TypeError(f"value must be a callable of (y, r) or None, got {value!r}")
         if homogeneous is not None and not (real(homogeneous) and math.isfinite(as_float("homogeneous", homogeneous))):
-            raise ValueError(f"homogeneous must be None or a finite real number, got {homogeneous!r}")
+            raise ValueError(
+                f"homogeneous must be None or a finite real number, got {homogeneous!r}{kind(homogeneous)}",
+            )
         object.__setattr__(self, "terms", terms)
         object.__setattr__(self, "value", value)
         object.__setattr__(self, "support", _support(support))

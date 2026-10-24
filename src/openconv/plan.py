@@ -14,7 +14,7 @@ from openconv import parity as mirrors
 from openconv.backends import Layout, check, choose, fmm
 from openconv.backends.dense import NotFiniteError
 from openconv.backends.fft import SAME, TOEPLITZ
-from openconv.checks import as_float, count, real
+from openconv.checks import as_float, count, kind, real
 from openconv.diagnostics import Estimate
 from openconv.forms import Form
 from openconv.grids import Grid, Log, Uniform
@@ -214,7 +214,7 @@ class Conv:
         if m < 4 * k + 5:
             raise ValueError(
                 f"estimate_error needs n >= {4 * k + 5} nodes for order {k}, so that every fourth node leaves"
-                f" {k + 2}, but the grid has {m} nodes with n - 1 divisible by 4",
+                f" {k + 2}, but the grid has n = {grid.n}",
             )
         if self._options["parity"] is not None and mirrors.start(grid) != 0:
             raise ValueError(
@@ -325,13 +325,13 @@ def _nodes(grid: Grid) -> None:
 
 def _shift(theta: float) -> float:
     if not (real(theta) and 0 <= as_float("output_shift", theta) < 1):
-        raise ValueError(f"output_shift must be a number from 0 to below 1, got {theta!r}")
+        raise ValueError(f"output_shift must be a number from 0 to below 1, got {theta!r}{kind(theta)}")
     return float(exact_shift(float(theta))[0])  # where the outputs lie: a shift this near a fraction is the fraction
 
 
 def _eps(eps: float) -> float:
     if not (real(eps) and MACHINE <= as_float("eps", eps) <= MAX_EPS):
-        raise ValueError(f"eps must be between machine epsilon ({MACHINE!r}) and {MAX_EPS:g}, got {eps!r}")
+        raise ValueError(f"eps must be between machine epsilon ({MACHINE!r}) and {MAX_EPS:g}, got {eps!r}{kind(eps)}")
     return float(eps)
 
 

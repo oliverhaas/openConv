@@ -3,6 +3,7 @@
 import math
 import time
 from concurrent.futures import ThreadPoolExecutor
+from decimal import Decimal
 from fractions import Fraction
 
 import numpy as np
@@ -288,9 +289,21 @@ def one_more_far_away(y, r):
         ((RL, GRID), {"eps": 2.22e-16}, ValueError, r"epsilon \(2\.220446049250313e-16\) and 0\.01, got 2\.22e-16$"),
         ((RL, GRID), {"eps": 0.1}, ValueError, "eps must be between machine epsilon"),
         ((RL, GRID), {"eps": 10**400}, ValueError, "eps lies beyond the range of float64"),
+        (
+            (RL, GRID),
+            {"eps": Decimal("1e-8")},
+            ValueError,
+            r"0\.01, got Decimal\('1E-8'\) \(a real number is .* or Decimal\)$",
+        ),
         ((RL, GRID), {"output_shift": 1.0}, ValueError, "output_shift must be a number from 0 to below 1"),
         ((RL, GRID), {"output_shift": -0.25}, ValueError, "output_shift must be a number from 0 to below 1"),
         ((RL, GRID), {"output_shift": 10**400}, ValueError, "output_shift lies beyond the range of float64"),
+        (
+            (RL, GRID),
+            {"output_shift": 0.5 + 0j},
+            ValueError,
+            r"below 1, got \(0\.5\+0j\) \(a real number is .* or Decimal\)$",
+        ),
         ((RL, GRID), {"parity": "both"}, ValueError, "parity must be None, 'even' or 'odd'"),
         ((RL, GRID), {"backend": "direct"}, ValueError, "backend must be one of"),
         ((oc.kernels.abel(), GRID), {"backend": "fft"}, ValueError, "backend 'fft' takes Toeplitz sums only"),
@@ -446,9 +459,11 @@ def one_more_far_away(y, r):
         "eps-near-machine",
         "eps-large",
         "eps-huge",
+        "eps-decimal",
         "shift-one",
         "shift-negative",
         "shift-huge",
+        "shift-complex",
         "parity-name",
         "backend",
         "backend-fft-toeplitz",

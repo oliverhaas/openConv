@@ -7,10 +7,17 @@ from typing import TypeGuard
 
 import numpy as np
 
+KINDS = " (a real number is an int, float, Fraction, or a NumPy or mpmath real; not a bool, complex or Decimal)"
+
 
 def real(x: object) -> TypeGuard[numbers.Real]:
     """Whether x is a real number other than a bool: NumPy's and mpmath's reals count, Decimal does not."""
     return isinstance(x, numbers.Real) and not isinstance(x, bool)
+
+
+def kind(x: object) -> str:
+    """The end of a message about x: which numbers count as real, where x does not."""
+    return "" if real(x) else KINDS
 
 
 def as_float(name: str, x: numbers.Real) -> float:
@@ -24,14 +31,14 @@ def as_float(name: str, x: numbers.Real) -> float:
 def finite(name: str, x: float) -> float:
     v = as_float(name, x) if real(x) else math.nan
     if not math.isfinite(v):
-        raise ValueError(f"{name} must be a finite real number, got {x!r}")
+        raise ValueError(f"{name} must be a finite real number, got {x!r}{kind(x)}")
     return v
 
 
 def positive(name: str, x: float) -> float:
     v = as_float(name, x) if real(x) else math.nan
     if not (math.isfinite(v) and v > 0):
-        raise ValueError(f"{name} must be a positive finite number, got {x!r}")
+        raise ValueError(f"{name} must be a positive finite number, got {x!r}{kind(x)}")
     return v
 
 

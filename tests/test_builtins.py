@@ -340,6 +340,7 @@ def test_builtins_are_their_formulas(kernel, formula):
         (oc.kernels.riesz, 0, "alpha must be a number between 0 and 1, got 0"),
         (oc.kernels.riesz, 1.0, "alpha must be a number between 0 and 1, got 1.0"),
         (oc.kernels.riesz, "x", "alpha must be a number between 0 and 1, got 'x'"),
+        (oc.kernels.riesz, 0.5 + 0j, r"between 0 and 1, got \(0\.5\+0j\) \(a real number is .* or Decimal\)$"),
         (oc.kernels.riemann_liouville, np.nan, "nu must be a positive finite number, got nan"),
         (oc.kernels.riemann_liouville, True, "nu must be a positive finite number, got True"),
         (

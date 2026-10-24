@@ -1,6 +1,7 @@
 """Kernel declarations (spec Section 6.1): factors, terms, supports and the flags checked on samples."""
 
 import re
+from decimal import Decimal
 
 import numpy as np
 import pytest
@@ -192,6 +193,7 @@ def test_false_flags_are_named(kernel, message):
         (Term, (1j,), {}, ValueError, "coefficient must be a real number or a callable"),
         (Term, (True,), {}, ValueError, "coefficient must be a real number or a callable of \\(y, r\\), got True"),
         (Term, (10**400,), {}, ValueError, "the coefficient lies beyond the range of float64"),
+        (Term, (Decimal("2.5"),), {}, ValueError, r"got Decimal\('2\.5'\) \(a real number is .* or Decimal\)$"),
         (Term, (1.0,), {"support": "r >= y"}, ValueError, "support must be"),
         (Term, (1.0, *(power(1, at=m) for m in range(17))), {}, ValueError, "a term takes at most 16 factors, got 17"),
         (Kernel, (), {}, ValueError, "a kernel needs at least one term"),
@@ -202,6 +204,13 @@ def test_false_flags_are_named(kernel, message):
         (Kernel, (Term(1.0),), {"difference": 1}, TypeError, "difference must be True or False"),
         (Kernel, (Term(1.0),), {"homogeneous": np.inf}, ValueError, "homogeneous must be None or a finite real"),
         (Kernel, (Term(1.0),), {"homogeneous": 10**400}, ValueError, "homogeneous lies beyond the range of float64"),
+        (
+            Kernel,
+            (Term(1.0),),
+            {"homogeneous": 1 + 0j},
+            ValueError,
+            r"real number, got \(1\+0j\) \(a real number is .* or Decimal\)$",
+        ),
     ],
 )
 def test_declarations_reject(make, args, kwargs, error, message):

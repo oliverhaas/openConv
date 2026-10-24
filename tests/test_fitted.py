@@ -1,6 +1,7 @@
 """Fitted kernels (spec Section 6.3): a black box s, fitted at plan time, against the built-ins and references."""
 
 import math
+from decimal import Decimal
 
 import mpmath as mp
 import numpy as np
@@ -83,6 +84,12 @@ def test_fitted_is_the_kernel_of_spec_6_3(name):
         ((np.exp,), {"difference": True, "tol": 2.22e-16}, ValueError, r"epsilon \(2\.220446049250313e-16\) and"),
         ((np.exp,), {"difference": True, "tol": 0.1}, ValueError, "tol must be between machine epsilon .* got 0.1"),
         ((np.exp,), {"difference": True, "tol": "1e-10"}, ValueError, "tol must be between machine epsilon"),
+        (
+            (np.exp,),
+            {"difference": True, "tol": Decimal("1e-10")},
+            ValueError,
+            r"got Decimal\('1E-10'\) \(a real number is .* or Decimal\)$",
+        ),
         ((np.exp,), {"difference": True, "support": "left"}, ValueError, "support must be"),
     ],
 )

@@ -366,7 +366,7 @@ def test_estimate_error_uses_the_leading_nodes_with_n_minus_1_divisible_by_4():
 
 def test_estimate_error_needs_k_plus_2_nodes_on_every_fourth():
     conv = oc.Conv(oc.kernels.running_integral(), oc.grids.Uniform(h=0.1, n=27))
-    with pytest.raises(ValueError, match="needs n >= 29 nodes for order 6"):
+    with pytest.raises(ValueError, match=r"needs n >= 29 nodes for order 6, .* leaves 8, but the grid has n = 27$"):
         conv.estimate_error(np.ones(27))
 
 

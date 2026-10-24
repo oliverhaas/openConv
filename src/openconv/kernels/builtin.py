@@ -9,7 +9,7 @@ from typing import NamedTuple
 import numpy as np
 from scipy.special import ellipkm1, gammaln, hyp0f1, ive, rgamma
 
-from openconv.checks import as_float, count, positive, real
+from openconv.checks import as_float, count, kind, positive, real
 from openconv.grids import Atomic, Grid, Log, Sinh, Uniform
 from openconv.kernels.terms import Kernel, Term, log, power
 
@@ -175,7 +175,7 @@ def riesz(alpha: float) -> Builtin:
     """Kernel 7: |y - r|^(-alpha) for 0 < alpha < 1, a power at y."""
     a = as_float("alpha", alpha) if real(alpha) else math.nan
     if not 0 < a < 1:
-        raise ValueError(f"alpha must be a number between 0 and 1, got {alpha!r}")
+        raise ValueError(f"alpha must be a number between 0 and 1, got {alpha!r}{kind(alpha)}")
     return Builtin(f"riesz({a:.6g})", UNIFORM, Term(1.0, power(-a, at=lambda y: y)), difference=True)
 
 
