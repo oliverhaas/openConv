@@ -231,6 +231,11 @@ CASES = {
         {"log": {2: 1 / 8, 6: 1 / 32}, "atomic": {2: 1 / 8, 6: 1 / 32}, "atomic_half": {2: 1 / 8, 6: 1 / 32}},
         {"log": (1e-10, 1e-11), "atomic": (1e-10, 1e-11), "atomic_half": (1e-10, 1e-11)},
     ),
+    "multipole-4": multipole_case(
+        4,
+        {"atomic": {2: 1 / 16, 6: 1 / 32}, "atomic_half": {2: 1 / 16, 6: 1 / 32}},
+        {"atomic": (1e-9, 1e-11), "atomic_half": (1e-9, 1e-10)},
+    ),
     "screened-0": screened_case(
         0,
         3.0,
@@ -435,10 +440,11 @@ def test_multipole_declares_its_powers_at_0(l):  # noqa: E741
     assert [f for f in outer.factors if f.at == 0] == [oc.power(-(l + 1), at=0)]
 
 
-@pytest.mark.parametrize("l", [0, 3, 1000])
-def test_screened_multipole_keeps_its_digits_where_the_bessels_overflow(l):  # noqa: E741
-    """i_l(kappa r) alone overflows past kappa r = 710: the kernel and its pieces meet the Bessel functions in logs."""
-    kappa, y, r = 2000.0, np.array([[0.9], [1.0]]), np.array([[0.85, 0.95, 1.05, 1.1]])
+@pytest.mark.parametrize(("l", "kappa"), [(0, 2000.0), (3, 2000.0), (1000, 2000.0), (1000, 600.0)])
+def test_screened_multipole_keeps_its_digits_where_the_bessels_overflow(l, kappa):  # noqa: E741
+    """i_l(kappa r) alone overflows past kappa r = 710: the kernel and its pieces meet the Bessel functions in logs. At
+    l = 1000 and kappa = 600 the log of i_l comes from its series, which holds up to kappa r = l + 1/2."""
+    y, r = np.array([[0.9], [1.0]]), np.array([[0.85, 0.95, 1.05, 1.1]])
     kernel = oc.kernels.screened_multipole(l, kappa)
     with mp.workdps(40):
         k = mp.mpf(kappa)  # so that the Bessel functions get mpf arguments
@@ -493,20 +499,19 @@ def errors(case, grid, h, k, theta):
     """The largest errors near the grid start, near its end and away from both, relative to the output or to sum |K f|
     and divided by |log h|^logs (criterion 2).
 
-    The outputs run from the grid start, y = 0 on the grids that reach it, to the grid end.
+    The outputs run from the grid start, y = 0 on the grids that reach it, to the grid end, or half a step past it.
     """
     make, d = GRIDS[grid]
     form, grid = declared(case, grid), make(h)
     conv = oc.Conv(case.kernel, grid, order=k, output_shift=theta, data=form)
-    inside = conv.y <= grid.r[-1]
-    y, rest = conv.y[inside], case.rest(grid.r)
+    y, rest = conv.y, case.rest(grid.r)
     with mp.workdps(30):
         a, b = mp.mpf(grid.r[0]), mp.mpf(grid.r[-1])
         exact = np.array([float(case.reference(mp.mpf(v), a, b)) for v in y])
     with np.errstate(divide="ignore", invalid="ignore"):
         terms = np.abs(case.kernel(y[:, None], grid.r[None, :]) * grid.r**case.zero * rest)
     size = np.where(np.isfinite(terms), terms, 0.0) @ (grid.h * grid.map.dphi(grid.t))
-    got = conv.execute(rest if form else grid.r**case.zero * rest)[inside]
+    got = conv.execute(rest if form else grid.r**case.zero * rest)
     error = np.abs(got - exact) / np.maximum(np.maximum(np.abs(exact), size), np.finfo(float).tiny)
     error /= abs(math.log(h)) ** case.logs
     t = np.real(grid.map.inverse(y))

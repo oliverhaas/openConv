@@ -308,19 +308,21 @@ def test_reference_agrees_with_quadrature(name, y):
 def errors(case, grid, h, k, theta):
     """The largest errors near the grid start, near its end and away from both, relative to the output or to sum |K f|.
 
-    The outputs run from the grid start, y = 0 on the grids that reach it, to the last one before the grid end. At y = 0
-    the result of cormack(3) is 0, and so is the rule's (spec 6.5).
+    The outputs run from the grid start, y = 0 on the grids that reach it, to the grid end, or half a step past it,
+    where the range from y up is empty and the result 0. At y = 0 the result of cormack(3) is 0, and so is the rule's
+    (spec 6.5).
     """
     make, d = GRIDS[grid]
     form, grid = declared(case, grid), make(h)
     conv = oc.Conv(case.kernel, grid, order=k, output_shift=theta, data=form)
-    inside = conv.y < grid.r[-1]
-    y, f = conv.y[inside], grid.r**case.zero * np.exp(-(grid.r**2))
+    y, f = conv.y, grid.r**case.zero * np.exp(-(grid.r**2))
     with mp.workdps(30):
         top = mp.mpf(grid.r[-1])
-        exact = np.array([float(case.reference(mp.mpf(v), top)) for v in y])
-    size = np.abs(case.kernel(y[:, None], grid.r[None, :]) * f) @ (grid.h * grid.map.dphi(grid.t))
-    got = conv.execute(np.exp(-(grid.r**2)) if form else f)[inside]
+        exact = np.array([float(case.reference(mp.mpf(v), top)) if v < top else 0.0 for v in y])
+    with np.errstate(divide="ignore", invalid="ignore"):
+        terms = np.abs(case.kernel(y[:, None], grid.r[None, :]) * f)
+    size = np.where(np.isfinite(terms), terms, 0.0) @ (grid.h * grid.map.dphi(grid.t))
+    got = conv.execute(np.exp(-(grid.r**2)) if form else f)
     error = np.abs(got - exact) / np.maximum(np.maximum(np.abs(exact), size), np.finfo(float).tiny)
     t = np.real(grid.map.inverse(y))
     start, end = t <= grid.t[0] + d, t >= grid.t[-1] - d

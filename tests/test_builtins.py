@@ -88,8 +88,11 @@ def riesz_reference(y):
 
 
 def logarithmic_reference(y):
-    """The integral of log|y - r| e^r over r from 0 to L, in exponential integrals."""
-    return mp.e**L * mp.log(L - y) - mp.exp(y) * mp.ei(L - y) - mp.log(y) + mp.exp(y) * mp.ei(-y)
+    """The integral of log|y - r| e^r over r from 0 to L, in exponential integrals, whose terms tend to Euler's
+    constant at y = 0 and to -e^L times it at y = L."""
+    start = mp.euler if y == 0 else mp.exp(y) * mp.ei(-y) - mp.log(y)
+    end = -mp.euler * mp.e**L if y == L else mp.e**L * mp.log(L - y) - mp.exp(y) * mp.ei(L - y)
+    return start + end
 
 
 def hilbert_reference(y, lo=0, hi=L):
@@ -423,14 +426,16 @@ def errors(case, h, k, theta):
     """
     grid = uniform(case, h)
     conv = oc.Conv(case.kernel, grid, order=k, output_shift=theta)
-    inside = (conv.y > case.lo) & (conv.y < case.hi)
+    inside = (conv.y >= case.lo) & (conv.y <= case.hi)
     y, f = conv.y[inside], case.data(grid.r)
     with mp.workdps(30):
         exact = np.array([float(case.reference(mp.mpf(v))) for v in y])
     with np.errstate(divide="ignore", invalid="ignore"):
         terms = case.kernel(y[:, None], grid.r[None, :]) * f
     size = h * np.abs(np.where(np.isfinite(terms), terms, 0.0)).sum(axis=1)
-    error = np.abs(conv.execute(f)[inside] - exact) / np.maximum(np.abs(exact), size) / abs(math.log(h)) ** case.logs
+    miss = np.abs(conv.execute(f)[inside] - exact)  # 0 over 0 at y = 0 of a causal kernel, whose range is empty
+    error = np.divide(miss, np.maximum(np.abs(exact), size), out=np.zeros_like(miss), where=miss > 0)
+    error /= abs(math.log(h)) ** case.logs
     start, end = y <= case.lo + D, y >= case.hi - D
     return error[start].max(), error[end].max(), error[~(start | end)].max()
 
@@ -476,14 +481,30 @@ def test_exponential_keeps_its_digits_where_its_terms_cancel():
     assert np.max(np.abs(got[by_terms] - exact) / np.maximum(np.abs(exact), size)) > 0.1
 
 
+def kinked(kappa, y):
+    """The integral of exp(-kappa |y - r| - r^2) sqrt(r) over r from 0 to L."""
+    return mp.quad(lambda r: mp.exp(-kappa * abs(y - r) - r**2) * mp.sqrt(r), [0, y, L])
+
+
 @pytest.mark.parametrize("kappa", [2.0, 20.0])
 def test_exponential_meets_a_data_point_at_the_output(kappa):
-    """At y = 0 the data point sqrt(r) lies on the kink: the site there ranks with the kink, and each term keeps its own."""
+    """At y = 0 the data point sqrt(r) lies on the kink: the site there ranks with the kink, and each term keeps its own.
+    Every eighth output past it takes the point and the kink apart."""
     grid = uniform(CASES["exponential"], 1 / 64)
-    got = oc.Conv(oc.kernels.exponential(kappa), grid, data=POINT).execute(np.exp(-(grid.r**2)))[0]
+    got = oc.Conv(oc.kernels.exponential(kappa), grid, data=POINT).execute(np.exp(-(grid.r**2)))[::8]
     with mp.workdps(30):
-        exact = mp.quad(lambda r: mp.exp(-kappa * r - r**2) * mp.sqrt(r), [0, L])
-    assert abs(got / float(exact) - 1) < 1e-5
+        exact = np.array([float(kinked(kappa, mp.mpf(y))) for y in grid.r[::8]])
+    assert np.max(np.abs(got - exact)) < 1e-6 * np.max(np.abs(exact))
+
+
+def test_finite_hilbert_of_the_semicircle_is_y():
+    """(1/pi) PV int sqrt(1 - r^2) / (y - r) dr over (-1, 1) is y, and y - sqrt(y^2 - 1) at the output past 1."""
+    grid = oc.grids.Uniform(h=1 / 32, n=65, start=-1.0)
+    data = oc.Form(oc.power(0.5, at=1.0), oc.power(0.5, at=-1.0))
+    conv = oc.Conv(oc.kernels.finite_hilbert(), grid, output_shift=0.5, data=data)
+    y = conv.y
+    exact = np.where(np.abs(y) < 1, y, y - np.sqrt(np.abs(y**2 - 1)))
+    np.testing.assert_allclose(conv.execute(np.ones(grid.n)), exact, rtol=0, atol=1e-10)
 
 
 @pytest.mark.parametrize("y", [0.3, 1.7])
