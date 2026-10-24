@@ -797,7 +797,7 @@ The merged FMM works as follows:
 ## 13. Errors and diagnostics
 
 **Errors.** `Conv` raises at plan time (`ValueError`, or `NotImplementedError` for cases outside v1), with a message that says what to change. It checks:
-- **Extra families.** At most 8 extra families per data form, their mirror images under parity included, and 8 per form of a `Sampled` kernel, since each adds rows to every absorber. A family at a complex point raises `NotImplementedError`, and so does an odd one, with the declaration that takes its place; a family that is a polynomial in $r$, or in $x$ for a `Sampled` kernel, raises `ValueError`, since the smooth part holds it; and an absorber that needs more free nodes than the grid has raises `ValueError`, naming the absorber, the fewest nodes that a width without room needs and those the grid has, also where a narrower width has room but only singular systems. A limit row with a family of the kernel among its nodes raises `NotImplementedError`, as for a family of the data, and names the family of the kernel. The weight engine keeps at most 64 factored systems and 256 sets of stored weights.
+- **Extra families.** At most 8 extra families per data form, their mirror images under parity included, and 8 per form of a `Sampled` kernel, since each adds rows to every absorber, and 8 per result form (v1 fix pass). A family at a complex point raises `NotImplementedError`, and so does an odd one, with the declaration that takes its place; a family that is a polynomial in $r$, or in $x$ for a `Sampled` kernel, raises `ValueError`, since the smooth part holds it; and an absorber that needs more free nodes than the grid has raises `ValueError`, naming the absorber, the fewest nodes that a width without room needs and those the grid has, also where a narrower width has room but only singular systems. A limit row with a family of the kernel among its nodes raises `NotImplementedError`, as for a family of the data, and names the family of the kernel. The weight engine keeps at most 64 factored systems and 256 sets of stored weights.
 
 - **Inputs:**
   - order $k$ from 0 to 19, with $n \ge k + 2$;
@@ -824,6 +824,7 @@ Grids and kernels check their own parameters when they are made, and every count
 
 - at most $10^{11}$ grid nodes, 800 GB for the nodes alone;
 - at most 10 log factors at one point, also where the factors of several declarations meet. Kernels need 1 or 2, and the order test at an end holds up to 12;
+- at most 16 factors in a term, a form or a `Fitted` kernel, and at most 1000 terms in a kernel, their mirror images under parity included. A factor at its own point is a site with moment problems of its own, and plan time grows steeply with their number: 1.7 s for one factor at a complex point off the nodes, 67.5 s for four (v1 fix pass);
 - at most 121 sets of weights at one site, one for each tuple of log powers of the site and the points it holds: two points with 10 log factors. Each further such point takes 11 times the weight problems (4125 for three points on 41 nodes);
 - $n \le 1000$ for `cormack`. Past about 1000, $r^n$ or $r^{1 - n}$ overflows on every grid that spans a factor of 4 in $r$.
 - $l \le 1000$ for `multipole` and `screened_multipole`. Past about 1000, $y^l$ or $r^{-(l + 1)}$ overflows on every grid that spans a factor of 4 in $r$.

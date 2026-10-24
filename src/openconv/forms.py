@@ -5,7 +5,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from openconv.kernels.terms import Power
+from openconv.kernels.terms import MAX_FACTORS, Power
 
 
 def _constant(factors: Iterable[Power]) -> tuple[Power, ...]:
@@ -26,6 +26,8 @@ class Form:
     extra: tuple[Power, ...]
 
     def __init__(self, *factors: Power, extra: Iterable[Power] = ()) -> None:
+        if len(factors) > MAX_FACTORS:
+            raise ValueError(f"a form takes at most {MAX_FACTORS} factors, got {len(factors)}")
         object.__setattr__(self, "factors", _constant(factors))
         object.__setattr__(self, "extra", _constant(extra))
 

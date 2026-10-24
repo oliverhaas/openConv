@@ -897,6 +897,13 @@ def infinite_beyond(y):
         (
             Kernel(Term(1.0)),
             GRID,
+            {"result": Form(extra=[power(0.5, at=0.05 * m + 0.01) for m in range(MAX_FAMILIES + 1)])},
+            ValueError,
+            "a result form takes at most 8 extra families, got 9",
+        ),
+        (
+            Kernel(Term(1.0)),
+            GRID,
             {"data": Form(extra=[power(-1.5, at=0.33)])},
             ValueError,
             r"the exponents at r = 0\.33 add up to -1\.5 with an extra family of the data",
@@ -925,6 +932,7 @@ def infinite_beyond(y):
         "family-odd",
         "family-polynomial",
         "family-count",
+        "result-family-count",
         "family-diverges",
         "family-too-few-nodes",
         "log-sets-of-a-site",

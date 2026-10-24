@@ -18,6 +18,8 @@ SUPPORTS = ("all", "r > y", "r < y")
 TOLERANCE = 1e-6  # relative, for the flag checks on sample points
 SCALE = 2.0  # the factor lambda of the homogeneity check: a power of 2, so that lambda y and lambda r keep r - y
 TINY, BIG = np.finfo(float).tiny, np.finfo(float).max  # the normal floats: a product within them keeps its digits
+MAX_FACTORS = 16  # of a term or a form: a factor at its own point is a site, and plan time grows steeply with them
+MAX_TERMS = 1000  # of a kernel, mirror images under parity included: each term plans its own sites
 
 
 @dataclass(frozen=True)
@@ -104,6 +106,8 @@ class Term:
         for factor in factors:
             if not isinstance(factor, Power):
                 raise TypeError(f"the factors of a term must come from power or log, got {factor!r}")
+        if len(factors) > MAX_FACTORS:
+            raise ValueError(f"a term takes at most {MAX_FACTORS} factors, got {len(factors)}")
         object.__setattr__(self, "coefficient", coefficient if callable(coefficient) else float(coefficient))
         object.__setattr__(self, "factors", factors)
         object.__setattr__(self, "support", None if support is None else _support(support))
@@ -153,6 +157,11 @@ class Kernel:
         for term in terms:
             if not isinstance(term, Term):
                 raise TypeError(f"the terms of a kernel must come from Term, got {term!r}")
+        if len(terms) > MAX_TERMS:
+            raise ValueError(
+                f"a kernel takes at most {MAX_TERMS} terms, with their mirror images under parity, got {len(terms)}:"
+                " terms with the same factors and support can share one term, whose coefficient is the sum of theirs",
+            )
         if value is not None and not callable(value):
             raise TypeError(f"value must be a callable of (y, r) or None, got {value!r}")
         if homogeneous is not None and not (real(homogeneous) and math.isfinite(as_float("homogeneous", homogeneous))):

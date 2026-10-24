@@ -296,6 +296,13 @@ def test_parity_keeps_the_full_line_within_the_node_limit(monkeypatch):
         oc.Conv(oc.kernels.lorentzian(A), oc.grids.Uniform(h=0.1, n=61), parity="even")
 
 
+def test_the_fold_counts_the_images_of_the_terms_against_the_term_limit():
+    """The fold adds the image of each term, so 501 terms make 1002 (spec 7)."""
+    message = r"a kernel takes at most 1000 terms, with their mirror images under parity, got 1002"
+    with pytest.raises(ValueError, match=message):
+        oc.Conv(oc.Kernel(*(oc.Term(1.0),) * 501), ATOMIC, parity="even")
+
+
 @pytest.mark.parametrize(
     ("grid", "far"),
     [(oc.grids.Uniform(h=0.1, n=66), r"-6\.5"), (ATOMIC, r"-19\.0855")],

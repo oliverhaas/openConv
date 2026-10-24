@@ -62,7 +62,7 @@ LEAVE = (  # C_k for k = 1 to 19: a real point rho steps away that u takes costs
 )
 KERNEL, DATA, KINK, END = 0, 1, 2, 3  # the ranks of sites: kernel points, data points, kinks, range ends (spec 9.1)
 CHUNK = 1 << 14  # sites of a group that rule() computes at once: its arrays take a few MB each
-MAX_FAMILIES = 8  # extra families of a data form, mirror images included: each adds rows to the absorbers
+MAX_FAMILIES = 8  # extra families of a data form with mirror images, which add absorber rows, or of a result form
 
 type Declared = tuple[Power, bool]  # a factor, and whether the kernel declares it (else the data form)
 type Point = tuple[Fraction, Fraction]  # a position in steps and a lift off the axis in steps, 0 for real points
@@ -214,6 +214,8 @@ class Sites:
         folded kernel from index images on, and the r of the sample on each node, grid.r unless the grid is mirrored."""
         self.data = Form() if data is None else data
         self.result = Form() if result is None else result
+        if len(self.result.extra) > MAX_FAMILIES:
+            raise ValueError(f"a result form takes at most {MAX_FAMILIES} extra families, got {len(self.result.extra)}")
         self.extra = extra_families(self.data.extra)
         self.own = list(kernel.families) if isinstance(kernel, Bound) else []  # the kernel's, at r = y (spec 6.4)
         # exponents of k or more need no rows, but at order 0 an infinite family still needs its convergence check

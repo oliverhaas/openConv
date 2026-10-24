@@ -202,7 +202,7 @@ $$
 | Parameter | Type | Description |
 |---|---|---|
 | `*factors` | `Power` | The factors of $S$ or $R$, at constant real or complex points. |
-| `extra` | iterable of `Power` | The extra families, each a single factor, up to 8. |
+| `extra` | iterable of `Power` | The extra families, each a single factor, up to 8, with their mirror images in a data form under parity. |
 
 `Conv` takes a form as `data` or `result`, and `Sampled` takes one as `form`. A form holds no grid. [Forms and
 chains](../forms-and-chains.md) gives the rules.
@@ -310,10 +310,14 @@ Every count and size has an upper limit, and a value past it raises a `ValueErro
 | `eps`, and `tol` of `Fitted` | $10^{-2}$ |
 | nodes of a grid | $10^{11}$ |
 | `logs` of a factor | 10 |
-| extra families of a data form or of the form of a Sampled kernel | 8 |
+| factors of a `Term`, a `Form` or a `Fitted` kernel | 16 |
+| terms of a `Kernel`, with their mirror images under parity | 1000 |
+| extra families of a form, and of a data form with their mirror images under parity | 8 |
+| weight sets at one site, one for each tuple of log powers of the site and the points it holds | 121 |
 | panels of the fit of a `Fitted` kernel | $10^6$ |
 | `n` of `cormack`, `l` of `multipole` and `screened_multipole` | 1000 |
 | `nu` of `riemann_liouville` and `erdelyi_kober` | 171 |
+| values of a `Sampled` kernel | $3 \times 10^{11}$ |
 
 ## Warnings
 

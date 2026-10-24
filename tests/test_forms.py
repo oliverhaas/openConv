@@ -33,6 +33,7 @@ def test_extra_families_are_kept_as_declared():
         ((power(1, at=lambda y: y),), (), TypeError, "forms need constant points"),
         ((), (2.0,), TypeError, "the factors of a form must come from power or log"),
         ((), (power(1, at=lambda y: y),), TypeError, "forms need constant points"),
+        (tuple(power(1, at=m) for m in range(17)), (), ValueError, "a form takes at most 16 factors, got 17"),
     ],
 )
 def test_form_rejects(factors, extra, error, message):
