@@ -10,7 +10,7 @@ import numpy as np
 import pytest
 from scipy import sparse
 
-from openconv import grids
+from openconv import Conv, grids
 from openconv.backends import Layout, Points, Toeplitz
 from openconv.backends.dense import Dense, NotFiniteError, terms
 from openconv.backends.fft import FFT
@@ -107,6 +107,12 @@ def test_pairs_where_the_kernel_is_zero_drop_out():
     a, b = fmm.near
     assert np.all(b <= a + 1)
     assert len(a) <= 3 * 2**fmm.tree.depth
+
+
+@pytest.mark.filterwarnings("error::RuntimeWarning")
+def test_a_kernel_that_grows_past_the_floats_plans_without_numpy_warnings():
+    """erdelyi_kober(20) passes 1e308 across this Log grid, where the drop rule's test overflows."""
+    Conv(builtin.erdelyi_kober(20.0), grids.Log(r0=1e-6, h=0.05, n=341), backend="fmm")
 
 
 def evaluations(n):

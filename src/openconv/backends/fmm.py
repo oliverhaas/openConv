@@ -433,8 +433,9 @@ class FMM:
         x = half * self.chebyshev.nodes
         with np.errstate(all="ignore"):
             k = self.kernel.at(level, (a, b), x, x)
+            zero = (np.abs(k) * self.size < TINY).all(axis=(1, 2))
         finite = np.isfinite(k).all(axis=(1, 2))
-        zero = finite & (np.abs(k) * self.size < TINY).all(axis=(1, 2))
+        zero &= finite
         edges = half * np.array([-1.0, 0.0, 1.0])
         with np.errstate(all="ignore"):
             flat = (np.abs(self.kernel.at(level, (a[zero], b[zero]), edges, edges)) * self.size < TINY).all(axis=(1, 2))
