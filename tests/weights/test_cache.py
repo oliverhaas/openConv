@@ -75,6 +75,7 @@ def test_processes_that_fill_the_same_key_at_once_leave_one_good_file(fresh):
         results = list(pool.map(filled, [str(fresh)] * 8, [PROBLEM] * 8))
     assert all(r == results[0] for r in results)
     assert [p.name for p in fresh.iterdir()] == [f"{PROBLEM.key}.npy"]
+    assert [str(z) for z in moments(PROBLEM)] == results[0]  # from the file, since a damaged file warns
 
 
 @pytest.mark.parametrize(

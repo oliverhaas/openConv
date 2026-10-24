@@ -82,22 +82,25 @@ def error(conv, x, f, exact, families):
 
 
 @pytest.mark.parametrize(
-    ("families", "grid"),
+    ("families", "grid", "bound"),
     [
-        ([(0.5, 0.33)], GRID),
-        ([(0.5, NODE)], GRID),
-        ([(-0.5, NODE)], GRID),
-        ([(-0.5, 0.33)], GRID),
-        ([(0.5, 0.33, 1)], FINE),  # its log rows take more nodes than GRID has
-        ([(0.5, -0.5)], GRID),
-        ([(0.5, -0.02)], GRID),
-        ([(0.5, 1.3)], GRID),
-        ([(0.5, 0.0)], GRID),
-        ([(0.5, 1.0)], GRID),
-        ([(0.5, 0.33), (-0.5, 0.71)], GRID),
-        ([(0.5, 0.33), (0.5, LATE)], FINE),
-        ([(-0.5, EARLY), (-0.5, LATE)], FINE),
-        ([(0.5, 0.33), (1.5, 0.33)], GRID),
+        ([(0.5, 0.33)], GRID, 1e-13),
+        ([(0.5, NODE)], GRID, 1e-13),
+        ([(-0.5, NODE)], GRID, 1e-13),
+        ([(-0.5, 0.33)], GRID, 1e-13),
+        ([(0.5, 0.33, 1)], FINE, 1e-13),  # its log rows take more nodes than GRID has
+        ([(0.5, 0.0, 1)], FINE, 1e-8),  # weights up to 5e8 near an end: rounding up to 4e-9, below the warning
+        ([(0.5, 0.12, 1)], FINE, 1e-8),
+        ([(0.5, 1.0, 1)], FINE, 1e-8),
+        ([(0.5, -0.5)], GRID, 1e-13),
+        ([(0.5, -0.02)], GRID, 1e-13),
+        ([(0.5, 1.3)], GRID, 1e-13),
+        ([(0.5, 0.0)], GRID, 1e-13),
+        ([(0.5, 1.0)], GRID, 1e-13),
+        ([(0.5, 0.33), (-0.5, 0.71)], GRID, 1e-12),
+        ([(0.5, 0.33), (0.5, LATE)], FINE, 1e-12),
+        ([(-0.5, EARLY), (-0.5, LATE)], FINE, 1e-12),
+        ([(0.5, 0.33), (1.5, 0.33)], GRID, 1e-12),
     ],
     ids=[
         "between-nodes",
@@ -105,6 +108,9 @@ def error(conv, x, f, exact, families):
         "infinite-on-a-node",
         "infinite-between-nodes",
         "with-a-log",
+        "with-a-log-at-the-start",
+        "with-a-log-near-the-start",
+        "with-a-log-at-the-end",
         "behind-the-start",
         "just-behind-the-start",
         "past-the-end",
@@ -116,11 +122,12 @@ def error(conv, x, f, exact, families):
         "two-exponents-at-one-point",
     ],
 )
-def test_order_6_sums_data_with_families_exactly(families, grid):
-    """Wherever the families lie, data f_0 + R f_1 with f_0 of degree 5 and f_1 of degree 2 are exact at order 6."""
+def test_order_6_sums_data_with_families_exactly(families, grid, bound):
+    """Data f_0 + R f_1 with f_0 of degree 5 and f_1 of degree 2 are exact at order 6 to the rounding, wherever the
+    families lie, but x^(1/2) log x near a grid end takes weights whose rounding costs up to 4e-9 (spec 9.4)."""
     f = data(*families)
     conv = oc.Conv(RUNNING, grid, data=oc.Form(extra=[declared(*fam) for fam in families]))
-    assert error(conv, samples(f, grid), f, running, families) < 1e-12  # the plain rule misses by 1e-4 or more
+    assert error(conv, samples(f, grid), f, running, families) < bound  # the plain rule misses by 1e-4 or more
 
 
 @pytest.mark.parametrize(

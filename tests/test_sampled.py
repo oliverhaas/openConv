@@ -332,7 +332,7 @@ def test_a_split_sampled_kernel_keeps_the_factor_at_y_where_an_absorber_stencil_
     grid = oc.grids.Uniform(h=1 / 8, n=33)
     conv = oc.Conv(chain_kernel(grid, grid.n), grid, order=6, data=oc.Form(extra=[oc.log(at=0)]))
     got = conv.execute(chain_data(grid.r))
-    assert np.max(np.abs(got - [chain_exact(y, 0.0, 4.0) for y in conv.y])) < 1e-2
+    assert np.max(np.abs(got - [chain_exact(y, 0.0, 4.0) for y in conv.y])) < 5e-3  # 2.2e-3
 
 
 @pytest.mark.parametrize(("theta", "bound"), [(0.0, 5e-8), (0.5, 5e-8)])

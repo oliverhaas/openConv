@@ -91,6 +91,14 @@ def test_inner_limit_is_the_scaled_integral_times_the_data(grid, shift):
     assert got[i] == pytest.approx(3 * beta, rel=1e-14)
 
 
+def test_limit_at_the_last_output_takes_the_integral_below_it():
+    """At y = 2, the grid end, the range of the scaled integral is the half line below 0: B(1/4, 1/4) + B(1/2, 1/4)."""
+    f = 1 + GRID.r + GRID.r**2
+    got = oc.Conv(MEET, GRID, data=oc.Form(oc.power(-0.75, at=2.0)), result=oc.Form(oc.power(-0.5, at=2.0))).execute(f)
+    beta = math.gamma(0.25) ** 2 / math.gamma(0.5) + math.gamma(0.5) * math.gamma(0.25) / math.gamma(0.75)
+    assert got[-1] == pytest.approx(beta * f[-1], rel=1e-14)
+
+
 @pytest.mark.parametrize(
     ("kernel", "data", "result", "i", "expected"),
     ROUNDING,
@@ -169,6 +177,13 @@ def test_limit_row_is_zero_where_g_grows_slower_than_r():
             r"g/R has no limit at y = 1: the limits from below and above differ; an output_shift such as output_shift=0\.5",
         ),
         (
+            oc.Kernel(oc.Term(1.0)),
+            GRID,
+            {"result": oc.Form(oc.power(0.5, at=1.0, odd=True), oc.power(-0.5, at=1.0))},
+            ValueError,
+            r"g/R has no limit at y = 1: the limits from below and above differ",
+        ),
+        (
             oc.Kernel(
                 oc.Term(2.0, oc.power(-0.5, at=lambda y: y, logs=1), oc.power(-0.5, at=lambda y: -y)),
                 support="r > y",
@@ -218,6 +233,7 @@ def test_limit_row_is_zero_where_g_grows_slower_than_r():
         "zero-away",
         "faster",
         "sides",
+        "sides-of-r",
         "logs-meet",
         "principal-value",
         "principal-value-rounding",

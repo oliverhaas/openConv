@@ -71,6 +71,11 @@ def log_off_axis(y, b):
         return float(mp.re(sum(big) * mp.log(1 - z) - cauchy(big, z)))
 
 
+def soft_coulomb(y, b):
+    """int_0^1 p(r) / sqrt((r - y)^2 + b^2) dr, in pieces on both sides of y."""
+    return quad(lambda r: poly(r) / mp.sqrt((r - y) ** 2 + b**2), 0, min(y, 1), 1)
+
+
 @pytest.mark.parametrize("theta", [0.0, 0.5])
 def test_running_integral_is_exact_for_polynomials(theta):
     kernel = Kernel(Term(1.0), support="r < y")
@@ -120,13 +125,25 @@ def test_log_point_is_exact_for_polynomials(theta):
         assert abs(got[i] - exact) < 1e-14
 
 
-OFF_AXIS = {"lorentzian": (partial(power, -2), lorentzian), "log": (log, log_off_axis)}  # factor and integral
+OFF_AXIS = {  # factor and integral
+    "lorentzian": (partial(power, -2), lorentzian),
+    "soft-coulomb": (partial(power, -1), soft_coulomb),
+    "log": (log, log_off_axis),
+}
 
 
 @pytest.mark.parametrize("theta", [0.0, 0.5])
 @pytest.mark.parametrize(
     ("kind", "lam"),
-    [("lorentzian", 1e-4), ("lorentzian", 0.3), ("lorentzian", 3.0), ("lorentzian", 10.0), ("log", 0.3)],
+    [
+        ("lorentzian", 1e-4),
+        ("lorentzian", 0.3),
+        ("lorentzian", 3.0),
+        ("lorentzian", 10.0),
+        ("soft-coulomb", 0.3),
+        ("soft-coulomb", 3.0),
+        ("log", 0.3),
+    ],
 )
 def test_complex_point_is_exact_for_polynomials(kind, lam, theta):
     """The pair y +- i lam h takes a site at the node nearest y, which T leaves out, and the ends hold it at any lam

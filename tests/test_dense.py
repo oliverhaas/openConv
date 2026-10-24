@@ -110,8 +110,9 @@ def test_apply_takes_real_complex_and_column_data():
 
 
 def test_auto_takes_dense_up_to_the_limit():
-    assert isinstance(choose("auto", points(), EPS), Dense)
-    assert isinstance(choose("dense", points(), EPS), Dense)
+    n = DENSE_LIMIT
+    big = points(sources=(np.arange(n) + 0.5) / n, weights=np.full(n, 1 / n))
+    assert isinstance(choose("auto", big, EPS), Dense)
 
 
 def test_auto_takes_the_fmm_above_the_limit():

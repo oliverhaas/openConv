@@ -302,6 +302,17 @@ def test_summary_reports_an_fft_plan(result, scaled):
     assert ("times R" in text) == scaled
 
 
+@pytest.mark.parametrize(
+    ("n", "parity", "backend"),
+    [(2000, None, "dense"), (2001, None, "FMM"), (1000, "even", "dense"), (1001, "even", "FMM")],
+    ids=["2000 nodes", "2001 nodes", "1999 on the full line", "2001 on the full line"],
+)
+def test_auto_takes_the_fmm_above_2000_nodes(n, parity, backend):
+    """Under parity "auto" counts the 2n - 1 nodes of the full line from -r_(n-1) to r_(n-1)."""
+    grid = oc.grids.Uniform(h=1 / 64, n=n)
+    assert f"T: {backend}" in oc.Conv(oc.kernels.gaussian(0.05), grid, parity=parity).summary()
+
+
 def test_summary_reports_the_map_onto_the_full_line():
     grid = oc.grids.Uniform(h=1 / 16, n=49)
     text = oc.Conv(oc.kernels.hilbert(), grid, parity="odd", output_shift=0.5).summary()
@@ -348,6 +359,7 @@ def test_estimate_error_follows_the_true_error(name):
     inside = (estimate.y > 0) & (estimate.y < 3)
     true = np.abs(conv.execute(data(UNIFORM.r))[::4][inside] - reference(estimate.y[inside]))
     assert 0.5 < estimate.error[inside].max() / true.max() < 5
+    assert 0.5 < np.median(estimate.error[inside] / true) < 2.5
 
 
 def test_estimate_error_follows_the_true_error_on_a_log_grid():
