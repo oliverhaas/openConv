@@ -91,6 +91,16 @@ def resolution(kernel: Kernel, grid: Grid) -> list[str]:
                     f" errors near 1e-3 or below at order 6, but the grid steps by {step:.3g} at r = {at:.6g}:"
                     " refine the grid (spec 13)",
                 )
+        if scale.axis == "span":
+            r = grid.map.phi(grid.t0 + grid.h * np.array([max(grid.n - 7, 0), grid.n - 1]))
+            with np.errstate(divide="ignore"):
+                span = float(np.log(r[1] / r[0]))
+            if span > scale.width * (1 + SLACK):
+                out.append(
+                    f"{kernel.name} needs the last six steps to span at most {scale.rule} = {scale.width:.3g} in log r,"
+                    f" which keeps its errors near 1e-3 or below at order 6, but they span {span:.3g}, from r ="
+                    f" {r[0]:.6g} to {r[1]:.6g}: refine the grid (spec 13)",
+                )
     return out
 
 

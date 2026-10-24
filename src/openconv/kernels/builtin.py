@@ -37,7 +37,8 @@ FOLD_AND_LINE: Supported = (*FOLD, (Sinh, ORIGIN))
 
 
 class Scale(NamedTuple):
-    """The largest step that resolves a built-in (spec 13): in r, or in t on Log and Atomic grids."""
+    """The largest step that resolves a built-in (spec 13): in r, in t on Log and Atomic grids, or as the span in log r
+    of the last six steps ("span")."""
 
     axis: str
     width: float
@@ -230,16 +231,18 @@ def cormack(n: int) -> Builtin:
         return now if m else before
 
     points = (power(-0.5, at=lambda y: y), power(-0.5, at=lambda y: -y))
+    scales = (Scale("span", math.log(math.cosh(6 / m)), "ln cosh(6 / n)"),) if m >= 2 else ()  # noqa: PLR2004
     if m == 0 or m % 2:
         at_zero = [] if m == 1 else [power(1 - m, at=0)]
         term = Term(lambda y, r: 2 * chebyshev(y, r), *at_zero, *points)
-        return Builtin(f"cormack({m})", ABEL, term, support="r > y", homogeneous=0)
+        return Builtin(f"cormack({m})", ABEL, term, support="r > y", scales=scales, homogeneous=0)
     return Builtin(
         f"cormack({m})",
         ABEL,
         Term(lambda y, r: 2 * (chebyshev(y, r) - chebyshev(np.zeros_like(y), r)), power(1 - m, at=0), *points),
         Term(2.0 * (-1) ** (m // 2), power(1, at=0), *points),
         support="r > y",
+        scales=scales,
         homogeneous=0,
     )
 

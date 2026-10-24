@@ -258,7 +258,9 @@ def test_cormack_takes_n_up_to_1000(n):
     grid = oc.grids.Log(r0=0.5, h=1 / 16, n=23)
     f = np.zeros(grid.n)
     f[12] = 1.0  # away from the sites of the first outputs and from the end of the grid
-    g = oc.Conv(oc.kernels.cormack(n), grid, order=2).execute(f)[:5]
+    with pytest.warns(UserWarning, match="needs the last six steps to span at most"):  # far coarser than T_n needs
+        conv = oc.Conv(oc.kernels.cormack(n), grid, order=2)
+    g = conv.execute(f)[:5]
     y, r = grid.r[:5], grid.r[12]
     assert np.allclose(g, grid.h * r * 2 * r * np.cos(n * np.arccos(y / r)) / np.sqrt(r**2 - y**2), rtol=1e-11, atol=0)
 

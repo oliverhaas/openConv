@@ -27,6 +27,10 @@ MULTIPOLE = {  # the grids of the multipole warnings, by their step h
     "log": lambda h: oc.grids.Log(r0=0.01, h=h, n=9),
     "atomic": lambda h: oc.grids.Atomic(r0=1.0, h=h, n=9),
 }
+CORMACK = [  # n, grids whose last six steps span less and more than ln cosh(6 / n) in log r, and the larger span
+    (10, oc.grids.Log(r0=0.01, h=0.028, n=9), oc.grids.Log(r0=0.01, h=0.0287, n=9), "0.172"),
+    (5, oc.grids.Uniform(h=0.1, n=15), oc.grids.Uniform(h=0.1, n=14), "0.619"),
+]
 
 
 def gaussian_reference(y, sigma=0.5):
@@ -83,6 +87,7 @@ def _moments():
         (oc.kernels.running_integral(), UNIFORM, POINT),
         *((kernel, NEAR, None) for kernel in AXIS),
         *((oc.kernels.multipole(10), MULTIPOLE["atomic"](h), None) for h in (0.03, 0.0306)),
+        *((oc.kernels.cormack(n), grid, None) for n, *grids, _ in CORMACK for grid in grids),
     ]
     prefetch([p for kernel, grid, data in plans for p in Sites(kernel, grid, order=6, data=data).needed()])
 
@@ -177,6 +182,17 @@ def test_multipoles_warn_past_l_h_of_0_3(name):
     quiet(oc.kernels.multipole(10), MULTIPOLE[name](0.03))
     with pytest.warns(UserWarning, match=r"multipole\(10\) needs steps h of at most 0.3 / l = 0.03 .* h = 0.0306"):
         oc.Conv(oc.kernels.multipole(10), MULTIPOLE[name](0.0306))
+
+
+@pytest.mark.parametrize(("n", "fine", "coarse", "span"), CORMACK)
+def test_cormack_warns_past_a_span_of_ln_cosh_6_over_n(n, fine, coarse, span):
+    """ln cosh(6 / n) is 0.170 at n = 10, a step of 0.0284 on Log grids, and 0.593 at n = 5."""
+    quiet(oc.kernels.cormack(n), fine)
+    with pytest.warns(
+        UserWarning,
+        match=rf"cormack\({n}\) needs the last six steps to span at most ln cosh\(6 / n\) = .* in log r, .* span {span}",
+    ):
+        oc.Conv(oc.kernels.cormack(n), coarse)
 
 
 def test_screened_multipoles_warn_where_kappa_steps_past_one_half():

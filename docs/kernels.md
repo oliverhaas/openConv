@@ -62,8 +62,9 @@ Data that is even or odd about $r = 0$ ([grids](grids.md#data-that-is-even-or-od
 rules out kernels 16, 17 and 20, as their sections say.
 
 **Steps.** The corrections handle the singular points of a kernel, not its length scales. Kernels 1, 4, 5, 18 and 19
-warn where the largest step passes a bound, which their sections name. At order 6 the bounds keep the errors near the
-grid ends at about $10^{-3}$ or below in the tests that set them, and the errors grow fast past them.
+warn where the largest step passes a bound, and kernel 14 where the last six steps span too much, as their sections say.
+At order 6 the bounds keep the errors near the grid ends at about $10^{-3}$ or below in the tests and probes that set
+them, and the errors grow fast past them.
 
 **Moments.** The package ships the moments of the corrections of the built-ins at the default order 6, for the outputs
 on the nodes and half a step past them, on their natural grids. Moments that depend on a parameter are computed at the
@@ -255,7 +256,11 @@ pole leaves float64 at the first nodes of a grid from $r = 0$: $r^{1 - n}$ passe
 $n = 156$ on, and the plan refuses such a grid with an error that names the factor. It is homogeneous of degree 0 and
 supports the grids of kernel 12. Data of order $n$ vanish like $r^n$ at $r = 0$, and on the grids from
 $r = 0$ or half a step the data form declares that zero, such as `power(3, at=0)` for `cormack(3)`. Without it the order
-of `cormack(3)` near the grid start drops from about 6.7 to between 4 and 5.3 at order 6.
+of `cormack(3)` near the grid start drops from about 6.7 to between 4 and 5.3 at order 6. Next to $r = y$,
+$T_n(y/r)$ changes on about $1/(2n^2)$ in $\log r$, and data of order $n$ put the largest errors at the outputs near
+the grid end. So for $n \ge 2$ it warns where the last six steps span more than $\ln\cosh(6/n)$ in $\log r$, about
+$3/n^2$ per step for large $n$. At order 6 that keeps its errors near $10^{-3}$ or below, up to $3.4 \times 10^{-3}$ on
+grids of 9 to 21 nodes for $n = 3$ to 6, and they grow 5 to 27 times at 1.5 times the bound.
 [example014](examples/example014.md) applies it with $n = 3$ to $r^3 e^{-r^2}$ on a Log grid from $10^{-3}$ to 8.1,
 against $\sqrt{\pi}\, y (y^2 - 3/2)\, e^{-y^2}$, a Hermite polynomial times a Gaussian.
 
