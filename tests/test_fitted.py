@@ -80,6 +80,7 @@ def test_fitted_is_the_kernel_of_spec_6_3(name):
         ((np.exp,), {"difference": True, "tail": 0.0}, ValueError, "tail must be a positive finite number, got 0.0"),
         ((np.exp,), {"difference": True, "tail": np.inf}, ValueError, "tail must be a positive finite number, got inf"),
         ((np.exp,), {"difference": True, "tol": 1e-17}, ValueError, "tol must be between machine epsilon"),
+        ((np.exp,), {"difference": True, "tol": 2.22e-16}, ValueError, r"epsilon \(2\.220446049250313e-16\) and"),
         ((np.exp,), {"difference": True, "tol": 0.1}, ValueError, "tol must be between machine epsilon .* got 0.1"),
         ((np.exp,), {"difference": True, "tol": "1e-10"}, ValueError, "tol must be between machine epsilon"),
         ((np.exp,), {"difference": True, "support": "left"}, ValueError, "support must be"),

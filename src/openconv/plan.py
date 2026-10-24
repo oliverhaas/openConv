@@ -331,7 +331,7 @@ def _shift(theta: float) -> float:
 
 def _eps(eps: float) -> float:
     if not (real(eps) and MACHINE <= as_float("eps", eps) <= MAX_EPS):
-        raise ValueError(f"eps must be between machine epsilon ({MACHINE:.3g}) and {MAX_EPS:g}, got {eps!r}")
+        raise ValueError(f"eps must be between machine epsilon ({MACHINE!r}) and {MAX_EPS:g}, got {eps!r}")
     return float(eps)
 
 

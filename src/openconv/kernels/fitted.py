@@ -123,7 +123,7 @@ class Fitted(Kernel):
             raise ValueError("a Fitted kernel needs difference=True or homogeneous=q, and not both (spec 6.3)")
         kappa = None if tail is None else positive("tail", tail)
         if not (real(tol) and MACHINE <= as_float("tol", tol) <= MAX_TOL):
-            raise ValueError(f"tol must be between machine epsilon ({MACHINE:.3g}) and {MAX_TOL:g}, got {tol!r}")
+            raise ValueError(f"tol must be between machine epsilon ({MACHINE!r}) and {MAX_TOL:g}, got {tol!r}")
         power = None if self.homogeneous is None else self.homogeneous - sum(p.alpha for p in factors)
         object.__setattr__(self, "terms", (Term(Declared(smooth, power), *factors),))
         object.__setattr__(self, "smooth", smooth)
