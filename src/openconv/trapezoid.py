@@ -1259,10 +1259,11 @@ class Sites:
                 if moved
                 else f"overflows at {where}: scale it into the range of float64"
             )
-            return ValueError(f"the kernel {cause}")
-        return ValueError(
-            f"the kernel is not finite at {where}, away from its declared points: declare the point with power or log",
-        )
+        elif np.isfinite(here):
+            cause = f"times its weights overflows at {where}: scale the kernel into the range of float64"
+        else:
+            cause = f"is not finite at {where}, away from its declared points: declare the point with power or log"
+        return ValueError(f"the kernel {cause}")
 
     def kernel_in_t(self, s: np.ndarray, t: np.ndarray) -> np.ndarray:
         """The kernel at the points of s and t (spec 10, step 8); h, phi' and the forms are in the weights and scale."""

@@ -262,6 +262,10 @@ def nan_below_half(_y, r):
         return np.sqrt(r - 0.5)
 
 
+def largest_at_32(y, r):
+    return 1.7e308 * np.exp(-((r - y) ** 2) - (r - 32) ** 2)
+
+
 def twice_the_pole(y, r):
     return 2 * np.abs(r - y) ** -0.5
 
@@ -407,6 +411,12 @@ def one_more_far_away(y, r):
             r"the kernel is NaN at y = 0, r = 0: its coefficient must have a finite value there$",
         ),
         (
+            (oc.Kernel(oc.Term(largest_at_32)), oc.grids.Uniform(h=4.0, n=17)),
+            {"backend": "dense"},
+            ValueError,
+            r"the kernel times its weights overflows at y = 32, r = 32: scale the kernel into the range of float64$",
+        ),
+        (
             (oc.Kernel(oc.Term(infinite_at_half), support="r < y"), GRID),
             {},
             ValueError,
@@ -454,6 +464,7 @@ def one_more_far_away(y, r):
         "overflow",
         "factor-overflow",
         "nan",
+        "weights-overflow",
         "past-the-support",
         "repeated-nodes",
     ],
