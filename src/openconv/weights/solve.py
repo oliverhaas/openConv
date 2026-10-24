@@ -14,11 +14,15 @@ if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
 
 MAX_SOLVERS = 64  # factored systems of mixed weights kept: a later site reuses an earlier site's for each of its rows
-SINGULAR = 1e30  # an amplification this large comes from a singular system: check U's regular ones reach 6e4
+SINGULAR = 1e30  # from singular systems only: regular ones reach 4e17 in check V and 1e23 in plans
 CHECK = 133  # bits: a square system whose determinant moves at this much more precision is singular
 MOVED = 1e-3  # relative: singular ones move by 1e39 or more in check U, regular ones by 1e-59 at k <= 7, 4e-16 at 19
 
 type Row = tuple[Factor | None, int]  # xi^m, times a family with one log power where not None
+
+
+class SingularError(ValueError):
+    """A system of mixed weights that is singular at the precision of the solve."""
 
 
 def solve(moments: Sequence[Mp], stencil: Sequence[int], theta: Number, k: int | None = None) -> list[Mp]:
@@ -137,12 +141,12 @@ def mixed(rows_moments: Sequence[Mp], conditions: Sequence[Row], nodes: Sequence
     rounding of the samples: their largest over the largest scaled Z, or over 1 where all are smaller."""
     found = solver(tuple(conditions), tuple(nodes), CTX.prec)
     if found is None:
-        raise ValueError("the system of mixed weights is singular: a wider stencil takes it")
+        raise SingularError("the system of mixed weights is singular: a wider stencil takes it")
     out = found(rows_moments)
     scaled = (abs(z / s) for z, s in zip(rows_moments, found.scales, strict=True))
     amplification = max(abs(d) for d in out) / max(CTX.one, *scaled)
     if amplification > SINGULAR:
-        raise ValueError(
+        raise SingularError(
             f"the mixed weights amplify the rounding of the samples {CTX.nstr(amplification, 3)} times: the system is"
             " singular",
         )

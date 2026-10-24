@@ -24,6 +24,7 @@ from openconv.meetings import constant
 from openconv.weights import COUNT, mixed, tables
 from openconv.weights.problem import MAX_LOG_SETS, MAX_LOGS, Earlier, Factor, Problem, check_convergent, summed, tied
 from openconv.weights.routes import CTX
+from openconv.weights.solve import SingularError
 
 if TYPE_CHECKING:
     from collections.abc import Iterator, Sequence
@@ -1475,14 +1476,21 @@ class Sites:
         key = (group.problem.key, group.offsets, group.families, group.settled, group.extra)
         if key not in solved:
             if group.families:
-                solved[key] = mixed.weights(
-                    group.problem,
-                    group.families,
-                    group.offsets,
-                    self.order,
-                    group.settled,
-                    extra=group.extra,
-                )
+                try:
+                    solved[key] = mixed.weights(
+                        group.problem,
+                        group.families,
+                        group.offsets,
+                        self.order,
+                        group.settled,
+                        extra=group.extra,
+                    )
+                except SingularError as error:  # singular at full precision, though regular in the stencil's test
+                    r, y = self.absorber(group, chunk)
+                    raise ValueError(
+                        f"the absorber at r = {r:.6g} (y = {y:.6g}) finds no regular stencil: a lower order, fewer"
+                        " families or more nodes",
+                    ) from error
             else:
                 solved[key] = (*tables.scaled(group.problem, group.offsets), 0.0)
         sets, twos, amplification = solved[key]
@@ -1494,9 +1502,12 @@ class Sites:
         """Notes the absorbers of a chunk whose mixed weights amplify the rounding of the samples past GUARD (spec
         9.4)."""
         if amplification > mixed.GUARD:
-            x = chunk.nodes[0, 0] - group.offsets[0] - float(group.problem.theta)  # the absorber, in steps
-            r, y = float(self.grid.map.phi(np.asarray(self.grid.t0 + x * self.grid.h))), self.y[chunk.output[0]]
-            self.loud.append((amplification, r, float(y), len(chunk.number)))
+            self.loud.append((amplification, *self.absorber(group, chunk), len(chunk.number)))
+
+    def absorber(self, group: Group, chunk: Chunk) -> tuple[float, float]:
+        """Where the absorber of a chunk lies in r, and the first output of the chunk."""
+        x = chunk.nodes[0, 0] - group.offsets[0] - float(group.problem.theta)  # the absorber, in steps
+        return float(self.grid.map.phi(np.asarray(self.grid.t0 + x * self.grid.h))), float(self.y[chunk.output[0]])
 
     def plain(self) -> list[tuple[Term | None, tuple[np.ndarray, np.ndarray, np.ndarray]]]:
         """The left-out nodes where C adds the plain rule: outputs, nodes and shares, per term or for all at once.

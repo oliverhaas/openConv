@@ -205,6 +205,14 @@ def test_an_absorber_without_room_names_the_nodes_of_the_narrowest_width_short_o
         oc.Conv(RUNNING, oc.grids.Uniform(h=0.05, n=12), order=6, data=oc.Form(extra=[power(0.5, at=0.0)]))
 
 
+def test_an_absorber_whose_mixed_weights_are_singular_names_itself_and_the_remedies():
+    """At order 18 on 81 nodes, the mixed weights of x^(1/2) log x at the grid start amplify the rounding 1.6e41 times,
+    while order 16 or 161 nodes plan."""
+    data = oc.Form(extra=[power(0.5, at=0.0, logs=1)])
+    with pytest.raises(ValueError, match=r"the absorber at r = 0 \(y = .*\) finds no regular stencil: a lower order"):
+        oc.Conv(RUNNING, oc.grids.Uniform(h=2.5 / 80, n=81), order=18, data=data)
+
+
 def test_an_absorber_between_two_nodes_without_room_names_the_nodes_it_needs():
     """The absorber of a family between two nodes takes the nearest free nodes on both sides: at order 8 it needs 14,
     but the grid has 11."""
