@@ -17,7 +17,7 @@ import numpy as np
 import platformdirs
 
 from openconv.weights.kinds import compute
-from openconv.weights.routes import CTX, DPS, LOCK, Mp
+from openconv.weights.routes import COUNT, CTX, DPS, LOCK, Mp
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -76,11 +76,22 @@ def load(key: str) -> bool:
     if not path.exists():
         return False
     try:
-        remember(key, [str(s) for s in np.load(path)], "cached")
+        remember(key, read(path), "cached")
     except Exception as err:  # noqa: BLE001
         warnings.warn(f"openconv recomputes the moments in {path}, which it could not read: {err}", stacklevel=2)
         return False
     return True
+
+
+def read(path: Path) -> list[str]:
+    """The moments in a cache file as decimal strings: COUNT of them, each finite."""
+    found = np.load(path)
+    if found.shape != (COUNT,) or found.dtype.kind != "U":
+        raise ValueError(f"it holds {found.dtype} of shape {found.shape}, not {COUNT} decimal strings")
+    with LOCK, CTX.workdps(DPS):
+        if not all(CTX.isfinite(CTX.mpf(s)) for s in found):
+            raise ValueError("it holds moments that are not finite")
+    return [str(s) for s in found]
 
 
 def work(problem: Problem) -> list[str]:

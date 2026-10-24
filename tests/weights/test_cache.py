@@ -110,6 +110,9 @@ DAMAGE = [
         id="header without its brace",
     ),
     pytest.param(lambda path: path.chmod(0), id="unreadable", marks=NOT_ROOT),
+    pytest.param(lambda path: np.save(path, np.load(path)[:3]), id="too few moments"),
+    pytest.param(lambda path: np.save(path, np.zeros(COUNT)), id="numbers, not strings"),
+    pytest.param(lambda path: np.save(path, np.full(COUNT, "nan")), id="not finite"),
 ]
 
 
