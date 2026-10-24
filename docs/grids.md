@@ -23,7 +23,8 @@ dataclasses, and `n` runs from 2 to $10^{11}$.
   $t$. A Sinh grid with a negative `t0` spans a line with $r = 0$ in its middle. For a Uniform grid `start` is $t_0$, so
   `start=0` and `start=h / 2` do the same.
 - **Natural grids.** Each built-in kernel supports some of these grids and warns on the others, and the moments of its
-  corrections ship with the package for its natural grid ([the kernel catalogue](kernels.md)).
+  corrections that depend on no parameter ship with the package for its natural grid ([the kernel
+  catalogue](kernels.md)).
 
 ## Outputs
 
@@ -97,7 +98,10 @@ $t$. $\varphi$ must be increasing on the real axis, or the grid raises. The inve
 rounding of float64: the plan places the points of a kernel in $t$ with it, and a point lies on a node where it meets
 the node within $10^{-12}$ steps, or within the rounding of $t$, $t_0$ and $r / \varphi'(t)$ where that is larger.
 `oc.grids.linear()`, `exponential(r0)`, `hyperbolic(r0)` and `shifted_exponential(r0)` are the maps of the built-in
-grids.
+grids. More than a step from a point, the plan takes the quotient $(\varphi(t) - \varphi(\tau)) / (t - \tau)$, which
+loses digits where $\varphi$ is large against its changes: $1000 + \sinh(t) / 10$ loses about 3, to $6 \times 10^{-13}$,
+and $e^{40 t}$ leaves $2.8 \times 10^{-10}$ at complex points with $40 \operatorname{Im} \tau$ near a multiple of
+$2 \pi$.
 
 The map $\varphi(t) = \tanh t$ puts the nodes close together near both ends of $(-1, 1)$, where the data
 $1/\sqrt{1 - r^2}$ are steep, while $f(\varphi(t))\, \varphi'(t) = 1/\cosh t$ is smooth in $t$. A kernel of your own

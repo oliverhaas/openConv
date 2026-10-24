@@ -8,7 +8,7 @@ arbitrary order.
 openConv computes
 
 $$
-g(y) = \int_a^b K(y, r)\, f(r)\, \mathrm{d}r
+g(y) = \int_a^b K(y, r) f(r) \mathrm{d}r
 $$
 
 from the samples of $f$ on a grid, for kernels with singular points, kinks, jumps or principal values at known points. A
@@ -17,7 +17,7 @@ order up to 19, and a fast multipole method applies the sum in $O(n)$ time.
 
 - **20 built-in kernels**: among them the Gaussian, the Lorentzian, the Hilbert, Abel and Stieltjes transforms, the
   Riesz and Riemann-Liouville fractional integrals, the Kramers-Kronig relations, multipole kernels and the thin disc.
-  The moments of their corrections for their natural grids ship with the package.
+  The moments of their corrections that depend on no parameter ship with the package for their natural grids.
 - **Kernels of your own**: declared by their singular points, fitted from a smooth function such as one from SciPy, or
   taken from their samples.
 - **Grids**: Uniform, Log, Sinh and Atomic grids and maps of your own, outputs between the nodes, and data that are even
@@ -34,7 +34,7 @@ openConv needs Python 3.14 on Linux or macOS. pip installs NumPy, SciPy, mpmath 
 pip install openconv
 ```
 
-The Abel transform of $e^{-r^2}$ is $\sqrt{\pi}\, e^{-y^2}$:
+The Abel transform of $e^{-r^2}$ is $\sqrt{\pi} e^{-y^2}$:
 
 ```python
 import numpy as np

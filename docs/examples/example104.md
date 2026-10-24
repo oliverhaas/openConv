@@ -7,9 +7,9 @@ principal value needs both sides of $y$, so the outputs lie half a step past the
 
 On a Uniform grid parity sums over the whole line, here from $-8$ to 8 with steps of 1/16, and the largest error is
 $2.4 \times 10^{-16}$. Without parity the plan integrates over $r \ge 0$ only and misses by up to 0.25. On a Log grid
-parity folds $K(y, -r)$ into the kernel and leaves out $[-r_0, r_0]$. Odd data vanish there: from $r_0 = 10^{-9}$ the
-error is $7.3 \times 10^{-10}$ at the first output and falls like $y^{-2}$. Even data do not vanish there, so for them
-a Uniform grid is the one to take.
+parity folds $K(y, -r)$ into the kernel and leaves out $[-r_0, r_0]$. Odd data are of the order of $r_0$ there, so $r_0$
+sets the error: from $r_0 = 10^{-9}$ it is $7.3 \times 10^{-10}$ at the first output and falls like $y^{-2}$. Even data
+are not small there, so for them a Uniform grid is the one to take.
 
 ![The result with and without parity against the reference, and the error on each grid.](example104_parity.png)
 

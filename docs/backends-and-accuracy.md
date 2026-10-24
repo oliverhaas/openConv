@@ -24,19 +24,20 @@ On the full line of data that are even or odd, `"auto"` counts its $2n - 1$ or $
   does not share operators takes the most, up to about 10 kB per node. For `eps` above $3.5 \times 10^{-4}$ the FMM
   interpolates with $p = 4$ and can keep far more, mostly near the diagonal, and a wide Gaussian takes the most: with
   $\sigma = 0.05$ on a Sinh grid of 20000 nodes it keeps 56 kB per node, 14 times as much as at the default `eps`, and
-  up to about 130 kB per node at other widths.
+  up to about 130 kB per node at other widths. It reads the kernel of the far pairs at its interpolation nodes only, so
+  it can miss a kernel that is not finite at a node, which the dense backend reports.
 - **fft** is a comparison only. It applies to difference kernels on Uniform grids and homogeneous kernels on Log grids
   where the terms are the same at every output. It raises otherwise and names the dense and FMM backends, which take
   these sums: on a Log grid with $(n + 1) h$ above 709.78, at the limit rows of a result form, where $y^{q + 1}$ of a
   homogeneous kernel of degree $q$, over $R$, leaves the normal floats, and where the kernel is finite at a pair but its
-  value as a function of $t - s$ overflows, as for `cormack(n)` of high order. `"auto"` never takes it. Its error scales
-  with the largest output, not with each output. The convolution also sums outputs past the end of the grid. The FFT
-  drops them, but their error spreads to every output, so it raises where these sums exceed 10 times the largest output:
-  at plan time for some homogeneous kernels of positive degree on Log grids, and at execute time for data that fall fast
-  where the kernel grows.
+  value as a function of $t - s$ overflows, as for `erdelyi_kober(nu)` of high order. `"auto"` never takes it. Its error
+  scales with the largest output, not with each output. The convolution also sums outputs past the end of the grid. The
+  FFT drops them, but their error spreads to every output, so it raises where these sums exceed 10 times the largest
+  output: at plan time for some homogeneous kernels of positive degree on Log grids, and at execute time for data that
+  fall fast where the kernel grows.
 
 The Gaussian $e^{-(y - r)^2 / (2 \sigma^2)}$ with $\sigma = 1/2$ applied to $e^{-r^2}$ on $[0, 8]$ shows the difference.
-The result peaks near 0.58 and falls to $3 \times 10^{-19}$ at $y = 8$:
+The result peaks at 0.69 near $y = 0.47$ and falls to $3 \times 10^{-19}$ at $y = 8$:
 
 ```python
 import numpy as np
@@ -79,12 +80,16 @@ The default is 6.
 $\varepsilon \sum_j |K_{ij} f_j|$, plus the rounding of the points of the kernel. The default is $2.22 \times 10^{-15}$,
 ten times the machine epsilon. The dense backend and the corrections meet it by construction. The FMM takes its $p$ from
 it, 5 at $10^{-4}$, 10 at $10^{-8}$ and 19 at the default, and keeps every output within about ten times the goal, also
-in the tails of kernels that decay exponentially. `eps` also sets how far the corrections at the grid ends look for the
-points of the kernel in the range: 163 steps at the default order and `eps`, 55 at order 10. They hold a point beyond
-the other end of the range within their stencils, or farther where its factor is steep, such as
-$\lvert r + 0.3 \rvert^{-2}$; past that, in $u$, it costs order $k + 1$ ([the math](math.md#sites-with-several-points)).
-The error of the corrections at order $k$, which `eps` does not bound, usually decides the accuracy, so a larger `eps`
-gains little.
+in the tails of kernels that decay exponentially. An output whose terms are all zero, such as $y = 0$ on an Atomic
+grid for `multipole(l)` and `screened_multipole(l)` with $l \ge 1$, gets the rounding of the interpolation instead,
+up to $1.4 \times 10^{-17}$ for data near 1 at `eps` from $10^{-12}$ to $10^{-6}$. `eps` also sets how far the
+corrections at the grid ends look for the points of the kernel in the range: 163 steps at the default order and `eps`,
+55 at order 10, and more than 4000 at order 3 and below, where on Log, Sinh and Atomic grids the corrections at the
+range ends hold every pair of an output: about 2.5 ms per output on a Log grid at order 2, against 0.1 to 0.6 ms at
+order 6. They hold a point beyond the other end of the range within their stencils, or farther where its factor is
+steep, such as $\lvert r + 0.3 \rvert^{-2}$; past that, in $u$, it costs order $k + 1$ ([the
+math](math.md#sites-with-several-points)). The error of the corrections at order $k$, which `eps` does not bound,
+usually decides the accuracy, so a larger `eps` gains little.
 
 ## The error estimate
 
@@ -123,16 +128,17 @@ How far the estimate holds:
   the three grids, where the errors of the corrections differ. A grid that starts half a step from $r = 0$ has the same
   effect, also with the outputs on the nodes, since its coarser grids start a quarter and an eighth of their step from
   it. Then the estimate gives the order of magnitude: at order 6 the median of the estimate over the error lies between
-  0.06 and 12. For `screened_multipole` on an Atomic grid from half a step with $h = 1/16$ it is 0.1 or less, so the
-  estimate is ten times low at most outputs, but the largest estimate stays above the largest error.
+  0.06 and 12. For `screened_multipole` on an Atomic grid from half a step it is 0.06 to 1.8 in the tests, so the
+  estimate can be ten times low at most outputs, but the largest estimate stays above the largest error.
 - Within a few coarse steps of a grid end or a meeting point the order can fall to $k$ without a wrong declaration.
 - Where the errors reach the rounding of the result, the estimate is its floor, ten times the machine epsilon times the
   largest output at the default `eps`.
 
 It needs $n - 1$ divisible by 4. Otherwise it uses the largest leading part of the grid that is, and warns. It raises
-below $4k + 5$ nodes, where every fourth node leaves fewer than $k + 2$. The plans on every second and every fourth node
-are built on the first call and kept, and they repeat the warnings of the plan, since every fourth node can leave the
-kernel short of steps where the grid itself resolves it. `summary()` lists them and their memory.
+below $4k + 5$ nodes, where every fourth node leaves fewer than $k + 2$, and under parity on a grid that starts half
+a step from $r = 0$. Where a plan on fewer nodes raises, the message names its nodes. The plans on every second and
+every fourth node are built on the first call and kept, and they repeat the warnings of the plan, since every fourth
+node can leave the kernel short of steps where the grid itself resolves it. `summary()` lists them and their memory.
 
 ## The cache
 
@@ -140,8 +146,10 @@ The corrections come from the moments of the singular factors over the nodes nea
 digits. The moments depend on the local problem in units of the step: the types of the points near a site and their
 offsets from the nodes. So one set serves every grid with the same local problem, and every order up to 19.
 
-- **Shipped.** The built-in kernels ship the moments for their natural grids, with the outputs on the nodes or half a
-  step off them, so most of their plans compute none.
+- **Shipped.** The built-in kernels ship the moments that depend on no parameter for their natural grids, with the
+  outputs on the nodes or half a step off them, so most of their plans compute none. Kernels 2, 3, 7, 8, 14, 15, 18
+  and 19 compute the moments of their parameters at the first plan ([the kernel
+  catalogue](kernels.md#grids-steps-and-moments)).
 - **Cached.** Other moments are computed at first use and written to `.npy` files in `$OPENCONV_CACHE_DIR`, or in
   `platformdirs.user_cache_dir("openconv")` if it is not set. Files are written atomically, so parallel processes share
   the cache. Deleting the directory clears it.

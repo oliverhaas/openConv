@@ -145,10 +145,11 @@ The plan corrects only what the declaration names. Five rules keep a declaration
 
 The plan raises where it can tell that a declaration is wrong: a kernel that is not finite at a node away from its
 declared points, points that meet where their exponents add up to a divergence, or a coefficient that is not finite past
-the support. [example101](examples/example101.md) plans a declaration with each of these errors. A missed point that
-leaves the kernel finite shows in the error estimate instead: $e^{-2 |y - r|}$ declared as one smooth term, without its
-kink, gives the median order 2.0 in `estimate_error` on the grid above, where the declaration with the kink gives 8.0
-([backends and accuracy](backends-and-accuracy.md)).
+the support. [example101](examples/example101.md) plans a declaration with each of these errors. The FMM reads the
+kernel of the far pairs at its interpolation nodes only, so `backend="dense"` checks a declaration at every pair. A
+missed point that leaves the kernel finite shows in the error estimate instead: $e^{-2 |y - r|}$ declared as one smooth
+term, without its kink, gives the median order 2.0 in `estimate_error` on the grid above, where the declaration with the
+kink gives 8.0 ([backends and accuracy](backends-and-accuracy.md)).
 
 ## Fitted kernels
 
@@ -166,7 +167,8 @@ K(y, r) = y^{q - \sum_c \alpha_c}\, s\left(\log \frac{r}{y}\right) \prod_c F_c(y
 $$
 
 The plan fits $s$ when it is made, by piecewise Chebyshev polynomials over the offsets that the grid can reach, to the
-relative tolerance `tol`, and never calls `smooth` again. Any vectorized callable works, such as a function from SciPy
+relative tolerance `tol`. `execute` never calls `smooth`; each new plan, the coarser plans of `estimate_error`
+included, fits it again. Any vectorized callable works, such as a function from SciPy
 or a NumPy Chebyshev series. The Airy function as a kernel, $K(y, r) = \operatorname{Ai}(y - r)$, takes $e^{-r^2}$ to
 $\sqrt{\pi}\, e^{y/4 + 1/96} \operatorname{Ai}(y + 1/16)$:
 
@@ -237,9 +239,9 @@ It prints a largest difference of 0. The Hilbert kernel $1/(\pi x)$ in the same 
   steps, with $k$ the order. Noise or float32 rounding in the samples shortens that reach, and more so on finer grids.
   Where a family is infinite at $x = 0$, the plan reads no sample there, and any finite value stands in. The plan
   corrects the families at $r = y$ like the families of data instead where the data has factors, where the order is
-  above 14, where the families have more than two terms such as $x^2 \log |x|$, where a side has too few samples for the
-  fit, and for other Sampled kernels. [example201](examples/example201.md) convolves the projection of $e^{-r}$, the
-  result of an Abel transform with the family $y^2 \log y$, this way.
+  above 14, where the families have more than two members in all, as `power(0.5, at=0, logs=2)` has three, where a side
+  has too few samples for the fit, and for other Sampled kernels. [example201](examples/example201.md) convolves the
+  projection of $e^{-r}$, the result of an Abel transform with the family $y^2 \log y$, this way.
 - **Between the samples.** The FMM reads the kernel between the samples. It interpolates them with polynomials of degree
   16, of the values or of their logarithm, and where the polynomials miss `eps` it warns and sums those pairs directly,
   which takes more time and memory. Where the kernel is smooth, samples on a finer grid avoid that. Noise in the

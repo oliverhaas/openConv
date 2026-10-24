@@ -2,9 +2,9 @@
 
 The scripts live in the [`examples/`](https://github.com/oliverhaas/openConv/tree/master/examples) folder of the
 repository and need matplotlib, which `uv sync` installs in a checkout. `uv run python examples/example001_gaussian.py`
-runs the first, and each saves its plot in the working folder. Examples 7, 15, 19, 103, 106, 201 and 202 compute moments
-that the package does not ship, for their parameters, and cache them, so their first run takes 30 to 90 s, and longer on
-a busy machine.
+runs the first, and each saves its plot in the working folder. Examples 7, 8, 15, 19, 103, 106, 201 and 202 compute
+moments that the package does not ship, for their parameters, and cache them, so their first run takes 30 to 90 s, and
+longer on a busy machine.
 
 ## Kernel examples
 

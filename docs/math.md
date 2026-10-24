@@ -192,10 +192,11 @@ $$
 It needs $w$ only on $[0, a]$ and on the line $\operatorname{Re} \xi = a$, so it computes the moments of any analytic
 $w$, merging points included, with no series to derive. The integral over $[0, a]$ holds the singular point at
 $\xi = 0$, which a substitution such as $\xi = s^2$ makes smooth. At 40 digits it agrees with the large-$n$ series to
-$10^{-39}$ up to $n = 128$, and it takes about 0.1 s per moment.
+$10^{-39}$ at $n = 20$, 64 and 128, and it takes about 0.1 s per moment.
 
-The moments depend only on the local problem in steps. So the package ships the moments of the built-in kernels on their
-natural grids, and keeps the others in [the cache](backends-and-accuracy.md#the-cache).
+The moments depend only on the local problem in steps. So the package ships the moments of the built-in kernels that
+depend on no parameter, for their natural grids, and keeps the others in [the
+cache](backends-and-accuracy.md#the-cache).
 
 ## Grids
 
@@ -275,8 +276,8 @@ with declared factors $S$ and $R_e$ and smooth $f_0$ and $f_e$ ([forms and chain
   where its points meet the points of the kernel and the grid ends. A data point is a later site than the kernel points,
   so its moments hold their factors after their corrections, and where it lies on one of them the two are one site.
 - A factor $R$ of the result makes the plan return $g/R$, so the coefficient of each term gains $1/R(y)$. At an output
-  where $R$ is zero or infinite, the row is the limit of the local problem as the output approaches the point: a limit
-  row.
+  where $R$ is infinite, the row is the limit of the local problem as the output approaches the point: a limit row.
+  Where $R$ is zero at an output, the plan raises.
 - The extra families $R_e$ are corrected on the samples themselves.
 
 **Extra families on samples.** Let the integrand near an end at $x = 0$ be $\Phi(x) = \sum_c x^{\gamma_c} u_c(x)$, known
@@ -291,9 +292,13 @@ for every $c$, which corrects each family to the order $k + 1$ of the smooth par
 $\gamma$, and near the points of the kernel the right side becomes $-Z^{(c)}_m$, the moments of $w$ times the factor of
 the family. Families with $\gamma_c \ge k$ need no correction. The system has more conditions than the $k$ of the smooth
 part, so it takes wider stencils and the weights of minimum norm, solved at 80 digits from moments of 40. The weights
-grow, up to $4 \times 10^4$ at order 10, where those of smooth data are 7, and the error stays near the rounding: at
-order 10 on 160 nodes, with noise of $10^{-16}$ on the samples, it is $1.0 \times 10^{-14}$ for the family $x^{1/2}$ and
-$1.7 \times 10^{-15}$ for $x^2 \log x$.
+grow past the 7 of smooth data: at order 10 on 160 nodes, with noise of $10^{-16}$ on the samples, the
+weights at a grid end reach $4 \times 10^2$ for $x^{1/2}$, $x^{3/2}$ and $x^2 \log x$, with errors up to
+$1.2 \times 10^{-13}$, $6 \times 10^4$ for $x^{-1/2}$, with $2.0 \times 10^{-12}$, and about $10^9$ for
+$x^{1/2} \log x$, with $7.6 \times 10^{-10}$. Where a weight passes $10^9$, which leaves fewer than 7 digits, the plan
+warns, since a lower order is then more accurate. Near a grid end the weights of $x^{1/2} \log x$ grow further: at order
+6 on 41 nodes to $5 \times 10^8$ on the end node, with an error of $4 \times 10^{-9}$, and to $10^{14}$ half a step from
+it, where the plan warns.
 
 **Meeting points.** Near a value $y_*$ where declared points meet as $y$ varies,
 

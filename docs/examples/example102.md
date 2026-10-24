@@ -3,8 +3,8 @@
 How-to example 2, a `Fitted` kernel from a black-box function. The equation $u_t + u_{xxx} = 0$ takes $u(x, 0)$ at
 $t = 1/3$ to its convolution with the Airy function, $u(y, 1/3) = \int \mathrm{Ai}(y - r)\, u(r, 0)\, \mathrm{d}r$.
 `Fitted(ai, difference=True)` takes the kernel $\mathrm{Ai}(y - r)$ from a function `ai` of the offset $y - r$, which
-calls SciPy. The plan fits it with Chebyshev series on panels, to `tol`, by default $10^{-14}$ of the samples, and
-never calls it again.
+calls SciPy. The plan fits it with Chebyshev series on panels, to `tol`, by default $10^{-14}$ of the samples.
+`execute` never calls it; each new plan, the coarser plans of `estimate_error` included, fits it again.
 
 The script records the offsets. On a Uniform grid from $-8$ to 8 with steps of 1/16, the plan calls `ai` 8 times, at
 2064 offsets, and the execute does not call it. The data are $e^{-r^2}$, the reference is

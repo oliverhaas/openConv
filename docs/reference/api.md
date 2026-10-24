@@ -1,8 +1,8 @@
 # API reference
 
 The public API of openConv is the plan `oc.Conv`, the declarations `oc.Kernel`, `oc.Term`, `oc.power`, `oc.log` and
-`oc.Form`, and the modules `oc.grids` and `oc.kernels`. Other modules are internal. The code blocks run in order, as one
-script.
+`oc.Form`, and the modules `oc.grids` and `oc.kernels`. Other modules are internal, and so are the methods that this
+page does not list, such as `Kernel.by_terms`. The code blocks run in order, as one script.
 
 ```python
 import numpy as np
@@ -48,7 +48,7 @@ defaults.
 | `output_shift` | `float` | $\theta$, from 0 to below 1, default 0: the outputs lie $\theta$ steps past the nodes in $t$. A shift within $10^{-12}$ of a fraction with a denominator up to 1000 is that fraction. |
 | `eps` | `float` | The accuracy goal of each output, from the machine epsilon to $10^{-2}$, default ten times the machine epsilon. It sets the interpolation order of the FMM and how far the corrections at the grid ends look for points of the kernel. |
 | `parity` | `str` or `None` | `"even"` or `"odd"` declares the data even or odd about $r = 0$, and the integral runs over both halves of the line. Default `None`. |
-| `backend` | `str` | `"auto"`, the default, takes `"dense"` up to $n = 2000$ and `"fmm"` above. `"fft"` is a comparison only, for difference kernels on Uniform grids and homogeneous kernels on Log grids where the terms are the same at every output. It raises `ValueError` otherwise, and where the sums that it drops past the end of the grid exceed 10 times the largest output ([backends and accuracy](../backends-and-accuracy.md)). |
+| `backend` | `str` | `"auto"`, the default, takes `"dense"` up to $n = 2000$ and `"fmm"` above, counting under parity the $2n - 1$ or $2n$ nodes of the full line. `"fft"` is a comparison only, for difference kernels on Uniform grids and homogeneous kernels on Log grids where the terms are the same at every output. It raises `ValueError` otherwise, and where the sums that it drops past the end of the grid exceed 10 times the largest output ([backends and accuracy](../backends-and-accuracy.md)). |
 | `data` | `Form` or `None` | The singular form $S$ of the data: `execute` then takes the samples of $f / S$. |
 | `result` | `Form` or `None` | The form $R$ of the result: `execute` then returns the samples of $g / R$. |
 
@@ -56,9 +56,10 @@ The plan raises `TypeError` for a `kernel`, `grid`, `data` or `result` of the wr
 parameter out of its range, for a grid with fewer than $k + 2$ nodes, and for declarations that cannot hold: a kernel
 that is not finite at a node away from its declared points, points that meet at an output where the integral diverges,
 or a result form that is zero at an output. The message names the output or the node, and the remedy where there is one,
-such as `output_shift=0.5`. `NotImplementedError` marks the cases that the plan does not treat, such as log factors of a
-result form at an output. [Grids](../grids.md), [backends and accuracy](../backends-and-accuracy.md) and [forms and
-chains](../forms-and-chains.md) give the details.
+such as `output_shift=0.5`. The dense backend checks the kernel at every pair of output and node, and the FMM at the
+pairs that it sums directly and at its interpolation nodes for the others. `NotImplementedError` marks the cases
+that the plan does not treat, such as log factors of a result form at an output. [Grids](../grids.md), [backends and
+accuracy](../backends-and-accuracy.md) and [forms and chains](../forms-and-chains.md) give the details.
 
 | Attribute | Type | Description |
 |---|---|---|
@@ -79,7 +80,8 @@ of shape `(n,)`, or `(n, m)` for $m$ data sets at once, real or complex. `execut
 a data form, `f` holds the samples of $f / S$, and with a result form, `g` holds the samples of $g / R$. Raises
 `ValueError` for a wrong shape, for numbers beyond the range of float64, for a sample that is not finite, since the
 plan reads every sample but those on the point of an extra family of the data form that is not 0 there, and, with
-`backend="fft"`, for data whose sums past the end of the grid exceed 10 times the largest output.
+`backend="fft"`, for data whose sums past the end of the grid exceed 10 times the largest output. Raises
+`TypeError` for an `f` that is not a numeric array.
 
 ### `Conv.estimate_error`
 
@@ -91,9 +93,11 @@ print(f"largest estimate {estimate.error.max():.1e}, median order {np.nanmedian(
 It prints a largest estimate of $1.4 \times 10^{-9}$ and the median order 6.8. `estimate_error` returns
 `Estimate(y, error, order)`, a named tuple of three arrays at every fourth output: the outputs, the estimated error and
 the observed order, which is NaN where the differences reach the rounding of the result. The plans on every second and
-every fourth node are built at the first call and kept. Raises `ValueError` below $4k + 5$ nodes, and warns where
-$n - 1$ is not divisible by 4. [The error estimate](../backends-and-accuracy.md#the-error-estimate) gives the formulas
-and how far the estimate holds.
+every fourth node are built at the first call and kept. Raises `ValueError` below $4k + 5$ nodes, and under parity on
+a grid that starts half a step from $r = 0$, whose every second node would start a quarter step from it. An error of
+the plans on fewer nodes comes as the same exception, with the message naming their nodes. Warns where $n - 1$ is not
+divisible by 4. [The error estimate](../backends-and-accuracy.md#the-error-estimate) gives the formulas and how far the
+estimate holds.
 
 ### `Conv.summary`
 
@@ -325,9 +329,11 @@ All warnings are `UserWarning`s, and the messages name the cause and the remedy:
 
 - a built-in kernel on a grid that its accuracy tests do not cover;
 - a built-in or `Fitted` kernel that changes faster than the steps of the grid resolve;
-- mixed weights of extra families that lose digits to the rounding of the samples;
+- mixed weights of the extra families of a data form or a `Sampled` kernel that lose digits to the rounding of the
+  samples;
 - a `Sampled` kernel that the FMM cannot interpolate between its samples, so the FMM sums those pairs directly;
 - `estimate_error` on the leading nodes only, and the warnings of its plans on every fourth node;
-- a cache file that cannot be read, or a cache folder that is not writable.
+- the moments that the package ships, where it cannot read them, a cache file that cannot be read, or a cache folder
+  that is not writable.
 
 `warnings.simplefilter("error", UserWarning)` turns them into errors.

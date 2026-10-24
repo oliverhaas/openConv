@@ -19,7 +19,8 @@ plans three declarations that each leave out one part, and prints what the plan 
 - without the factor at $y$, the coefficient is not finite at $y = r = 0$, a declared point, so the plan asks to
   declare each singular factor with `power` or `log`;
 - without the zero $r$ at 0, the powers $-1/2$ at $y$ and at $-y$ meet at $y = 0$, where the exponents add up to $-1$
-  and the integral diverges;
+  and the integral diverges. The message names `output_shift` and a zero of the data form; here the zero is part of
+  the kernel, so it goes in the term as `oc.power(1, at=0)`;
 - without the continuation, the coefficient is not finite past the support.
 
 ![The result against the reference, and the error.](example101_declared_kernel.png)

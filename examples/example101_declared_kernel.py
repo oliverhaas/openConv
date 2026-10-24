@@ -13,7 +13,7 @@ def coefficient(y, r):
     """2 cos(omega s) with s = sqrt(r^2 - y^2), and past the support r > y its smooth continuation 2 cosh(omega s)."""
     z = r**2 - y**2
     s = np.sqrt(np.abs(z))
-    return 2 * np.where(z >= 0, np.cos(omega * s), np.cosh(omega * s))
+    return 2 * np.where(z >= 0, np.cos(omega * s), np.cosh(omega * np.where(z < 0, s, 0.0)))
 
 
 # r / sqrt(r^2 - y^2) is r |r - y|^(-1/2) |r + y|^(-1/2): a factor at each of the points 0, y and -y.

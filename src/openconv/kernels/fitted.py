@@ -105,7 +105,8 @@ class Declared:
 class Fitted(Kernel):
     """s(y - r) prod F_c, or y^(q - sum alpha_c) s(log(r / y)) prod F_c, with s from a vectorized black box (spec 6.3).
 
-    The plan fits s at plan time and never calls it again; tail=kappa declares a kink s = G(x) e^(-kappa |x|).
+    execute never calls s; estimate_error and each new plan fit it again.
+    tail=kappa declares a kink s = G(x) e^(-kappa |x|).
     """
 
     smooth: Smooth

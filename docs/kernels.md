@@ -119,12 +119,13 @@ $$
 K(y, r) = e^{-\kappa \lvert y - r \rvert}
 $$
 
-`exponential(kappa)` has a kink at $y$, where its first derivative jumps. It is declared as one term with the factor
-$\lvert r - y \rvert$, so the rule reaches order $k + 2$ at the kink, and $k + 1$ near the grid ends. It is a difference
-kernel and supports Uniform grids. The steps need $\kappa h \le 1/2$: near the grid ends the terms grow to about
-$e^{(k - 1) \kappa h}$ times the kernel, and where they pass 100 times, from about $\kappa h = 0.92$ at order 6, the
-plan raises. [example004](examples/example004.md) applies it with $\kappa = 2$ to $e^{-r^2}$ on a Uniform grid from 0 to
-3, against the closed form in erfc.
+`exponential(kappa)` has a kink at $y$, where its first derivative jumps. It is declared as two terms,
+$\cosh(\kappa (r - y))$ and a smooth coefficient times the factor $\lvert r - y \rvert$, with the kernel itself as
+`value` where they cancel, so the rule reaches order $k + 2$ at the kink, and $k + 1$ near the grid ends. It is a
+difference kernel and supports Uniform grids. The steps need $\kappa h \le 1/2$: near the grid ends the terms grow to
+about $e^{(k - 1) \kappa h}$ times the kernel, and where they pass 100 times, from about $\kappa h = 0.92$ at order 6,
+the plan raises. [example004](examples/example004.md) applies it with $\kappa = 2$ to $e^{-r^2}$ on a Uniform grid from
+0 to 3, against the closed form in erfc.
 
 ![Kernel 4: the result against the reference, and the error.](examples/example004_exponential.png)
 
@@ -358,7 +359,8 @@ $$
 is declared as the log times its coefficient in closed form, and a rest that is smooth at $y$. Its terms grow with
 $\lvert \log r \rvert$ and cancel, so units in which the grid ends near $r = 1$ keep them small. It is homogeneous of
 degree 0 and supports Log grids only: its coefficient behaves like $r \log r$ at $r = 0$, so a plan on a grid from
-$r = 0$ raises. [example020](examples/example020.md) applies it to 1 on a Log grid from $10^{-3}$ to 2.98, the potential
+$r = 0$ raises. So does a plan of data that are even or odd about $r = 0$, since the kernel is NaN at $r < 0$.
+[example020](examples/example020.md) applies it to 1 on a Log grid from $10^{-3}$ to 2.98, the potential
 of a uniform annulus, against the closed form in complete elliptic integrals.
 
 ![Kernel 20: the result against the reference, and the error.](examples/example020_thin_disc.png)

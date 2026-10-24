@@ -11,8 +11,8 @@
   FFT for difference kernels on Uniform grids and homogeneous kernels on Log grids, as an opt-in comparison only.
 - `estimate_error` estimates the error and its order from the transform on every second and every fourth node, and
   `summary` reports the backend, the memory, the sites of the corrections, the meeting points and the plan times.
-- The moments of the built-in kernels on their natural grids ship with the package, and other moments go to a cache on
-  disk, in `$OPENCONV_CACHE_DIR` or the user cache folder.
+- The moments of the built-in kernels that depend on no parameter ship with the package for their natural grids, and
+  other moments go to a cache on disk, in `$OPENCONV_CACHE_DIR` or the user cache folder.
 
 ### Kernels
 
@@ -39,7 +39,7 @@
 ### Examples and documentation
 
 - 28 example scripts with their plots: one for each built-in kernel, six how-to examples and two chain examples. The
-  tests run each one against its closed form.
+  tests run each one against its reference, a closed form or a quadrature.
 - The documentation: getting started, the kernel catalogue, grids, declaring kernels, forms and chains, backends and
   accuracy, the math, the examples and the API reference. The tests run the code of each page.
 

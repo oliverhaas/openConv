@@ -11,7 +11,9 @@ with smooth $f_0$ and $f_e$. The factors $S$ are `power` and `log` factors at co
 extra families $R_e$ are single factors, listed in `extra`. A form holds no grid.
 
 The plans on this page compute the moments of their corrections on their first run, for about half a minute each, and
-keep them in [the cache](backends-and-accuracy.md#the-cache) for later runs.
+keep them in [the cache](backends-and-accuracy.md#the-cache) for later runs. Where a point of the data meets a point of
+the kernel that moves with the output, such as $r = y$, each output has a moment problem of its own, about 0.5
+to 2.5 s each on the first run.
 
 ## Data forms
 
@@ -83,6 +85,7 @@ The plan raises a `ValueError` where a result form cannot hold:
 - where $R$ is zero at an output, where the plan does not take the limit of $g / R$, with a hint to the output shift
   that moves the outputs off the point;
 - where the result grows faster than $R$ toward one of its points;
+- where the limits of $g / R$ from below and above an output differ;
 - where $R$ is zero or not finite at an output away from its points;
 - where the slope in $y$ of a point is not finite at a limit row;
 - where a limit row reads a coefficient of the kernel that is not finite.
@@ -99,11 +102,11 @@ g(y) = g_0(y) + |y - y_*|^{\gamma} \left(\log |y - y_*|\right)^p g_1(y), \qquad 
 $$
 
 where the sum runs over the exponents of the factors that meet, $g_0$ and $g_1$ are smooth, and $p$ counts the logs of
-the factors that meet, with one more where the exponent is a whole number. A complex point counts $\alpha / 2$, since
-its declaration stands for the conjugate pair. For the samples $g / R$, the order $s$ of $1 / R$ at $y_*$ adds to $\gamma$,
-and where $s$ is not whole, $g_0 / R$ adds the terms $|y - y_*|^{s + m}$.
-Points meet in four ways: kernel points with data points, kernel points with each other, points with grid ends or the
-support boundary, and complex points with the real axis.
+the factors that meet, with one more where $\gamma + m$, for $m = 0, 1, \dots$, equals a power in the series of $g_0$. A
+complex point counts $\alpha / 2$, since its declaration stands for the conjugate pair. For the samples $g / R$, the
+order $s$ of $1 / R$ at $y_*$ adds to $\gamma$, and where $s$ is not whole, $g_0 / R$ adds the terms
+$|y - y_*|^{s + m}$. Points meet in four ways: kernel points with data points, kernel points with each other, points
+with grid ends or the support boundary, and complex points with the real axis.
 
 `summary()` lists the meeting points within a step of the outputs, the points that meet at each, and the exponents $e$
 of the terms $|y - y_*|^e$ that the result can carry there, with the families that the result form declares. The
