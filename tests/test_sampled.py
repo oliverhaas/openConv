@@ -442,10 +442,22 @@ def test_sampled_family_among_the_nodes_of_a_limit_row_raises():
         oc.Conv(kernel, oc.grids.Uniform(h=0.2, n=11), order=4, data=data, result=result)
 
 
-def test_a_limit_row_that_reads_a_sampled_kernel_between_its_samples_raises():
-    """|r - y|^(-3/4) meets the data's |r - 0.7|^(-3/4) at the output y = 0.7, where the limit row takes the kernel at
-    r - y = 0, between its samples: 15 samples are too few for its polynomials of degree 16 (spec 6.4)."""
-    kernel = Sampled(np.ones(15), form=oc.Form(oc.power(-0.75, at=0)))
-    data, result = oc.Form(oc.power(-0.75, at=0.7)), oc.Form(oc.power(-0.5, at=0.7))
-    with pytest.raises(ValueError, match=r"the limit row at y = 0\.7 takes the kernel's coefficient at r = 0\.7"):
-        oc.Conv(kernel, oc.grids.Uniform(h=0.2, n=8), order=4, output_shift=0.5, data=data, result=result)
+@pytest.mark.parametrize(
+    ("kernel", "grid", "c"),
+    [
+        (Sampled(np.ones(15), form=oc.Form(oc.power(-0.75, at=0))), oc.grids.Uniform(h=0.2, n=8), 0.7),
+        (
+            Sampled(np.ones(15), homogeneous=-1.0, form=oc.Form(oc.power(-0.75, at=1))),
+            oc.grids.Log(r0=1.0, h=0.2, n=8),
+            math.exp(0.2 * 3.5),
+        ),
+    ],
+    ids=["difference", "homogeneous"],
+)
+def test_a_limit_row_that_reads_a_sampled_kernel_between_its_samples_raises(kernel, grid, c):
+    """The kernel's point at r = y meets the data's point at the output y = c, where the limit row takes the kernel
+    between its samples: 15 samples are too few for its polynomials of degree 16 (spec 6.4)."""
+    data, result = oc.Form(oc.power(-0.75, at=c)), oc.Form(oc.power(-0.5, at=c))
+    at = re.escape(f"{c:.6g}")
+    with pytest.raises(ValueError, match=rf"the limit row at y = {at} takes .*: a Sampled kernel is nan between"):
+        oc.Conv(kernel, grid, order=4, output_shift=0.5, data=data, result=result)

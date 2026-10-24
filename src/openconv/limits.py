@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, NamedTuple
 import numpy as np
 
 from openconv.forms import Form
-from openconv.kernels.sampled import Lattice
+from openconv.kernels.sampled import Lattice, LogPart
 from openconv.weights.problem import TIE
 from openconv.weights.routes import CTX, LOCK, Mp, num
 
@@ -159,7 +159,7 @@ def masses(sites: Sites, i: int, side: int) -> dict[Fraction, float]:
                 why = (
                     "a Sampled kernel is nan between samples that its polynomials of degree 16 do not hold, and with"
                     " fewer than 17 samples it holds none (spec 6.4)"
-                    if isinstance(term.coefficient, Lattice)
+                    if isinstance(term.coefficient, (Lattice, LogPart))
                     else "the coefficients must be finite where the rule takes them (spec 13)"
                 )
                 raise ValueError(

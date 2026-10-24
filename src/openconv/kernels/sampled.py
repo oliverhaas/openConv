@@ -212,7 +212,7 @@ def _bound(kernel: Sampled, lattice: Lattice) -> Bound:
         for logs in itertools.product(*(range(p.logs + 1) for p in factors)):
             parts = [Power(p.alpha, own, p.odd, k) for p, k in zip(factors, logs, strict=True)]
             rest = tuple((math.comb(p.logs, k), p.logs - k) for p, k in zip(factors, logs, strict=True))
-            terms.append(Term(_LogPart(lattice, rest), *parts))
+            terms.append(Term(LogPart(lattice, rest), *parts))
     bound = Bound(*terms, support=kernel.support, difference=kernel.difference, homogeneous=kernel.homogeneous)
     object.__setattr__(bound, "lattice", lattice)
     object.__setattr__(bound, "families", tuple(Power(p.alpha, own, p.odd, p.logs) for p in kernel.form.extra))
@@ -417,7 +417,7 @@ WEIGHTS = {d: np.array([(-1.0) ** k * math.comb(d, k) for k in range(d + 1)]) fo
 
 
 @dataclass(frozen=True)
-class _LogPart:
+class LogPart:
     """The lattice times prod c (-log y)^k: a binomial term of the logs of the factors in rho = r / y."""
 
     lattice: Lattice
