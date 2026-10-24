@@ -132,7 +132,11 @@ where $r = -y$ is near.
 
 **Ordered sites.** Sites within reach of each other are corrected in order: kernel points first, then data points, then
 kinks, then grid ends and support boundaries. A later site holds the factors of the earlier ones in its $w$, and its
-moments are what their corrections leave over, so the corrections of all sites add.
+moments are what their corrections leave over, so the corrections of all sites add. Where an earlier site with an
+exponent $\alpha > 1$ lies within $(\alpha + k)/(\pi e)$ steps of a range end, the two corrections grow far past their
+sum, as the moments of $s^{\alpha}$ grow like $\Gamma(\alpha + m + 1)/(2\pi)^{\alpha + m + 1}$, and they would cancel in
+double. There the range end takes the earlier site into its own weights, as one rule on its stencil, unless another site
+holds one of the two.
 
 **Reach.** A site leaves the points beyond its reach in $u$ and takes the weights of the factors it holds. A pair of
 complex points $\lambda$ steps from the axis changes the result by about $2 e^{-2\pi\lambda}$ in $u$, so on mapped

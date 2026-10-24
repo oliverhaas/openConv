@@ -52,7 +52,8 @@ def boundary(problem: Problem) -> list[Mp]:
 
 
 def later(problem: Problem) -> list[Mp]:
-    """A later site: sums between the sites less the integrals, the sides beyond, and the earlier sites' weights."""
+    """A later site: sums between the sites less the integrals, the sides beyond, and the weights of the earlier sites
+    it does not carry, whose weights then come into its own."""
     sites = {Fraction(0): problem.factor}
     for e in problem.earlier:  # one at the site itself merges into the site's factor
         sites[e.factor.at] = sites[e.factor.at].merged(e.factor) if e.factor.at in sites else e.factor
@@ -62,7 +63,8 @@ def later(problem: Problem) -> list[Mp]:
     lifted = [*problem.lifted, *(f for e in problem.earlier for f in e.lifted)]
     factors = [f for f in (*sites.values(), *problem.outside, *lifted, *family) if not f.trivial]
     points = sorted(sites)
-    parts = [correction(problem, idx) for idx in range(len(problem.earlier))]  # first, as they refuse bad nodes
+    kept = [idx for idx, e in enumerate(problem.earlier) if not e.carried]
+    parts = [correction(problem, idx) for idx in kept]  # first, as they refuse bad nodes
     parts += [segment(factors, b0, b1, problem.theta) for b0, b1 in pairwise(points)]
     for o, s, bound in zip((points[0], points[-1]), (-1, 1), problem.range, strict=True):
         if math.isinf(bound):
@@ -113,7 +115,7 @@ def correction(problem: Problem, idx: int) -> list[Mp]:
     p = e.factor.at
     theta = (problem.theta - p) % 1
     if e.problem is None:
-        earlier = tuple(x.moved(p) for x in problem.earlier[:idx])
+        earlier = tuple(replace(x.moved(p), carried=False) for x in problem.earlier[:idx])  # the site carries them
         outside, lifted = [f.moved(p) for f in e.outside], [f.moved(p) for f in e.lifted]
         found = earlier_weights(Problem(e.factor.moved(p), theta, e.sides, earlier, outside, lifted=lifted), e.moved(p))
     else:

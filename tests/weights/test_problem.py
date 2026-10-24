@@ -112,6 +112,8 @@ def test_problem_rejects(kwargs, message):
         ({"extra": 2}, "takes extra rows of xi\\^m only with families of its own"),
         ({"problem": Problem(Factor(HALF))}, "an earlier site's own problem must have its factor and sides"),
         ({"families": (Factor(HALF, -4, lift=1),)}, "an extra family needs a real point"),
+        ({"carried": True, "problem": Problem(Factor(-HALF))}, "a carried earlier site takes neither a problem"),
+        ({"carried": True, "families": (Factor(HALF, 2),)}, "a carried earlier site takes neither a problem"),
     ],
 )
 def test_earlier_site_rejects(kwargs, message):

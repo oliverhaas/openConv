@@ -146,6 +146,7 @@ class Earlier:
     settled: tuple[Factor, ...]
     extra: int  # its rows of xi^m past k, whose moments it takes as zero (spec 9.4)
     problem: Problem | None  # in its own frame: the engine takes its weights from it as they are
+    carried: bool  # its weights are part of the site's, on the site's nodes
 
     def __init__(  # noqa: PLR0913
         self,
@@ -160,6 +161,7 @@ class Earlier:
         settled: Sequence[Factor] = (),
         extra: int = 0,
         problem: Problem | None = None,
+        carried: bool = False,
     ) -> None:
         stencil = tuple(int(j) for j in stencil)
         k = k or len(stencil)
@@ -167,6 +169,8 @@ class Earlier:
             raise ValueError(f"an earlier site needs 1 <= k <= {len(stencil)} distinct stencil nodes, got k = {k}")
         if extra < 0 or (extra and not families):
             raise ValueError(f"an earlier site takes extra rows of xi^m only with families of its own, got {extra}")
+        if carried and (problem is not None or families or settled):
+            raise ValueError("a carried earlier site takes neither a problem of its own nor families")
         object.__setattr__(self, "factor", factor)
         object.__setattr__(self, "sides", canonical_sides(sides))
         object.__setattr__(self, "stencil", stencil)
@@ -177,6 +181,7 @@ class Earlier:
         object.__setattr__(self, "settled", check_families(settled))
         object.__setattr__(self, "extra", int(extra))
         object.__setattr__(self, "problem", problem)
+        object.__setattr__(self, "carried", bool(carried))
         check_convergent(factor, self.sides)
         if problem is not None and (problem.factor.alpha, problem.factor.logs, problem.sides) != (
             factor.alpha,
@@ -228,6 +233,7 @@ class Earlier:
             settled=settled,
             extra=self.extra,
             problem=self.problem,
+            carried=self.carried,
         )
 
     def canon(self) -> tuple[object, ...]:
@@ -237,6 +243,7 @@ class Earlier:
         out = (*out, ("families", tuple(f.canon() for f in self.families))) if self.families else out
         out = (*out, ("settled", tuple(f.canon() for f in self.settled))) if self.settled else out
         out = (*out, ("extra", self.extra)) if self.extra else out
+        out = (*out, ("carried",)) if self.carried else out
         return (*out, ("problem", self.problem.key)) if self.problem is not None else out
 
 
@@ -337,7 +344,8 @@ class Problem:
         )
         self.check_positions()
         if self.kind == "later":
-            if any(f not in self.outside for e in self.earlier if e.problem is None for f in e.outside):
+            applied = [e for e in self.earlier if e.problem is None and not e.carried]
+            if any(f not in self.outside for e in applied for f in e.outside):
                 raise ValueError("an earlier site holds an outside point that the site does not hold")
             if any(e.problem.theta != (self.theta - e.factor.at) % 1 for e in self.earlier if e.problem is not None):
                 raise ValueError("an earlier site's own problem has other nodes than the site's")
@@ -436,11 +444,12 @@ class Problem:
     @cached_property
     def kind(self) -> str:
         """universal, outside (outside points or complex points only), boundary (a grid end holding outside points on
-        its summed side only, after earlier sites or complex ones far off the axis alone) or later."""
+        its summed side only, after earlier sites it does not carry or complex ones far off the axis alone) or later."""
         ahead = all(self.sides[0] * f.at >= 0 for f in (*self.outside, *self.families))  # or straight above the end
         alone = bool(self.outside) and all(f.lift for f in self.outside)
         stored = any(e.problem is not None for e in self.earlier)  # the earlier sites sum over the range alone
-        end = self.factor.trivial and len(self.sides) == 1 and ahead and not self.lifted and not stored
+        carried = any(e.carried for e in self.earlier)  # the moments of the complement need their own weights
+        end = self.factor.trivial and len(self.sides) == 1 and ahead and not self.lifted and not stored and not carried
         if end and (self.earlier or alone):
             return "boundary"
         if not self.earlier:
@@ -486,6 +495,7 @@ def put_logs(problem: Problem, power: dict[tuple[Fraction, Fraction], int]) -> P
             settled=e.settled,
             extra=e.extra,
             problem=stored(e),
+            carried=e.carried,
         )
         for e in problem.earlier
     ]

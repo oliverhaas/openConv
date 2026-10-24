@@ -37,6 +37,7 @@ NOISE = 4 * np.finfo(float).eps  # in steps, like SNAP: complex points move only
 DENOMINATOR = 1000  # an output shift within SNAP of a fraction with this denominator or less is that fraction
 MAX_GROWTH = 100  # terms over value at the nodes of an output: past 150, kernel 4 at order 6 loses to order 0
 KINK_REACH = 1.0  # in t: nearer a range end, a kink bends u like (t - t_q)^alpha; farther, the map dominates
+CARRY = 1  # past this exponent, an earlier site's weights on a range end's nodes cancel the end's in double
 LEAVE = (  # C_k for k = 1 to 19: a real point rho steps away that u takes costs C_k (rho - (k - 1) / 2)^-(k + 1)
     0.099,
     0.098,
@@ -539,10 +540,50 @@ class Sites:
             if isinstance(found, Fraction):
                 guards.add(found)
                 continue
-            self.found += found
+            self.found += found if families else self.carry(found, guards)
             if families:  # the absorbers of the extra families come after the usual sites (spec 9.4)
                 self.found += self.absorbers(i, index, span, (found, outer, every), families, far=far, distant=distant)
             return
+
+    def carry(self, sites: list[Site], guards: set[Fraction]) -> list[Site]:
+        """The sites of one term, where a range end other than a guard takes earlier sites into its weights as one
+        rule on its nodes: those on its own nodes, if one has an exponent past CARRY, and those that cancels() picks
+        and no other site takes, since another site recomputes their weights on their own nodes (spec 9.1)."""
+        number = {s.held[0].x: n for n, s in enumerate(sites)}
+        taken = [{t.held[0].x + e.factor.at for e in t.problem.earlier} for t in sites]
+        out, gone = list(sites), set[int]()
+        for n, s in enumerate(sites):
+            problem, nodes, x = s.problem, {s.base + j for j in s.offsets}, s.held[0].x
+            if s.held[0].rank != END or x in guards or not problem.earlier:
+                continue
+            others = {p for o, t in enumerate(taken) if o != n for p in t}
+            mine: dict[Earlier, int] = {}
+            for e in problem.earlier:
+                m = number.get(x + e.factor.at)
+                if m is None or m in gone or e.factor.trivial or e.problem is not None:
+                    continue
+                alone = not {x, x + e.factor.at} & others
+                if {sites[m].base + j for j in sites[m].offsets} == nodes or (alone and cancels(e.factor, len(nodes))):
+                    mine[e] = m
+            if not mine or max(e.factor.alpha for e in mine) <= CARRY:
+                continue
+            if any(not set(e.outside) <= set(problem.outside) for e in problem.earlier if e not in mine):
+                continue  # a later problem holds the outside points of the earlier sites it applies
+            earlier = [replace(e, carried=True) if e in mine else e for e in problem.earlier]
+            out[n] = replace(
+                s,
+                problem=Problem(
+                    problem.factor,
+                    problem.theta,
+                    problem.sides,
+                    earlier,
+                    problem.outside,
+                    lifted=problem.lifted,
+                    family=problem.family,
+                ),
+            )
+            gone |= set(mine.values())
+        return [s for n, s in enumerate(out) if n not in gone]
 
     def layout(  # noqa: PLR0913
         self,
@@ -1509,6 +1550,12 @@ def end_reach(k: int, eps: float) -> float:
     """The steps within which a range end of order k holds a far complex point: one rho steps away that u takes costs
     about 10^max(0, k - 5) rho^-(k + 1) there, as measured at k up to 10 (spec 9.1)."""
     return (10 ** max(0, k - 5) / eps) ** (1 / (k + 1))
+
+
+def cancels(factor: Factor, k: int) -> bool:
+    """Whether an earlier site past CARRY lies within (alpha + k) / (pi e) steps of a range end of k nodes, where the
+    weights of the two outgrow their sum (spec 9.1)."""
+    return factor.alpha > CARRY and abs(factor.at) < (factor.alpha + k) / (math.pi * math.e)
 
 
 def polynomial(p: Power) -> bool:

@@ -1060,6 +1060,90 @@ def test_end_corrections_keep_their_digits_where_their_solved_weights_leave_the_
     assert np.allclose(g, (grid.r**251.5 + (1 - grid.r) ** 251.5) / 251.5, rtol=1e-12, atol=0)
 
 
+def multipole_of_gaussian(l, y, top):  # noqa: E741
+    """int_0^top r_<^l / r_>^(l + 1) e^(-r^2) dr
+    = (gamma((l + 1) / 2, y^2) / y^(l + 1) + y^l Gamma(-l / 2, y^2, top^2)) / 2."""
+    with mp.workdps(30):
+        y, top = mp.mpf(y), mp.mpf(top)
+        return float((mp.gammainc((l + 1) / 2, 0, y**2) / y ** (l + 1) + y**l * mp.gammainc(-l / 2, y**2, top**2)) / 2)
+
+
+@pytest.mark.parametrize(
+    ("kernel", "grid", "data", "exact"),
+    [
+        (
+            builtin.multipole(40),
+            grids.Atomic(r0=1.0, h=0.075 / 40, n=40),
+            lambda r: np.exp(-(r**2)),
+            partial(multipole_of_gaussian, 40),
+        ),
+        (
+            Kernel(Term(1.0, power(19, at=lambda y: y)), support="r < y"),
+            grids.Uniform(h=0.01, n=21),
+            np.ones_like,
+            lambda y, _: y**20 / 20,
+        ),
+    ],
+)
+def test_short_ranges_keep_their_digits_where_a_range_end_and_a_large_exponent_take_the_same_nodes(
+    kernel,
+    grid,
+    data,
+    exact,
+):
+    """r^40 at r = 0 and (y - r)^19 at r = y: within ten steps of the other range end, the weights of both sites on
+    the same nodes are each far larger than their sum."""
+    g = apply(planned(kernel, grid, order=10), data(grid.r))
+    assert np.allclose(g[1:11], [exact(y, grid.r[-1]) for y in grid.r[1:11]], rtol=1e-13, atol=0)
+
+
+@pytest.mark.parametrize("order", [2, 4, 6])
+@pytest.mark.parametrize(
+    ("kernel", "grid", "data", "exact", "rtol"),
+    [
+        (
+            builtin.multipole(40),
+            grids.Atomic(r0=1.0, h=0.075 / 40, n=40),
+            lambda r: np.exp(-(r**2)),
+            partial(multipole_of_gaussian, 40),
+            {2: 1e-4, 4: 2e-8, 6: 1e-11},
+        ),
+        (
+            Kernel(Term(1.0, power(100, at=lambda y: y)), support="r < y"),
+            grids.Uniform(h=0.01, n=21),
+            np.ones_like,
+            lambda y, _: y**101 / 101,
+            {2: 1e-13, 4: 1e-13, 6: 1e-13},
+        ),
+    ],
+)
+def test_short_ranges_keep_their_digits_where_a_large_exponent_lies_a_few_steps_from_the_range_end(  # noqa: PLR0913
+    kernel,
+    grid,
+    data,
+    exact,
+    rtol,
+    *,
+    order,
+):
+    """r^40 at r = 0 and (y - r)^100 at r = y, a few steps from the other range end, on other nodes: apart, the
+    weights of the two sites and their errors are far larger than their sum."""
+    g = apply(planned(kernel, grid, order=order), data(grid.r))
+    assert np.allclose(g[1:11], [exact(y, grid.r[-1]) for y in grid.r[1:11]], rtol=rtol[order], atol=0)
+
+
+@pytest.mark.parametrize("order", [2, 4, 6])
+def test_short_ranges_keep_their_digits_where_the_large_exponent_holds_a_point_that_the_range_end_leaves(order):
+    """r (r - y)^29.5 on r > y a few steps below the grid end: the site of y holds the zero at 0, which the end
+    leaves in u, as erdelyi_kober's sites hold 0 and -y."""
+    grid = grids.Uniform(h=0.01, n=21)
+    kernel = Kernel(Term(1.0, power(1, at=0), power(29.5, at=lambda y: y)), support="r > y")
+    g = apply(planned(kernel, grid, order=order), np.ones(grid.n))
+    top = mp.mpf(grid.r[-1])
+    exact = [(top - y) ** 31.5 / 31.5 + y * (top - y) ** 30.5 / 30.5 for y in map(mp.mpf, grid.r[10:20])]
+    assert np.allclose(g[10:20], np.array(exact, dtype=float), rtol=1e-13, atol=0)
+
+
 def peak(size):
     return Term(lambda y, r: size * np.exp(-((r - y) ** 2) - (r - 32) ** 2))
 
