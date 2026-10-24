@@ -545,6 +545,18 @@ def test_the_rates_in_steps_keep_at_any_unit(unit):
     np.testing.assert_allclose(np.array(fmm.rates) * unit, [-1 / 30, 1 / 30], rtol=1e-9)
 
 
+@pytest.mark.parametrize("unit", [2.0**-660, 2.0**660])
+def test_pairs_take_rates_of_their_own_at_any_unit(unit):
+    """Points and kernel scaled by a power of 2, which is exact. At 2^-660 the squared nodes of a box underflowed and
+    the slopes of a pair were nan, at 2^660 they overflowed and the slopes were 0."""
+    own = []
+    for u in (1.0, unit):
+        p = random_points(lambda s, t, u=u: np.exp(-(((t - s) / (0.02 * u)) ** 2) / 2))
+        fmm = FMM(replace(p, targets=p.targets * u, sources=p.sources * u), EPS)
+        own.append(sum(len(pairs.a) for pairs in fmm.own))
+    assert own[1] == own[0] > 0
+
+
 def gabor(s, t):
     """A Gaussian times a cosine: its sign changes leave it unresolved whatever rates tilt it."""
     return np.exp(-((t - s) ** 2) / (2 * 0.01**2)) * np.cos((t - s) / 0.004)

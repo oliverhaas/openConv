@@ -219,9 +219,11 @@ def noise(k: np.ndarray, condition: np.ndarray) -> np.ndarray:
 
 def slopes(k: np.ndarray, x: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     """The rates of the target box and of the source box that flatten log |k| at the nodes x best, by least squares."""
+    unit = float(np.abs(x).max())
+    z = x / unit  # in units of the largest node, so that z @ z neither overflows nor underflows at any unit of t
     with np.errstate(divide="ignore", invalid="ignore"):
         log = np.log(np.abs(k))
-        return log.mean(2) @ x / (x @ x), -(log.mean(1) @ x) / (x @ x)
+        return log.mean(2) @ z / (z @ z) / unit, -(log.mean(1) @ z) / (z @ z) / unit
 
 
 def resolved(chebyshev: Chebyshev, m: np.ndarray, floor: np.ndarray) -> np.ndarray:
