@@ -417,6 +417,12 @@ def one_more_far_away(y, r):
             r"the kernel times its weights overflows at y = 32, r = 32: scale the kernel into the range of float64$",
         ),
         (
+            (oc.kernels.erdelyi_kober(3), oc.grids.Log(r0=1e-30, h=0.2, n=1300)),
+            {},
+            ValueError,
+            r"the kernel overflows at y = 1e-30, r = 2\.48549e\+82: scale it into the range of float64$",
+        ),
+        (
             (oc.Kernel(oc.Term(infinite_at_half), support="r < y"), GRID),
             {},
             ValueError,
@@ -465,6 +471,7 @@ def one_more_far_away(y, r):
         "factor-overflow",
         "nan",
         "weights-overflow",
+        "product-overflow",
         "past-the-support",
         "repeated-nodes",
     ],

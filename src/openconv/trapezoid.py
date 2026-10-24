@@ -1260,7 +1260,13 @@ class Sites:
                 else f"overflows at {where}: scale it into the range of float64"
             )
         elif np.isfinite(here):
-            cause = f"times its weights overflows at {where}: scale the kernel into the range of float64"
+            with np.errstate(all="ignore"):  # the coefficient and each factor are finite, their product may not be
+                product = term is None or np.isfinite(term(y, np.array([r]))).all()
+            cause = (
+                f"times its weights overflows at {where}: scale the kernel into the range of float64"
+                if product
+                else f"overflows at {where}: scale it into the range of float64"
+            )
         else:
             cause = f"is not finite at {where}, away from its declared points: declare the point with power or log"
         return ValueError(f"the kernel {cause}")
