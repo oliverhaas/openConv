@@ -353,6 +353,17 @@ def test_complex_data_and_columns_give_the_dense_result():
         Reference(points, part).check(value)
 
 
+@pytest.mark.filterwarnings("error::RuntimeWarning")
+@pytest.mark.parametrize("scale", [2.0**1010, 2.0**-1010])
+def test_data_near_the_ends_of_float64_give_the_result_at_unit_scale_times_their_scale(scale):
+    """Moments of data of 1e304 overflow in their shifts, and those of 1e-304 times the weights fall below the normal
+    floats and lose digits, where the outputs are normal floats."""
+    grid = grids.Uniform(h=1 / 2048, n=2049)
+    conv = Conv(builtin.exponential(300.0), grid, backend="fmm")
+    f = 1 + grid.r
+    np.testing.assert_allclose(conv.execute(scale * f) / scale, conv.execute(f), rtol=1e-15)
+
+
 def shifted_pole(s, t):
     with np.errstate(divide="ignore"):
         return 1 / (t - s - 0.5)

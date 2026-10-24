@@ -23,6 +23,7 @@ SPLIT, FAR, DROP, OWN = 0, 1, 2, 3
 # a batch holds up to about 5 times as many doubles at once, 42 MB, besides two arrays the size of the data
 POINTS = 2**20  # points times columns times pairs per batch of pairs that take their own rates
 APART = 1.0  # a pair takes rates of its own only if one lies further than this from its side's rate, in w / 2
+SPAN = 512  # data columns past 2^SPAN or below 2^-SPAN scale by an exact power of 2: their moments stay in float64
 
 type Pairs = tuple[np.ndarray, np.ndarray]  # target and source boxes, or rows and columns
 type Pair = tuple[int, int]
@@ -304,7 +305,9 @@ class FMM:
         x = f.reshape(len(f), -1)
         if np.iscomplexobj(x):
             x = np.concatenate([x.real, x.imag], axis=1)
-        g = self.right[:, None] * x
+        _, e = np.frexp(np.abs(x).max(axis=0))
+        k = e - np.clip(e, -SPAN, SPAN)
+        g = self.right[:, None] * np.ldexp(x, -k)
         out = self.close.apply(g)
         for r, lam in enumerate(self.rates):
             if self.top[r] <= self.tree.depth:
@@ -312,7 +315,7 @@ class FMM:
         for level, own in enumerate(self.own):
             if len(own.a):
                 out += self.leaves.own(level, own, g)
-        out *= self.left[:, None]
+        out = np.ldexp(out * self.left[:, None], k)
         if np.iscomplexobj(f):
             out = out[:, : x.shape[1] // 2] + 1j * out[:, x.shape[1] // 2 :]
         return out.reshape((len(out), *f.shape[1:]))
