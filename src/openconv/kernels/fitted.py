@@ -294,8 +294,8 @@ def _check_across(  # noqa: PLR0913, PLR0917
     weight = {(True, True): " e^(tail |x|)", (True, False): " e^(tail x)", (False, True): " e^(-tail x)"}
     raise ValueError(
         f"s{weight.get((rates[0] > 0, rates[1] > 0), '')} is not smooth across x = 0 on the scale of the grid steps,"
-        f" where the stencils at r = y take each side's fit past 0 (spec 6.2, rule 4): {hint}, or refine the grid for"
-        " features narrower than a step",
+        f" where the stencils at r = y take each side's fit past 0 (spec 6.2, rule 4): {hint}, declare its singular"
+        " factor at r = y with power or log, or refine the grid for features narrower than a step",
     )
 
 
