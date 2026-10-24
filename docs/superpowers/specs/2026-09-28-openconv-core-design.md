@@ -735,7 +735,7 @@ If a local problem diverges, for example when the exponents of points that coinc
 
 ## 11. Backends and accuracy
 
-**Accuracy goal.** The error of each output is about $\varepsilon \sum_j \lvert K_{ij} f_j \rvert$, plus the rounding of the points in the kernel (criterion 4).
+**Accuracy goal.** Beside the error of the order (Section 9), the error of each output is about $\varepsilon \sum_j \lvert K_{ij} f_j \rvert$, plus the rounding of the points in the kernel (criterion 4).
 
 - The dense sum and the corrections meet this by construction.
 - The FMM is built for it.
