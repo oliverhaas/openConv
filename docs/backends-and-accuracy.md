@@ -81,7 +81,8 @@ ten times the machine epsilon. The dense backend and the corrections meet it by 
 it, 5 at $10^{-4}$, 10 at $10^{-8}$ and 19 at the default, and keeps every output within about ten times the goal, also
 in the tails of kernels that decay exponentially. `eps` also sets how far the corrections at the grid ends look for the
 points of the kernel in the range: 163 steps at the default order and `eps`, 55 at order 10. They hold a point
-beyond the other end of the range only within their stencils, and in $u$ it costs order $k + 1$ there
+beyond the other end of the range within their stencils, or farther where its factor is steep, such as
+$\lvert r + 0.3 \rvert^{-2}$; past that, in $u$, it costs order $k + 1$
 ([the math](math.md#sites-with-several-points)). The error of the corrections at order $k$ usually decides the
 accuracy, so a larger `eps` gains little.
 

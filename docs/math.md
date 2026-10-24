@@ -144,11 +144,15 @@ grids, where the pairs move with the output, a site leaves the pairs farther tha
 $u$, 5.5 at the default `eps`, and a range end holds more. A real point $\rho$ steps from a range end changes the result
 in $u$ by at most $C_k (\rho - (k - 1)/2)^{-(k + 1)}$ of the sum of the magnitudes of the terms, the order of a regular
 end, so a range end holds the points of its range within 163 steps at the default order and `eps`, and within 55 at
-order 10. It holds the points beyond the other end of the range, such as $-y$ of Abel's kernel at the far end, only
-within its stencil, as openAbel does, since their moments would depend on two gaps. In $u$ they cost order $k + 1$
-there: $\lvert r + 0.3 \rvert^{-2}$ with data of degree 5 on Uniform grids from $r = 0$ with $h = 0.025$, at order 6,
-misses by $4.9 \times 10^{-11}$ of the largest output on 41 nodes, where the far end lies 52 steps from the point,
-and by $1.1 \times 10^{-15}$ on 161 nodes.
+order 10. It holds the points beyond the other end of the range, such as $-y$ of Abel's kernel at the far end, within
+its stencil, as openAbel does, since their moments would depend on two gaps. In $u$ they cost order $k + 1$ there:
+$\lvert r + 0.3 \rvert^{-1}$ with data of degree 5 on Uniform grids from $r = 0$ with $h = 0.025$, at order 6, misses
+by $1.7 \times 10^{-11}$ of the largest output on 41 nodes, where the far end lies 52 steps from the point, and by
+$1.3 \times 10^{-15}$ on 161 nodes. A steep factor costs more: in $u$ the derivative of order $k + 1$ of
+$\lvert r - c \rvert^{\alpha}$ grows like $\binom{\alpha}{k + 1}$, so where that passes 1 in magnitude, as for
+$\alpha < -1$, the end holds the point within the reach for $\varepsilon / \lvert\binom{\alpha}{k + 1}\rvert$, and
+each point of a complex pair with half its exponent. There $\lvert r + 0.3 \rvert^{-2}$ misses by
+$1.8 \times 10^{-16}$ on 41 nodes, where leaving it in $u$ would cost $4.9 \times 10^{-11}$.
 
 ## Computing the moments
 

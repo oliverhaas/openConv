@@ -141,12 +141,24 @@ def test_complex_point_is_exact_for_polynomials(kind, lam, theta):
 
 @pytest.mark.parametrize(("alpha", "gap"), [(-60, 40), (-100, 33), (-200, 33)])
 def test_a_pair_with_a_large_exponent_far_behind_the_start_is_exact_for_polynomials(alpha, gap):
-    """|r - z|^alpha for z gap steps behind the start and a step off the axis: the start holds the pair (spec 9.1), and
-    the far end leaves it in u, where it is negligible here."""
+    """|r - z|^alpha for z gap steps behind the start and a step off the axis: the start holds the pair, and so does the
+    far end, where in u it would cost binom(alpha / 2, k + 1) times what a pair of exponent -2 costs (spec 9.1)."""
     grid = grids.Uniform(h=1 / 32, n=81)  # a binary step keeps z exact, whose rounding |alpha| would amplify
     z = complex(-gap, 1) * grid.h
     got = apply(planned(Kernel(Term(1.0, power(alpha, at=z))), grid), poly(grid.r))
     exact = quad(lambda r: abs(r - z) ** alpha * poly(r), 0, 0.05, 0.2, 0.5, grid.r[-1])
+    assert np.max(np.abs(got / exact - 1)) < 1e-14
+
+
+@pytest.mark.parametrize("z", [-0.5, complex(-0.5, 0.05)])
+@pytest.mark.parametrize("order", [2, 6, 10])
+def test_the_far_end_holds_a_steep_point_behind_the_start(order, z):
+    """|r - z|^-30 on r > y, z 10 steps behind the start: in u its derivative of order k + 1 at the far end grows like
+    binom(-30, k + 1), and the rows before the end missed by 0.04 at k = 2 and by 13 at k = 10 (spec 9.1, Reach)."""
+    grid = grids.Uniform(h=0.05, n=21)
+    kernel = Kernel(Term(1.0, power(-30, at=z)), support="r > y")
+    got = apply(planned(kernel, grid, order=order), np.ones(grid.n))[:-1]
+    exact = np.array([quad(lambda r: abs(r - z) ** -30, y, grid.r[-1]) for y in grid.r[:-1]])
     assert np.max(np.abs(got / exact - 1)) < 1e-14
 
 
@@ -259,6 +271,27 @@ def test_data_points_and_guards_at_range_ends_hold_far_complex_points(data, weig
         exact = quad(lambda r, v=v, b=b: weight(r) * mp.exp(r) / ((r - v) ** 2 + b**2), *breaks)
         worst = max(worst, abs(g / exact - 1))
     assert worst < 1e-8  # at most 7.0e-10, and 1.8e-7 to 6.3e-6 when the start leaves the pair in u
+
+
+SINH = grids.Sinh(r0=0.1, h=0.02, n=61)
+
+
+def sinh_point(x, lam):
+    """The point lam steps above x in t on SINH: r0 sinh(asinh(x / r0) + i lam h)."""
+    with mp.workdps(30):
+        return complex(0.1 * mp.sinh(mp.asinh(mp.mpf(x) / 0.1) + 1j * lam * SINH.h))
+
+
+def test_range_ends_hold_a_steep_far_pair_beyond_the_other_end():
+    """|r - z|^-10 on r > y, z 10 steps off the axis in t, beyond reach, and 34 steps or more behind the rows next to
+    the grid end: in u its derivative of order k + 1 at the end grows like binom(-5, k + 1), and at order 10 those rows
+    missed by up to 5e-6, while end reach left pairs past the other end of the range in u (spec 9.1, Reach)."""
+    z = sinh_point(0.05, 10)
+    kernel = Kernel(Term(abs(z.imag) ** 10, power(-10, at=z)), support="r > y")
+    rows = range(52, 60)
+    got = apply(planned(kernel, SINH, order=10), np.ones(SINH.n))[rows]
+    exact = np.array([quad(lambda r: (abs(r - z) / abs(z.imag)) ** -10, SINH.r[i], SINH.r[-1]) for i in rows])
+    assert np.max(np.abs(got / exact - 1)) < 1e-13
 
 
 @pytest.mark.parametrize(("k", "steps"), [(2, 7.66e4), (6, 172.3), (10, 61.2)])

@@ -231,6 +231,7 @@ class Sites:
         self.reach = math.log(2 / eps) / (2 * math.pi) * grid.h  # in t: mapped grids take farther complex points in u
         self.end_reach = end_reach(order, eps)  # in steps: range ends hold the farther ones nearer than this
         self.real_reach = real_reach(order, eps)  # in steps: range ends leave real points past this
+        self.eps = eps
         split = isinstance(kernel, Bound) and kernel.reach is not None
         self.split_reach = max(round(kernel.reach / grid.h), order + 2) if split else None  # in steps (spec 6.4)
         self.affine = isinstance(grid, Uniform)  # where r is affine in t, a kink is a polynomial in t too
@@ -901,14 +902,15 @@ class Sites:
         span: tuple[Fraction, Fraction],
         distant: tuple[Place, ...],
     ) -> list[Place]:
-        """The distant points that a range end holds: within end reach, in the range or past the end. The end corrects
-        its own terms of the trapezoidal sum, and those of a point in the range stay with the sum (spec 10). Distant
-        points lie beyond reach (positions()), so Problem.kind counts a held one at an end as a boundary."""
+        """The distant points that a range end holds: within end reach, in the range or past the end, and steep ones.
+        The end corrects its own terms of the trapezoidal sum, and those of a point in the range stay with the sum (spec
+        10). Distant points lie beyond reach (positions()), so Problem.kind counts a held one at an end as a boundary."""
         lo, hi = span
         return [
             q
             for q in distant
-            if on[0] * (q.x - place.x) <= hi - lo and math.hypot(q.x - place.x, q.factor.lift) < self.end_reach
+            if (on[0] * (q.x - place.x) <= hi - lo and math.hypot(q.x - place.x, q.factor.lift) < self.end_reach)
+            or self.steep(q, place)
         ]
 
     def end_held(  # noqa: PLR0913
@@ -931,10 +933,17 @@ class Sites:
         base, offsets = self.stencil(i, place, bad, avoid)
         hull = (base + offsets[0], base + offsets[-1])
         kinks = [] if self.affine else [q for q in beyond if bends(q) and abs(q.x - place.x) * self.grid.h < KINK_REACH]
-        held = plain + [q for q in beyond if q not in plain and (spoils(q, hull) or q in kinks)] + near
+        held = plain + [q for q in beyond if q not in plain and (spoils(q, hull) or q in kinks or self.steep(q, place))]
+        held += near
         if earlier and any(on[0] * (q.x - place.x) < 0 for q in held):  # a later problem holds what earlier ones hold
             held += [q for *_, h in earlier for q in h if q not in held]
         return held
+
+    def steep(self, q: Place, place: Place) -> bool:
+        """Whether a range end at place holds the outside point q, which it would else leave in u: within steep reach."""
+        return any(
+            math.hypot(p.x - place.x, p.factor.lift) < steep_reach(p.factor, self.order, self.eps) for p in q.flat
+        )
 
     def merge(self, i: int, sites: list[Site]) -> list[Site]:
         """The sites of every term at a data point or range end as one site of the kernel, where they agree (spec 10).
@@ -1550,6 +1559,17 @@ def end_reach(k: int, eps: float) -> float:
     """The steps within which a range end of order k holds a far complex point: one rho steps away that u takes costs
     about 10^max(0, k - 5) rho^-(k + 1) there, as measured at k up to 10 (spec 9.1)."""
     return (10 ** max(0, k - 5) / eps) ** (1 / (k + 1))
+
+
+def steep_reach(factor: Factor, k: int, eps: float) -> float:
+    """The steps within which a range end of order k holds a point of the factor that it would leave in u, or 0: there
+    its derivative of order k + 1 grows like binom(alpha, k + 1), at each point of a pair with half the exponent, and
+    past |binom| = 1 that multiplies the cost of end reach off the axis and of real reach on it (spec 9.1)."""
+    alpha = float(factor.alpha / 2 if factor.lift else factor.alpha)
+    grow = abs(math.prod((alpha - j) / (j + 1) for j in range(k + 1)))
+    if grow <= 1:
+        return 0.0
+    return (end_reach if factor.lift else real_reach)(k, eps / grow) if math.isfinite(grow) else math.inf
 
 
 def cancels(factor: Factor, k: int) -> bool:
