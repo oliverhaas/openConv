@@ -232,8 +232,9 @@ class Listing:
 
         A family at a complex y* stands for the conjugate pair, as a data factor there does, so it takes 2 e.
         """
-        k, low = max(self.sites.order, 1), min(meeting.families)
-        exponents = sorted({g + m for g in meeting.families for m in range(k + 1) if g + m < low + k})
+        regular = [meeting.shift] if meeting.shift.denominator > 1 else []  # g_0 / R, where 1/R is no polynomial
+        k, low = max(self.sites.order, 1), min([*meeting.families, *regular])
+        exponents = sorted({g + m for g in [*meeting.families, *regular] for m in range(k + 1) if g + m < low + k})
         pair = 2 if y.imag else 1
         terms = []
         for e in exponents:

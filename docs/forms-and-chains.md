@@ -100,7 +100,8 @@ $$
 
 where the sum runs over the exponents of the factors that meet, $g_0$ and $g_1$ are smooth, and $p$ counts the logs of
 the factors that meet, with one more where the exponent is a whole number. A complex point counts $\alpha / 2$, since
-its declaration stands for the conjugate pair. For the samples $g / R$, the order of $1 / R$ at $y_*$ adds to $\gamma$.
+its declaration stands for the conjugate pair. For the samples $g / R$, the order $s$ of $1 / R$ at $y_*$ adds to $\gamma$,
+and where $s$ is not whole, $g_0 / R$ adds the terms $|y - y_*|^{s + m}$.
 Points meet in four ways: kernel points with data points, kernel points with each other, points with grid ends or the
 support boundary, and complex points with the real axis.
 

@@ -27,7 +27,15 @@ PLANS = {
     "full-line": (oc.kernels.hilbert(), LINE, 0.5, PAIR, None),
     "not-affine": (CURVED, GRID, 0.5, None, None),
     "data-family": (oc.kernels.running_integral(), FINE, 0.0, oc.Form(extra=[oc.power(-0.5, at=0.33)]), None),
+    "fractional-result": (  # 1/R has the order 1/5 at 0.5, so g_0 / R adds |y - 0.5|^(1/5 + m)
+        oc.Kernel(oc.Term(1.0, oc.power(-0.6, at=lambda y: y))),
+        FINE,
+        0.0,
+        oc.Form(oc.power(-0.6, at=0.5)),
+        oc.Form(oc.power(-0.2, at=0.5)),
+    ),
 }
+FIFTHS = "e = 2/5, 7/5, 12/5, 17/5, 22/5, 27/5; warning: no family declared"
 
 
 @pytest.fixture(autouse=True, scope="module")
@@ -95,6 +103,17 @@ def listing(conv: oc.Conv) -> list[str]:
         ),
         ("not-affine", ["  a kernel point is not a y + b with real a, so its meetings are not predicted"]),
         ("data-family", [f"  y* = 0.33: data point 0.33, support r < y; {SQRT}"]),
+        (
+            "fractional-result",
+            [
+                f"  y* = 0: kernel point y, grid end 0; {FIFTHS}",
+                (
+                    "  y* = 0.5: kernel point y, data point 0.5; e = 0, 1/5, 1, 6/5, 2, 11/5, 3, 16/5, 4, 21/5, 5, 26/5;"
+                    " warning: no family declared"
+                ),
+                f"  y* = 2: kernel point y, grid end 2; {FIFTHS}",
+            ],
+        ),
     ],
     ids=list(PLANS),
 )
