@@ -8,7 +8,7 @@ import pytest
 
 from openconv.grids import Log, Uniform
 from openconv.kernels import Kernel, Power, Term, log, power
-from openconv.kernels.builtin import abel, erdelyi_kober
+from openconv.kernels.builtin import abel, erdelyi_kober, hilbert, logarithmic, riesz
 from openconv.weights.problem import MAX_LOGS
 
 Y = np.array([[0.3], [1.1], [2.0]])
@@ -114,6 +114,13 @@ def test_difference_flag_passes_where_the_move_rounds_y_minus_r(factor):
     r = np.array([1.0, 1e10])
     y = np.exp(5 * np.log(10) / 799) * r  # half a step of h = 10 ln 10 / 799
     Kernel(Term(1.0, factor), difference=True).check_flags(y, np.concatenate([-r[::-1], r]))
+
+
+@pytest.mark.parametrize("kernel", [riesz(0.5), hilbert(), logarithmic()], ids=["riesz", "hilbert", "logarithmic"])
+def test_difference_flag_passes_on_outputs_closer_to_the_nodes_than_the_move_rounds(kernel):
+    """At output_shift 5e-12 the outputs lie 1.25e-13 past the nodes, below the rounding of y + c and r + c."""
+    r = Uniform(h=0.025, n=41).r
+    kernel.check_flags(r + 0.025 * 5e-12, r)
 
 
 @pytest.mark.parametrize(

@@ -16,6 +16,7 @@ type Coefficient = float | Callable[[np.ndarray, np.ndarray], np.ndarray | float
 
 SUPPORTS = ("all", "r > y", "r < y")
 TOLERANCE = 1e-6  # relative, for the flag checks on sample points
+SHIFTED = 1e-12  # relative move of y - r under the shift by c, past which a pair cannot test difference=True
 SCALE = 2.0  # the factor lambda of the homogeneity check: a power of 2, so that lambda y and lambda r keep r - y
 TINY, BIG = np.finfo(float).tiny, np.finfo(float).max  # the normal floats: a product within them keeps its digits
 MAX_FACTORS = 16  # of a term or a form: a factor at its own point is a site, and plan time grows steeply with them
@@ -216,7 +217,9 @@ class Kernel:
             c = 0.25 * (max(y.max(), r.max()) - min(y.min(), r.min())) + 0.1
             ym, rm = y + c, r + c
             here, moved = self(ym - c, rm - c), self(ym, rm)  # not K(y, r): y + c rounds, which moves y - r
-            if (at := _mismatch(here, moved)) is not None:
+            with np.errstate(invalid="ignore"):
+                kept = np.abs(((ym - c) - (rm - c)) - (ym - rm)) <= SHIFTED * np.abs(ym - rm)
+            if (at := _mismatch(np.where(kept, here, np.nan), moved)) is not None:
                 yi, rj = y[at[0], 0], r[0, at[1]]
                 (a, b), (ya, ra), (yb, rb) = _apart(here[at], moved[at]), _apart(yi, rj), _apart(yi + c, rj + c)
                 raise ValueError(f"difference=True does not hold: K({ya}, {ra}) = {a} but K({yb}, {rb}) = {b}")
