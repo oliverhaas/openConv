@@ -22,6 +22,7 @@ STEP = 1e-6  # relative: the step of the central differences that give the slope
 SLOPE = 1e-8  # a slope this near a fraction with a denominator up to DENOMINATOR is that fraction
 DENOMINATOR = 1000
 SIDES = 1e-12  # relative: the limits from below and above an inner output agree this well, or it has none
+REMEDY = "an output_shift such as output_shift={} moves the outputs off the points of R"  # ends the errors of rows
 
 type Scaled = tuple[Fraction | complex, Fraction, bool]  # a point in s, its exponent, and whether it is odd
 type Range = tuple[Fraction | None, Fraction | None]  # the ends in s, None for an infinite one
@@ -55,13 +56,12 @@ def scale(sites: Sites) -> tuple[np.ndarray, dict[int, Limit]]:
         if rho > TIE:
             raise ValueError(
                 f"the result form is zero at y = {c:.6g}, an output, where the plan does not take the limit of g/R: an"
-                f" output_shift such as"
-                f" output_shift={sites.other} moves the outputs off its points",
+                f" output_shift such as output_shift={sites.other} moves the outputs off its points",
             )
         last = len(y) - 1
         sides = {s: 1 / constant(result, c, s) for s in ((1,) if i == 0 else (-1,) if i == last else (1, -1))}
         if rho >= -TIE:
-            out[i] = agreed(list(sides.values()), c)
+            out[i] = agreed(list(sides.values()), c, sites.other)
         else:
             found[i], out[i] = Limit(c, rho, sides), 0.0
     bad = ~np.isfinite(out) | (out == 0)
@@ -94,10 +94,12 @@ def constant(result: Form, c: float, side: int) -> float:
     return float(others(np.asarray(c))) * side ** sum(f.odd for f in result.factors if f.at == c)
 
 
-def agreed(values: list[float], c: float) -> float:
-    """The one value that the sides of an output agree on."""
+def agreed(values: list[float], c: float, other: str) -> float:
+    """The one value that the sides of an output agree on; other is the output shift that an error suggests."""
     if max(values) - min(values) > SIDES * max(abs(v) for v in values):
-        raise ValueError(f"g/R has no limit at y = {c:.6g}: the limits from below and above differ")
+        raise ValueError(
+            f"g/R has no limit at y = {c:.6g}: the limits from below and above differ; {REMEDY.format(other)}",
+        )
     return values[0]
 
 
@@ -113,7 +115,7 @@ def row(sites: Sites, i: int) -> dict[int, float]:
     there (spec 8). An inner output takes the same masses from either side."""
     sides = [masses(sites, i, side) for side in sites.limits[i].sides]
     for x in set().union(*sides):
-        agreed([m.get(x, 0.0) for m in sides], sites.limits[i].c)
+        agreed([m.get(x, 0.0) for m in sides], sites.limits[i].c, sites.other)
     out: dict[int, float] = {}
     at = sites.positions(i)[0]
     owner = {p: "kernel" if p in sites.own else "data" for p in sites.mixing}
@@ -126,8 +128,7 @@ def row(sites: Sites, i: int) -> dict[int, float]:
             raise NotImplementedError(
                 f"the limit row at y = {sites.limits[i].c:.6g} interpolates the data at r = {r:.6g}, and an extra"
                 f" family of the {families[near[0]]} at r = {a:.6g} lies among its nodes: limit rows near extra"
-                f" families are not implemented, and an output_shift such as output_shift={sites.other} moves the"
-                f" outputs off the points of R",
+                f" families are not implemented, and {REMEDY.format(sites.other)}",
             )
         for j, w in weights:
             out[j] = out.get(j, 0.0) + mass * w
@@ -155,7 +156,7 @@ def masses(sites: Sites, i: int, side: int) -> dict[Fraction, float]:
             if len(slopes) == 1 or 1 + alpha > limit.rho + TIE:  # a group that moves as one never meets
                 continue
             r = float(sites.grid.map.phi(np.array(sites.grid.t0 + float(x) * sites.grid.h)))
-            check(group, alpha, r, limit)
+            check(group, alpha, r, limit, sites.other)
             coefficient = float(term.coefficient_at(np.asarray(limit.c), np.asarray(r)))
             if not math.isfinite(coefficient):
                 why = (
@@ -166,14 +167,14 @@ def masses(sites: Sites, i: int, side: int) -> dict[Fraction, float]:
                 )
                 raise ValueError(
                     f"the limit row at y = {limit.c:.6g} takes the kernel's coefficient at r = {r:.6g}, which is"
-                    f" {coefficient}: {why}; an output_shift such as output_shift={sites.other} moves the outputs off"
-                    " the points of R",
+                    f" {coefficient}: {why}; {REMEDY.format(sites.other)}",
                 )
             weight = coefficient * limit.sides[side]
             for p, _ in (d for d in declared if d not in group):
                 weight *= float(p(np.asarray(limit.c), np.asarray(r)))
             points = [(side * slope(p, limit.c, sites.other), Fraction(p.alpha), p.odd) for p, _ in group]
-            out[x] = out.get(x, 0.0) + weight * scaled(points, *ends)
+            where = f"at r = {r:.6g} in the limit row at y = {limit.c:.6g}"
+            out[x] = out.get(x, 0.0) + weight * scaled(points, *ends, where, sites.other)
     return out
 
 
@@ -201,17 +202,19 @@ def scaled_range(
     return (lower, upper), slopes
 
 
-def check(group: list[Declared], alpha: Fraction, r: float, limit: Limit) -> None:
-    """Raises for a group whose exponents make g grow faster than R, or that holds log factors."""
+def check(group: list[Declared], alpha: Fraction, r: float, limit: Limit, other: str) -> None:
+    """Raises for a group whose exponents make g grow faster than R, or that holds log factors; other is the output
+    shift that an error suggests."""
     if any(p.logs for p, _ in group):
         raise NotImplementedError(
             f"points with log factors meet at r = {r:.6g} as y nears {limit.c:.6g}, where R is infinite: limit rows"
-            " of log factors are not implemented",
+            f" of log factors are not implemented, and {REMEDY.format(other)}",
         )
     if 1 + alpha < limit.rho - TIE:
         raise ValueError(
             f"g/R is infinite at y = {limit.c:.6g}: the points that meet at r = {r:.6g} there have exponents adding"
-            f" up to {float(alpha):g}, so g grows like |y - c|^{float(1 + alpha):g}, faster than R",
+            f" up to {float(alpha):g}, so g grows like |y - c|^{float(1 + alpha):g}, faster than R: R with exponents"
+            f" adding up to {float(1 + alpha):g} at y = {limit.c:.6g} takes this growth, or {REMEDY.format(other)}",
         )
 
 
@@ -225,7 +228,7 @@ def slope(p: Power, c: float, other: str) -> Fraction | complex:
     if not cmath.isfinite(d):
         raise ValueError(
             f"the limit row at y = {c:.6g} takes the slope in y of a point with exponent {p.alpha:g}, which is not"
-            f" finite there: an output_shift such as output_shift={other} moves the outputs off the points of R",
+            f" finite there: {REMEDY.format(other)}",
         )
     if d.imag:
         return d
@@ -233,7 +236,7 @@ def slope(p: Power, c: float, other: str) -> Fraction | complex:
     return near if abs(d.real - near) <= SLOPE * max(1.0, abs(d.real)) else Fraction(d.real)
 
 
-def scaled(points: list[Scaled], lower: Fraction | None, upper: Fraction | None) -> float:
+def scaled(points: list[Scaled], lower: Fraction | None, upper: Fraction | None, where: str, other: str) -> float:
     """int prod |s - z|^alpha, times sign(s - z) if odd, from lower to upper, None for an infinite end (spec 8).
 
     Pieces with one singular end each, at a real point or a range end, take s - z = v^p with p = 1 / (1 + alpha),
@@ -249,8 +252,8 @@ def scaled(points: list[Scaled], lower: Fraction | None, upper: Fraction | None)
     worst = min(marks, key=exponent)
     if exponent(worst) <= -1 + TIE:
         raise NotImplementedError(
-            f"points with exponents adding up to {exponent(worst)} meet at s = {worst} in a limit row: principal"
-            " values are not implemented there",
+            f"points with exponents adding up to {float(exponent(worst)):g} meet {where}: principal values are not"
+            f" implemented there, and {REMEDY.format(other)}",
         )
     with LOCK:
 

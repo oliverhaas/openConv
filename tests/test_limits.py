@@ -155,14 +155,18 @@ def test_limit_row_is_zero_where_g_grows_slower_than_r():
             GRID,
             {"data": SQUARE, "result": oc.Form(oc.power(-1, at=0))},
             ValueError,
-            r"g/R is infinite at y = 0: the points that meet at r = 0 there have exponents adding up to -3",
+            (
+                r"g/R is infinite at y = 0: the points that meet at r = 0 there have exponents adding up to -3, .* faster"
+                r" than R: R with exponents adding up to -2 at y = 0 takes this growth, or an output_shift such as"
+                r" output_shift=0\.5 moves"
+            ),
         ),
         (
             oc.Kernel(oc.Term(1.0, oc.power(-0.75, at=lambda y: y, odd=True))),
             GRID,
             {"data": DATA_1, "result": RESULT_1},
             ValueError,
-            r"g/R has no limit at y = 1: the limits from below and above differ",
+            r"g/R has no limit at y = 1: the limits from below and above differ; an output_shift such as output_shift=0\.5",
         ),
         (
             oc.Kernel(
@@ -172,14 +176,14 @@ def test_limit_row_is_zero_where_g_grows_slower_than_r():
             GRID,
             {"data": SQUARE, "result": SQUARE},
             NotImplementedError,
-            r"points with log factors meet at r = 0 as y nears 0",
+            r"points with log factors meet at r = 0 as y nears 0, .* an output_shift such as output_shift=0\.5 moves",
         ),
         (
             oc.Kernel(oc.Term(1.0, oc.power(-1, at=lambda y: y, odd=True))),
             oc.grids.Uniform(h=0.05, n=41, start=-1.025),  # outputs between nodes: none sits on a grid end
             {"theta": 0.5, "data": oc.Form(oc.power(-0.5, at=0.0)), "result": oc.Form(oc.power(-0.5, at=0.0))},
             NotImplementedError,
-            r"principal values are not implemented",
+            r"meet at r = \S+ in the limit row at y = 0: principal values are not implemented there, .*output_shift=0 moves",
         ),
         (
             oc.Kernel(oc.Term(1.0, oc.power(-0.3, at=lambda y: y, odd=True), oc.power(-0.7, at=lambda y: y))),
@@ -190,7 +194,7 @@ def test_limit_row_is_zero_where_g_grows_slower_than_r():
                 "result": oc.Form(oc.power(-0.3, at=0.0), oc.power(-0.7, at=0.0), oc.power(0.5, at=0.0)),
             },
             NotImplementedError,
-            r"principal values are not implemented",
+            r"meet at r = \S+ in the limit row at y = 0: principal values are not implemented there, .*output_shift=0 moves",
         ),
         (
             MODE_2,
