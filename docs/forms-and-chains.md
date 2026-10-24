@@ -80,10 +80,11 @@ of that output is the limit of the rows as the output approaches 0, a limit row:
 
 The plan raises a `ValueError` where a result form cannot hold:
 
-- where $R$ is zero at an output, since $g / R$ is infinite there unless the data vanish, with a hint to the output
-  shift that moves the outputs off the point;
+- where $R$ is zero at an output, where the plan does not take the limit of $g / R$, with a hint to the output shift
+  that moves the outputs off the point;
 - where the result grows faster than $R$ toward one of its points;
 - where $R$ is zero or not finite at an output away from its points;
+- where the slope in $y$ of a point is not finite at a limit row;
 - where a limit row reads a coefficient of the kernel that is not finite.
 
 Log factors of $R$ at an output, and limit rows whose integrals are principal values or carry logs, raise

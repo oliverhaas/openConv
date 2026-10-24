@@ -52,6 +52,11 @@ ROUNDING = [  # exponents that carry rounding on STEPS: kernel, data and result 
 ]
 
 
+def root(y):
+    with np.errstate(invalid="ignore"):
+        return np.sqrt(y)
+
+
 @pytest.fixture(autouse=True, scope="module")
 def _moments():
     """The moments of the plans below, computed in parallel: Conv computes what is missing one by one."""
@@ -122,7 +127,7 @@ def test_limit_row_is_zero_where_g_grows_slower_than_r():
             GRID,
             {"result": oc.Form(oc.power(2, at=0.0))},
             ValueError,
-            r"result form is zero at y = 0, an output, where g/R is infinite.*output_shift=0\.5",
+            r"result form is zero at y = 0, an output, where the plan does not take the limit of g/R.*output_shift=0\.5",
         ),
         (
             oc.Kernel(oc.Term(1.0)),
@@ -194,6 +199,13 @@ def test_limit_row_is_zero_where_g_grows_slower_than_r():
             NotImplementedError,
             r"the limit row at y = 0 interpolates the data at r = 0, and an extra family of the data at r = 0\.12 lies",
         ),
+        (
+            oc.Kernel(oc.Term(1.0, oc.power(-0.5, at=root))),
+            GRID,
+            {"result": oc.Form(oc.power(-0.5, at=0))},
+            ValueError,
+            r"the limit row at y = 0 takes the slope in y of a point with exponent -0\.5, which is not finite there",
+        ),
     ],
     ids=[
         "zero",
@@ -206,6 +218,7 @@ def test_limit_row_is_zero_where_g_grows_slower_than_r():
         "principal-value",
         "principal-value-rounding",
         "extra-family",
+        "point-without-slope",
     ],
 )
 def test_limit_rows_reject(kernel, grid, kwargs, error, message):

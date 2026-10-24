@@ -1,6 +1,7 @@
 """Limit rows (spec Section 8): where the result form R is infinite at an output, the row is the limit of the local
 problem as the output approaches the point of R."""
 
+import cmath
 import itertools
 import math
 from fractions import Fraction
@@ -53,7 +54,8 @@ def scale(sites: Sites) -> tuple[np.ndarray, dict[int, Limit]]:
         rho = sum((Fraction(f.alpha) for f in here), Fraction(0))
         if rho > TIE:
             raise ValueError(
-                f"the result form is zero at y = {c:.6g}, an output, where g/R is infinite: an output_shift such as"
+                f"the result form is zero at y = {c:.6g}, an output, where the plan does not take the limit of g/R: an"
+                f" output_shift such as"
                 f" output_shift={sites.other} moves the outputs off its points",
             )
         last = len(y) - 1
@@ -148,7 +150,7 @@ def masses(sites: Sites, i: int, side: int) -> dict[Fraction, float]:
                 groups.setdefault(point[0], []).append(d)
         for x, group in groups.items():
             ends, slopes = scaled_range(sites, term, x, sites.at(i), side)
-            slopes |= {slope(p, limit.c) for p, _ in group}
+            slopes |= {slope(p, limit.c, sites.other) for p, _ in group}
             alpha = sum((Fraction(p.alpha) for p, _ in group), Fraction(0))
             if len(slopes) == 1 or 1 + alpha > limit.rho + TIE:  # a group that moves as one never meets
                 continue
@@ -170,7 +172,7 @@ def masses(sites: Sites, i: int, side: int) -> dict[Fraction, float]:
             weight = coefficient * limit.sides[side]
             for p, _ in (d for d in declared if d not in group):
                 weight *= float(p(np.asarray(limit.c), np.asarray(r)))
-            points = [(side * slope(p, limit.c), Fraction(p.alpha), p.odd) for p, _ in group]
+            points = [(side * slope(p, limit.c, sites.other), Fraction(p.alpha), p.odd) for p, _ in group]
             out[x] = out.get(x, 0.0) + weight * scaled(points, *ends)
     return out
 
@@ -213,12 +215,18 @@ def check(group: list[Declared], alpha: Fraction, r: float, limit: Limit) -> Non
         )
 
 
-def slope(p: Power, c: float) -> Fraction | complex:
-    """d sigma / dy at c, snapped to a fraction where it is one."""
+def slope(p: Power, c: float, other: str) -> Fraction | complex:
+    """d sigma / dy at c, snapped to a fraction where it is one; other is the output shift that an error suggests."""
     if not callable(p.at):
         return Fraction(0)
     step = STEP * max(1.0, abs(c))
-    d = complex((p.point(np.asarray(c + step)) - p.point(np.asarray(c - step))) / (2 * step))
+    with np.errstate(all="ignore"):
+        d = complex((p.point(np.asarray(c + step)) - p.point(np.asarray(c - step))) / (2 * step))
+    if not cmath.isfinite(d):
+        raise ValueError(
+            f"the limit row at y = {c:.6g} takes the slope in y of a point with exponent {p.alpha:g}, which is not"
+            f" finite there: an output_shift such as output_shift={other} moves the outputs off the points of R",
+        )
     if d.imag:
         return d
     near = Fraction(d.real).limit_denominator(DENOMINATOR)
