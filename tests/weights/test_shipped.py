@@ -33,7 +33,7 @@ def test_shipped_moments_load_without_computing_or_files(tmp_path, monkeypatch):
     monkeypatch.setattr(cache, "_MEMO", {})
     monkeypatch.setattr(cache, "work", fail)
     prefetch([ABEL])  # its processes would compute, and store a file
-    assert moments(ABEL) == want
+    assert list(moments(ABEL)) == want
     assert not any(tmp_path.iterdir())
 
 
@@ -89,11 +89,11 @@ def test_a_package_without_its_moments_computes_them(tmp_path, monkeypatch, dama
     cache.packaged.cache_clear()
     try:
         with pytest.warns(UserWarning, match="could not read"):
-            assert moments(ABEL) == want
+            assert list(moments(ABEL)) == want
         monkeypatch.setattr(cache, "_MEMO", {})
         with warnings.catch_warnings():
             warnings.simplefilter("error")
-            assert moments(ABEL) == want
+            assert list(moments(ABEL)) == want
     finally:
         cache.packaged.cache_clear()
 

@@ -56,7 +56,7 @@ def by_powers(  # noqa: PLR0913
         q = problem.reduced(p)
         kinds = dict.fromkeys(f for f, _ in conditions)
         found = {f: moments(q if f is None else q.with_family(f)) for f in kinds if f not in zero}
-        found |= {f: [CTX.zero] * len(found[None]) for f in kinds if f in zero}
+        found |= {f: (CTX.zero,) * len(found[None]) for f in kinds if f in zero}
         with LOCK:
             with CTX.extradps(DPS):
                 sets, amplified = mixed(targets(found, conditions, k), conditions, nodes)

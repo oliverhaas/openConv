@@ -1,11 +1,13 @@
 """The moment cache (spec Section 9.5): files named by the problem's key, memory, atomic writes, parallel prefetch."""
 
+import contextlib
 import os
 import subprocess
 import sys
 from concurrent.futures import ProcessPoolExecutor
 from fractions import Fraction
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import platformdirs
@@ -34,7 +36,7 @@ def filled(folder, problem):
 
 
 def test_moments_go_to_a_file_named_by_the_key(fresh):
-    assert moments(PROBLEM) == compute(PROBLEM)
+    assert list(moments(PROBLEM)) == compute(PROBLEM)
     assert [p.name for p in fresh.iterdir()] == [f"{PROBLEM.key}.npy"]
 
 
@@ -51,11 +53,19 @@ def test_memory_answers_before_the_files(fresh):
     assert moments(PROBLEM) is first
 
 
+@pytest.mark.usefixtures("fresh")
+def test_changing_the_moments_one_got_leaves_those_in_memory():
+    got: Any = moments(PROBLEM)  # as an untyped caller holds them
+    with contextlib.suppress(TypeError):
+        got[0] = 12345
+    assert list(moments(PROBLEM)) == compute(PROBLEM)
+
+
 def test_prefetch_fills_the_cache(fresh):
     problems = [Problem(Factor(Fraction(-1, 2)), Fraction(i, 4)) for i in range(4)]
     prefetch(problems, workers=2)
     assert {p.name for p in fresh.iterdir()} == {f"{p.key}.npy" for p in problems}
-    assert all(moments(p) == compute(p) for p in problems)
+    assert all(list(moments(p)) == compute(p) for p in problems)
 
 
 def test_processes_that_fill_the_same_key_at_once_leave_one_good_file(fresh):
@@ -80,7 +90,7 @@ def test_an_unwritable_cache_keeps_the_moments_in_memory(tmp_path, monkeypatch, 
     monkeypatch.setattr(cache, "_MEMO", {})
     try:
         with pytest.warns(UserWarning, match="in memory only"):
-            assert moments(PROBLEM) == compute(PROBLEM)
+            assert list(moments(PROBLEM)) == compute(PROBLEM)
     finally:
         parent.chmod(0o700)
 

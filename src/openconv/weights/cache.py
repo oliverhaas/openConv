@@ -26,7 +26,7 @@ if TYPE_CHECKING:
 
 DIGITS = 50  # round-trips the 136 bits of 40 digits
 SHIPPED = "shipped.npz"  # package data: python -m openconv.weights.shipped writes it
-_MEMO: dict[str, tuple[list[Mp], str]] = {}  # the moments in memory, and whether shipped, cached or computed
+_MEMO: dict[str, tuple[tuple[Mp, ...], str]] = {}  # the moments in memory, and whether shipped, cached or computed
 GUARD = (
     "prefetch could not run its worker processes. They import the main module, so a script that calls prefetch"
     ' at top level needs if __name__ == "__main__":'
@@ -40,7 +40,7 @@ def cache_dir() -> Path:
     return Path(os.environ.get("OPENCONV_CACHE_DIR") or platformdirs.user_cache_dir("openconv"))
 
 
-def moments(problem: Problem) -> list[Mp]:
+def moments(problem: Problem) -> tuple[Mp, ...]:
     """Z_m, m < 20, at 40 digits: from memory, from the package, from the cache files, or computed and stored."""
     key = problem.key
     if key not in _MEMO and not unpack(key) and not load(key):
@@ -91,7 +91,7 @@ def work(problem: Problem) -> list[str]:
 
 def remember(key: str, strings: list[str], origin: str) -> None:
     with LOCK, CTX.workdps(DPS):
-        _MEMO[key] = ([CTX.mpf(s) for s in strings], origin)
+        _MEMO[key] = (tuple(CTX.mpf(s) for s in strings), origin)
 
 
 def origin(key: str) -> str:
