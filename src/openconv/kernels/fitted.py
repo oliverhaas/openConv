@@ -23,6 +23,10 @@ SMALL = 128  # points up to which a series is summed in closed form, past which 
 MACHINE = float(np.finfo(float).eps)
 TINY = float(np.finfo(float).tiny)
 MAX_TOL = 1e-2
+NOISE = (  # the end of both errors where s is not smooth
+    "noise past tol relative to s reads as roughness too, as an absolute error does where s decays: compute s to"
+    " tol relative to its values, or raise tol"
+)
 
 type Smooth = Callable[[np.ndarray], np.ndarray]
 
@@ -305,7 +309,7 @@ def _check_across(  # noqa: PLR0913, PLR0917
     raise ValueError(
         f"s{weight.get((rates[0] > 0, rates[1] > 0), '')} is not smooth across x = 0 on the scale of the grid steps,"
         f" where the stencils at r = y take each side's fit past 0 (spec 6.2, rule 4): {hint}, declare its singular"
-        " factor at r = y with power or log, or refine the grid for features narrower than a step",
+        f" factor at r = y with power or log, or refine the grid for features narrower than a step; {NOISE}",
     )
 
 
@@ -342,7 +346,7 @@ def _fit_side(  # noqa: PLR0913, PLR0917
                 raise ValueError(
                     f"s is not smooth near x = {side * mid:.6g} on the scale of the grid steps, where the plan fits it"
                     " (spec 6.3): pass its singular points as factors, declare a kink with Kernel and Term (spec 6.2,"
-                    " rules 1 and 5), or refine the grid for features narrower than a step",
+                    f" rules 1 and 5), or refine the grid for features narrower than a step; {NOISE}",
                 )
             todo += [(lo[j], mid), (mid, hi[j])]
     done.sort(key=lambda p: p[0])

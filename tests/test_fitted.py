@@ -264,6 +264,16 @@ def test_homogeneous_fitted_needs_a_log_grid():
         (Fitted(lambda x: np.sqrt(4 - x**2), difference=True), UNIFORM, "smooth is not finite at x = "),
         (Fitted(lambda x: np.where(x < 1, 1.0, 2.0), difference=True), UNIFORM, "s is not smooth near x = (1|0.99999)"),
         (Fitted(lambda x: np.exp(-np.abs(x - 1)), difference=True), UNIFORM, "s is not smooth near x = (1|0.99999)"),
+        (
+            Fitted(lambda x: np.round(np.exp(-(x**2)), 15), difference=True),
+            UNIFORM,
+            "s is not smooth near x = .* noise past tol relative to s reads as roughness too",
+        ),
+        (
+            Fitted(lambda x: np.exp(-(x**2)) + 1e-13 * np.sin(1e6 * x), difference=True),
+            UNIFORM,
+            "s is not smooth across x = 0 .* noise past tol relative to s reads as roughness too",
+        ),
         (Fitted(lambda x: np.exp(1j * x), difference=True), UNIFORM, "smooth returned complex values"),
         (Fitted(lambda _: np.ones(3), difference=True), UNIFORM, "smooth must return values of the shape of x"),
         (
@@ -322,6 +332,8 @@ def test_homogeneous_fitted_needs_a_log_grid():
         "not_finite",
         "jump",
         "kink",
+        "noise",
+        "noise_at_0",
         "complex",
         "shape",
         "float32",

@@ -191,7 +191,8 @@ plots this example.
 - A homogeneous Fitted kernel plans on Log grids only, and with data that is even or odd only when its support is
   `"r > y"`.
 - The plan raises where the fit fails: a panel that does not converge at 1/1024 of the smallest step, values that are
-  complex or not finite, or more than $10^6$ panels.
+  complex or not finite, or more than $10^6$ panels. Noise past `tol` relative to the values of $s$ reads as roughness,
+  so a black box with an absolute error fails where $s$ decays ([example102](examples/example102.md)).
 
 ## Sampled kernels
 
