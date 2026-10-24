@@ -141,7 +141,9 @@ holds one of the two.
 **Reach.** A site leaves the points beyond its reach in $u$ and takes the weights of the factors it holds. A pair of
 complex points $\lambda$ steps from the axis changes the result by about $2 e^{-2\pi\lambda}$ in $u$, so on mapped
 grids, where the pairs move with the output, a site leaves the pairs farther than $\ln(2/\varepsilon)/(2\pi)$ steps in
-$u$, 5.5 at the default `eps`, and a range end holds more. A real point $\rho$ steps from a range end changes the result
+$u$, 5.5 at the default `eps`, and a range end holds more. Steeper points, of exponent $-s$ with $s > 1$ at each point
+of the pair, alias about $4 (\pi\lambda)^{\nu} K_{\nu}(2\pi\lambda)/\Gamma(\nu)$ with $\nu = s - \tfrac12$, so the
+sites hold them farther: 8.6 steps for $s = 10$. A real point $\rho$ steps from a range end changes the result
 in $u$ by at most $C_k (\rho - (k - 1)/2)^{-(k + 1)}$ of the sum of the magnitudes of the terms, the order of a regular
 end, so a range end holds the points of its range within 163 steps at the default order and `eps`, and within 55 at
 order 10. It holds the points beyond the other end of the range, such as $-y$ of Abel's kernel at the far end, within

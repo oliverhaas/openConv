@@ -7,11 +7,12 @@ import math
 from array import array
 from dataclasses import dataclass, replace
 from fractions import Fraction
-from functools import partial
+from functools import cache, partial
 from typing import TYPE_CHECKING, NamedTuple
 
 import numpy as np
 from scipy import sparse
+from scipy.special import gammaln, kve
 
 from openconv import limits
 from openconv.backends import Curve, Layout, Points, Toeplitz
@@ -228,7 +229,6 @@ class Sites:
         self.targets = grid.t0 + (first + np.arange(grid.n - first) + self.theta) * grid.h
         self.y = grid.map.phi(self.targets)
         self.scale, self.limits = limits.scale(self)
-        self.reach = math.log(2 / eps) / (2 * math.pi) * grid.h  # in t: mapped grids take farther complex points in u
         self.end_reach = end_reach(order, eps)  # in steps: range ends hold the farther ones nearer than this
         self.real_reach = real_reach(order, eps)  # in steps: range ends leave real points past this
         self.eps = eps
@@ -275,13 +275,15 @@ class Sites:
         lifted = np.imag(tau) != 0
         sent = lifted & ~pair  # singular at tau and its conjugate with the whole exponent, of which a pair holds half
         mapped = not isinstance(self.grid, Uniform)
-        beyond = mapped & (np.abs(np.imag(tau)) >= self.reach)
+        alpha = float(power.alpha)
+        steps = np.where(pair, alias_reach(-alpha / 2, self.eps), alias_reach(-alpha, self.eps))
+        beyond = mapped & (np.abs(np.imag(tau)) >= steps * self.grid.h)
         near = sent & ~beyond
         if self.order and near.any():
             raise NotImplementedError(
                 f"the grid's map sends the real point r = {sigma[near][0]:.6g} off the axis within reach, at y ="
-                f" {y[near][0]:.6g}: a step h below {abs(np.imag(tau[near][0])) * self.grid.h / self.reach:.3g} moves"
-                " it beyond reach",
+                f" {y[near][0]:.6g}: a step h below {abs(np.imag(tau[near][0])) / steps[near][0]:.3g} moves it beyond"
+                " reach",
             )
         far = (lifted & (not self.order or beyond | sent)) | np.isinf(tau)
         return sigma, tau, far, self.window(np.real(tau), size, lifted=lifted)
@@ -1559,6 +1561,39 @@ def end_reach(k: int, eps: float) -> float:
     """The steps within which a range end of order k holds a far complex point: one rho steps away that u takes costs
     about 10^max(0, k - 5) rho^-(k + 1) there, as measured at k up to 10 (spec 9.1)."""
     return (10 ** max(0, k - 5) / eps) ** (1 / (k + 1))
+
+
+@cache
+def alias_reach(s: float, eps: float) -> float:
+    """The steps off the axis past which a point of exponent -s aliases below eps in u on a mapped grid: the alias is
+    4 (pi lam)^nu K_nu(2 pi lam) / Gamma(nu) with nu = s - 1/2, and 2 e^(-2 pi lam) for s <= 1."""
+    base = math.log(2 / eps) / (2 * math.pi)
+    if s <= 1:
+        return base
+    nu = s - 0.5
+
+    def above(lam: float) -> bool:
+        x = 2 * math.pi * lam
+        scaled = kve(nu, x)
+        if math.isfinite(scaled):
+            log_k = math.log(scaled) - x
+        else:  # Debye's expansion
+            w = math.hypot(1, x / nu)
+            log_k = math.log(math.pi / (2 * nu * w)) / 2 - nu * (w + math.log(x / nu / (1 + w)))
+            log_k += math.log1p((5 / w**3 - 3 / w) / (24 * nu))
+        return not math.log(4 / eps) + log_k + nu * math.log(math.pi * lam) - gammaln(nu) <= 0
+
+    lo, hi = base, 2 * base
+    for _ in range(64):
+        if not above(hi):
+            break
+        lo, hi = hi, 2 * hi
+    else:
+        return math.inf
+    for _ in range(60):
+        mid = (lo + hi) / 2
+        lo, hi = (mid, hi) if above(mid) else (lo, mid)
+    return hi
 
 
 def steep_reach(factor: Factor, k: int, eps: float) -> float:

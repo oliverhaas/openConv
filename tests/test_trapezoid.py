@@ -294,6 +294,17 @@ def test_range_ends_hold_a_steep_far_pair_beyond_the_other_end():
     assert np.max(np.abs(got / exact - 1)) < 1e-13
 
 
+def test_a_mapped_grid_holds_a_steep_pair_farther_off_the_axis():
+    """|r - z|^-20, z 6 steps off the axis in t, past ln(2 / eps) / (2 pi) = 5.5: in u the trapezoidal sum aliases
+    4 (pi lam)^nu K_nu(2 pi lam) / Gamma(nu) of it, nu = 9.5, which is 2 e^(-2 pi lam) at nu = 1/2 (spec 9.1, Reach)."""
+    grid = grids.Sinh(r0=0.1, h=0.02, n=151)
+    z = sinh_point(0.5, 6)
+    kernel = Kernel(Term(abs(z.imag) ** 20, power(-20, at=z)))
+    got = apply(planned(kernel, grid, order=10), np.ones(grid.n))
+    exact = quad(lambda r: (abs(r - z) / abs(z.imag)) ** -20, grid.r[0], z.real, grid.r[-1])
+    assert np.max(np.abs(got / exact - 1)) < 1e-12
+
+
 @pytest.mark.parametrize(("k", "steps"), [(2, 7.66e4), (6, 172.3), (10, 61.2)])
 def test_end_reach_is_where_a_complex_point_costs_eps_at_an_end(k, steps):
     """A complex point rho steps from a range end that leaves it in u costs about 10^max(0, k - 5) rho^-(k + 1)."""
