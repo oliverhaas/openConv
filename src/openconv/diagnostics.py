@@ -96,10 +96,14 @@ def resolution(kernel: Kernel, grid: Grid) -> list[str]:
             with np.errstate(divide="ignore"):
                 span = float(np.log(r[1] / r[0]))
             if span > scale.width * (1 + SLACK):
+                where = (
+                    f"they span {span:.3g}, from r = {r[0]:.6g} to {r[1]:.6g}"
+                    if np.isfinite(span)
+                    else "they start at r = 0, where log r is not finite"
+                )
                 out.append(
                     f"{kernel.name} needs the last six steps to span at most {scale.rule} = {scale.width:.3g} in log r,"
-                    f" which keeps its errors near 1e-3 or below at order 6, but they span {span:.3g}, from r ="
-                    f" {r[0]:.6g} to {r[1]:.6g}: refine the grid (spec 13)",
+                    f" which keeps its errors near 1e-3 or below at order 6, but {where}: refine the grid (spec 13)",
                 )
     return out
 

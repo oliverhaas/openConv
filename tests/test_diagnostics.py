@@ -213,6 +213,12 @@ def test_cormack_warns_past_a_span_of_ln_cosh_6_over_n(n, fine, coarse, span):
         oc.Conv(oc.kernels.cormack(n), coarse)
 
 
+def test_cormack_says_where_the_last_six_steps_start_at_r_0():
+    """On 7 nodes from r = 0 the last six steps span all of log r below r = 0.6."""
+    with pytest.warns(UserWarning, match=r"but they start at r = 0, where log r is not finite: refine the grid"):
+        oc.Conv(oc.kernels.cormack(6), oc.grids.Uniform(h=0.1, n=7), order=4)
+
+
 def test_screened_multipoles_warn_where_kappa_steps_past_one_half():
     """On a Log grid the largest step in r is the last: kappa times it can reach 1/2."""
     grid = oc.grids.Log(r0=0.01, h=1 / 16, n=65)
