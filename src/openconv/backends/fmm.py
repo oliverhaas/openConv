@@ -201,9 +201,9 @@ def rates(kernel: General | Shared, tree: Tree) -> tuple[float, float]:
             with np.errstate(all="ignore"):
                 y = np.log(np.abs(kernel.line(side, x)))
             if np.all(np.isfinite(y)):
-                fit = np.polynomial.polynomial.polyfit(x, y, 1)
-                if np.max(np.abs(np.polynomial.polynomial.polyval(x, fit) - y)) <= 1:
-                    rate = -fit[1]
+                fit = np.polynomial.polynomial.polyfit(x / tree.width, y, 1)  # in units of the width, for any unit of t
+                if np.max(np.abs(np.polynomial.polynomial.polyval(x / tree.width, fit) - y)) <= 1:
+                    rate = -fit[1] / tree.width
         out.append(float(np.clip(rate, -bound, bound)))
     return out[0], out[1]
 

@@ -536,6 +536,15 @@ def test_a_one_sided_support_takes_the_rate_of_its_side_only(kernel, grid):
     assert len(FMM(rule(kernel, grid, 0.25), EPS).rates) == 1
 
 
+@pytest.mark.parametrize("unit", [1.0, 1e-200])
+def test_the_rates_in_steps_keep_at_any_unit(unit):
+    """Kernel 4 with a decay length of 30 steps. At a unit of 1e-200 the line fit in t lost its rank and took the rate
+    0, so T held 4.7 times the memory."""
+    grid = grids.Uniform(h=unit, n=1024)
+    fmm = FMM(rule(builtin.exponential(1 / (30 * unit)), grid, 0.25), EPS)
+    np.testing.assert_allclose(np.array(fmm.rates) * unit, [-1 / 30, 1 / 30], rtol=1e-9)
+
+
 def gabor(s, t):
     """A Gaussian times a cosine: its sign changes leave it unresolved whatever rates tilt it."""
     return np.exp(-((t - s) ** 2) / (2 * 0.01**2)) * np.cos((t - s) / 0.004)
