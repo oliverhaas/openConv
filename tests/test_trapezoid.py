@@ -497,6 +497,34 @@ def test_an_output_near_the_grid_end_keeps_its_own_y():
     assert abs(got - exact) < 1e-10
 
 
+LOG_END = mp.mpf(1e-3) * mp.exp(mp.mpf(1e-5) * 40)
+
+
+@pytest.mark.parametrize(
+    ("kernel", "grid", "theta", "exact"),
+    [
+        (
+            builtin.abel(),
+            grids.Log(r0=1e-3, h=1e-5, n=41),
+            3e-11,
+            lambda x: 2 * mp.sqrt(LOG_END**2 - (mp.mpf(1e-3) * mp.exp(mp.mpf(1e-5) * x)) ** 2),
+        ),
+        (
+            builtin.riesz(0.5),
+            grids.Uniform(start=1e8, h=1e-3, n=41),
+            5e-4,
+            lambda x: 2 * mp.sqrt(mp.mpf(1e-3) * x) + 2 * mp.sqrt(mp.mpf(1e-3) * (40 - x)),
+        ),
+    ],
+    ids=["log", "uniform-far-from-0"],
+)
+def test_the_point_of_an_output_stays_at_its_y_where_t_rounds_by_more_than_the_shift(kernel, grid, theta, exact):
+    """The factor at r = y lies at the output, though a node or lattice point lies within the rounding of t there."""
+    got = apply(planned(kernel, grid, theta=theta), np.ones(grid.n))[:-1]
+    ref = np.array([float(exact(i + mp.mpf(theta))) for i in range(grid.n - 1)])
+    assert np.max(np.abs(got - ref)) < 1e-10 * np.max(np.abs(ref))
+
+
 def test_data_point_is_a_site_of_every_output():
     kernel = Kernel(Term(lambda y, r: 1 + (y - r) ** 2))
     got = apply(planned(kernel, GRID, data=Form(power(0.5, at=0.4))), poly(GRID.r, POLY[:3]))

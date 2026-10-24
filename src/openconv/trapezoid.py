@@ -314,7 +314,10 @@ class Sites:
             if not (math.isfinite(x * self.lattice) and math.isfinite(lift)):
                 continue
             on = Fraction(round(x * self.lattice), self.lattice)
-            at = on if abs(x - on) <= tol else next((p for p in known if abs(x - p) <= tol), Fraction(x))
+            if sigma[i] == self.y[i]:  # at y: a lattice point would move it off the range ends there
+                at = known[0]
+            else:
+                at = on if abs(x - on) <= tol else next((p for p in known if abs(x - p) <= tol), Fraction(x))
             if at not in known:
                 known.append(at)
             point = (at, Fraction(lift))
