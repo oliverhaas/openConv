@@ -1,5 +1,6 @@
 import inspect
 import re
+import sys
 from pathlib import Path
 
 import pytest
@@ -71,6 +72,11 @@ def test_every_public_signature_evaluates_its_annotations():
         if inspect.isclass(returned) and returned.__module__.startswith("openconv"):
             found.append(returned)
     assert failing == []
+
+
+def test_help_prints_the_default_eps_as_a_number():
+    default = inspect.signature(openconv.Conv).parameters["eps"].default
+    assert repr(default) == repr(10 * sys.float_info.epsilon)
 
 
 @pytest.mark.parametrize("page", PAGES, ids=lambda page: page.stem)

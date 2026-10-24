@@ -30,7 +30,7 @@ if TYPE_CHECKING:
 
     from openconv.grids import Grid, Map
 
-EPS = 10 * np.finfo(float).eps
+EPS = float(10 * np.finfo(float).eps)
 MAX_EXP = math.log(np.finfo(float).max)  # e^u is finite below this
 SNAP = 1e-12  # in steps: points and nodes this near coincide, or within their rounding if larger (spec 10, step 7)
 ROUNDING = 16 * np.finfo(float).eps  # relative: the rounding of a position, from t, t0 and r through the map
