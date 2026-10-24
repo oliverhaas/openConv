@@ -1,9 +1,10 @@
 """The built-in kernels (spec Section 6.5), declared by terms and factors as a user would declare them."""
 
 import math
+from collections.abc import Callable  # noqa: TC003
 from dataclasses import dataclass
 from fractions import Fraction
-from typing import TYPE_CHECKING, NamedTuple
+from typing import NamedTuple
 
 import numpy as np
 from scipy.special import ellipkm1, gammaln, hyp0f1, ive, rgamma
@@ -11,9 +12,6 @@ from scipy.special import ellipkm1, gammaln, hyp0f1, ive, rgamma
 from openconv.checks import as_float, count, positive, real
 from openconv.grids import Atomic, Grid, Log, Sinh, Uniform
 from openconv.kernels.terms import Kernel, Term, log, power
-
-if TYPE_CHECKING:
-    from collections.abc import Callable
 
 MAX_CORMACK = 1000  # past about 1000, r^n or r^(1 - n) overflows on every grid that spans a factor of 4 in r
 MAX_MULTIPOLE = 1000  # past about 1000, y^l or r^-(l + 1) overflows on every grid that spans a factor of 4 in r

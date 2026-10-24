@@ -52,16 +52,24 @@ def test_public_api_holds_the_core():
 
 def test_every_public_signature_evaluates_its_annotations():
     """help(), IDEs and inspect.signature evaluate the annotations of a signature, so each name in them must exist when
-    the program runs."""
+    the program runs: in the public names, the classes their functions return, and the methods of these classes."""
     modules = (openconv, openconv.grids, openconv.kernels)
-    public = [getattr(module, name) for module in modules for name in module.__all__]
-    methods = [getattr(cls, name) for cls in public if inspect.isclass(cls) for name in dir(cls) if name[0] != "_"]
-    failing = []
-    for function in filter(callable, [*public, *methods]):
+    found = [getattr(module, name) for module in modules for name in module.__all__]
+    seen, failing = set(), []
+    while found:
+        function = found.pop()
+        if function in seen or not callable(function):
+            continue
+        seen.add(function)
         try:
-            inspect.signature(function)
+            returned = inspect.signature(function).return_annotation
         except NameError as err:
             failing.append((function, str(err)))
+            continue
+        if inspect.isclass(function):
+            found += [getattr(function, name) for name in dir(function) if name[0] != "_"]
+        if inspect.isclass(returned) and returned.__module__.startswith("openconv"):
+            found.append(returned)
     assert failing == []
 
 
