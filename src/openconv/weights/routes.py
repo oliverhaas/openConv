@@ -7,6 +7,7 @@ from fractions import Fraction
 from itertools import pairwise
 from typing import TYPE_CHECKING, Any
 
+from mpmath.calculus.quadrature import TanhSinh
 from mpmath.ctx_mp import MPContext
 
 if TYPE_CHECKING:
@@ -19,6 +20,7 @@ type Mp = Any  # a number of CTX: mpmath has no type information
 DPS = 40
 CTX: Any = MPContext()
 CTX.dps = DPS
+TANH_SINH = TanhSinh(CTX)  # the public class of mpmath's tanh-sinh rule, whose nodes it caches per degree
 LOCK = threading.RLock()  # held by whatever sets CTX's precision, which all threads share
 COUNT = 20  # moments m < 20 serve every k <= 19
 SERIES_GAP = 30  # the large-gap series serves when every other point lies on the axis at least this many steps away
@@ -227,7 +229,7 @@ def quad(f: Callable[[Mp], Sequence[Mp]], points: Sequence[Mp], count: int = COU
 
     An interval stops at the degree where mpmath's error estimate is below eps of int |f(v)_l| for every l.
     """
-    rule, prec = CTX._tanh_sinh, CTX.prec  # noqa: SLF001
+    rule, prec = TANH_SINH, CTX.prec
     total = [CTX.zero] * count
     with CTX.extraprec(20):
         for lo, hi in pairwise(points):
