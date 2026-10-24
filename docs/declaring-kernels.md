@@ -233,10 +233,12 @@ It prints a largest difference of 0. The Hilbert kernel $1/(\pi x)$ in the same 
   cannot show. The form declares them as extra families, `oc.Form(extra=[oc.power(2, at=0, logs=1)])`. For a difference
   kernel with support `"all"` and no factors, the plan splits the values into $g + \sum_i c_i F_i$ and fits the
   coefficients $c_i$ to up to 16 samples on each side of $x = 0$. It raises when the fit holds over less than $k + 2$
-  steps, with $k$ the order. The plan corrects the families at $r = y$ like the families of data instead where the data
-  has factors, where the order is above 14, where the families have more than two terms such as $x^2 \log |x|$, where a
-  side has too few samples for the fit, and for other Sampled kernels. [example201](examples/example201.md) convolves
-  the projection of $e^{-r}$, the result of an Abel transform with the family $y^2 \log y$, this way.
+  steps, with $k$ the order. Noise or float32 rounding in the samples shortens that reach, and more so on finer grids.
+  Where a family is infinite at $x = 0$, the plan reads no sample there, and any finite value stands in. The plan
+  corrects the families at $r = y$ like the families of data instead where the data has factors, where the order is
+  above 14, where the families have more than two terms such as $x^2 \log |x|$, where a side has too few samples for the
+  fit, and for other Sampled kernels. [example201](examples/example201.md) convolves the projection of $e^{-r}$, the
+  result of an Abel transform with the family $y^2 \log y$, this way.
 - **Between the samples.** The FMM reads the kernel between the samples. It interpolates them with polynomials of degree
   16, of the values or of their logarithm, and where the polynomials miss `eps` it warns and sums those pairs directly,
   which takes more time and memory. Where the kernel is smooth, samples on a finer grid avoid that. Noise in the

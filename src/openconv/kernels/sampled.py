@@ -243,11 +243,13 @@ def _split(  # noqa: PLR0913
     fits = [_fit(x, samples[near], members, polynomials, width) for polynomials in (SPLIT, SPLIT + 1)]
     reach, member = _reach(fits, np.abs(samples[near]).max(), [np.abs(f.of(x)).max() for f in members], m)
     if reach < order + 2:
+        span = f"{max(reach, 0)} step{'' if reach == 1 else 's'}"
         raise ValueError(
             f"the samples of the Sampled kernel hold the coefficient of its family member {_name(members[member])}"
-            f" only {max(reach, 0)} steps from x = 0, where the fits with {2 * SPLIT} and {2 * SPLIT + 2} Legendre"
-            f" polynomials agree, but order {order} needs {order + 2}: a finer grid, a lower order or a form without"
-            " the family (spec 6.4)",
+            f" only {span} from x = 0, where the fits with {2 * SPLIT} and {2 * SPLIT + 2} Legendre polynomials"
+            f" agree, but order {order} needs {order + 2}: a lower order, a form without the family, or a finer grid"
+            " where the samples are exact, since noise or float32 rounding in the samples shortens the reach, and more"
+            " so on finer grids (spec 6.4)",
         )
     g0, coefficients = fits[0]
     at = steps * h
@@ -461,8 +463,9 @@ def _values(values: np.ndarray) -> np.ndarray:
     out = np.array(a, float)
     if not np.all(np.isfinite(out)):
         raise ValueError(
-            "values must be finite: they are kappa / S, which the form's factors S keep finite (spec 6.4), got"
-            f" {np.count_nonzero(~np.isfinite(out))} that are not",
+            "values must be finite: they are kappa / S, which the form's factors S keep finite, and where an extra"
+            " family is infinite at the kernel's point, the plan reads no sample there, so any finite value stands in"
+            f" (spec 6.4), got {np.count_nonzero(~np.isfinite(out))} that are not",
         )
     out.flags.writeable = False
     return out

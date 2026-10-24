@@ -92,7 +92,12 @@ def test_sampled_matches_the_builtin(name, theta):
         ((np.array([]),), {}, ValueError, "one-dimensional array of samples, got shape"),
         ((np.ones(3) + 0j,), {}, ValueError, "values must hold real numbers, got dtype complex128"),
         ((np.array([True, False]),), {}, ValueError, "values must hold real numbers, got dtype bool"),
-        ((np.array([1.0, np.nan, np.inf]),), {}, ValueError, "values must be finite: .* got 2 that are not"),
+        (
+            (np.array([1.0, np.nan, np.inf]),),
+            {},
+            ValueError,
+            "values must be finite: .* stands in .* got 2 that are not",
+        ),
         ((np.broadcast_to(0.0, (sampled.MAX_VALUES + 1,)),), {}, ValueError, "takes at most"),
         ((np.ones(3),), {"form": "x"}, TypeError, "form must be a Form or None, got 'x'"),
         ((np.ones(3),), {"form": oc.Form(oc.power(-1, at=1))}, ValueError, "with its point at 0 .* lies at 1"),
@@ -388,8 +393,18 @@ def test_a_sampled_family_whose_coefficient_the_samples_hold_too_briefly_raises(
     order 6 corrects up to 8 steps from it (spec 6.4)."""
     grid = oc.grids.Uniform(h=0.1, n=31)
     kernel = Sampled(with_family(lattice(grid, 0.0), 2), form=oc.Form(extra=[oc.power(2, at=0, logs=1)]))
-    with pytest.raises(ValueError, match=r"only 4 steps from x = 0, .* but order 6 needs 8: a finer grid"):
+    with pytest.raises(ValueError, match=r"only 4 steps from x = 0, .* but order 6 needs 8: a lower order"):
         oc.Conv(kernel, grid, order=6)
+
+
+def test_a_split_of_float32_samples_names_their_rounding():
+    """float32 rounding of kappa = e^(-x^2 / 2) (1 + x^2 log|x|) at h = 1/40 leaves one step from x = 0 where the fits
+    of the coefficient agree, against the two that order 0 needs."""
+    grid = oc.grids.Uniform(h=1 / 40, n=41)
+    values = with_family(lattice(grid, 0.0), 0.5).astype(np.float32).astype(float)
+    kernel = Sampled(values, form=oc.Form(extra=[oc.power(2, at=0, logs=1)]))
+    with pytest.raises(ValueError, match=r"only 1 step from x = 0, .* noise or float32 rounding in the samples"):
+        oc.Conv(kernel, grid, order=0)
 
 
 @pytest.mark.parametrize("backend", ["dense", "fmm"])
