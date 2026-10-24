@@ -1026,15 +1026,13 @@ class Sites:
                 return True
             hint = ""
             alone = all(converges(Factor(p.alpha, odd=p.odd), on) for p, _ in declared)
-            move = f": an output_shift such as output_shift={self.other} moves the outputs off the points"
-            if all(kernel for _, kernel in declared):
-                m = math.floor(-1 - place.factor.alpha) + 1
-                move += (
-                    ", or, if the data vanish there, a declared zero such as"
-                    f" data=oc.Form(oc.power({m}, at={place.sigma + 0.0:.6g})) makes it converge"
+            move = self.move_hint(place, declared)
+            if x == self.at(i) and len(declared) > 1 and alone:  # the points meet at the output
+                hint = (
+                    ": the points meet at every output, so no output_shift parts them"
+                    if self.meet(i, declared)
+                    else move
                 )
-            if x == self.at(i) and len(declared) > 1 and alone:  # the points meet only at the output
-                hint = move
             elif (
                 x == self.at(i)
                 and x in self.ends
@@ -1054,6 +1052,16 @@ class Sites:
                 f" add up to {float(total.alpha):g}{note}{hint}",
             )
         return False
+
+    def move_hint(self, place: Place, declared: list[Declared]) -> str:
+        """The hint where moving the outputs parts the points: the other shift, and where the kernel declares them all,
+        a zero of the data, which comes in pairs on the full line of parity, its data form being even or odd (spec 7)."""
+        hint = f": an output_shift such as output_shift={self.other} moves the outputs off the points"
+        if all(kernel for _, kernel in declared):
+            m, c = math.floor(-1 - place.factor.alpha) + 1, place.sigma + 0.0
+            zero = f"oc.power({m}, at={c:.6g})" + (f", oc.power({m}, at={-c:.6g})" if self.first and c else "")
+            hint += f", or, if the data vanish there, a declared zero such as data=oc.Form({zero}) makes it converge"
+        return hint
 
     def end_hint(self, place: Place) -> str:
         """The hint where a principal value meets a grid end: the other shift, and on the full line of parity, whose
@@ -1095,6 +1103,13 @@ class Sites:
             if lo - tol <= x <= hi + tol:
                 return False
         return True
+
+    def meet(self, i: int, group: list[Declared]) -> bool:
+        """Whether the points of group meet at output i at the other output shift too."""
+        x_y = self.first + i + Fraction(self.other)
+        y = self.grid.map.phi(np.asarray(self.grid.t0 + float(x_y) * self.grid.h))
+        with np.errstate(all="ignore"):
+            return len({complex(p.point(y)) for p, _ in group}) == 1
 
     def vanishes(self, i: int, index: int, span: tuple[Fraction, Fraction]) -> bool:
         """Whether the coefficient of a term is zero at output i on the ends, nodes and midpoints of its range."""

@@ -224,6 +224,16 @@ def test_the_full_line_names_the_zeros_at_both_ends_where_its_principal_value_me
         oc.Conv(oc.kernels.hilbert(), oc.grids.Uniform(h=1 / 16, n=49), parity="odd")
 
 
+def test_the_full_line_pairs_the_zero_of_the_data_it_suggests_where_kernel_points_meet():
+    """The kernel points at r = y and r = 0.5 meet at the output y = 0.5; the data form on the full line must be even."""
+    kernel = oc.Kernel(oc.Term(1.0, oc.power(-0.5, at=lambda y: y), oc.power(-0.5, at=0.5)))
+    with pytest.raises(
+        ValueError,
+        match=r"a declared zero such as data=oc\.Form\(oc\.power\(1, at=0\.5\), oc\.power\(1, at=-0\.5\)\) makes it",
+    ):
+        oc.Conv(kernel, oc.grids.Uniform(h=0.025, n=81), parity="even")
+
+
 GRIDS_ABOVE = ["log", "uniform_half"]  # the fold, and openAbel's shift=0.5 on the full line
 
 
