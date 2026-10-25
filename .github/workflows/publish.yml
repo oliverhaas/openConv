@@ -65,6 +65,8 @@ jobs:
       - run: uv python install 3.14
       # The sdist, and a wheel built from it for the tests below; only the sdist ships.
       - run: uv build
+      # The sdist leaves out the C of Cython, so each build makes it again with the Cython of its build.
+      - run: if tar -tzf dist/*.tar.gz | grep '[.]c$'; then exit 1; fi
       - run: >-
           uv run --isolated --no-project --with dist/*.whl --with pytest==9.1.1
           python -m pytest tests/test_package.py tests/weights/test_shipped.py
