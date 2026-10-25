@@ -28,7 +28,9 @@ order up to 19, and a fast multipole method applies the sum in $O(n)$ time.
 
 ## Quick start
 
-openConv needs Python 3.14 on Linux or macOS. pip installs NumPy, SciPy, mpmath and platformdirs with it.
+openConv needs Python 3.14 on Linux or macOS; the free-threaded build 3.14t works too. pip installs a wheel on Linux
+x86_64 and macOS arm64, and elsewhere builds the package from the sdist, which needs GCC or Clang. It installs NumPy,
+SciPy, mpmath and platformdirs with it.
 
 ```bash
 pip install openconv

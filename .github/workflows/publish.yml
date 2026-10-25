@@ -35,7 +35,24 @@ jobs:
       # The moments of the archive, computed afresh before the wheel ships it.
       - run: uv run pytest -m slow tests/weights/test_shipped.py
 
-  build:
+  wheels:
+    needs: test
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.inputs.version && format('v{0}', github.event.inputs.version) || github.ref }}
+      # Wheels for CPython 3.14 and 3.14t (pyproject.toml), each tested installed alone.
+      - uses: pypa/cibuildwheel@v4.3.4
+      - uses: actions/upload-artifact@v7
+        with:
+          name: wheels-${{ matrix.os }}
+          path: ./wheelhouse/*.whl
+
+  sdist:
     needs: test
     runs-on: ubuntu-latest
     env:
@@ -46,13 +63,12 @@ jobs:
           ref: ${{ github.event.inputs.version && format('v{0}', github.event.inputs.version) || github.ref }}
       - uses: astral-sh/setup-uv@v10.3.2
       - run: uv python install 3.14
-      # One pure Python wheel for every platform, and the sdist.
+      # The sdist, and a wheel built from it for the tests below; only the sdist ships.
       - run: uv build
-      # The tests of the package and of its shipped moments, on the wheel installed alone, without src/.
       - run: >-
           uv run --isolated --no-project --with dist/*.whl --with pytest==9.1.1
           python -m pytest tests/test_package.py tests/weights/test_shipped.py
-      # The tests that read the tables in tests/data, run from the unpacked sdist on the wheel.
+      # The tests that read the tables in tests/data, run from the unpacked sdist on that wheel.
       - run: mkdir sdist && tar -xzf dist/*.tar.gz -C sdist --strip-components=1
       - working-directory: sdist
         run: >-
@@ -60,11 +76,11 @@ jobs:
           python -m pytest tests/test_data.py tests/weights/test_stored_tables.py
       - uses: actions/upload-artifact@v7
         with:
-          name: dist
-          path: ./dist/*
+          name: sdist
+          path: ./dist/*.tar.gz
 
   publish:
-    needs: build
+    needs: [wheels, sdist]
     runs-on: ubuntu-latest
     environment:
       name: pypi

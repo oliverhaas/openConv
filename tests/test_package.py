@@ -2,6 +2,7 @@ import inspect
 import os
 import re
 import sys
+import sysconfig
 from pathlib import Path
 
 import pytest
@@ -80,6 +81,11 @@ def test_local_problems_are_compiled_unless_pure():
     module = "openconv.weights.problem" if os.environ.get("OPENCONV_PURE") == "1" else "openconv.weights._problem"
     names = ("Earlier", "Factor", "Problem", "check_convergent", "check_families", "check_lifted", "merge")
     assert {getattr(problem, name).__module__ for name in names} == {module}
+
+
+@pytest.mark.skipif(not sysconfig.get_config_var("Py_GIL_DISABLED"), reason="a build with the GIL")
+def test_free_threaded_builds_keep_the_gil_off():
+    assert not sys._is_gil_enabled()  # noqa: SLF001
 
 
 def test_help_prints_the_default_eps_as_a_number():

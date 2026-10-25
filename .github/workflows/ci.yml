@@ -39,3 +39,21 @@ jobs:
       - run: uv python install 3.14
       - run: uv sync --locked
       - run: uv run pytest -n auto
+      # The reference classes of problem.py against the plan digests, as the compiled ones above.
+      - env:
+          OPENCONV_PURE: "1"
+        run: >-
+          uv run pytest tests/weights/test_problem.py tests/test_plan_digests.py
+          tests/test_package.py::test_local_problems_are_compiled_unless_pure
+
+  test-free-threaded:
+    runs-on: ubuntu-latest
+    env:
+      UV_PYTHON: "3.14t"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.3.2
+      - run: uv python install 3.14t
+      # The dev group alone, so the job needs no 3.14t wheel beyond NumPy and SciPy; the cross-checks and examples skip.
+      - run: uv sync --locked --no-default-groups --group dev
+      - run: uv run --no-sync pytest -n auto
