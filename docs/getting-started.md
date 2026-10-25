@@ -14,8 +14,10 @@ A checkout of the repository installs the package with the tools for the tests, 
 git clone https://github.com/oliverhaas/openConv
 cd openConv
 uv sync
-uv run pytest
+uv run pytest -n 4
 ```
+
+`-n 4` runs the tests on 4 cores; each worker takes up to about 1 GB of memory.
 
 ## A first transform
 

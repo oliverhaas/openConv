@@ -50,8 +50,8 @@
 - Pure Python 3.14 on NumPy, SciPy, mpmath and platformdirs, built with setuptools as one wheel for every platform and
   an sdist that carries the tests, the examples and the documentation pages. The wheel ships the type hints of the
   package for type checkers (`py.typed`).
-- pytest (tests marked `slow` are skipped by default), ruff, ty and pre-commit; GitHub Actions CI on Linux and macOS, a
-  workflow started by hand for the slow tests, and workflows that tag a release, publish it to PyPI and deploy the
-  documentation with mike.
+- pytest with pytest-xdist (tests marked `slow` are skipped by default; `-n 4` runs on 4 cores), ruff, ty and pre-
+  commit; GitHub Actions CI on Linux and macOS, a workflow started by hand for the slow tests, and workflows that tag a
+  release, publish it to PyPI and deploy the documentation with mike.
 - Documentation with mkdocs-material. The design documents in `docs/superpowers/` are not part of the site.
 - The 2020 coefficient tables and the openAbel tables that the table tests use are in `tests/data/`.

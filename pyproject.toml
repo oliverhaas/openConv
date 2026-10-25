@@ -45,7 +45,13 @@ Repository = "https://github.com/oliverhaas/openConv"
 [dependency-groups]
 # The openAbel cross-checks of tests/test_openabel.py and example 202, which skip without it.
 crosscheck = ["openabel==0.7.0"]
-dev = ["pre-commit==4.7.0", "pytest==9.1.1", "ruff==0.17.2", "ty==0.0.91"]
+dev = [
+  "pre-commit==4.7.0",
+  "pytest==9.1.1",
+  "pytest-xdist==3.8.0",
+  "ruff==0.17.2",
+  "ty==0.0.91",
+]
 docs = ["mike==2.2.0", "mkdocs==1.6.1", "mkdocs-material==9.8.0"]
 # The example scripts, which tests/test_examples.py runs and skips without it.
 examples = ["matplotlib==3.11.2"]
