@@ -275,6 +275,8 @@ def test_a_row_key_holds_its_family(sides, earlier, at):
         (-(2**63), 1, -(2**63) - 1),
         (-(2**63) + 1, 1, -(2**63)),
         (0, -(2**63), 2**63),
+        (1, -(2**63), 2**63 + 1),
+        (2**62, -(2**63), 3 * 2**62),
         (Fraction(1, 2**62), Fraction(1, 5), Fraction(1, 2**62) - Fraction(1, 5)),
     ],
 )
@@ -394,6 +396,13 @@ def test_replace_runs_the_checks_again(item, changes, message):
         pytest.param(lambda bad: check_convergent(bad, (1,)), None, id="check-convergent"),
         pytest.param(lambda bad: check_families([bad]), None, id="check-families"),
         pytest.param(lambda bad: check_lifted([bad]), "0", id="check-lifted"),
+        pytest.param(lambda bad: Problem(earlier=[bad]), Earlier.__new__(Earlier), id="problem-bare-earlier"),
+        pytest.param(
+            lambda bad: Earlier(Factor(0, -3), (1,), [0], problem=bad),
+            Problem.__new__(Problem),
+            id="earlier-bare-problem",
+        ),
+        pytest.param(lambda bad: bad.check_nodes(), Problem.__new__(Problem), id="bare-problem-nodes"),
     ],
 )
 def test_wrong_types_raise_and_never_crash(build, bad):

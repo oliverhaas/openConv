@@ -306,6 +306,8 @@ cpdef tuple check_lifted(factors):
 cdef inline Earlier as_earlier(object x):
     if type(x) is not Earlier:
         raise TypeError(f"expected an Earlier, got {type(x).__name__}")
+    if (<Earlier>x).factor is None:
+        raise TypeError("an Earlier must come from its constructor")
     return <Earlier>x
 
 
@@ -357,6 +359,8 @@ cdef class Earlier:
         Problem problem=None,
         carried=False,
     ):
+        if problem is not None and problem.factor is None:
+            raise TypeError("a Problem must come from its constructor")
         stencil = tuple([operator.index(j) for j in stencil])
         k = k or len(stencil)
         if not 1 <= k <= len(stencil) or len(set(stencil)) != len(stencil):
@@ -539,7 +543,8 @@ cdef class Problem:
     def check_nodes(self):
         cdef Earlier e
         cdef Factor f
-        for i, e in enumerate(self.earlier):
+        for i in range(len(self.earlier)):
+            e = self.earlier[i]
             p = e.factor.at
             rest = self.rest(i)
             for j in e.stencil:
