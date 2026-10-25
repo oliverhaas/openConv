@@ -78,7 +78,8 @@ def test_every_public_signature_evaluates_its_annotations():
 
 def test_local_problems_are_compiled_unless_pure():
     module = "openconv.weights.problem" if os.environ.get("OPENCONV_PURE") == "1" else "openconv.weights._problem"
-    assert {problem.Factor.__module__, problem.merge.__module__} == {module}
+    names = ("Earlier", "Factor", "Problem", "check_convergent", "check_families", "check_lifted", "merge")
+    assert {getattr(problem, name).__module__ for name in names} == {module}
 
 
 def test_help_prints_the_default_eps_as_a_number():

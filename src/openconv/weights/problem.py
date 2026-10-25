@@ -542,4 +542,12 @@ def put_logs(problem: Problem, power: dict[tuple[Fraction, Fraction], int]) -> P
 
 
 if not TYPE_CHECKING and os.environ.get("OPENCONV_PURE") != "1":  # the compiled classes; those above are the reference
-    from openconv.weights._problem import Factor, merge
+    from openconv.weights._problem import (
+        Earlier,
+        Factor,
+        Problem,
+        check_convergent,
+        check_families,
+        check_lifted,
+        merge,
+    )

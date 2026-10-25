@@ -1,13 +1,28 @@
 """The local problems of problem.py as extension types: each exact number keeps an int64 ratio beside its Fraction."""
 
+cimport cython
 from cpython.long cimport PyLong_AsLongLongAndOverflow
 from libc.math cimport fabs, nearbyint
 from libc.stdint cimport INT64_MIN
 
+import hashlib
+import operator
 from fractions import Fraction
 
 from openconv.checks import count
-from openconv.weights.problem import MAX_LOGS, TIE, exact, tied
+from openconv.weights.problem import (
+    FORMAT,
+    MAX_LOGS,
+    RULE,
+    TIE,
+    canonical_sides,
+    exact,
+    put_logs,
+    quotient,
+    sign,
+    summed,
+    tied,
+)
 
 cdef int max_logs = MAX_LOGS
 cdef double tie = TIE
@@ -241,3 +256,475 @@ cpdef tuple merge(factors):
             j -= 1
         groups[j + 1] = g
     return tuple([x for x in groups if not is_trivial(<Factor>x)])
+
+
+cdef object MINUS_ONE = Fraction(-1)
+cdef q_t Q_MINUS_ONE = q_t(-1, 1)
+
+
+cdef inline bint at_zero(Factor f) except -1:
+    return f.qat.n == 0 if f.qat.d else f.at == 0
+
+
+cdef inline bint at_site(Factor f) except -1:
+    """The point (0, 0) of the site itself."""
+    return at_zero(f) and not lifted(f)
+
+
+cpdef check_convergent(factor, sides):
+    """The integral near the factor's point must exist, as a principal value for odd factors on both sides."""
+    cdef Factor f = as_factor(factor)
+    cdef int c
+    if lifted(f):
+        return
+    c = compare(f.qa, f.alpha, Q_MINUS_ONE, MINUS_ONE)
+    if c > 0 or (c == 0 and f.odd and len(sides) == 2):
+        return
+    raise ValueError(f"the local problem diverges: exponent {f.alpha} at {f.at} on sides {sides}")
+
+
+cpdef tuple check_families(factors):
+    """Extra families of the data: real points, each one family, in the order given."""
+    cdef list fs = [as_factor(x) for x in factors]
+    cdef Factor f
+    for f in fs:
+        if lifted(f) or is_trivial(f) or f.odd:
+            raise ValueError("an extra family needs a real point, no odd version and an exponent or a log")
+    return tuple(fs)
+
+
+cpdef tuple check_lifted(factors):
+    """The factors of a site's complex points, merged: each must lie off the axis."""
+    cdef list fs = [as_factor(x) for x in factors]
+    cdef Factor f
+    for f in fs:
+        if not lifted(f):
+            raise ValueError("the factors of complex points need a lift above 0")
+    return merge(fs)
+
+
+cdef inline Earlier as_earlier(object x):
+    if type(x) is not Earlier:
+        raise TypeError(f"expected an Earlier, got {type(x).__name__}")
+    return <Earlier>x
+
+
+cdef inline tuple earlier_fields(Earlier e):
+    return (
+        e.factor, e.sides, e.stencil, e.k, e.lifted, e.outside, e.families, e.settled, e.extra, e.problem, e.carried
+    )
+
+
+cdef inline tuple problem_fields(Problem p):
+    return (p.factor, p.theta, p.sides, p.earlier, p.outside, p.lifted, p.family)
+
+
+def rebuild_earlier(factor, sides, stencil, k, lifted, outside, families, settled, extra, problem, carried):
+    return Earlier(
+        factor,
+        sides,
+        stencil,
+        k,
+        lifted=lifted,
+        outside=outside,
+        families=families,
+        settled=settled,
+        extra=extra,
+        problem=problem,
+        carried=carried,
+    )
+
+
+def rebuild_problem(factor, theta, sides, earlier, outside, lifted, family):
+    return Problem(factor, theta, sides, earlier, outside, lifted=lifted, family=family)
+
+
+cdef class Earlier:
+    """An earlier site within reach, as Earlier of problem.py."""
+
+    def __init__(
+        self,
+        Factor factor not None,
+        sides,
+        stencil,
+        k=0,
+        *,
+        lifted=(),
+        outside=(),
+        families=(),
+        settled=(),
+        extra=0,
+        Problem problem=None,
+        carried=False,
+    ):
+        stencil = tuple([operator.index(j) for j in stencil])
+        k = k or len(stencil)
+        if not 1 <= k <= len(stencil) or len(set(stencil)) != len(stencil):
+            raise ValueError(f"an earlier site needs 1 <= k <= {len(stencil)} distinct stencil nodes, got k = {k}")
+        if extra < 0 or (extra and not families):
+            raise ValueError(f"an earlier site takes extra rows of xi^m only with families of its own, got {extra}")
+        if carried and (problem is not None or families or settled):
+            raise ValueError("a carried earlier site takes neither a problem of its own nor families")
+        self.factor = factor
+        self.sides = canonical_sides(sides)
+        self.stencil = stencil
+        self.k = k
+        self.lifted = check_lifted(lifted)
+        self.outside = merge(outside)
+        self.families = check_families(families)
+        self.settled = check_families(settled)
+        self.extra = int(extra)
+        self.problem = problem
+        self.carried = bool(carried)
+        check_convergent(factor, self.sides)
+        if problem is not None and (problem.factor.alpha, problem.factor.logs, problem.sides) != (
+            factor.alpha,
+            factor.logs,
+            self.sides,
+        ):
+            raise ValueError("an earlier site's own problem must have its factor and sides")
+
+    @classmethod
+    def of(cls, Problem problem not None, at, stencil, k, *, families=(), settled=(), extra=0):
+        """The earlier site at `at` whose weights come from its own problem, as the planner built it (spec 9.4)."""
+        shift = -at
+        moved_lifted = [f.moved(shift) for f in problem.lifted]
+        moved_outside = [f.moved(shift) for f in problem.outside]
+        return cls(
+            problem.factor.moved(shift),
+            problem.sides,
+            stencil,
+            k,
+            lifted=moved_lifted,
+            outside=moved_outside,
+            families=families,
+            settled=settled,
+            extra=extra,
+            problem=problem,
+        )
+
+    def __eq__(self, other):
+        if type(other) is not Earlier:
+            return NotImplemented
+        return earlier_fields(self) == earlier_fields(<Earlier>other)
+
+    def __hash__(self):
+        return hash(earlier_fields(self))
+
+    def __repr__(self):
+        return (
+            f"Earlier(factor={self.factor!r}, sides={self.sides!r}, stencil={self.stencil!r}, k={self.k!r}, "
+            f"lifted={self.lifted!r}, outside={self.outside!r}, families={self.families!r}, "
+            f"settled={self.settled!r}, extra={self.extra!r}, problem={self.problem!r}, carried={self.carried!r})"
+        )
+
+    def __reduce__(self):
+        return rebuild_earlier, earlier_fields(self)
+
+    def __replace__(self, **changes):
+        names = ("factor", "sides", "stencil", "k", "lifted", "outside", "families", "settled", "extra", "problem")
+        fields = dict(zip((*names, "carried"), earlier_fields(self)))
+        return rebuild_earlier(**(fields | changes))
+
+    def moved(self, shift):
+        cdef Factor f
+        return Earlier(
+            self.factor.moved(shift),
+            self.sides,
+            self.stencil,
+            self.k,
+            lifted=tuple([f.moved(shift) for f in self.lifted]),
+            outside=tuple([f.moved(shift) for f in self.outside]),
+            families=tuple([f.moved(shift) for f in self.families]),
+            settled=tuple([f.moved(shift) for f in self.settled]),
+            extra=self.extra,
+            problem=self.problem,
+            carried=self.carried,
+        )
+
+    def canon(self):
+        cdef Factor f
+        out = (self.factor.canon(), self.sides, self.stencil, self.k)
+        if self.lifted:
+            out = (*out, tuple([f.canon() for f in self.lifted]))
+        if self.outside:
+            out = (*out, ("outside", tuple([f.canon() for f in self.outside])))
+        if self.families:
+            out = (*out, ("families", tuple([f.canon() for f in self.families])))
+        if self.settled:
+            out = (*out, ("settled", tuple([f.canon() for f in self.settled])))
+        if self.extra:
+            out = (*out, ("extra", self.extra))
+        if self.carried:
+            out = (*out, ("carried",))
+        return (*out, ("problem", self.problem.key)) if self.problem is not None else out
+
+
+cdef class Problem:
+    """One site's problem (spec Section 9.1), as Problem of problem.py."""
+
+    def __init__(
+        self,
+        factor=None,
+        theta=0,
+        sides=(1, -1),
+        earlier=(),
+        outside=(),
+        *,
+        lifted=(),
+        Factor family=None,
+    ):
+        cdef Factor own = Factor(0) if factor is None else as_factor(factor)
+        cdef Factor f, c
+        cdef Earlier e
+        cdef tuple merged, found
+        if not at_site(own):
+            raise ValueError("the site's own factor must be at 0, on the axis")
+        theta = exact(theta)
+        if not 0 <= theta < 1:
+            raise ValueError(f"theta must lie in [0, 1), got {theta}")
+        merged = merge(outside)
+        for f in merged:
+            if at_site(f):
+                own = product_of(own, f)
+        if family is not None and check_families([family]) and at_site(family):
+            own, family = product_of(own, family), None  # the problem of a plain site, whose moments it shares
+        found = tuple(earlier)
+        for x in found:
+            as_earlier(x)
+        self.family = family
+        self.factor = own
+        self.theta = theta
+        self.sides = canonical_sides(sides)
+        self.earlier = found
+        self.outside = tuple([f for f in merged if not at_site(f)])
+        self.lifted = check_lifted(lifted)
+        c = own
+        for e in self.earlier:
+            if at_zero(e.factor):
+                c = product_of(c, e.factor)
+        check_convergent(c, self.sides)
+        self.check_positions()
+        self.kind = self.compute_kind()
+        if self.kind == "later":
+            for e in self.earlier:
+                if e.problem is None and not e.carried and any(f not in self.outside for f in e.outside):
+                    raise ValueError("an earlier site holds an outside point that the site does not hold")
+            for e in self.earlier:
+                if e.problem is not None and e.problem.theta != (self.theta - e.factor.at) % 1:
+                    raise ValueError("an earlier site's own problem has other nodes than the site's")
+            self.check_nodes()
+
+    def __eq__(self, other):
+        if type(other) is not Problem:
+            return NotImplemented
+        return problem_fields(self) == problem_fields(<Problem>other)
+
+    def __hash__(self):
+        return hash(problem_fields(self))
+
+    def __repr__(self):
+        return (
+            f"Problem(factor={self.factor!r}, theta={self.theta!r}, sides={self.sides!r}, earlier={self.earlier!r}, "
+            f"outside={self.outside!r}, lifted={self.lifted!r}, family={self.family!r})"
+        )
+
+    def __reduce__(self):
+        return rebuild_problem, problem_fields(self)
+
+    def __replace__(self, **changes):
+        names = ("factor", "theta", "sides", "earlier", "outside", "lifted", "family")
+        return rebuild_problem(**(dict(zip(names, problem_fields(self))) | changes))
+
+    def check_nodes(self):
+        cdef Earlier e
+        cdef Factor f
+        for i, e in enumerate(self.earlier):
+            p = e.factor.at
+            rest = self.rest(i)
+            for j in e.stencil:
+                x = p + j + (self.theta - p) % 1
+                for f in rest:
+                    if f.at == x and f.singular:
+                        raise ValueError(
+                            f"node {j} of the earlier site at {p} lies on the point {x}, "
+                            "where a factor has no finite value",
+                        )
+
+    def check_positions(self):
+        cdef Earlier e
+        cdef Factor f
+        points = [e.factor.at for e in self.earlier]
+        groups = {}
+        for e in self.earlier:
+            groups.setdefault(e.factor.at, []).append(e)
+        for at, group in groups.items():  # stored sites can share a point, and the site's own, on the same sides
+            sides = {e.sides for e in group} | ({self.sides} if at == 0 else set())
+            if (len(group) > 1 or at == 0) and (any(e.problem is None for e in group) or len(sides) > 1):
+                raise ValueError("earlier sites must be distinct from each other and from the site")
+            if sum([not is_trivial(e.factor) for e in group]) > 1:
+                raise ValueError(f"the earlier sites at {at} hold more than one factor there")
+        for e in self.earlier:
+            if e.factor.at and -sign(e.factor.at) not in e.sides:
+                raise ValueError(f"the site lies outside the support of the earlier site at {e.factor.at}")
+        lo, hi = self.range
+        if any([not lo <= p <= hi for p in points]):
+            raise ValueError("an earlier site lies outside the summed range")
+        if any([lo <= f.at <= hi for f in self.outside if not lifted(f)]):
+            raise ValueError("an outside point lies in the summed range: it is a site of its own")
+        if any([lo <= f.at <= hi and f.at not in points for f in self.families]):
+            raise ValueError("a family lies in the summed range away from the sites: its point is a site of its own")
+
+    @property
+    def families(self):
+        """The family of a row of mixed weights, if any, as a tuple."""
+        return () if self.family is None else (self.family,)
+
+    def with_family(self, family):
+        """The problem of a row of mixed weights: the same, times the family (spec 9.4)."""
+        return Problem(self.factor, self.theta, self.sides, self.earlier, self.outside, lifted=self.lifted, family=family)
+
+    @property
+    def range(self):
+        """The summed range: the site's sides, cut at the one-sided earlier sites."""
+        cdef Earlier e
+        return summed(self.sides, [(e.factor.at, e.sides) for e in self.earlier])
+
+    @property
+    def whole(self):
+        """All the factors the problem holds: its own, its complex points' and the product, merged."""
+        return self.whole_get()
+
+    @property
+    def product(self):
+        """The factors of the earlier sites, their complex points and the outside points, merged."""
+        return self.product_get()
+
+    @property
+    def logged(self):
+        """The factors with logs in the order of the canon, which orders the tuples of log powers of the weights."""
+        return self.logged_get()
+
+    @property
+    def key(self):
+        return self.key_get()
+
+    cdef tuple whole_get(self):
+        cdef tuple out
+        with cython.critical_section(self):
+            out = self.whole_
+        if out is None:
+            out = merge([self.factor, *self.lifted, *self.product_get()])
+            with cython.critical_section(self):
+                if self.whole_ is None:
+                    self.whole_ = out
+                out = self.whole_
+        return out
+
+    cdef tuple product_get(self):
+        cdef tuple out
+        cdef list factors
+        cdef Earlier e
+        with cython.critical_section(self):
+            out = self.product_
+        if out is None:
+            factors = []
+            for e in self.earlier:
+                factors.append(e.factor)
+                factors.extend(e.lifted)
+            factors.extend(self.outside)
+            out = merge(factors)
+            with cython.critical_section(self):
+                if self.product_ is None:
+                    self.product_ = out
+                out = self.product_
+        return out
+
+    cdef tuple logged_get(self):
+        cdef tuple out
+        cdef list factors
+        cdef Earlier e
+        cdef Factor f
+        with cython.critical_section(self):
+            out = self.logged_
+        if out is None:
+            if self.kind == "boundary":
+                factors = list(self.product_get())
+            else:
+                factors = [self.factor, *[e.factor for e in self.earlier], *self.outside, *self.lifted]
+                for e in self.earlier:
+                    factors.extend(e.lifted)
+            out = tuple([f for f in factors if f.logs])
+            with cython.critical_section(self):
+                if self.logged_ is None:
+                    self.logged_ = out
+                out = self.logged_
+        return out
+
+    cdef str key_get(self):
+        cdef str out
+        with cython.critical_section(self):
+            out = self.key_
+        if out is None:
+            out = hashlib.sha256(repr((RULE, FORMAT, *self.canon())).encode()).hexdigest()
+            with cython.critical_section(self):
+                if self.key_ is None:
+                    self.key_ = out
+                out = self.key_
+        return out
+
+    cdef str compute_kind(self):
+        """universal, outside (outside points or complex points only), boundary (a grid end holding outside points on
+        its summed side only, after earlier sites it does not carry or complex ones far off the axis alone) or later."""
+        cdef Earlier e
+        cdef Factor f
+        s = self.sides[0]
+        ahead = all([s * f.at >= 0 for f in (*self.outside, *self.families)])  # or straight above the end
+        alone = bool(self.outside) and all([lifted(f) for f in self.outside])
+        stored = any([e.problem is not None for e in self.earlier])  # the earlier sites sum over the range alone
+        carried = any([e.carried for e in self.earlier])  # the moments of the complement need their own weights
+        end = is_trivial(self.factor) and len(self.sides) == 1 and ahead and not self.lifted and not stored
+        if end and not carried and (self.earlier or alone):
+            return "boundary"
+        if not self.earlier:
+            return "outside" if self.outside or self.lifted or self.families else "universal"
+        return "later"
+
+    def rest(self, idx):
+        """The factors that the problem holds and the earlier site idx does not, with the family of a row (spec 9.1)."""
+        cdef Earlier e = self.earlier[idx]
+        cdef Earlier x
+        cdef Factor f
+        cdef list out
+        if e.problem is not None:
+            shift = -e.factor.at
+            return [*quotient(self.whole_get(), [f.moved(shift) for f in e.problem.whole_get()]), *self.families]
+        out = [self.factor, *self.lifted]
+        for x in self.earlier[idx + 1 :]:
+            out.append(x.factor)
+            out.extend(x.lifted)
+        out.extend([f for f in self.outside if f not in e.outside])
+        out.extend(self.families)
+        return out
+
+    def reduced(self, logs):
+        """The problem with the log powers of its logged factors set to logs, in the order of logged."""
+        cdef tuple logged = self.logged_get()
+        cdef Factor f
+        if len(logs) != len(logged):
+            raise ValueError(f"expected {len(logged)} log powers, got {len(logs)}")
+        return put_logs(self, {f.point: q for f, q in zip(logged, logs, strict=True)})
+
+    def canon(self):
+        """The parts the moments depend on. A grid end depends only on the product of the earlier factors."""
+        cdef Earlier e
+        cdef Factor f
+        family = (("family", self.family.canon()),) if self.family is not None else ()
+        if self.kind == "boundary":
+            return ("boundary", str(self.theta), self.sides, tuple([f.canon() for f in self.product_get()]), *family)
+        earlier = tuple([e.canon() for e in self.earlier])
+        outside = tuple([f.canon() for f in self.outside])
+        out = (self.kind, self.factor.canon(), str(self.theta), self.sides, earlier, outside)
+        if self.lifted:
+            out = (*out, tuple([f.canon() for f in self.lifted]))
+        return (*out, *family)

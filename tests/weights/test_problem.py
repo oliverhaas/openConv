@@ -2,13 +2,15 @@
 
 import copy
 import pickle
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from fractions import Fraction
 
 import numpy as np
 import pytest
 
 from openconv.weights import Earlier, Factor, Problem, weights
-from openconv.weights.problem import merge
+from openconv.weights.problem import check_convergent, check_families, check_lifted, merge
 
 HALF = Fraction(1, 2)
 EARLIER = (Earlier(Factor(-HALF, -3), (1, -1), [0]),)
@@ -347,3 +349,80 @@ def test_factor_repr_names_its_fields():
     assert repr(Factor(-HALF, 1, 2, unit=3)) == (
         "Factor(alpha=Fraction(-1, 2), at=Fraction(1, 1), logs=2, odd=False, unit=Fraction(3, 1), lift=Fraction(0, 1))"
     )
+
+
+def fresh():
+    return [
+        Problem(Factor(HALF), 0, (1, -1), earlier=EARLIER, lifted=LIFTED),
+        Problem(Factor(0), 0, (-1,), earlier=GUARD, outside=GUARD[0].outside),
+        Problem(Factor(0), 0, (-1,), earlier=(STORED,)),
+    ]
+
+
+@pytest.mark.parametrize("copied", COPIES)
+@pytest.mark.parametrize("item", [STORED, GUARD[0], *fresh()[:2]], ids=["stored", "guard", "later", "boundary"])
+def test_problems_survive_pickle_copy_and_replace(item, copied):
+    found = copied(item)
+    assert found == item
+    assert hash(found) == hash(item)
+    assert found.canon() == item.canon()
+
+
+@pytest.mark.parametrize(
+    ("item", "changes", "message"),
+    [
+        (Problem(Factor(-HALF)), {"theta": Fraction(1)}, "theta must lie in"),
+        (STORED, {"carried": True}, "a carried earlier site takes neither"),
+    ],
+)
+def test_replace_runs_the_checks_again(item, changes, message):
+    with pytest.raises(ValueError, match=message):
+        copy.replace(item, **changes)
+
+
+@pytest.mark.parametrize(
+    ("build", "bad"),
+    [
+        pytest.param(Problem, "0", id="problem-factor"),
+        pytest.param(lambda bad: Problem(earlier=[bad]), None, id="problem-earlier"),
+        pytest.param(lambda bad: Problem(outside=[bad]), None, id="problem-outside"),
+        pytest.param(lambda bad: Problem(lifted=[bad]), None, id="problem-lifted"),
+        pytest.param(lambda bad: Problem(Factor(-HALF), family=bad), HALF, id="problem-family"),
+        pytest.param(lambda bad: Earlier(bad, (1,), [0]), None, id="earlier-factor"),
+        pytest.param(lambda bad: Earlier(Factor(0, -3), (1,), [0], outside=[bad]), None, id="earlier-outside"),
+        pytest.param(lambda bad: Earlier(Factor(0, -3), (1,), [0], problem=bad), Factor(0), id="earlier-problem"),
+        pytest.param(lambda bad: check_convergent(bad, (1,)), None, id="check-convergent"),
+        pytest.param(lambda bad: check_families([bad]), None, id="check-families"),
+        pytest.param(lambda bad: check_lifted([bad]), "0", id="check-lifted"),
+    ],
+)
+def test_wrong_types_raise_and_never_crash(build, bad):
+    with pytest.raises((TypeError, AttributeError)):
+        build(bad)
+
+
+def test_earlier_and_problem_reprs_name_their_fields():
+    e, p = Earlier(Factor(0, -3), (1,), [0]), Problem(Factor(-HALF))
+    assert repr(e) == (
+        f"Earlier(factor={e.factor!r}, sides=(1,), stencil=(0,), k=1, lifted=(), outside=(), families=(), "
+        "settled=(), extra=0, problem=None, carried=False)"
+    )
+    assert repr(p) == (
+        f"Problem(factor={p.factor!r}, theta=Fraction(0, 1), sides=(1, -1), earlier=(), outside=(), lifted=(), "
+        "family=None)"
+    )
+
+
+def read_all(problems, barrier):
+    barrier.wait()
+    return [(p.key, p.whole, p.product, p.logged) for p in problems]
+
+
+def test_first_reads_from_threads_agree_with_one_thread():
+    want = read_all(fresh(), threading.Barrier(1))
+    with ThreadPoolExecutor(8) as pool:
+        for _ in range(20):
+            problems, barrier = fresh(), threading.Barrier(8)
+            found = [f.result() for f in [pool.submit(read_all, problems, barrier) for _ in range(8)]]
+            assert found == [want] * 8
+            assert all(reads[i][1] is p.whole for reads in found for i, p in enumerate(problems))
