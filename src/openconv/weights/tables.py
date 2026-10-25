@@ -92,7 +92,11 @@ def spacing(problem: Problem) -> int:
     """The c of the rows: the least c >= 1 with c^6 >= |a_6| for the sixth coefficient a_6 of taylor() of each reduced
     problem with far points. The rows then miss by at most about 1.6e-18 of the largest weight (spec 9.3)."""
     shape = gap(problem)
-    key = tuple((f.alpha, f.at / shape, f.logs, f.odd) for f in far_points(problem))
+    return spaced(problem, tuple((f.alpha, f.at / shape, f.logs, f.odd) for f in far_points(problem)))
+
+
+def spaced(problem: Problem, key: tuple[tuple[Fraction, Fraction, int, bool], ...]) -> int:
+    """spacing() of a problem whose far points are key: exponent, position over the gap, logs and odd."""
     if key not in _SPACINGS:
         sixth = [abs(taylor(q)[DEGREE + 1]) for q in map(problem.reduced, powers(problem)) if far_points(q)]
         _SPACINGS[key] = max((next(c for c in itertools.count(1) if c ** (DEGREE + 1) >= a) for a in sixth), default=1)
@@ -138,10 +142,13 @@ def interpolated(problem: Problem, stencil: tuple[int, ...], k: int) -> list[Mp]
 def family(problem: Problem) -> tuple[object, ...] | None:
     """What the weights of a problem with rows depend on besides its gap, None for a problem without rows: the members
     of a family hold the same factors at positions in proportion to the gap."""
-    if not has_rows(problem):
+    far = far_points(problem)  # has_rows() with the far points and the gap found once: a plan asks for every site
+    if not far:
         return None
-    shape = gap(problem)
-    moved = tuple((f.alpha, f.at / shape, f.logs, f.odd) for f in far_points(problem))
+    shape = min(abs(f.at) for f in far)
+    moved = tuple((f.alpha, f.at / shape, f.logs, f.odd) for f in far)
+    if shape < FIRST_ROW_GAP * spaced(problem, moved):
+        return None
     return (problem.kind, problem.factor, problem.theta, problem.sides, moved)
 
 

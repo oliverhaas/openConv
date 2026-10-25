@@ -69,6 +69,12 @@ def test_a_lift_is_0_or_more_and_0_for_an_odd_factor(lift, odd):
         Factor(-1, lift=lift, odd=odd)
 
 
+def test_a_factor_of_exact_parts_takes_no_lift_when_odd():
+    """Factor.of skips the conversions of __init__, but not its check of a lift on an odd factor."""
+    with pytest.raises(ValueError, match="0 for an odd factor"):
+        Factor.of(Fraction(-1), Fraction(0), 0, odd=True, unit=Fraction(1), lift=Fraction(1))
+
+
 def test_complex_points_merge_by_position_and_lift():
     """A complex point does not merge with a real point at its real part, nor with another lift there."""
     p = Problem(lifted=(Factor(-1, HALF, lift=1), Factor(-1, HALF, lift=1), Factor(-2, HALF, lift=2)))
