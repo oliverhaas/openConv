@@ -1,5 +1,6 @@
 """The v1 rule (spec Section 10): the sites of each output, their weights in C, and the points of T."""
 
+import cmath
 import contextlib
 import heapq
 import itertools
@@ -7,7 +8,7 @@ import math
 from array import array
 from dataclasses import dataclass, replace
 from fractions import Fraction
-from functools import cache, partial
+from functools import cache, cached_property, lru_cache, partial
 from typing import TYPE_CHECKING, NamedTuple
 
 import numpy as np
@@ -22,12 +23,23 @@ from openconv.kernels.sampled import Bound
 from openconv.kernels.terms import BIG, TINY, TOLERANCE, FoldedValue, Kernel, Power, Term, inside, wide_product
 from openconv.meetings import constant
 from openconv.weights import COUNT, mixed, tables
-from openconv.weights.problem import MAX_LOG_SETS, MAX_LOGS, Earlier, Factor, Problem, check_convergent, summed, tied
+from openconv.weights.problem import (
+    MAX_LOG_SETS,
+    MAX_LOGS,
+    ONE,
+    Earlier,
+    Factor,
+    Problem,
+    check_convergent,
+    exact,
+    summed,
+    tied,
+)
 from openconv.weights.routes import CTX
 from openconv.weights.solve import SingularError
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator, Sequence
+    from collections.abc import Iterable, Iterator, Sequence
 
     from openconv.grids import Grid, Map
 
@@ -64,6 +76,7 @@ LEAVE = (  # C_k for k = 1 to 19: a real point rho steps away that u takes costs
 KERNEL, DATA, KINK, END = 0, 1, 2, 3  # the ranks of sites: kernel points, data points, kinks, range ends (spec 9.1)
 CHUNK = 1 << 14  # sites of a group that rule() computes at once: its arrays take a few MB each
 MAX_FAMILIES = 8  # extra families of a data form with mirror images, which add absorber rows, or of a result form
+MAX_EXPONENTS = 1024  # exponents of powers kept as exact fractions: a kernel and a data form declare a few
 
 type Declared = tuple[Power, bool]  # a factor, and whether the kernel declares it (else the data form)
 type Point = tuple[Fraction, Fraction]  # a position in steps and a lift off the axis in steps, 0 for real points
@@ -102,13 +115,20 @@ class Place:
         f = self.factor if factor is None else factor
         return Power(float(f.alpha), self.sigma, f.odd, f.logs)
 
-    @property
+    @cached_property
     def kernel(self) -> Factor:
         """The product of the kernel's factors here: the factors without the data factors."""
         f, d = self.factor, self.data
-        return Factor(f.alpha - d.alpha, self.x, f.logs - d.logs, odd=f.odd != d.odd, lift=f.lift)
+        return Factor.of(
+            tied(f.alpha - d.alpha),
+            exact(self.x),
+            f.logs - d.logs,
+            odd=f.odd != d.odd,
+            unit=ONE,
+            lift=f.lift,
+        )
 
-    @property
+    @cached_property
     def kink(self) -> bool:
         """Whether the kernel's factors here are a polynomial on each side of the point (spec 6.2, rule 5)."""
         return not self.factor.lift and kinked(self.kernel.alpha, self.kernel.logs)
@@ -122,6 +142,14 @@ class Place:
     def flat(self) -> tuple[Place, ...]:
         """The place and the complex points it holds."""
         return (self, *self.pairs)
+
+    def __hash__(self) -> int:
+        return self.hashed
+
+    @cached_property
+    def hashed(self) -> int:
+        """The hash of the fields as dataclass makes it, kept: the planner hashes its places many times."""
+        return hash((self.x, self.tau, self.sigma, self.factor, self.data, self.rank, self.pairs))
 
 
 @dataclass(frozen=True)
@@ -308,23 +336,24 @@ class Sites:
         distant: dict[Power, Point] = {}
         for power, (sigma, tau, far, window) in self.located.items():
             out[power] = None
-            if not np.isfinite(tau[i]):
+            z = tau.item(i)  # Python numbers: the doubles of the arrays, without a numpy scalar for each
+            if not cmath.isfinite(z):
                 continue
-            t, lift = float(np.real(tau[i])), abs(float(np.imag(tau[i]))) / h
-            x, tol = (t - t0) / h, float(window[i])
+            t, lift = z.real, abs(z.imag) / h
+            x, tol = (t - t0) / h, window.item(i)
             if not (math.isfinite(x * self.lattice) and math.isfinite(lift)):
                 continue
             on = Fraction(round(x * self.lattice), self.lattice)
-            if sigma[i] == self.y[i]:  # at y: a lattice point would move it off the range ends there
+            if sigma.item(i) == self.y.item(i):  # at y: a lattice point would move it off the range ends there
                 at = known[0]
             else:
                 at = on if abs(x - on) <= tol else next((p for p in known if abs(x - p) <= tol), Fraction(x))
             if at not in known:
                 known.append(at)
             point = (at, Fraction(lift))
-            if not far[i]:
+            if not far.item(i):
                 out[power] = point
-            elif point[1] and np.imag(sigma[i]):  # a real point off the axis stays in u (locate)
+            elif point[1] and sigma.item(i).imag:  # a real point off the axis stays in u (locate)
                 distant[power] = point
         return out, distant
 
@@ -420,7 +449,7 @@ class Sites:
         if group:
             sigma, tau, *_ = self.located[group[0][0]]
             where, r = (
-                (complex(tau[i]), complex(sigma[i])) if lift else (float(np.real(tau[i])), float(np.real(sigma[i])))
+                (complex(tau.item(i)), complex(sigma.item(i))) if lift else (tau.item(i).real, sigma.item(i).real)
             )
         else:
             where = self.grid.t0 + float(x) * self.grid.h
@@ -431,12 +460,15 @@ class Sites:
                 f"the log factors at r = {r:.6g} (y = {self.y[i]:.6g}) add up to {logs}, but a point takes at most"
                 f" {MAX_LOGS}",
             )
-        place = Place(x, where, r, product(group, x, lift=lift), product(group, x, data=True, lift=lift), DATA)
-        if place.factor.trivial:
-            return replace(place, rank=END)
-        if any(kernel for _, kernel in group):
-            return replace(place, rank=KINK if place.kink else KERNEL)
-        return replace(place, rank=KINK) if kink else place
+        factor, data = product(group, x, lift=lift), product(group, x, data=True, lift=lift)
+        place = Place(x, where, r, factor, data, DATA)
+        if factor.trivial:
+            rank = END
+        elif any(kernel for _, kernel in group):
+            rank = KINK if place.kink else KERNEL
+        else:
+            rank = KINK if kink else DATA
+        return place if rank == DATA else Place(x, where, r, factor, data, rank)
 
     def term(  # noqa: PLR0913
         self,
@@ -1772,9 +1804,27 @@ def grouped(
 def product(group: list[Declared], x: Fraction, *, data: bool = False, lift: Fraction = Fraction(0)) -> Factor:
     """The factors of group multiplied, as one factor at x and lift steps off the axis, or only the data factors."""
     group = [(p, kernel) for p, kernel in group if not (data and kernel)]
-    alpha = sum((Fraction(p.alpha) for p, _ in group), Fraction(0))
     odd = sum(p.odd for p, _ in group) % 2 == 1
-    return Factor(alpha, x, sum(p.logs for p, _ in group), odd=odd, lift=lift)
+    return Factor.of(
+        added(p for p, _ in group),
+        exact(x),
+        sum(p.logs for p, _ in group),
+        odd=odd,
+        unit=ONE,
+        lift=exact(lift),
+    )
+
+
+@lru_cache(maxsize=MAX_EXPONENTS)
+def exponent(alpha: float) -> Fraction:
+    """The exponent of a power as an exact fraction."""
+    return Fraction(alpha)
+
+
+def added(powers: Iterable[Power]) -> Fraction:
+    """The exponents of the powers added exactly, and tied."""
+    alphas = [exponent(p.alpha) for p in powers]
+    return tied(sum(alphas[1:], alphas[0])) if alphas else Fraction(0)
 
 
 def moved(places: Sequence[Place], x: Fraction) -> list[Factor]:
@@ -1790,12 +1840,12 @@ def anchor(x: Fraction, lo: Fraction, hi: Fraction) -> int:
 def kernel_power(group: list[Declared]) -> tuple[Fraction, int]:
     """The exponent and the log power of the kernel's factors in group."""
     kernel = [p for p, k in group if k]
-    return tied(sum((Fraction(p.alpha) for p in kernel), Fraction(0))), sum(p.logs for p in kernel)
+    return added(kernel), sum(p.logs for p in kernel)
 
 
 def kinked(alpha: Fraction, logs: int) -> bool:
     """Whether |xi|^alpha (log|xi|)^logs is a polynomial on each side of its point: a positive integer power, no logs."""
-    return logs == 0 and alpha > 0 and alpha.denominator == 1
+    return logs == 0 and alpha.denominator == 1 and alpha.numerator > 0
 
 
 def bends(q: Place) -> bool:

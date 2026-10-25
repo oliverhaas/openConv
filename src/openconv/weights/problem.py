@@ -23,6 +23,7 @@ MAX_LOGS = 10  # log factors at one point: kernels need 1 or 2, and the order te
 MAX_LOG_SETS = (MAX_LOGS + 1) ** 2  # weight sets of one site, one for each tuple of log powers: two points at MAX_LOGS
 TIE = 1e-9  # exponents and their sums this near each other are equal
 type Number = float | Fraction | np.integer | np.floating  # exact() takes each of them exactly
+ONE = Fraction(1)
 
 
 def exact(x: object) -> Fraction:
@@ -44,6 +45,8 @@ def exact(x: object) -> Fraction:
 
 def tied(alpha: Fraction) -> Fraction:
     """alpha, or the integer within TIE of it: the floats -0.3 and -0.7 add up to -1 + 5.6e-17 exactly."""
+    if alpha.denominator == 1:
+        return alpha
     x = float(alpha)
     return Fraction(round(x)) if abs(x - round(x)) <= TIE else alpha
 
@@ -96,6 +99,25 @@ class Factor:
         object.__setattr__(self, "unit", unit if self.logs else Fraction(1))
         object.__setattr__(self, "lift", lift)
 
+    @classmethod
+    def of(cls, alpha: Fraction, at: Fraction, logs: int, *, odd: bool, unit: Fraction, lift: Fraction) -> Factor:  # noqa: PLR0913
+        """The factor that __init__ makes of exact parts, without converting them: alpha tied, and the unit and the lift
+        of a factor that holds them. The planner makes most of its factors so; a log power out of range raises, and so
+        does a lift on an odd factor."""
+        if not 0 <= logs <= MAX_LOGS or (odd and lift):
+            return cls(alpha, at, logs, odd=odd, unit=unit, lift=lift)
+        self = object.__new__(cls)
+        self.__dict__.update(alpha=alpha, at=at, logs=logs, odd=bool(odd), unit=unit if logs else ONE, lift=lift)
+        return self
+
+    def __hash__(self) -> int:
+        return self.hashed
+
+    @cached_property
+    def hashed(self) -> int:
+        """The hash of the fields as dataclass makes it, kept: the planner hashes its factors many times."""
+        return hash((self.alpha, self.at, self.logs, self.odd, self.unit, self.lift))
+
     @property
     def trivial(self) -> bool:
         return self.alpha == 0 and self.logs == 0 and not self.odd
@@ -111,15 +133,15 @@ class Factor:
 
     def moved(self, shift: Fraction) -> Factor:
         """The same factor with xi measured from shift."""
-        return Factor(self.alpha, self.at - shift, self.logs, odd=self.odd, unit=self.unit, lift=self.lift)
+        return Factor.of(self.alpha, exact(self.at - shift), self.logs, odd=self.odd, unit=self.unit, lift=self.lift)
 
     def merged(self, other: Factor) -> Factor:
         """The product with a factor at the same point, whose logs have the same unit."""
         if self.logs and other.logs and self.unit != other.unit:
             raise ValueError(f"logs with the units {self.unit} and {other.unit} at one point do not merge")
         unit = self.unit if self.logs else other.unit
-        alpha, logs = self.alpha + other.alpha, self.logs + other.logs
-        return Factor(alpha, self.at, logs, odd=self.odd != other.odd, unit=unit, lift=self.lift)
+        alpha, logs = tied(self.alpha + other.alpha), self.logs + other.logs
+        return Factor.of(alpha, self.at, logs, odd=self.odd != other.odd, unit=unit, lift=self.lift)
 
     def canon(self) -> tuple[object, ...]:
         """The parts the moments depend on; the unit and the lift only where they are not 1 and 0, so older keys stay."""
@@ -281,6 +303,8 @@ def summed(
 
 def merge(factors: Sequence[Factor]) -> tuple[Factor, ...]:
     """Factors at the same point multiplied, trivial ones dropped, sorted by position."""
+    if len(factors) <= 1:  # the planner merges single factors often
+        return tuple(f for f in factors if not f.trivial)
     at: dict[tuple[Fraction, Fraction], Factor] = {}
     for f in factors:
         at[f.point] = at[f.point].merged(f) if f.point in at else f
