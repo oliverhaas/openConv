@@ -22,3 +22,11 @@ whose last axis has length k.
 | `coeffs_inv_sqrt_diff_sq_y2_over_r2_sing_small` | (129, k) | forward Abel, y^2/(r^2 sqrt(r^2 - y^2)) |
 | `*_sing_small_half_shift` | (129, k) | the three Abel families on the grid r = (i + 1/2) h, outputs at y = (n + 1/2) h |
 | `*_sing_large` | (257, k) | the three Abel families at n = 32768/i in row i; row 0 is the limit n to infinity |
+
+## Plan digests
+
+`plan_digests.npz` holds, for the eight plans of `tests/test_plan_digests.py`, the sha256 of their problem keys and the
+parts of their rule: the corrections as a CSR matrix, the void and zero rows, and the points of T. It was written from
+the Python planner at commit bafd0d4 with `uv run python tests/test_plan_digests.py`. The test compares the integer parts
+bit for bit and the others within 1e-12. The compiled planner of M7 reproduces it; a change that alters plans on purpose
+writes it again and says so in its commit.
