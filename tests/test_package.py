@@ -1,4 +1,5 @@
 import inspect
+import os
 import re
 import sys
 from pathlib import Path
@@ -6,6 +7,7 @@ from pathlib import Path
 import pytest
 
 import openconv
+from openconv.weights import problem
 
 ROOT = Path(__file__).parents[1]
 BLOCK = re.compile(r"^```(python|text)\n(.*?)^```$", flags=re.MULTILINE | re.DOTALL)
@@ -72,6 +74,11 @@ def test_every_public_signature_evaluates_its_annotations():
         if inspect.isclass(returned) and returned.__module__.startswith("openconv"):
             found.append(returned)
     assert failing == []
+
+
+def test_local_problems_are_compiled_unless_pure():
+    module = "openconv.weights.problem" if os.environ.get("OPENCONV_PURE") == "1" else "openconv.weights._problem"
+    assert {problem.Factor.__module__, problem.merge.__module__} == {module}
 
 
 def test_help_prints_the_default_eps_as_a_number():

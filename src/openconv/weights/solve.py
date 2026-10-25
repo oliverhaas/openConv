@@ -3,7 +3,8 @@ mixed weights, exact for extra families of the data too."""
 
 import functools
 import math
-from dataclasses import dataclass, replace
+from copy import replace
+from dataclasses import dataclass
 from fractions import Fraction
 from typing import TYPE_CHECKING
 

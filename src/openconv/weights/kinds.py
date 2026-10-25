@@ -2,7 +2,7 @@
 
 import functools
 import math
-from dataclasses import replace
+from copy import replace
 from fractions import Fraction
 from itertools import pairwise
 

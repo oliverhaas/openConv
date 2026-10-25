@@ -1,7 +1,7 @@
 """Weights interpolated in 1/n from the rows, and folded at a grid end after far complex points, against weights solved
 from the moments (spec Section 9.3)."""
 
-from dataclasses import replace
+from copy import replace
 from fractions import Fraction
 
 import numpy as np

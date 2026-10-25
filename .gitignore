@@ -9,6 +9,8 @@ __pycache__/
 # Build products
 build/
 dist/
+src/openconv/**/*.c
+src/openconv/**/*.so
 
 # Docs
 site/

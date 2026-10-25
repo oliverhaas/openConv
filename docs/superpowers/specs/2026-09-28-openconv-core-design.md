@@ -234,7 +234,8 @@ src/openconv/
   grids.py         maps and grids
   kernels/         Kernel, Term and factors; built-in catalogue; Fitted; Sampled
   forms.py
-  weights/         linear solves, moments (routes), mixed families, cache, shipped tables
+  weights/         local problems (problem.py, compiled in _problem.pyx), linear solves, moments (routes),
+                   mixed families, cache, shipped tables
   trapezoid.py     the v1 rule: sites, stencils, C, the points of T
   limits.py        the limit rows of result forms
   meetings.py      the meeting points that summary lists
@@ -245,7 +246,7 @@ src/openconv/
 tests/  examples/  docs/
 ```
 
-Planning is Python. Kernels are vectorized callables evaluated on whole arrays, and only at plan time, so a NumPy kernel stays within a small factor of a Cython one. The FMM is NumPy too (Section 11). Built-in kernels and the FMM move to Cython only where a benchmark shows it matters, most likely in the FMM setup.
+Planning was Python up to M6. Kernels are vectorized callables evaluated on whole arrays, and only at plan time, so a NumPy kernel stays within a small factor of a Cython one. The analysis of the sites, which turns the factors of a grid into the local problems of its sites (Section 9.1), is 95 % of a plan whose moments are cached: 0.58 s at $n = 2000$ and 2.96 s at $n = 10^4$ for the Abel transform of order 6 on a Uniform grid, at `bafd0d4`. M7 moves it to Cython on C data: exact numbers as int64 ratios with 128-bit sums, and the Fraction where a ratio leaves int64. M7a compiles the local problems in `weights/_problem.pyx` with the API, hashes and cache keys of M6; `problem.py` stays as the reference, which `OPENCONV_PURE=1` selects, and the digests of eight plans in `tests/data/plan_digests.npz` gate each part of M7. The FMM is NumPy (Section 11). Built-in kernels and the FMM move to Cython only where a benchmark shows it matters, most likely in the FMM setup.
 
 ### 5.3 Public API
 

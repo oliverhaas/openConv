@@ -3,6 +3,7 @@
 import functools
 import hashlib
 import operator
+import os
 from dataclasses import dataclass
 from fractions import Fraction
 from functools import cached_property
@@ -538,3 +539,7 @@ def put_logs(problem: Problem, power: dict[tuple[Fraction, Fraction], int]) -> P
         lifted=lifted,
         family=problem.family,
     )
+
+
+if not TYPE_CHECKING and os.environ.get("OPENCONV_PURE") != "1":  # the compiled classes; those above are the reference
+    from openconv.weights._problem import Factor, merge

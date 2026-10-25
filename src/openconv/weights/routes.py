@@ -2,7 +2,7 @@
 
 import math
 import threading
-from dataclasses import replace
+from copy import replace
 from fractions import Fraction
 from itertools import pairwise
 from typing import TYPE_CHECKING, Any

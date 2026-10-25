@@ -4,7 +4,7 @@ set by the far factors, or at a grid end after far complex points from a folded 
 import itertools
 import math
 import operator
-from dataclasses import replace
+from copy import replace
 from fractions import Fraction
 from functools import partial, reduce
 from typing import TYPE_CHECKING

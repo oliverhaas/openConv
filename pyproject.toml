@@ -1,6 +1,6 @@
 [build-system]
 build-backend = "setuptools.build_meta"
-requires = ["setuptools>=77"]
+requires = ["cython>=3.1", "setuptools>=77"]
 
 [project]
 authors = [{ email = "ohaas@e1plus.de", name = "Oliver Haas" }]
@@ -57,6 +57,12 @@ docs = ["mike==2.2.0", "mkdocs==1.6.1", "mkdocs-material==9.8.0"]
 examples = ["matplotlib==3.11.2"]
 
 [tool.uv]
+cache-keys = [
+  { file = "pyproject.toml" },
+  { file = "setup.py" },
+  { file = "src/**/*.pxd" },
+  { file = "src/**/*.pyx" },
+]
 default-groups = ["crosscheck", "dev", "docs", "examples"]
 
 [tool.setuptools]

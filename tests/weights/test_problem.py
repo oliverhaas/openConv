@@ -1,17 +1,26 @@
 """Local problems (spec Section 9.1): exact inputs, validation, kinds and cache keys."""
 
+import copy
+import pickle
 from fractions import Fraction
 
 import numpy as np
 import pytest
 
 from openconv.weights import Earlier, Factor, Problem, weights
+from openconv.weights.problem import merge
 
 HALF = Fraction(1, 2)
 EARLIER = (Earlier(Factor(-HALF, -3), (1, -1), [0]),)
 LIFTED = (Factor(-2, Fraction(-13, 5), lift=HALF),)
 GUARD = (Earlier(Factor(0, -3), (1,), [0], outside=(Factor(-HALF, -5),)),)  # a range end that holds the point beyond
 STORED = Earlier.of(Problem(Factor(-HALF)), Fraction(-3), [0], 1)  # an earlier site with its own problem
+WIDE = Fraction(1, 3 * 2**62)
+COPIES = [
+    pytest.param(lambda x: pickle.loads(pickle.dumps(x)), id="pickle"),  # noqa: S301
+    pytest.param(copy.deepcopy, id="deepcopy"),
+    pytest.param(copy.replace, id="replace"),
+]
 
 
 def test_floats_and_numpy_scalars_name_the_same_problem():
@@ -255,3 +264,86 @@ def test_a_row_key_holds_its_family(sides, earlier, at):
         return Problem(Factor(0), 0, sides, earlier, family=family).key
 
     assert len({row(None), row(Factor(HALF, at)), row(Factor(3 * HALF, at))}) == 3
+
+
+@pytest.mark.parametrize(
+    ("at", "shift", "want"),
+    [
+        (2**63 - 1, -1, 2**63),
+        (-(2**63), 1, -(2**63) - 1),
+        (-(2**63) + 1, 1, -(2**63)),
+        (0, -(2**63), 2**63),
+        (Fraction(1, 2**62), Fraction(1, 5), Fraction(1, 2**62) - Fraction(1, 5)),
+    ],
+)
+def test_moved_keeps_exact_positions_past_int64(at, shift, want):
+    moved = Factor(-HALF, at).moved(shift)
+    assert moved == Factor(-HALF, want)
+    assert hash(moved) == hash(Factor(-HALF, want))
+    assert moved.canon() == Factor(-HALF, want).canon()
+
+
+@pytest.mark.parametrize(
+    ("a", "b", "want"),
+    [
+        (HALF + Fraction(1, 2**60), HALF, Fraction(1)),
+        (HALF + Fraction(1, 2**40), HALF, Fraction(1)),
+        (-0.3, -0.7, Fraction(-1)),
+        (HALF + WIDE, HALF, Fraction(1)),
+        (Fraction(1, 3) + WIDE, Fraction(1, 3), Fraction(3074457345618258603, 2**62)),
+        (Fraction(1, 3), Fraction(1, 3), Fraction(2, 3)),
+    ],
+)
+def test_merged_exponents_tie_to_integers_within_1e_9(a, b, want):
+    assert Factor(a).merged(Factor(b)).alpha == want
+
+
+@pytest.mark.parametrize("factor", [Factor(-HALF, Fraction(-13, 5), 2, unit=3), Factor(-HALF, 2**70, lift=WIDE)])
+def test_factor_hash_is_that_of_its_fields(factor):
+    assert hash(factor) == hash((factor.alpha, factor.at, factor.logs, factor.odd, factor.unit, factor.lift))
+
+
+@pytest.mark.parametrize("field", ["alpha", "at", "logs", "odd", "unit", "lift"])
+def test_factor_is_read_only(field):
+    with pytest.raises(AttributeError):
+        setattr(Factor(0), field, Fraction(1))
+
+
+def test_factors_compare_by_value():
+    assert Factor(0.5, 2) == Factor(HALF, Fraction(2))
+    assert Factor(HALF, 2) != Factor(HALF, 3)
+    assert Factor(HALF) != HALF
+    assert Factor(-HALF, WIDE) == Factor(-HALF, 2 * WIDE / 2)
+    assert Factor(-HALF, WIDE) != Factor(-HALF, WIDE + Fraction(1, 2**63))
+
+
+@pytest.mark.parametrize("copied", COPIES)
+def test_factor_survives_pickle_copy_and_replace(copied):
+    factor = Factor(-HALF, WIDE, 2, unit=3)
+    found = copied(factor)
+    assert found == factor
+    assert hash(found) == hash(factor)
+    assert found.canon() == factor.canon()
+
+
+def test_replace_checks_the_new_fields():
+    factor = Factor(-HALF, 1, 2, unit=3)
+    with pytest.raises(ValueError, match="the unit of a log must be positive"):
+        copy.replace(factor, unit=Fraction(0))
+    assert copy.replace(factor, logs=0).unit == 1
+
+
+@pytest.mark.parametrize("bad", [None, HALF, "0"])
+def test_merge_and_merged_reject_what_is_not_a_factor(bad):
+    with pytest.raises((TypeError, AttributeError)):
+        merge([Factor(0), bad])
+    with pytest.raises((TypeError, AttributeError)):
+        merge([bad])
+    with pytest.raises((TypeError, AttributeError)):
+        Factor(0).merged(bad)
+
+
+def test_factor_repr_names_its_fields():
+    assert repr(Factor(-HALF, 1, 2, unit=3)) == (
+        "Factor(alpha=Fraction(-1, 2), at=Fraction(1, 1), logs=2, odd=False, unit=Fraction(3, 1), lift=Fraction(0, 1))"
+    )
