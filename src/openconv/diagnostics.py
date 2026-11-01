@@ -2,7 +2,6 @@
 error estimate of estimate_error."""
 
 import time
-from collections import Counter
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, NamedTuple, cast
 
@@ -17,8 +16,6 @@ from openconv.grids import Atomic, Log
 from openconv.kernels.builtin import Builtin
 from openconv.kernels.fitted import Fitted, Panels, Piece
 from openconv.kernels.sampled import DEGREE, Bound, Sampled
-from openconv.trapezoid import DENOMINATOR
-from openconv.weights import stored, tables
 
 if TYPE_CHECKING:
     from fractions import Fraction
@@ -27,7 +24,7 @@ if TYPE_CHECKING:
     from openconv.grids import Grid
     from openconv.kernels.builtin import Supported
     from openconv.kernels.terms import Kernel
-    from openconv.trapezoid import Group, Sites
+    from openconv.trapezoid import Sites
 
 SLACK = 1e-6  # a step this far past a width still resolves it: the rounding of the nodes
 SPREAD = 1e-3  # the error of s interpolated halfway between steps, relative to its largest value, past which it warns
@@ -176,23 +173,6 @@ def interpolation(panels: Panels, step: float) -> float:
     return worst / top if top > 0 else 0.0
 
 
-def weight_class(group: Group) -> str:
-    """The class of spec 9.3 whose weights a group of sites takes."""
-    problem = group.problem
-    if group.families:  # the absorbers of extra families of the data
-        return "mixed"
-    if group.rows:
-        return "table in n"
-    if tables.folds(problem):
-        return "folded"
-    factors = (*problem.product, *problem.lifted)
-    if any(f.lift for f in factors):
-        return "per site, Euler-Maclaurin"
-    if problem.kind == "universal":
-        return "universal"
-    return "table in n" if all(f.at.denominator <= DENOMINATOR for f in factors) else "per site"
-
-
 class Clock:
     """The time of each step of a plan, from one reading of the clock to the next."""
 
@@ -215,16 +195,13 @@ class Report:
     origins: dict[str, int]
     timings: dict[str, float]
     meetings: tuple[str, ...]
+    planner: str
 
 
 def report(sites: Sites, timings: dict[str, float]) -> Report:
-    """The report of a plan: its sites by weight class, the origins of their weights, the timings of its steps, and
-    where the result can turn singular."""
-    classes: Counter[str] = Counter()
-    for group in sites.groups.values():
-        classes[weight_class(group)] += len(group)
-    origins = Counter(stored.origin(key) for key in sites.records())
-    return Report(dict(classes), dict(origins), timings, tuple(meetings.lines(sites)))
+    """The report of a plan: its sites by weight class, the origins of their weights, the timings of its steps, where
+    the result can turn singular, and its planner."""
+    return Report(sites.classes(), sites.origins(), timings, tuple(meetings.lines(sites)), sites.planner)
 
 
 def summary(
@@ -253,6 +230,7 @@ def summary(
     lines += [f"  {name:<28}{report.classes.get(name, 0):>12,}" for name in CLASSES]
     found = ", ".join(f"{report.origins.get(o, 0):,} {o}" for o in ("shipped", "cached", "computed"))
     lines.append(f"weights: {found}")
+    lines.append(f"planner: {report.planner}")
     lines += report.meetings
     steps = ", ".join(f"{step} {seconds:.3g} s" for step, seconds in report.timings.items())
     lines.append(f"plan time {sum(report.timings.values()):.3g} s: {steps}")

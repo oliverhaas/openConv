@@ -9,8 +9,9 @@ from typing import Any
 import numpy as np
 from numpy.typing import ArrayLike  # noqa: TC002
 
-from openconv import diagnostics
+from openconv import core, diagnostics
 from openconv import parity as mirrors
+from openconv._core import Fallback
 from openconv.backends import Layout, check, choose, fmm
 from openconv.backends.dense import NotFiniteError
 from openconv.backends.fft import SAME, TOEPLITZ
@@ -285,21 +286,29 @@ def _sites(  # noqa: PLR0913
     fft = options["backend"] == "fft"
     if fft and toeplitz_power(kernel, line.grid) is None:
         raise ValueError(TOEPLITZ)
-    sites = Sites(
-        kernel,
-        line.grid,
-        order=options["order"],
-        theta=theta,
-        eps=options["eps"],
-        data=data,
-        result=options["result"],
-        first=line.first,
-        start=line.start,
-        images=images,
-        sampled=line.sampled,
-    )
-    if fft and isinstance(why := sites.toeplitz(), str):
-        raise ValueError(f"{SAME}, but {why}: the dense and FMM backends take these sums (spec 11)")
+    arguments = {
+        "order": options["order"],
+        "theta": theta,
+        "eps": options["eps"],
+        "data": data,
+        "result": options["result"],
+        "first": line.first,
+        "start": line.start,
+        "images": images,
+        "sampled": line.sampled,
+    }
+    sites: Sites | None = None
+    why = core.reason(kernel, line, theta, options, data=data, images=images)
+    if why is None:
+        try:
+            sites = core.CoreSites(kernel, line.grid, **arguments)
+        except Fallback as err:
+            why = str(err)
+    if sites is None:
+        sites = Sites(kernel, line.grid, **arguments)
+        sites.planner = f"Python ({why})"
+    if fft and isinstance(lost := sites.toeplitz(), str):
+        raise ValueError(f"{SAME}, but {lost}: the dense and FMM backends take these sums (spec 11)")
     return sites
 
 

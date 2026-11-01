@@ -1,0 +1,58 @@
+"""Which plans the compiled core takes (core design of 2026-11-01, Section 7), and the sites of a core plan."""
+
+from typing import TYPE_CHECKING, Any
+
+from openconv._core import Fallback
+from openconv.grids import Uniform
+from openconv.kernels.fitted import Fitted
+from openconv.kernels.sampled import Bound, Sampled
+from openconv.trapezoid import DENOMINATOR, Sites, exact_shift
+from openconv.weights import stored
+
+if TYPE_CHECKING:
+    from openconv import parity as mirrors
+    from openconv.forms import Form
+    from openconv.kernels.terms import Kernel
+
+
+def reason(  # noqa: PLR0913
+    kernel: Kernel,
+    line: mirrors.Parity,
+    theta: float,
+    options: dict[str, Any],
+    *,
+    data: Form | None,
+    images: int | None,
+) -> str | None:
+    """Why the core leaves a plan to the Python planner, the text that summary() shows, or None where it takes it."""
+    result = options["result"]
+    rows = (
+        (lambda: stored.PURE, "OPENCONV_PURE=1"),
+        (lambda: options["backend"] == "fft", "backend fft"),
+        (lambda: not isinstance(line.grid, Uniform), "a mapped grid"),
+        (
+            lambda: line.mirror is not None or line.sign is not None or images is not None or line.first or line.start,
+            "parity",
+        ),
+        (
+            lambda: data is not None or (result is not None and (result.factors or result.extra)),
+            "a data or result form",
+        ),
+        (lambda: isinstance(kernel, Fitted | Sampled | Bound), "a fitted or sampled kernel"),
+        (lambda: kernel.value is not None, "a kernel with a value"),
+        (lambda: len(kernel.terms) != 1, "a kernel of several terms"),
+        (lambda: kernel.difference, "a difference kernel"),
+        (lambda: any(p.logs for term in kernel.terms for p in term.factors), "log factors"),
+        (lambda: options["order"] == 0, "order 0"),
+        (lambda: exact_shift(theta)[0].denominator > DENOMINATOR, "an output shift that does not snap"),
+    )
+    return next((why for applies, why in rows if applies()), None)
+
+
+class CoreSites(Sites):
+    """The sites of a plan of the slice, found and assembled by the core, which raises Fallback where it cannot."""
+
+    planner = "core"
+
+    def analyse(self) -> None:
+        raise Fallback("the core analyses no sites yet")

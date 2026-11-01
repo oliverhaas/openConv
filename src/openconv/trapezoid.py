@@ -6,6 +6,7 @@ import heapq
 import itertools
 import math
 from array import array
+from collections import Counter
 from copy import replace
 from dataclasses import dataclass
 from fractions import Fraction
@@ -23,7 +24,7 @@ from openconv.grids import Log, Sinh, Uniform
 from openconv.kernels.sampled import Bound
 from openconv.kernels.terms import BIG, TINY, TOLERANCE, FoldedValue, Kernel, Power, Term, inside, wide_product
 from openconv.meetings import constant
-from openconv.weights import COUNT, mixed, tables
+from openconv.weights import COUNT, mixed, stored, tables
 from openconv.weights.problem import (
     MAX_LOG_SETS,
     MAX_LOGS,
@@ -170,6 +171,23 @@ class Site:
     extra: int = 0  # an absorber's rows of xi^m past the order, which keep it off the error of the smooth part
 
 
+def weight_class(group: Group) -> str:
+    """The class of spec 9.3 whose weights a group of sites takes."""
+    problem = group.problem
+    if group.families:  # the absorbers of extra families of the data
+        return "mixed"
+    if group.rows:
+        return "table in n"
+    if tables.folds(problem):
+        return "folded"
+    factors = (*problem.product, *problem.lifted)
+    if any(f.lift for f in factors):
+        return "per site, Euler-Maclaurin"
+    if problem.kind == "universal":
+        return "universal"
+    return "table in n" if all(f.at.denominator <= DENOMINATOR for f in factors) else "per site"
+
+
 class Chunk(NamedTuple):
     """Sites of a group as arrays: their numbers in the order of all sites, outputs, nodes, gaps and points."""
 
@@ -225,6 +243,8 @@ class Group:
 class Sites:
     """The sites of every output and term, with their problems and stencils (spec Section 10, steps 1 to 7)."""
 
+    planner = "Python"  # what summary() names: the core, or Python and why the core left the plan
+
     def __init__(  # noqa: PLR0913
         self,
         kernel: Kernel,
@@ -279,7 +299,11 @@ class Sites:
         self.groups: dict[tuple[object, ...], Group] = {}
         self.count = 0  # the sites stored, numbered in the order that rule() and its errors follow
         self.nodes: list[tuple[int, int, int, float]] = []  # output, node, term and share where C adds the plain rule
-        self.left = [self.output(i) for i in range(grid.n - first)]
+        self.analyse()
+
+    def analyse(self) -> None:
+        """The sites of every output and their groups, the left-out nodes and the limit rows (spec 10, steps 1 to 7)."""
+        self.left = [self.output(i) for i in range(self.grid.n - self.first)]
         self.limited = limits.rows(self)  # after the errors of the other outputs
 
     def locate(self, power: Power) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
@@ -1203,6 +1227,17 @@ class Sites:
             out |= {q.key: q for q in mixed.needed(g.problem, g.families, g.offsets, self.order, g.settled)}
         return list(out.values())
 
+    def classes(self) -> dict[str, int]:
+        """The number of sites in each weight class of spec 9.3."""
+        classes: Counter[str] = Counter()
+        for group in self.groups.values():
+            classes[weight_class(group)] += len(group)
+        return dict(classes)
+
+    def origins(self) -> dict[str, int]:
+        """The number of records of solved weights that rule() reads from each origin: shipped, cached or computed."""
+        return dict(Counter(stored.origin(key) for key in self.records()))
+
     def records(self) -> list[bytes | None]:
         """The keys of the records of solved weights that rule() reads, each once, and None once per group with
         families, whose mixed weights are not stored (core design 6.5)."""
@@ -1444,6 +1479,14 @@ class Sites:
 
     def rule(self) -> Rule:
         """C from the weights of every site and the plain rule at left-out nodes, and T as points (spec 10)."""
+        corrections = self.corrections()
+        weights, pairs = self.left_out()
+        rest = [constant(p).real for p in self.extra if p.logs and p not in self.mixing]
+        zeros = sorted({int(j) for a in rest for j in np.flatnonzero(self.sampled == a)} - self.void)
+        return Rule(self.points(weights, pairs), corrections, tuple(sorted(self.void)), tuple(zeros))
+
+    def corrections(self) -> sparse.csr_array:
+        """C: the weights of every site, the plain rule at the left-out nodes of C and the limit rows."""
         grid, h, n = self.grid, self.grid.h, self.grid.n
         plain = self.plain()
         chunks = [(group, chunk) for group in self.groups.values() for chunk in group.chunks()]
@@ -1485,21 +1528,28 @@ class Sites:
             cols.append(j)
             with np.errstate(over="ignore"):
                 vals.append(h * share * v)
-        corrections = self.finite(
+        return self.finite(
             sparse.coo_array(
                 (np.concatenate(vals), (np.concatenate(rows), np.concatenate(cols))),
                 shape=(len(self.y), n),
             ).tocsr(),
         )
+
+    def left_out(self) -> tuple[np.ndarray, np.ndarray]:
+        """The weight of each node in T, and the pairs of output and node that T leaves out, as an (m, 2) array."""
         weights, everywhere = self.node_weights()
         pairs = np.array([(i, j) for i, left in enumerate(self.left) for j in sorted(left - everywhere)], int)
-        pairs = pairs.reshape(-1, 2)
+        return weights, pairs.reshape(-1, 2)
+
+    def points(self, weights: np.ndarray, pairs: np.ndarray) -> Points:
+        """T as points for a backend: the node weights, the pairs left out, the curves and the Toeplitz form."""
+        grid = self.grid
         curves = self.curves()
         supports = {self.kernel.support_of(term) for term in self.kernel.terms}
         if self.kernel.value is not None:
             supports = {self.kernel.support}
         form = self.toeplitz()
-        points = Points(
+        return Points(
             self.targets,
             grid.t,
             weights,
@@ -1507,13 +1557,10 @@ class Sites:
             (pairs[:, 0], pairs[:, 1]),
             scale=self.scale,
             curves=curves,
-            layout=Layout(grid.t0, h, self.theta, self.first),
+            layout=Layout(grid.t0, grid.h, self.theta, self.first),
             toeplitz=form if isinstance(form, Toeplitz) else None,
             support=supports.pop() if len(supports) == 1 else "all",
         )
-        rest = [constant(p).real for p in self.extra if p.logs and p not in self.mixing]
-        zeros = sorted({int(j) for a in rest for j in np.flatnonzero(self.sampled == a)} - self.void)
-        return Rule(points, corrections, tuple(sorted(self.void)), tuple(zeros))
 
     def weights(
         self,
