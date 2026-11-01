@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 
 from openconv._core.keys import encode
-from openconv.weights import routes
+from openconv.weights import routes, stored
 from openconv.weights.cache import moments
 from openconv.weights.problem import FORMAT, RULE, Earlier, Factor, Problem
 from openconv.weights.routes import CTX, Mp, expansion, first_node, hurwitz, num, size, value
@@ -30,7 +30,7 @@ FOLD_TERMS = 40  # Lorentzian terms fall like (m + r)! / (2 pi rho)^(m + r): 2e-
 FOLD_DIGITS = 25  # the fall of the majorant to term FOLD_TERMS that folds: the weights at k = 19 then keep 1e-20
 TINY, BIG = np.finfo(float).tiny, np.finfo(float).max  # the normal floats
 _ROWS: dict[tuple[str, tuple[int, ...], int], list[list[Mp]]] = {}
-_FLOAT_ROWS: dict[tuple[str, tuple[int, ...], int], np.ndarray] = {}
+_FLOAT_ROWS: dict[bytes, np.ndarray] = {}
 _BASES: dict[tuple[Fraction, int, tuple[int, ...], int], list[list[Mp]]] = {}
 _SPACINGS: dict[tuple[tuple[Fraction, Fraction, int, bool], ...], int] = {}
 
@@ -154,10 +154,11 @@ def family(problem: Problem) -> tuple[object, ...] | None:
 
 
 def float_rows(problem: Problem, stencil: tuple[int, ...], k: int) -> np.ndarray:
-    """The rows of row_weights() rounded to double: (row, stencil node)."""
-    key = (row(problem, Fraction(1, REFERENCE * spacing(problem))).key, stencil, k)
+    """The rows of row_weights() rounded to double: (row, stencil node), from the store of solved weights."""
+    key = rows_key(problem, stencil, k)
     if key not in _FLOAT_ROWS:
-        _FLOAT_ROWS[key] = np.array([[float(w) for w in r] for r in row_weights(problem, stencil, k)])
+        _, rows = stored.solved(key, partial(solved_rows, problem, stencil, k))
+        _FLOAT_ROWS[key] = rows.reshape(-1, len(stencil))
     return _FLOAT_ROWS[key]
 
 
@@ -380,9 +381,12 @@ def scaled(
     stencil: Sequence[int],
     k: int | None = None,
 ) -> tuple[dict[tuple[int, ...], np.ndarray], int]:
-    """weights() as sets and a power of 2 apart: the weights are set 2^twos."""
+    """weights() as sets and a power of 2 apart: the weights are set 2^twos. They come from the store of solved
+    weights."""
     stencil = tuple(operator.index(j) for j in stencil)
-    return rounded(problem, by_powers(problem, stencil, len(stencil) if k is None else k))
+    k = len(stencil) if k is None else k
+    (twos,), doubles = stored.solved(weights_key(problem, stencil, k), partial(solved_weights, problem, stencil, k))
+    return dict(zip(powers(problem), doubles.reshape(-1, len(stencil)), strict=True)), twos
 
 
 def weights(problem: Problem, stencil: Sequence[int], k: int | None = None) -> dict[tuple[int, ...], np.ndarray]:

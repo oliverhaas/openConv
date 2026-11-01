@@ -41,10 +41,10 @@ def pytest_configure():
         state.n += 1
         return out
 
-    def logged(key, strings, origin):
+    def logged(key, strings):
         with base.with_suffix(".keys").open("a") as f:
-            f.write(f"{key} {origin}\n")
-        remember(key, strings, origin)
+            f.write(f"{key}\n")
+        remember(key, strings)
 
     patch.setattr(trapezoid.Sites, "rule", hashed)
     patch.setattr(cache, "remember", logged)
@@ -69,12 +69,7 @@ def plans(folder):
 
 
 def keys(folder):
-    found = {}
-    for path in Path(folder).glob("*.keys"):
-        for line in path.read_text().splitlines():
-            key, origin = line.split()
-            found.setdefault(key, set()).add(origin)
-    return found
+    return {line.split()[0] for path in Path(folder).glob("*.keys") for line in path.read_text().splitlines()}
 
 
 def compare(first, second):
@@ -89,7 +84,7 @@ def compare(first, second):
     lines.append(f"tests: {len(count_a)} and {len(count_b)}, {len(uneven)} with other plan counts")
     lines += [f"  count: {t}" for t in uneven[:10]]
     ka, kb = keys(first), keys(second)
-    first_only, second_only = len(ka.keys() - kb), len(kb.keys() - ka)
+    first_only, second_only = len(ka - kb), len(kb - ka)
     lines.append(f"moment keys: {len(ka)} and {len(kb)}, only first {first_only}, only second {second_only}")
     return lines
 

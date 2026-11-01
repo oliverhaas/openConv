@@ -1,6 +1,6 @@
 import pytest
 
-from openconv.weights import cache, tables
+from openconv.weights import cache, stored, tables
 
 
 @pytest.fixture(autouse=True, scope="session")
@@ -21,6 +21,16 @@ def forget_moments(monkeypatch):
         monkeypatch.setattr(cache, "_MEMO", {})
         monkeypatch.setattr(tables, "_ROWS", {})
         monkeypatch.setattr(tables, "_FLOAT_ROWS", {})
+        monkeypatch.setattr(stored, "_STORES", {})
 
     forget()
     return forget
+
+
+@pytest.fixture
+def nothing_shipped(monkeypatch, forget_moments):
+    """No moments and no solved weights from the package, and none in memory: a plan computes what the cache folder
+    lacks."""
+    monkeypatch.setattr(cache, "packaged", dict)
+    monkeypatch.setattr(stored, "shipped", lambda: None)
+    return forget_moments

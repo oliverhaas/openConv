@@ -26,7 +26,7 @@ if TYPE_CHECKING:
 
 DIGITS = 50  # round-trips the 136 bits of 40 digits
 SHIPPED = "shipped.npz"  # package data: python -m openconv.weights.shipped writes it
-_MEMO: dict[str, tuple[tuple[Mp, ...], str]] = {}  # the moments in memory, and whether shipped, cached or computed
+_MEMO: dict[str, tuple[Mp, ...]] = {}  # the moments in memory
 GUARD = (
     "prefetch could not run its worker processes: a worker died, for example killed for lack of memory, or the main"
     " module ran prefetch again. Workers import the main module, so a script that calls prefetch at top level needs"
@@ -46,7 +46,7 @@ def moments(problem: Problem) -> tuple[Mp, ...]:
     key = problem.key
     if key not in _MEMO and not unpack(key) and not load(key):
         store(key, work(problem))
-    return _MEMO[key][0]
+    return _MEMO[key]
 
 
 @functools.cache
@@ -66,7 +66,7 @@ def unpack(key: str) -> bool:
     """Reads shipped moments into memory: False if the package does not ship them."""
     found = packaged().get(key)
     if found is not None:
-        remember(key, [s.decode() for s in found], "shipped")
+        remember(key, [s.decode() for s in found])
     return found is not None
 
 
@@ -77,7 +77,7 @@ def load(key: str) -> bool:
     if not path.exists():
         return False
     try:
-        remember(key, read(path), "cached")
+        remember(key, read(path))
     except Exception as err:  # noqa: BLE001
         warnings.warn(f"openconv recomputes the moments in {path}, which it could not read: {err}", stacklevel=2)
         return False
@@ -101,19 +101,14 @@ def work(problem: Problem) -> list[str]:
         return [CTX.nstr(z, DIGITS) for z in compute(problem)]
 
 
-def remember(key: str, strings: list[str], origin: str) -> None:
+def remember(key: str, strings: list[str]) -> None:
     with LOCK, CTX.workdps(DPS):
-        _MEMO[key] = (tuple(CTX.mpf(s) for s in strings), origin)
-
-
-def origin(key: str) -> str:
-    """Where the moments of a problem in memory came from: "shipped", "cached" or "computed"."""
-    return _MEMO[key][1]
+        _MEMO[key] = tuple(CTX.mpf(s) for s in strings)
 
 
 def store(key: str, strings: list[str]) -> None:
     """Keeps the moments in memory and writes them atomically, a temporary file and then a rename (spec 9.5)."""
-    remember(key, strings, "computed")
+    remember(key, strings)
     folder = cache_dir()
     temporary = folder / f"{key}.{secrets.token_hex(8)}.tmp"
     try:

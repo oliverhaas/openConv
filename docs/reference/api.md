@@ -118,15 +118,15 @@ sites by weight class (spec 9.3):
   per site, Euler-Maclaurin              0
   folded                                 0
   mixed                                  0
-moments of 67 problems: 67 shipped, 0 cached, 0 computed
+weights: 38 shipped, 0 cached, 0 computed
 meeting points (spec 8), where the result can carry the terms |y - y*|^e:
   y* = 8.10308: kernel point y, grid end 8.10308, support r > y; e = 1/2, 3/2, 5/2, 7/2, 9/2, 11/2; warning: no family declared
-plan time 0.411 s: sites 0.135 s, weights and C 0.235 s, T 0.0406 s
+plan time 0.0685 s: sites 0.0511 s, weights and C 0.00556 s, T 0.0119 s
 estimate_error: plans on every second and every fourth node, 254 kB
 ```
 
 `summary()` returns a text report of the plan: the kernel, the grid and the options, the backend, the memory of $T$ and
-$C$, the sites of the corrections and where their moments came from, the time of each part of the plan, the meeting
+$C$, the sites of the corrections and where their weights came from, the time of each part of the plan, the meeting
 points of the result, and the plans of `estimate_error` with their memory where they exist.
 
 ## Declarations

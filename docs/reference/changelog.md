@@ -12,7 +12,9 @@
 - `estimate_error` estimates the error and its order from the transform on every second and every fourth node, and
   `summary` reports the backend, the memory, the sites of the corrections, the meeting points and the plan times.
 - The moments of the built-in kernels that depend on no parameter ship with the package for their natural grids, and
-  other moments go to a cache on disk, in `$OPENCONV_CACHE_DIR` or the user cache folder.
+  other moments go to a cache on disk, in `$OPENCONV_CACHE_DIR` or the user cache folder. The weights solved from the
+  moments are kept as well: the package ships those of the built-ins, and other weights go to one file in the cache
+  folder that parallel processes share, so a plan whose weights an earlier run solved solves none.
 
 ### Kernels
 

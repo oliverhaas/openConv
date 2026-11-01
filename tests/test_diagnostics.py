@@ -16,7 +16,7 @@ from scipy import special
 import openconv as oc
 from openconv.kernels import Fitted
 from openconv.trapezoid import Sites
-from openconv.weights import cache, prefetch
+from openconv.weights import prefetch, stored
 
 UNIFORM = oc.grids.Uniform(h=1 / 32, n=97)  # from 0 to 3
 LOG = oc.grids.Log(r0=1e-3, h=1 / 16, n=129)  # from 1e-3 to 2.98
@@ -337,18 +337,30 @@ def test_summary_reports_the_plans_of_estimate_error(n, plans):
     assert f"estimate_error: {plans}" in conv.summary().splitlines()
 
 
-def test_summary_says_where_the_moments_came_from(tmp_path, monkeypatch, forget_moments):
-    def moments_line(conv):
-        return next(line for line in conv.summary().splitlines() if line.startswith("moments"))
+def weights_line(conv):
+    return next(line for line in conv.summary().splitlines() if line.startswith("weights:"))
 
+
+@pytest.mark.skipif(stored.PURE, reason="the Python reference solves every weight")
+def test_summary_says_where_the_weights_came_from(tmp_path, monkeypatch, forget_moments):
     monkeypatch.setenv("OPENCONV_CACHE_DIR", str(tmp_path))
     kernel = oc.kernels.gaussian(0.5)
-    assert moments_line(oc.Conv(kernel, UNIFORM)) == "moments of 2 problems: 2 shipped, 0 cached, 0 computed"
+    assert weights_line(oc.Conv(kernel, UNIFORM)) == "weights: 2 shipped, 0 cached, 0 computed"
     forget_moments()
-    monkeypatch.setattr(cache, "packaged", dict)
-    assert moments_line(oc.Conv(kernel, UNIFORM)) == "moments of 2 problems: 0 shipped, 0 cached, 2 computed"
+    monkeypatch.setattr(stored, "shipped", lambda: None)
+    assert weights_line(oc.Conv(kernel, UNIFORM)) == "weights: 0 shipped, 0 cached, 2 computed"
     forget_moments()
-    assert moments_line(oc.Conv(kernel, UNIFORM)) == "moments of 2 problems: 0 shipped, 2 cached, 0 computed"
+    assert weights_line(oc.Conv(kernel, UNIFORM)) == "weights: 0 shipped, 2 cached, 0 computed"
+
+
+@pytest.mark.skipif(stored.PURE, reason="the Python reference solves every weight")
+def test_summary_counts_the_mixed_weights_of_absorbers_as_computed(tmp_path, monkeypatch, forget_moments):
+    monkeypatch.setenv("OPENCONV_CACHE_DIR", str(tmp_path))
+    kernel, grid = oc.kernels.running_integral(), oc.grids.Uniform(h=0.025, n=41)
+    data = oc.Form(extra=[oc.power(-0.5, at=0.33)])
+    oc.Conv(kernel, grid, data=data)
+    forget_moments()
+    assert not weights_line(oc.Conv(kernel, grid, data=data)).endswith(" 0 computed")
 
 
 @pytest.mark.parametrize("name", ESTIMATES)

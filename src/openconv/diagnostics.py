@@ -18,7 +18,7 @@ from openconv.kernels.builtin import Builtin
 from openconv.kernels.fitted import Fitted, Panels, Piece
 from openconv.kernels.sampled import DEGREE, Bound, Sampled
 from openconv.trapezoid import DENOMINATOR
-from openconv.weights import cache, tables
+from openconv.weights import stored, tables
 
 if TYPE_CHECKING:
     from fractions import Fraction
@@ -218,12 +218,12 @@ class Report:
 
 
 def report(sites: Sites, timings: dict[str, float]) -> Report:
-    """The report of a plan: its sites by weight class, the origins of their moments, the timings of its steps, and
+    """The report of a plan: its sites by weight class, the origins of their weights, the timings of its steps, and
     where the result can turn singular."""
     classes: Counter[str] = Counter()
     for group in sites.groups.values():
         classes[weight_class(group)] += len(group)
-    origins = Counter(cache.origin(q.key) for q in sites.needed())
+    origins = Counter(stored.origin(key) for key in sites.records())
     return Report(dict(classes), dict(origins), timings, tuple(meetings.lines(sites)))
 
 
@@ -252,7 +252,7 @@ def summary(
     lines = [head, t, c, "sites by weight class (spec 9.3):"]
     lines += [f"  {name:<28}{report.classes.get(name, 0):>12,}" for name in CLASSES]
     found = ", ".join(f"{report.origins.get(o, 0):,} {o}" for o in ("shipped", "cached", "computed"))
-    lines.append(f"moments of {sum(report.origins.values()):,} problems: {found}")
+    lines.append(f"weights: {found}")
     lines += report.meetings
     steps = ", ".join(f"{step} {seconds:.3g} s" for step, seconds in report.timings.items())
     lines.append(f"plan time {sum(report.timings.values()):.3g} s: {steps}")

@@ -156,10 +156,9 @@ def test_rows_match_the_solved_weights_for_each_log_power(family, theta):
     ],
     ids=["rows", "logs", "solved", "far logs", "far logs at an end"],
 )
-@pytest.mark.usefixtures("forget_moments")
+@pytest.mark.usefixtures("nothing_shipped")
 def test_needed_lists_the_moments_weights_loads(problem, tmp_path, monkeypatch):
     monkeypatch.setenv("OPENCONV_CACHE_DIR", str(tmp_path))
-    monkeypatch.setattr(cache, "packaged", dict)
     prefetch(needed(problem))
 
     def fail(p):
@@ -203,10 +202,9 @@ def test_a_grid_end_after_far_complex_points_folds_their_series(problem):
         assert max(abs(a - b) for a, b in zip(got, direct, strict=True)) / max(abs(d) for d in direct) < 1e-20
 
 
-@pytest.mark.usefixtures("forget_moments")
+@pytest.mark.usefixtures("nothing_shipped")
 def test_a_grid_end_that_folds_needs_no_moments(tmp_path, monkeypatch):
     monkeypatch.setenv("OPENCONV_CACHE_DIR", str(tmp_path))
-    monkeypatch.setattr(cache, "packaged", dict)
 
     def fail(p):
         raise AssertionError(f"computed: {p}")

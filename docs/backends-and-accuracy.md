@@ -153,10 +153,13 @@ offsets from the nodes. So one set serves every grid with the same local problem
 - **Cached.** Other moments are computed at first use and written to `.npy` files in `$OPENCONV_CACHE_DIR`, or in
   `platformdirs.user_cache_dir("openconv")` if it is not set. Files are written atomically, so parallel processes share
   the cache. Deleting the directory clears it.
+- **Solved weights.** The weights solved from the moments are kept too. The package ships those of the built-ins, and
+  other weights go to one file, `core-1.bin`, in the same folder. Parallel processes append to it under a lock, and it
+  stops growing at 64 MiB, with one warning. A plan whose weights an earlier run solved solves none.
 
-`summary()` counts the local problems of the plan and where their moments came from, as in
-`moments of 67 problems: 1 shipped, 0 cached, 66 computed` for the declared plan above, which computes them in about
-half a minute. A later run reads them from the cache in milliseconds.
+`summary()` counts the weights that the plan reads and where they came from, as in
+`weights: 4 shipped, 0 cached, 33 computed` for the first run of the declared plan above. A later run reads them from
+the cache in milliseconds: `weights: 4 shipped, 33 cached, 0 computed`.
 
 ## Memory and threads
 

@@ -750,7 +750,7 @@ def test_order_0_is_the_plain_trapezoidal_sum():
     assert np.max(np.abs(apply(Sites(below, GRID, order=0).rule(), f) - expected)) < 1e-15
 
 
-@pytest.mark.usefixtures("forget_moments")
+@pytest.mark.usefixtures("nothing_shipped")
 @pytest.mark.parametrize(
     ("kernel", "options", "kinds"),
     [
@@ -768,7 +768,6 @@ def test_needed_lists_every_moment_rule_loads(monkeypatch, tmp_path, kernel, opt
     prefetch(needed()): an extra family adds the absorbers' later problems and those of their rows."""
     grid = grids.Uniform(h=0.025, n=41)  # the end 0 lies up to 39.5 steps from y: rows from 32 steps on
     monkeypatch.setenv("OPENCONV_CACHE_DIR", str(tmp_path))
-    monkeypatch.setattr(cache, "packaged", dict)
     sites = Sites(kernel, grid, **options)
     problems = sites.needed()
     assert {p.kind for p in problems} == kinds
@@ -781,12 +780,11 @@ def test_needed_lists_every_moment_rule_loads(monkeypatch, tmp_path, kernel, opt
     sites.rule()
 
 
-@pytest.mark.usefixtures("forget_moments")
+@pytest.mark.usefixtures("nothing_shipped")
 def test_rule_checks_value_before_it_computes_a_moment(monkeypatch, tmp_path):
     """With the memory, the files, the shipped moments and the rows emptied, terms that outgrow value fail before any
     moment is computed."""
     monkeypatch.setenv("OPENCONV_CACHE_DIR", str(tmp_path))
-    monkeypatch.setattr(cache, "packaged", dict)
 
     def fail(problem):
         raise AssertionError(f"computed before the check: {problem}")

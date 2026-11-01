@@ -7,9 +7,10 @@ from fractions import Fraction
 import numpy as np
 import pytest
 
+import openconv as oc
 from openconv._core.keys import MAX_KEY, encode, hash128
 from openconv._core.store import FILE, FORMAT, MAX_CORE_CACHE, MAX_DOUBLES, MAX_INTS, Store, write
-from openconv.weights import shipped
+from openconv.weights import shipped, stored, tables
 
 
 def test_encode_writes_tagged_little_endian_bytes():
@@ -295,3 +296,20 @@ def test_write_gives_the_same_bytes_for_records_in_any_order(tmp_path):
 def test_write_refuses_a_key_twice(tmp_path):
     with pytest.raises(ValueError, match="twice"):
         write(tmp_path / "a.bin", [record(1), record(1)])
+
+
+@pytest.mark.skipif(stored.PURE, reason="the Python reference solves every weight")
+def test_a_plan_after_another_solves_nothing(tmp_path, monkeypatch, forget_moments):
+    monkeypatch.setenv("OPENCONV_CACHE_DIR", str(tmp_path))
+    monkeypatch.setattr(stored, "shipped", lambda: None)
+    grid = oc.grids.Uniform(h=1 / 64, n=257, start=1 / 128)
+    f = np.exp(-(grid.r**2))
+    first = oc.Conv(oc.kernels.abel(), grid).execute(f)
+    forget_moments()
+
+    def fail(*args):
+        raise AssertionError(args)
+
+    monkeypatch.setattr(tables, "by_powers", fail)
+    monkeypatch.setattr(tables, "row_weights", fail)
+    assert np.array_equal(oc.Conv(oc.kernels.abel(), grid).execute(f), first)
