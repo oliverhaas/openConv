@@ -3,6 +3,7 @@
 from typing import TYPE_CHECKING, Any
 
 from openconv._core import Fallback
+from openconv._core.assemble import assemble
 from openconv._core.sites import analyse
 from openconv.grids import Uniform
 from openconv.kernels.fitted import Fitted
@@ -11,6 +12,9 @@ from openconv.trapezoid import DENOMINATOR, Sites, exact_shift
 from openconv.weights import stored
 
 if TYPE_CHECKING:
+    import numpy as np
+    from scipy import sparse
+
     from openconv import parity as mirrors
     from openconv.forms import Form
     from openconv.kernels.terms import Kernel
@@ -58,5 +62,20 @@ class CoreSites(Sites):
     def analyse(self) -> None:
         if self.limits:
             raise Fallback("limit rows")
-        self.analysis = analyse(self)
-        raise Fallback("the core assembles no plans yet")
+        analysis = analyse(self)
+        self.assembly = assemble(self, analysis)
+        self.analysis, self.count = analysis, analysis.count
+        self.nodes = [(int(i), int(j), int(term), share) for i, j, term, share in analysis.plain()]
+
+    def classes(self) -> dict[str, int]:
+        return dict(self.assembly.classes)
+
+    def origins(self) -> dict[str, int]:
+        return dict(self.assembly.origins)
+
+    def left_out(self) -> tuple[np.ndarray, np.ndarray]:
+        return self.assembly.weights, self.assembly.pairs
+
+    def corrections(self) -> sparse.csr_array:
+        found = self.assembly
+        return self.with_plain(self.plain(), [found.rows], [found.cols], [found.values])

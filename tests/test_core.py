@@ -1,7 +1,11 @@
+import itertools
+from concurrent.futures import ThreadPoolExecutor
+
 import numpy as np
 import pytest
 
 import openconv as oc
+from openconv import core
 from openconv._core import Fallback
 from openconv._core.keys import encode
 from openconv._core.sites import analyse
@@ -107,3 +111,113 @@ def test_the_core_leaves_an_exponent_past_int64_to_python():
 def test_the_core_leaves_a_point_off_the_lattice_to_python():
     with pytest.raises(Fallback, match="off the lattice"):
         analyse(Sites(K.abel(), U(h=1 / 64, n=60, start=0.3 / 64), order=6))
+
+
+SLOW = [
+    pytest.param(name, order, start, theta, n, id=f"{name}-k{order}-s{start}-t{theta}-n{n}", marks=pytest.mark.slow)
+    for name in KERNELS
+    for start in (0, 0.5)
+    for theta in (0.0, 0.5)
+    for order, n in [*((k, m) for k in range(1, 20) for m in (k + 2, k + 9, 300)), (1, 3000), (6, 3000), (19, 3000)]
+]
+EXPECTED_FALLBACKS: dict[str, str] = {}
+
+
+def python_rule(*args, **options):
+    try:
+        return Sites(*args, **options).rule()
+    except ValueError:
+        return None
+
+
+def same_matrix(a, b):
+    assert a.shape == b.shape
+    np.testing.assert_array_equal(a.indptr, b.indptr)
+    np.testing.assert_array_equal(a.indices, b.indices)
+    largest = np.repeat(
+        [np.abs(b.data[s:e]).max(initial=0) for s, e in itertools.pairwise(b.indptr)],
+        np.diff(b.indptr),
+    )
+    assert np.all(np.abs(a.data - b.data) <= 1e-12 * largest)
+
+
+def agree(core_rule, python):
+    same_matrix(core_rule.corrections, python.corrections)
+    for x, y in zip(core_rule.points.left_out, python.points.left_out, strict=True):
+        np.testing.assert_array_equal(x, y)
+    np.testing.assert_allclose(core_rule.points.weights, python.points.weights, rtol=1e-12, atol=0)
+    assert (core_rule.void, core_rule.zeros) == (python.void, python.zeros)
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+@pytest.mark.parametrize(("name", "order", "start", "theta", "n"), FAST + SLOW)
+def test_the_core_plans_agree_with_the_python_plans(request, name, order, start, theta, n):  # noqa: PLR0913, PLR0917
+    args, options = (KERNELS[name](), U(h=1 / 64, n=n, start=start / 64)), {"order": order, "theta": theta}
+    python = python_rule(*args, **options)
+    if python is None:
+        with pytest.raises(Fallback):
+            core.CoreSites(*args, **options)
+        return
+    try:
+        found = core.CoreSites(*args, **options)
+    except Fallback as err:
+        assert EXPECTED_FALLBACKS.get(request.node.callspec.id) == str(err)  # noqa: PT017
+        return
+    agree(found.rule(), python)
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+def test_summary_names_the_core_for_a_plan_of_the_slice():
+    assert planner(oc.Conv(K.abel(), GRID, order=6, output_shift=0.5)) == "planner: core"
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+def test_a_store_miss_hands_the_plan_to_python_and_the_next_one_to_the_core(tmp_path, monkeypatch):
+    monkeypatch.setenv("OPENCONV_CACHE_DIR", str(tmp_path))
+    monkeypatch.setattr(stored, "shipped", lambda: None)
+    first = oc.Conv(K.abel(), GRID, order=7)
+    second = oc.Conv(K.abel(), GRID, order=7)
+    assert (planner(first), planner(second)) == ("planner: Python (a record the store lacks)", "planner: core")
+    same_matrix(second._corrections, first._corrections)  # noqa: SLF001
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+def test_threads_plan_in_the_core_alike():
+    def plan(name):
+        return core.CoreSites(KERNELS[name](), GRID, order=6, theta=0.5).rule()
+
+    with ThreadPoolExecutor(4) as pool:
+        rules = list(pool.map(plan, ["12", "13", "12", "13"] * 4))
+    for rule, alone in zip(rules, map(plan, ["12", "13"] * 8), strict=True):
+        agree(rule, alone)
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+def test_a_user_kernel_in_the_slice_plans_in_the_core():
+    kernel = oc.Kernel(oc.Term(lambda _y, r: 1 + r * r, oc.power(-0.5, at=lambda y: y)), support="r > y")
+    oc.Conv(kernel, GRID, order=6)
+    assert planner(oc.Conv(kernel, GRID, order=6)) == "planner: core"
+    agree(core.CoreSites(kernel, GRID, order=6).rule(), Sites(kernel, GRID, order=6).rule())
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+@pytest.mark.filterwarnings("ignore:the accuracy tests of")
+@pytest.mark.parametrize(
+    ("kernel", "grid", "reason"),
+    [
+        (
+            lambda: oc.Kernel(oc.Term(1.0, oc.power(-0.5, at=lambda y: y), oc.power(1e-5, at=0)), support="r > y"),
+            GRID,
+            "a number past int64",
+        ),
+        (K.abel, U(h=1 / 64, n=60, start=0.3 / 64), "a point off the lattice"),
+    ],
+)
+def test_the_python_planner_takes_what_the_core_cannot_hold(kernel, grid, reason):
+    assert planner(oc.Conv(kernel(), grid, order=6)) == f"planner: Python ({reason})"
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+def test_a_divergent_plan_raises_the_python_planners_error():
+    with pytest.raises(ValueError, match="diverges"):
+        oc.Conv(K.abel_inverse_kernel(), U(h=1 / 64, n=60), order=6)

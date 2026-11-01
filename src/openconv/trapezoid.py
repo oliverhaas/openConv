@@ -1487,7 +1487,7 @@ class Sites:
 
     def corrections(self) -> sparse.csr_array:
         """C: the weights of every site, the plain rule at the left-out nodes of C and the limit rows."""
-        grid, h, n = self.grid, self.grid.h, self.grid.n
+        h = self.grid.h
         plain = self.plain()
         chunks = [(group, chunk) for group in self.groups.values() for chunk in group.chunks()]
         if self.kernel.value is not None:  # before the weights, which a rejected plan would compute in vain
@@ -1516,6 +1516,17 @@ class Sites:
             vals.append(v.ravel())
         if self.loud:
             self.messages.append(loudest(self.loud))
+        return self.with_plain(plain, rows, cols, vals)
+
+    def with_plain(
+        self,
+        plain: list[tuple[Term | None, tuple[np.ndarray, np.ndarray, np.ndarray]]],
+        rows: list[np.ndarray],
+        cols: list[np.ndarray],
+        vals: list[np.ndarray],
+    ) -> sparse.csr_array:
+        """C from the entries of the sites and the plain rule at the left-out nodes, which follow them."""
+        grid = self.grid
         for term, (i, j, share) in plain:
             y, r = self.y[i], grid.r[j]
             with np.errstate(divide="ignore", over="ignore", invalid="ignore"):
@@ -1527,11 +1538,11 @@ class Sites:
             rows.append(i)
             cols.append(j)
             with np.errstate(over="ignore"):
-                vals.append(h * share * v)
+                vals.append(grid.h * share * v)
         return self.finite(
             sparse.coo_array(
                 (np.concatenate(vals), (np.concatenate(rows), np.concatenate(cols))),
-                shape=(len(self.y), n),
+                shape=(len(self.y), grid.n),
             ).tocsr(),
         )
 
