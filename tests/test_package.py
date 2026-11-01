@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 import openconv
-from openconv.weights import problem
+from openconv.weights import problem, stored
 
 ROOT = Path(__file__).parents[1]
 BLOCK = re.compile(r"^```(python|text)\n(.*?)^```$", flags=re.MULTILINE | re.DOTALL)
@@ -97,13 +97,14 @@ def test_help_prints_the_default_eps_as_a_number():
 def test_page_code_prints_what_the_page_quotes(page, tmp_path, monkeypatch, capsys):
     """The code blocks of a page run in order, as one script. The numbers of the lines of output that give a largest
     error or estimate agree, in order, with the numbers of the paragraph after the block. Each line of a text block, but
-    the plan time, is a line of the output of the code block before it."""
+    the plan time, and in pure mode the origins of the weights, is a line of the output of the code block before it."""
     monkeypatch.chdir(tmp_path)
     text, namespace, output = page.read_text(), {}, []
     checked, stale = 0, []
     for kind, code, end in [(block[1], block[2], block.end()) for block in BLOCK.finditer(text)]:
         if kind == "text":
-            stale += [line for line in code.splitlines() if not line.startswith("plan time") and line not in output]
+            exempt = ("plan time", "weights:") if stored.PURE else ("plan time",)
+            stale += [line for line in code.splitlines() if not line.startswith(exempt) and line not in output]
             continue
         exec(compile(code, str(page), "exec"), namespace)  # noqa: S102
         output = capsys.readouterr().out.splitlines()
