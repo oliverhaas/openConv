@@ -116,6 +116,16 @@ def test_a_store_reads_a_file_that_shrank_again_from_its_start(tmp_path):
     assert found(first, record(9)[0])[0] == record(9)[1]
 
 
+def test_a_file_written_again_under_the_same_inode_keeps_the_records_of_others(tmp_path):
+    first = Store(None, tmp_path)
+    put(first, [record(i) for i in range(3)])
+    (tmp_path / FILE).write_bytes(b"")
+    put(Store(None, tmp_path), [record(i, 9) for i in range(10, 20)])
+    first.put(*record(30))
+    store = Store(None, tmp_path)
+    assert all(store.get(record(i)[0]) is not None for i in [*range(10, 20), 30])
+
+
 def test_shipped_records_win_over_the_file_and_over_put(tmp_path):
     key, ints, doubles = record(1)
     write(tmp_path / "solved.bin", [(key, ints, doubles)])
@@ -228,6 +238,27 @@ def test_a_folder_that_is_not_writable_keeps_the_records_in_memory(tmp_path):
         put(store, [record(1), record(2)])
     assert len(caught) == 1
     assert found(store, record(2)[0])[0] == record(2)[1]
+
+
+def test_a_cache_file_that_is_a_link_is_not_written_through(tmp_path):
+    target = tmp_path / "target"
+    target.write_bytes(b"precious")
+    (tmp_path / "cache").mkdir()
+    (tmp_path / "cache" / FILE).symlink_to(target)
+    store = Store(None, tmp_path / "cache")
+    with pytest.warns(UserWarning, match="in memory only"):
+        store.put(*record(1))
+    assert target.read_bytes() == b"precious"
+    assert found(store, record(1)[0])[0] == record(1)[1]
+
+
+def test_the_cache_file_follows_the_umask(tmp_path):
+    old = os.umask(0o002)
+    try:
+        Store(None, tmp_path).put(*record(1))
+    finally:
+        os.umask(old)
+    assert (tmp_path / FILE).stat().st_mode & 0o777 == 0o664
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root writes read-only files")

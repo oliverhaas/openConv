@@ -135,7 +135,6 @@ def test_plans_of_the_slice_need_only_shipped_weights(kernel, start):
     assert {key and store.origin(key) for key in sites.records()} == {"shipped"}
 
 
-@pytest.mark.slow
 def test_the_shipped_weights_are_those_solved_afresh():
     store = Store(stored.shipped(), None)
     for key, work in solved.table().items():

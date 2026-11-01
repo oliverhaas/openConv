@@ -10,6 +10,7 @@ from openconv._core.murmur cimport murmur3_128
 import fcntl
 import operator
 import os
+import stat
 import struct
 import warnings
 from pathlib import Path
@@ -100,8 +101,8 @@ cdef class Store:
     cdef size_t used, size
     cdef entry_t *table
     cdef size_t capacity, count
-    cdef object folder, path, ident
-    cdef Py_ssize_t offset, limit, memory
+    cdef object folder, path, ident, head
+    cdef Py_ssize_t offset, limit, memory, last, tail
     cdef bint memory_only, warned_file, warned_memory
 
     def __cinit__(self):
@@ -203,6 +204,7 @@ cdef class Store:
         cdef uint64_t stored
         cdef uint64_t out[2]
         cdef uint8_t *record
+        self.tail = -1
         while True:
             size = record_size(p + at, n - at)
             if size == 0:
@@ -217,6 +219,7 @@ cdef class Store:
             put64(record + 16, stored)
             if out[0] != stored:
                 break
+            self.tail = at
             if self.slot(record + FIXED, le32(record + 4)) < 0:
                 if self.index(self.used, origin) < 0:
                     raise MemoryError
@@ -246,8 +249,12 @@ cdef class Store:
     cdef sync(self, int fd, bint writing):
         """Index what the file gained since the last read; when writing, renew a bad header and cut an invalid tail."""
         status = os.fstat(fd)
+        if not stat.S_ISREG(status.st_mode):
+            raise OSError(f"{self.path} is not a regular file")
         size, ident = status.st_size, (status.st_dev, status.st_ino)
-        if ident != self.ident or size < self.offset:
+        # a file deleted and written again can come back under the same inode: the last record read tells them apart
+        stale = ident != self.ident or size < self.offset
+        if stale or self.offset > 0 and os.pread(fd, len(self.head), self.last) != self.head:
             self.ident, self.offset = ident, 0
         if self.offset == 0:
             if size < HEAD or os.pread(fd, HEAD, 0) != HEADER:
@@ -256,15 +263,19 @@ cdef class Store:
                 os.ftruncate(fd, 0)
                 os.pwrite(fd, HEADER, 0)
                 size = HEAD
-            self.offset = HEAD
+            self.offset, self.last, self.head = HEAD, 0, HEADER
         if size > self.offset:
-            self.offset += self.take(os.pread(fd, size - self.offset, self.offset), 0, CACHED)
+            data = os.pread(fd, size - self.offset, self.offset)
+            taken = self.take(data, 0, CACHED)
+            if self.tail >= 0:
+                self.last, self.head = self.offset + self.tail, data[self.tail : self.tail + FIXED]
+            self.offset += taken
             if writing and self.offset < size:
                 os.ftruncate(fd, self.offset)
 
     cdef refresh(self):
         try:
-            fd = os.open(self.path, os.O_RDONLY)
+            fd = os.open(self.path, os.O_RDONLY | os.O_NOFOLLOW)
         except OSError:
             return
         try:
@@ -277,7 +288,7 @@ cdef class Store:
     cdef write_file(self, bytes key, bytes record, list messages):
         """Append record under the file's lock unless another process did or the file reached its limit."""
         os.makedirs(self.folder, exist_ok=True)
-        fd = os.open(self.path, os.O_RDWR | os.O_CREAT, 0o644)
+        fd = os.open(self.path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o666)  # the umask sets the mode; no links
         try:
             fcntl.flock(fd, fcntl.LOCK_EX)
             self.sync(fd, True)
@@ -293,6 +304,7 @@ cdef class Store:
                 return
             if os.pwrite(fd, record, self.offset) != len(record):
                 raise OSError(f"a short write at byte {self.offset:,}")
+            self.last, self.head = self.offset, record[:FIXED]
             self.offset += len(record)
             self.keep(record)
         finally:
