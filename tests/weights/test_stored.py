@@ -1,8 +1,14 @@
+import os
+import subprocess
+import sys
+from concurrent.futures import ThreadPoolExecutor
 from fractions import Fraction
 
+import numpy as np
 import pytest
 
 from openconv._core.keys import MAX_KEY, encode, hash128
+from openconv._core.store import FILE, FORMAT, MAX_CORE_CACHE, MAX_DOUBLES, MAX_INTS, Store, write
 from openconv.weights import shipped
 
 
@@ -51,3 +57,241 @@ def test_hash128_is_murmur3_x64_128_by_the_smhasher_verification():
 def test_the_canons_of_the_shipped_problems_encode_apart():
     canons = {q.canon() for q in shipped.problems().values()}
     assert len({encode(c) for c in canons}) == len(canons)
+
+
+def record(i, n=3):
+    return f"key{i}".encode(), (i, -i), np.arange(n) + i / 7
+
+
+def size(key, ints, doubles):
+    return 24 + 8 * -(-len(key) // 8) + 8 * (len(ints) + len(doubles))
+
+
+def found(store, key):
+    values = store.get(key)
+    assert values is not None
+    return values
+
+
+def put(store, records):
+    for r in records:
+        store.put(*r)
+
+
+def test_a_record_put_is_found_with_its_values_and_origin(tmp_path):
+    store = Store(None, tmp_path)
+    key, ints, doubles = record(1)
+    assert store.get(key) is None
+    store.put(key, ints, doubles)
+    values = found(store, key)
+    assert values[0] == ints
+    assert np.array_equal(values[1], doubles)
+    assert store.origin(key) == "computed"
+    assert store.origin(b"other") is None
+
+
+def test_a_fresh_store_reads_the_records_of_the_file_as_cached(tmp_path):
+    Store(None, tmp_path).put(*record(1))
+    store = Store(None, tmp_path)
+    key, ints, _ = record(1)
+    assert found(store, key)[0] == ints
+    assert store.origin(key) == "cached"
+
+
+def test_a_store_finds_a_record_that_another_store_appended(tmp_path):
+    reader, writer = Store(None, tmp_path), Store(None, tmp_path)
+    key, ints, _ = record(1)
+    assert reader.get(key) is None
+    writer.put(*record(1))
+    assert found(reader, key)[0] == ints
+    assert reader.origin(key) == "cached"
+
+
+def test_a_store_reads_a_file_that_shrank_again_from_its_start(tmp_path):
+    first = Store(None, tmp_path)
+    put(first, [record(i) for i in range(3)])
+    (tmp_path / FILE).unlink()
+    Store(None, tmp_path).put(*record(9))
+    assert found(first, record(9)[0])[0] == record(9)[1]
+
+
+def test_shipped_records_win_over_the_file_and_over_put(tmp_path):
+    key, ints, doubles = record(1)
+    write(tmp_path / "solved.bin", [(key, ints, doubles)])
+    Store(None, tmp_path / "cache").put(key, (0,), np.zeros(2))
+    store = Store(tmp_path / "solved.bin", tmp_path / "cache")
+    store.put(key, (9,), np.ones(2))
+    assert found(store, key)[0] == ints
+    assert store.origin(key) == "shipped"
+
+
+def test_a_torn_record_is_a_miss_and_the_next_put_cuts_it_off(tmp_path):
+    records = [record(i) for i in range(3)]
+    put(Store(None, tmp_path), records)
+    path = tmp_path / FILE
+    os.truncate(path, path.stat().st_size - 5)
+    store = Store(None, tmp_path)
+    assert store.get(records[2][0]) is None
+    assert store.get(records[1][0]) is not None
+    store.put(*record(3))
+    assert path.stat().st_size == 16 + sum(size(*r) for r in [*records[:2], record(3)])
+
+
+@pytest.mark.parametrize("damaged", [1, 2])
+def test_a_wrong_checksum_ends_what_a_store_reads(tmp_path, damaged):
+    records = [record(i) for i in range(3)]
+    put(Store(None, tmp_path), records)
+    path = tmp_path / FILE
+    data = bytearray(path.read_bytes())
+    data[16 + sum(size(*r) for r in records[: damaged + 1]) - 1] ^= 1
+    path.write_bytes(data)
+    store = Store(None, tmp_path)
+    assert [store.get(r[0]) is not None for r in records] == [i < damaged for i in range(3)]
+
+
+def test_a_file_with_a_wrong_header_starts_again(tmp_path):
+    (tmp_path / FILE).write_bytes(b"not a cache file of openconv")
+    store = Store(None, tmp_path)
+    assert store.get(record(1)[0]) is None
+    store.put(*record(1))
+    assert (tmp_path / FILE).stat().st_size == 16 + size(*record(1))
+
+
+def test_processes_that_write_at_once_write_each_record_once(tmp_path):
+    code = """
+import sys, time
+from pathlib import Path
+import numpy as np
+from openconv._core.store import Store
+folder, w = Path(sys.argv[1]), sys.argv[2]
+store = Store(None, folder / "cache")
+while not (folder / "go").exists():
+    time.sleep(0.001)
+for i in range(200):
+    store.put(b"shared%d" % i, (i,), np.full(3, i / 7))
+    store.put(b"own%s-%d" % (w.encode(), i), (i,), np.full(5, i / 7))
+"""
+    writers = [subprocess.Popen([sys.executable, "-c", code, str(tmp_path), str(w)]) for w in range(4)]  # noqa: S603
+    (tmp_path / "go").touch()
+    assert [p.wait(timeout=300) for p in writers] == [0] * 4
+    store = Store(None, tmp_path / "cache")
+    assert all(found(store, b"own3-%d" % i)[0] == (i,) for i in range(200))
+    shared = sum(size(b"shared%d" % i, (i,), range(3)) for i in range(200))
+    own = sum(size(b"own%d-%d" % (w, i), (i,), range(5)) for w in range(4) for i in range(200))
+    assert (tmp_path / "cache" / FILE).stat().st_size == 16 + shared + own
+
+
+def test_threads_share_a_store(tmp_path):
+    store = Store(None, tmp_path)
+
+    def work(t):
+        mine = [record(100 * t + i) for i in range(50)]
+        for i, r in enumerate(mine):
+            store.put(*r)
+            store.put(*record(1000 + i % 10))
+        return all(found(store, r[0])[0] == r[1] for r in mine)
+
+    with ThreadPoolExecutor(8) as pool:
+        assert all(pool.map(work, range(8)))
+    every = [record(100 * t + i) for t in range(8) for i in range(50)] + [record(1000 + i) for i in range(10)]
+    assert (tmp_path / FILE).stat().st_size == 16 + sum(size(*r) for r in every)
+
+
+def test_the_file_stops_at_its_limit_with_one_warning(tmp_path):
+    records = [record(i) for i in range(4)]
+    store = Store(None, tmp_path, limit=16 + 2 * size(*records[0]))
+    put(store, records[:2])
+    with pytest.warns(UserWarning, match="reached its limit") as caught:
+        put(store, records[2:])
+    assert len(caught) == 1
+    assert store.get(records[3][0]) is None
+    assert (tmp_path / FILE).stat().st_size == 16 + 2 * size(*records[0])
+
+
+def test_a_store_without_a_folder_stops_at_its_limit_with_one_warning():
+    records = [record(i) for i in range(4)]
+    store = Store(None, None, limit=2 * size(*records[0]))
+    put(store, records[:2])
+    with pytest.warns(UserWarning, match="no more solved weights in memory") as caught:
+        put(store, records[2:])
+    assert len(caught) == 1
+    assert store.get(records[1][0]) is not None
+    assert store.get(records[2][0]) is None
+
+
+def test_a_folder_that_is_not_writable_keeps_the_records_in_memory(tmp_path):
+    folder = tmp_path / "file"
+    folder.write_text("")
+    store = Store(None, folder)
+    with pytest.warns(UserWarning, match="in memory only") as caught:
+        put(store, [record(1), record(2)])
+    assert len(caught) == 1
+    assert found(store, record(2)[0])[0] == record(2)[1]
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root writes read-only files")
+def test_a_read_only_cache_file_still_gives_its_records(tmp_path):
+    Store(None, tmp_path).put(*record(1))
+    (tmp_path / FILE).chmod(0o444)
+    store = Store(None, tmp_path)
+    assert found(store, record(1)[0])[0] == record(1)[1]
+    assert store.origin(record(1)[0]) == "cached"
+    with pytest.warns(UserWarning, match="in memory only"):
+        store.put(*record(2))
+    assert found(store, record(2)[0])[0] == record(2)[1]
+
+
+DAMAGE = {
+    "missing": lambda path: path.unlink(),
+    "truncated": lambda path: path.write_bytes(path.read_bytes()[:-5]),
+    "flipped": lambda path: path.write_bytes(path.read_bytes()[:-1] + bytes([path.read_bytes()[-1] ^ 1])),
+    "format": lambda path: path.write_bytes(
+        path.read_bytes()[:8] + (FORMAT + 1).to_bytes(4, "little") + path.read_bytes()[12:],
+    ),
+}
+
+
+@pytest.mark.parametrize("damage", DAMAGE.values(), ids=DAMAGE.keys())
+def test_a_damaged_shipped_table_warns_and_is_not_used(tmp_path, damage):
+    path = tmp_path / "solved.bin"
+    write(path, [record(i) for i in range(3)])
+    damage(path)
+    with pytest.warns(UserWarning, match="solves the weights it ships"):
+        store = Store(path, None)
+    assert len(store) == 0
+
+
+@pytest.mark.parametrize(
+    ("key", "ints", "doubles"),
+    [
+        (b"", (), np.zeros(1)),
+        (b"k" * (MAX_KEY + 1), (), np.zeros(1)),
+        (b"k", (0,) * (MAX_INTS + 1), np.zeros(1)),
+        (b"k", (), np.zeros(MAX_DOUBLES + 1)),
+    ],
+    ids=["empty key", "long key", "ints", "doubles"],
+)
+def test_put_refuses_records_past_the_limits(key, ints, doubles):
+    with pytest.raises(ValueError, match=r"empty|MAX_KEY|MAX_INTS|MAX_DOUBLES"):
+        Store(None, None).put(key, ints, doubles)
+
+
+@pytest.mark.parametrize("limit", [0, MAX_CORE_CACHE + 1])
+def test_a_store_refuses_a_limit_past_max_core_cache(limit):
+    with pytest.raises(ValueError, match="MAX_CORE_CACHE"):
+        Store(None, None, limit=limit)
+
+
+def test_write_gives_the_same_bytes_for_records_in_any_order(tmp_path):
+    records = [record(i) for i in range(5)]
+    write(tmp_path / "a.bin", records)
+    write(tmp_path / "b.bin", records[::-1])
+    assert (tmp_path / "a.bin").read_bytes() == (tmp_path / "b.bin").read_bytes()
+    store = Store(tmp_path / "a.bin", None)
+    assert len(store) == 5
+    assert {store.origin(r[0]) for r in records} == {"shipped"}
+
+
+def test_write_refuses_a_key_twice(tmp_path):
+    with pytest.raises(ValueError, match="twice"):
+        write(tmp_path / "a.bin", [record(1), record(1)])

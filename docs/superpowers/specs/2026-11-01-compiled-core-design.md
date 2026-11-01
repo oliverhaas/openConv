@@ -74,7 +74,7 @@ The core encodes each local problem canonically as bytes and hashes it to 128 bi
 
 1. the table of the process;
 2. the shipped core table: the solved weights of the problems in `shipped.npz` (order 6, offsets $\theta = 0$ and 1/2 in the sense of core spec Section 9.5) that plans of the slice need, and the rows in $1/n$ of their families, built by `python -m openconv.weights.shipped` and committed as package data;
-3. the core cache file in `$OPENCONV_CACHE_DIR` (or the user cache directory), memory-mapped;
+3. the core cache file in `$OPENCONV_CACHE_DIR` (or the user cache directory), read with `pread` into the store's memory, so that a file another process truncates gives a short read, never a fault;
 4. the Python path of M7a: the Problem object, its moments from memory, `shipped.npz` or the `.npy` files, and the solve. The core then writes the weights into the core cache file.
 
 The core cache stores solved weights, keyed by the problem, the order, the stencil and the offset, so a fresh process does no solves. It is one file per format version. Records carry a checksum. Parallel processes share it: writers append under a file lock, readers see only committed records, and a torn write never gives a hit. It stops growing at `MAX_CORE_CACHE` bytes, with one warning. The `.npy` moment files stay for the Python path.
@@ -148,7 +148,7 @@ Calls in this document that the author has not seen yet:
 - The limit of goals 1 and 2 is 3, the top of the author's "2-3", at order 6 and $n = 2000$ and $10^4$, for the first plan of a fresh process and for later plans.
 - The timed plans are kernel 12 at shift 0 and 1/2 and kernel 13 at shift 1/2; kernel 13 at shift 0 raises in openConv by the core spec.
 - The slice leaves out difference kernels, principal values and jumps, so the C FMM of M7b needs neither shared operators nor rates of their own. Kernels 7 and 8, power laws too, wait for M7c.
-- The core cache stores solved weights in one memory-mapped file, in addition to the moments of the Python path.
+- The core cache stores solved weights in one file read with `pread`, in addition to the moments of the Python path.
 - The slice's built-ins ship their solved weights at order 6.
 - Built-in kernels get C implementations of their formulas.
 - No FLINT or other new C library in M7b; the cold path in C is M7e.
