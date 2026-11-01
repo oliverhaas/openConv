@@ -47,10 +47,10 @@ Repository = "https://github.com/oliverhaas/openConv"
 crosscheck = ["openabel==0.7.0"]
 dev = [
   "pre-commit==4.7.0",
-  "pytest==9.1.1",
+  "pytest==9.2.0",
   "pytest-xdist==3.8.0",
-  "ruff==0.17.2",
-  "ty==0.0.91",
+  "ruff==0.17.3",
+  "ty==0.0.94",
 ]
 docs = ["mike==2.2.0", "mkdocs==1.6.1", "mkdocs-material==9.8.0"]
 # The example scripts, which tests/test_examples.py runs and skips without it.
@@ -80,7 +80,7 @@ where = ["src"]
 build = ["cp314-*", "cp314t-*"]
 skip = ["*-musllinux_*"]
 test-command = "python -m pytest -q -p no:cacheprovider {project}/tests/test_package.py {project}/tests/test_plan_digests.py {project}/tests/weights/test_shipped.py {project}/tests/weights/test_problem.py"
-test-requires = ["pytest==9.1.1"]
+test-requires = ["pytest==9.2.0"]
 
 [tool.cibuildwheel.linux]
 archs = ["x86_64"]
