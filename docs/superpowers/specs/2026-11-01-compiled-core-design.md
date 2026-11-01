@@ -1,0 +1,166 @@
+# Compiled core: design for M7b onward
+
+Date: 2026-11-01. Replaces the split of M7b to M7e in Sections 5.2 and 17 of `2026-09-28-openconv-core-design.md` (the core spec). M7a stays as merged (`51ecaaa`).
+
+## 1. Intent
+
+M7a compiled the local problems as cdef classes with Python fields and gained 10 to 15 %. The author's model of "Cython" is different, in their words: "a C data structure underneath, possibly initialized and owned by numpy, but just a thin python layer on top of the C or Cython core, using C libraries as well", and "I usually have numpy arrays handed into let's say a function like the convolver, but then inside literally everything is Cython." openAbel 0.7.0, the author's own package, is built that way: a C plan struct, kernels as `nogil` C functions, and plan, execute and destroy functions in Cython (`src/openabel/abel/base.pyx`, `fmm.pyx`, `trap.pyx` at tag `v0.7.0` in `~/phd/openAbel`).
+
+The target, in the author's words: "I want to stay close to openAbel for the abel transform, obviously. openConv is also allowed to cache corrections and so on, so we would like to minimize the initial plan as much as possible, but later plans with cached corrections should be almost the same (let's say within a factor of 2-3) of openAbel." The author added that the factor covers `execute` too.
+
+## 2. Where the time goes now
+
+Forward Abel transform (kernel 12), shift 1/2, order 6, default eps ($10\epsilon$ on both sides), master at `51ecaaa`, best of 3 in each of 3 interleaved rounds (2026-10-31, scripts `vs_openabel.py` and `stages.py` in the session scratchpad):
+
+| | openAbel 0.7.0, method 3 (FMM) | openConv, plan in memory | openConv, empty cache |
+|---|---|---|---|
+| plan, $n = 2000$ | 3.0 ms | 1.10 to 1.26 s | 1.46 s |
+| plan, $n = 10^4$ | 18 ms | 2.67 s | not run |
+| execute, $n = 2000$ | 0.09 ms | 0.30 to 0.46 ms (dense) | |
+| execute, $n = 10^4$ | 0.30 ms | 1.5 ms (FMM) | |
+
+The warm plan by stage: at $n = 2000$, sites 0.49 s, T 0.52 s (the dense matrix), weights and C 0.07 s, checks and report 0.015 s; at $n = 10^4$, sites 2.46 s, T 0.11 s (FMM), weights and C 0.09 s, checks and report 0.007 s. The first plan in a fresh process costs about 0.24 s more at $n = 200$, most of it in mpmath LU solves of the weights of the rows in $1/n$, which only the process memory keeps. openAbel ships its end corrections as tables (219 `.npy` files, 3.4 MB), so its plan is table reads and its FMM setup.
+
+The cache of moments is not where the time goes: the planner's own work is, in every output.
+
+## 3. Goals
+
+1. **Warm plans.** For the slice (Section 7), a plan with its corrections cached takes at most 3 times openAbel's plan (method 3, the same order, shift and eps), at $n = 2000$ and $10^4$, order 6, for kernel 12 (openAbel's mode $-1$) at shift 0 and 1/2 and kernel 13 (mode 2) at shift 1/2. Shift is openAbel's: the grid starts at shift times $h$ and `output_shift` is 0, as in `tests/test_openabel.py`. Kernel 13 at shift 0 is left out: openConv raises there, since the integral diverges at $y = 0$ (`tests/test_builtins_radial.py`), where openAbel's mode 2 takes a minimum-norm row. The limit holds for the first plan in a fresh process after `import openconv`, with the cache files from an earlier process, and for a later plan in the same process. Imports are not timed, on either side.
+2. **Execute.** For the same plans, `execute` takes at most 3 times openAbel's `execute`.
+3. **Cold plans as small as possible.** The plans of goal 1 meet goal 1 on a machine with an empty cache, from tables shipped with the package. Other cold plans are measured and reported; M7e reduces them.
+4. **The same plans.** Wherever the core plans, the exact parts of the plan (problem keys, sparsity of C, left-out pairs, void and zero nodes) equal those of the Python planner, and the floating parts agree within the tolerance of the plan digests (relative $10^{-12}$).
+
+## 4. Non-goals
+
+- New math. The rule, reach, sites, stencils, weights and errors stay as the core spec defines them.
+- Planning in parallel. The targets are for one thread, as openAbel's are (M7f can add threads).
+- Features outside the slice in M7b. Those plans keep the Python planner until their milestone.
+- A public API change. `Conv`, `execute`, `summary` and `estimate_error` keep their signatures.
+
+## 5. Anti-goals
+
+These make the work a failure even if the timings pass:
+
+- Python objects per output, site, factor or problem in the core's loops. This was M7a's mistake.
+- A plan from the core that differs in an exact part from the Python planner's plan.
+- Speed that holds only inside one process, with a fresh process paying the old cost.
+- A fallback to the Python planner that nobody can see. `summary()` names the planner that made the plan.
+- The FFT as a fast path (Section 11 of the core spec: comparison only).
+- A count or size without a `MAX_` limit and a clear error, by the author's rule of 2026-09-30.
+
+## 6. Architecture
+
+### 6.1 Layers
+
+Python keeps the API and the user's code: argument checks that read Python objects, the kernel and form declarations, the grids, and user kernels as vectorized callables. Everything else is the core, in Cython on C data: the analysis of the sites, the local problems as data, the weights from the caches, the assembly of C, the backends' plan and apply, and the report that `summary` reads.
+
+The planner hands the core numpy arrays and small descriptors, once per plan: the grid as start, step and count; the outputs; the positions of each declared point at every output, from one call of its callable on all outputs; the exponents, log powers and supports of each term. The core returns numpy arrays that it owns or that numpy owns: the CSR arrays of C, the points of T and the plan of the backend.
+
+### 6.2 Data
+
+A plan's data is C structs in flat arrays, numpy-owned or `malloc`'d and freed with the plan: sites as records (output, kind, node, offset, stencil start, group), factors as records (position, exponent, log power, kind), problems as canonical byte strings in one arena with offsets, and groups as index arrays. Offsets replace nested tuples. Loops over outputs, sites and factors run without the GIL and touch no Python object.
+
+### 6.3 Exact numbers
+
+Positions, offsets and exponents are int64 ratios with 128-bit intermediates, as `q_t` in `weights/_problem.pyx`. A ratio that leaves int64 stops the core, and the Python planner plans that whole plan with Fractions. The snapping of positions to ratios (core spec Section 10, step 6) runs in C on the float positions the planner hands in.
+
+### 6.4 Kernels
+
+Built-in kernels carry C implementations of their formulas (`nogil`, per element), which the core calls for the smooth part at stencil nodes and for the backend. User kernels stay Python callables, called on whole arrays: once per term for all stencil nodes of a chunk of sites, and once per batch of point pairs in the backend setup. Their results agree with the built-ins' NumPy formulas within the digest tolerance.
+
+### 6.5 Weights and caches
+
+The core encodes each local problem canonically as bytes and hashes it to 128 bits. A lookup compares the bytes as well, so a hash collision can never give wrong weights. It looks in this order:
+
+1. the table of the process;
+2. the shipped core table: the solved weights of the problems in `shipped.npz` (order 6, offsets $\theta = 0$ and 1/2 in the sense of core spec Section 9.5) that plans of the slice need, and the rows in $1/n$ of their families, built by `python -m openconv.weights.shipped` and committed as package data;
+3. the core cache file in `$OPENCONV_CACHE_DIR` (or the user cache directory), memory-mapped;
+4. the Python path of M7a: the Problem object, its moments from memory, `shipped.npz` or the `.npy` files, and the solve. The core then writes the weights into the core cache file.
+
+The core cache stores solved weights, keyed by the problem, the order, the stencil and the offset, so a fresh process does no solves. It is one file per format version. Records carry a checksum. Parallel processes share it: writers append under a file lock, readers see only committed records, and a torn write never gives a hit. It stops growing at `MAX_CORE_CACHE` bytes, with one warning. The `.npy` moment files stay for the Python path.
+
+### 6.6 T and the backends
+
+The core builds T's plan in C for the slice: the points and quadrature weights, and the FMM's tree, operators and near-field lists, with kernel values from the built-ins' C functions or from batched calls of user callables. openAbel's `fmm.pyx` is the model for the style; `backends/fmm.py` is the reference for the behavior (admissibility by the declared curves, left-out pairs, support, eps).
+
+The automatic choice compares cost with the core's backends: the dense matrix only where building and applying it is cheaper than the C FMM. The limit for core plans comes from measurement. Plans of the Python planner keep `DENSE_LIMIT = 2000` and the NumPy backends.
+
+### 6.7 Execute
+
+`execute` hands one array to the core, which applies C and T in C (the FMM's matrix products through `scipy.linalg.cython_blas`) and returns the result. The parity, mirror, void and zero handling of `execute` moves along with the features that need it.
+
+### 6.8 Fallback
+
+A plan goes to the core when it lies in the slice; any other plan goes whole to the Python planner. Mixing the two planners within one plan is not allowed. If the core meets something it cannot express (a ratio out of int64, a case outside the slice), it hands the whole plan to the Python planner. `OPENCONV_PURE=1` makes every plan Python, as it makes every problem Python since M7a. The Python planner stays as the reference: tests compare the core against it.
+
+### 6.9 Errors and warnings
+
+Where the Python planner raises or warns, the core hands the plan to the Python planner, which raises or warns with its own message. So messages stay one implementation. Warnings that every plan of the slice checks (core spec Section 13) are computed in the core only if a measurement shows that the Python check misses the budget.
+
+### 6.10 Threads
+
+The core's modules are free-threading compatible. Its loops release the GIL, so M7f can run outputs in parallel without a redesign. The process table of weights is safe under concurrent plans.
+
+## 7. The slice (M7b)
+
+A plan lies in the slice when all of these hold:
+
+- the grid is Uniform and the output shift is a ratio the core snaps (core spec Section 10);
+- every declared point is real, and its position is an affine function of $y$ with ratio coefficients in grid units, as the points $y$, $-y$ and $0$ of kernels 12 and 13;
+- every factor is a power without logs, with no kink that the plan keeps in $u$ (core spec Section 9.1), no principal value and no jump;
+- the supports are half-lines or intervals with real ends, as `r > y`;
+- the kernel is not a function of $y - r$, so T has no Toeplitz form and no shared operators, and its FMM pairs need no rates of their own (core spec Section 11);
+- no parity, no data form, no result form, no extra families, no limit rows;
+- the kernel is not `Fitted` or `Sampled`;
+- the backend is `auto`, `dense` or `fmm`.
+
+Kernels 12 and 13 at every order 1 to 19, on grids from 0 and from half a step, are in the slice. The difference kernels (1 and 4 to 11) are not: they need the FMM's shared operators and rates of their own, which come with M7c. The builder checks which other built-ins and test plans fall in the slice (kernels 14 to 16 are candidates, kernel 17 is out for its principal value) and records the list in the plan.
+
+## 8. Gates and measurement
+
+- **Plan digests.** `tests/test_plan_digests.py` passes with the core wherever its cases lie in the slice, and the test states which cases those are.
+- **Agreement.** A test runs a matrix of slice plans through both planners (kernels of the slice, orders 1 to 19, shifts 0 and 1/2, output shifts, $n$ from the smallest grid to a few thousand) and compares the exact parts for equality and the floats within relative $10^{-12}$. The plan hashes of the default suite in both modes agree in their exact parts, and the run reports how many plans the core took.
+- **Fallback.** Tests cover a ratio out of int64, a plan outside the slice and a plan that raises, each planned by the Python planner with its own result or message.
+- **Backends.** The C FMM agrees with the dense backend within the eps of the core spec's FMM tests, and its operators per pair stay within the memory of criterion 5 of the core spec. The openAbel cross-check (`tests/test_openabel.py`) passes unchanged.
+- **Cache.** Tests cover a torn record, two processes writing at once, a checksum mismatch and the size limit.
+- **Target.** A script in the repository times openAbel and openConv interleaved on a quiet machine (best of 3, three rounds, the protocol of Section 2) and prints the ratios of goals 1 to 3. M7b is done when every ratio of goals 1 and 2 is at most 3. The spec records the table, as it records M7a's times.
+
+## 9. Stages
+
+- **M7b, the slice.** The core's modules and data, exact numbers, the caches and the shipped core table, the analysis of the sites, the assembly of C, the C FMM and dense backends, the built-ins' C kernels and `execute`, with the gates of Section 8. M7b can take several plans; its done-when is the target.
+- **M7c, the rest of the real line on Uniform grids.** Difference kernels, with the FMM's shared operators and rates of their own; logs, kinks, principal values and jumps; data and result forms with their extra families and limit rows; parity.
+- **M7d, everything else.** Mapped grids and complex points, `Fitted` and `Sampled` kernels, and the FMM features of those plans (the interpolation of `Sampled` kernels). After M7d the core plans every plan, and the Python planner runs only under `OPENCONV_PURE=1` and in the tests.
+- **M7e, the cold path.** Moments and solves in C, with a C library such as FLINT/Arb if a measurement favors it over series in double-double, so that a first plan of a new kernel or order costs little. mpmath stays for the Python reference and for building the shipped tables.
+- **M7f, threads.** Outputs in parallel under free-threaded Python, if a measurement after M7e shows a need.
+
+## 10. Who decided what
+
+The author decided:
+
+- Python only for the API; everything behind it Cython on C data, C libraries allowed (2026-10-28).
+- The target: later plans with cached corrections within 2 to 3 times openAbel's; the first plan as small as possible (2026-10-28).
+- `execute` within the same factor (2026-11-01).
+- A vertical slice first, with a plan outside the slice going whole to the Python planner (2026-11-01).
+- The Python planner stays as the reference (2026-10-28).
+
+Calls in this document that the author has not seen yet:
+
+- The limit of goals 1 and 2 is 3, the top of the author's "2-3", at order 6 and $n = 2000$ and $10^4$, for the first plan of a fresh process and for later plans.
+- The timed plans are kernel 12 at shift 0 and 1/2 and kernel 13 at shift 1/2; kernel 13 at shift 0 raises in openConv by the core spec.
+- The slice leaves out difference kernels, principal values and jumps, so the C FMM of M7b needs neither shared operators nor rates of their own. Kernels 7 and 8, power laws too, wait for M7c.
+- The core cache stores solved weights in one memory-mapped file, in addition to the moments of the Python path.
+- The slice's built-ins ship their solved weights at order 6.
+- Built-in kernels get C implementations of their formulas.
+- No FLINT or other new C library in M7b; the cold path in C is M7e.
+- The dense limit is separate for core plans and comes from measurement.
+- Errors and warnings stay with the Python planner, which takes over the plan.
+- `summary()` names the planner.
+- One thread in M7b, with loops that release the GIL.
+
+## 11. Left to the builder
+
+- The struct layouts, the module names and split (for example under `src/openconv/_core/`), and which parts are `.pyx` and which plain C.
+- The hash function and the layout of the cache file and the shipped core table.
+- The FMM algorithm details in C, within the behavior of `backends/fmm.py`, and the dense limit for core plans.
+- How to split M7b into plans.
+- The changes to the core spec: Sections 5.1, 5.2, 9.5, 10 ("The planner runs in Python"), 11, 16 and 17, made in the first plan that needs each one.
