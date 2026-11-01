@@ -3,6 +3,7 @@
 from typing import TYPE_CHECKING, Any
 
 from openconv._core import Fallback
+from openconv._core.sites import analyse
 from openconv.grids import Uniform
 from openconv.kernels.fitted import Fitted
 from openconv.kernels.sampled import Bound, Sampled
@@ -55,4 +56,7 @@ class CoreSites(Sites):
     planner = "core"
 
     def analyse(self) -> None:
-        raise Fallback("the core analyses no sites yet")
+        if self.limits:
+            raise Fallback("limit rows")
+        self.analysis = analyse(self)
+        raise Fallback("the core assembles no plans yet")
