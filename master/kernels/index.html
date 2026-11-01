@@ -1,0 +1,2621 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="One-dimensional integral transforms of sampled data with singular kernels">
+      
+      
+      
+        <link rel="canonical" href="https://oliverhaas.github.io/openConv/master/kernels/">
+      
+      
+        <link rel="prev" href="../getting-started/">
+      
+      
+        <link rel="next" href="../grids/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.0">
+    
+    
+      
+        <title>The kernel catalogue - openConv</title>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="red" data-md-color-accent="red">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#the-kernel-catalogue" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+      <div data-md-color-scheme="default" data-md-component="outdated" hidden>
+        
+      </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href=".." title="openConv" class="md-header__button md-logo" aria-label="openConv" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            openConv
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              The kernel catalogue
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="red" data-md-color-accent="red"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a4 4 0 0 0-4 4 4 4 0 0 0 4 4 4 4 0 0 0 4-4 4 4 0 0 0-4-4m0 10a6 6 0 0 1-6-6 6 6 0 0 1 6-6 6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="red" data-md-color-accent="red"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 18c-.89 0-1.74-.2-2.5-.55C11.56 16.5 13 14.42 13 12s-1.44-4.5-3.5-5.45C10.26 6.2 11.11 6 12 6a6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/oliverhaas/openConv" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    oliverhaas/openConv
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href=".." title="openConv" class="md-nav__button md-logo" aria-label="openConv" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    openConv
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/oliverhaas/openConv" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    oliverhaas/openConv
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href=".." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Home
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../getting-started/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Getting started
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_3" id="__nav_3_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Guide
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Guide
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    The kernel catalogue
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    The kernel catalogue
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#grids-steps-and-moments" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Grids, steps and moments
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#1-gaussian" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        1. Gaussian
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#2-lorentzian" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2. Lorentzian
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#3-soft-coulomb" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3. Soft Coulomb
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#4-exponential" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        4. Exponential
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#5-causal-exponential" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        5. Causal exponential
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#6-running-integral" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        6. Running integral
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#7-riesz" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        7. Riesz
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#8-riemann-liouville" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        8. Riemann-Liouville
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#9-logarithm" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        9. Logarithm
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#10-hilbert" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        10. Hilbert
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#11-finite-hilbert" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        11. Finite Hilbert
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#12-abel" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        12. Abel
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#13-inverse-abel-kernel" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        13. Inverse Abel kernel
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#14-cormack" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        14. Cormack
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#15-erdelyi-kober" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        15. Erdélyi-Kober
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#16-stieltjes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        16. Stieltjes
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#17-kramers-kronig" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        17. Kramers-Kronig
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#18-multipole" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        18. Multipole
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#19-screened-multipole" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        19. Screened multipole
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#20-thin-disc" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        20. Thin disc
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../grids/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Grids
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../declaring-kernels/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Declaring kernels
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../forms-and-chains/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Forms and chains
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../backends-and-accuracy/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Backends and accuracy
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../math/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    The math
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Examples
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Examples
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../examples/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Examples
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../examples/example001/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    example001_gaussian
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../examples/example002/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    example002_lorentzian
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../examples/example003/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    example003_soft_coulomb
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../examples/example004/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    example004_exponential
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../examples/example005/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    example005_causal_exponential
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../examples/example006/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    example006_running_integral
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../examples/example007/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    example007_riesz
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../examples/example008/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    example008_riemann_liouville
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../examples/example009/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    example009_logarithmic
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../examples/example010/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    example010_hilbert
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../examples/example011/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    example011_finite_hilbert
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../examples/example012/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    example012_abel
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../examples/example013/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    example013_abel_inverse_kernel
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../examples/example014/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    example014_cormack
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../examples/example015/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    example015_erdelyi_kober
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../examples/example016/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    example016_stieltjes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../examples/example017/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    example017_kramers_kronig
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../examples/example018/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    example018_multipole
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../examples/example019/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    example019_screened_multipole
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../examples/example020/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    example020_thin_disc
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../examples/example101/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    example101_declared_kernel
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../examples/example102/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    example102_fitted_black_box
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../examples/example103/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    example103_mixed_grids
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../examples/example104/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    example104_parity
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../examples/example105/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    example105_backends
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../examples/example106/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    example106_error_estimate
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../examples/example201/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    example201_plane_convolution
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../examples/example202/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    example202_screened_hydrogen
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_5" >
+        
+          
+          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Reference
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Reference
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/api/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    API reference
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/changelog/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Changelog
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#grids-steps-and-moments" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Grids, steps and moments
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#1-gaussian" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        1. Gaussian
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#2-lorentzian" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2. Lorentzian
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#3-soft-coulomb" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3. Soft Coulomb
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#4-exponential" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        4. Exponential
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#5-causal-exponential" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        5. Causal exponential
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#6-running-integral" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        6. Running integral
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#7-riesz" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        7. Riesz
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#8-riemann-liouville" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        8. Riemann-Liouville
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#9-logarithm" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        9. Logarithm
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#10-hilbert" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        10. Hilbert
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#11-finite-hilbert" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        11. Finite Hilbert
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#12-abel" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        12. Abel
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#13-inverse-abel-kernel" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        13. Inverse Abel kernel
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#14-cormack" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        14. Cormack
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#15-erdelyi-kober" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        15. Erdélyi-Kober
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#16-stieltjes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        16. Stieltjes
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#17-kramers-kronig" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        17. Kramers-Kronig
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#18-multipole" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        18. Multipole
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#19-screened-multipole" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        19. Screened multipole
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#20-thin-disc" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        20. Thin disc
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+  
+
+
+<h1 id="the-kernel-catalogue">The kernel catalogue<a class="headerlink" href="#the-kernel-catalogue" title="Permanent link">&para;</a></h1>
+<p>A plan computes</p>
+<div class="arithmatex">\[
+g(y) = \int_a^b K(y, r)\, f(r)\, \mathrm{d}r
+\]</div>
+<p>on the range <span class="arithmatex">\([a, b]\)</span> of its grid. The 20 kernels in <code>oc.kernels</code> come with their singular points declared, so a plan
+corrects the trapezoidal sum at each of them without further input:</p>
+<table>
+<thead>
+<tr>
+<th>#</th>
+<th>constructor</th>
+<th><span class="arithmatex">\(K(y, r)\)</span></th>
+<th>singular points</th>
+<th>structure</th>
+<th>natural grid</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1</td>
+<td><code>gaussian(sigma)</code></td>
+<td><span class="arithmatex">\(e^{-(y - r)^2 / (2\sigma^2)}\)</span></td>
+<td>none</td>
+<td>difference</td>
+<td>Uniform</td>
+</tr>
+<tr>
+<td>2</td>
+<td><code>lorentzian(a)</code></td>
+<td><span class="arithmatex">\(\frac{a}{\pi ((y - r)^2 + a^2)}\)</span></td>
+<td>poles at <span class="arithmatex">\(y \pm \mathrm{i} a\)</span></td>
+<td>difference</td>
+<td>Uniform</td>
+</tr>
+<tr>
+<td>3</td>
+<td><code>soft_coulomb(eps)</code></td>
+<td><span class="arithmatex">\(((y - r)^2 + \varepsilon^2)^{-1/2}\)</span></td>
+<td>branch points at <span class="arithmatex">\(y \pm \mathrm{i} \varepsilon\)</span></td>
+<td>difference</td>
+<td>Uniform</td>
+</tr>
+<tr>
+<td>4</td>
+<td><code>exponential(kappa)</code></td>
+<td><span class="arithmatex">\(e^{-\kappa \lvert y - r \rvert}\)</span></td>
+<td>kink at <span class="arithmatex">\(y\)</span></td>
+<td>difference</td>
+<td>Uniform</td>
+</tr>
+<tr>
+<td>5</td>
+<td><code>causal_exponential(tau)</code></td>
+<td><span class="arithmatex">\(e^{-(y - r)/\tau}\)</span>, <span class="arithmatex">\(r &lt; y\)</span></td>
+<td>jump at <span class="arithmatex">\(y\)</span></td>
+<td>difference</td>
+<td>Uniform</td>
+</tr>
+<tr>
+<td>6</td>
+<td><code>running_integral()</code></td>
+<td><span class="arithmatex">\(1\)</span>, <span class="arithmatex">\(r &lt; y\)</span></td>
+<td>jump at <span class="arithmatex">\(y\)</span></td>
+<td>difference</td>
+<td>Uniform</td>
+</tr>
+<tr>
+<td>7</td>
+<td><code>riesz(alpha)</code></td>
+<td><span class="arithmatex">\(\lvert y - r \rvert^{-\alpha}\)</span>, <span class="arithmatex">\(0 &lt; \alpha &lt; 1\)</span></td>
+<td>power at <span class="arithmatex">\(y\)</span></td>
+<td>difference</td>
+<td>Uniform</td>
+</tr>
+<tr>
+<td>8</td>
+<td><code>riemann_liouville(nu)</code></td>
+<td><span class="arithmatex">\((y - r)^{\nu - 1} / \Gamma(\nu)\)</span>, <span class="arithmatex">\(r &lt; y\)</span></td>
+<td>one-sided power at <span class="arithmatex">\(y\)</span>, meets the grid start</td>
+<td>difference</td>
+<td>Uniform</td>
+</tr>
+<tr>
+<td>9</td>
+<td><code>logarithmic()</code></td>
+<td><span class="arithmatex">\(\log \lvert y - r \rvert\)</span></td>
+<td>log at <span class="arithmatex">\(y\)</span></td>
+<td>difference</td>
+<td>Uniform</td>
+</tr>
+<tr>
+<td>10</td>
+<td><code>hilbert()</code></td>
+<td><span class="arithmatex">\(\frac{1}{\pi (y - r)}\)</span></td>
+<td>principal value at <span class="arithmatex">\(y\)</span></td>
+<td>difference</td>
+<td>Uniform</td>
+</tr>
+<tr>
+<td>11</td>
+<td><code>finite_hilbert()</code></td>
+<td><span class="arithmatex">\(\frac{1}{\pi (y - r)}\)</span> on <span class="arithmatex">\([-1, 1]\)</span></td>
+<td>principal value at <span class="arithmatex">\(y\)</span>, meets the ends</td>
+<td>difference</td>
+<td>Uniform</td>
+</tr>
+<tr>
+<td>12</td>
+<td><code>abel()</code></td>
+<td><span class="arithmatex">\(\frac{2r}{\sqrt{r^2 - y^2}}\)</span>, <span class="arithmatex">\(r &gt; y\)</span></td>
+<td>power at <span class="arithmatex">\(y\)</span>, meets <span class="arithmatex">\(-y\)</span></td>
+<td>homogeneous, <span class="arithmatex">\(q = 0\)</span></td>
+<td>Log</td>
+</tr>
+<tr>
+<td>13</td>
+<td><code>abel_inverse_kernel()</code></td>
+<td><span class="arithmatex">\(\frac{1}{\sqrt{r^2 - y^2}}\)</span>, <span class="arithmatex">\(r &gt; y\)</span></td>
+<td>as 12</td>
+<td>homogeneous, <span class="arithmatex">\(q = -1\)</span></td>
+<td>Log</td>
+</tr>
+<tr>
+<td>14</td>
+<td><code>cormack(n)</code></td>
+<td><span class="arithmatex">\(\frac{2r\, T_n(y/r)}{\sqrt{r^2 - y^2}}\)</span>, <span class="arithmatex">\(r &gt; y\)</span></td>
+<td>as 12, and a pole of order <span class="arithmatex">\(n - 1\)</span> at <span class="arithmatex">\(r = 0\)</span> for <span class="arithmatex">\(n \ge 2\)</span></td>
+<td>homogeneous, <span class="arithmatex">\(q = 0\)</span></td>
+<td>Log</td>
+</tr>
+<tr>
+<td>15</td>
+<td><code>erdelyi_kober(nu)</code></td>
+<td><span class="arithmatex">\(\frac{2r\, (r^2 - y^2)^{\nu - 1}}{\Gamma(\nu)}\)</span>, <span class="arithmatex">\(r &gt; y\)</span></td>
+<td>power at <span class="arithmatex">\(y\)</span>, meets <span class="arithmatex">\(-y\)</span></td>
+<td>homogeneous, <span class="arithmatex">\(q = 2\nu - 1\)</span></td>
+<td>Log</td>
+</tr>
+<tr>
+<td>16</td>
+<td><code>stieltjes()</code></td>
+<td><span class="arithmatex">\(\frac{1}{y + r}\)</span></td>
+<td>pole at <span class="arithmatex">\(-y\)</span>, meets the end <span class="arithmatex">\(r = 0\)</span></td>
+<td>homogeneous, <span class="arithmatex">\(q = -1\)</span></td>
+<td>Log</td>
+</tr>
+<tr>
+<td>17</td>
+<td><code>kramers_kronig()</code></td>
+<td><span class="arithmatex">\(\frac{2}{\pi} \frac{r}{r^2 - y^2}\)</span></td>
+<td>principal value at <span class="arithmatex">\(y\)</span>, pole at <span class="arithmatex">\(-y\)</span></td>
+<td>homogeneous, <span class="arithmatex">\(q = -1\)</span></td>
+<td>Log</td>
+</tr>
+<tr>
+<td>18</td>
+<td><code>multipole(l)</code></td>
+<td><span class="arithmatex">\(r_&lt;^l / r_&gt;^{l + 1}\)</span></td>
+<td>kink at <span class="arithmatex">\(y\)</span></td>
+<td>homogeneous, <span class="arithmatex">\(q = -1\)</span></td>
+<td>Log</td>
+</tr>
+<tr>
+<td>19</td>
+<td><code>screened_multipole(l, kappa)</code></td>
+<td><span class="arithmatex">\((2l + 1)\, \kappa\, i_l(\kappa r_&lt;)\, k_l(\kappa r_&gt;)\)</span></td>
+<td>kink at <span class="arithmatex">\(y\)</span></td>
+<td>none</td>
+<td>Atomic</td>
+</tr>
+<tr>
+<td>20</td>
+<td><code>thin_disc()</code></td>
+<td><span class="arithmatex">\(\frac{4r}{r + y}\, K\bigl(\frac{4ry}{(r + y)^2}\bigr)\)</span></td>
+<td>log at <span class="arithmatex">\(y\)</span>, meets <span class="arithmatex">\(-y\)</span></td>
+<td>homogeneous, <span class="arithmatex">\(q = 0\)</span></td>
+<td>Log</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Structure.</strong> A difference kernel depends on <span class="arithmatex">\(y - r\)</span> alone. A homogeneous kernel of degree <span class="arithmatex">\(q\)</span> satisfies
+<span class="arithmatex">\(K(\lambda y, \lambda r) = \lambda^q K(y, r)\)</span> for <span class="arithmatex">\(\lambda &gt; 0\)</span>. On a grid that matches the structure, a Uniform grid
+for a difference kernel and a Log grid for a homogeneous one, the corrections repeat from output to output, and the plan
+computes them once.</p>
+<p><strong>Special functions.</strong> <span class="arithmatex">\(r_&lt; = \min(r, y)\)</span> and <span class="arithmatex">\(r_&gt; = \max(r, y)\)</span>. <span class="arithmatex">\(T_n\)</span> is the Chebyshev polynomial of the first kind.
+The modified spherical Bessel functions are <span class="arithmatex">\(i_l(x) = \sqrt{\pi/(2x)}\, I_{l + 1/2}(x)\)</span> and
+<span class="arithmatex">\(k_l(x) = \sqrt{2/(\pi x)}\, K_{l + 1/2}(x)\)</span>, so kernel 19 tends to kernel 18 as <span class="arithmatex">\(\kappa \to 0\)</span>. <span class="arithmatex">\(K(m)\)</span> is the complete
+elliptic integral of the first kind with parameter <span class="arithmatex">\(m\)</span>, as in <code>scipy.special.ellipk</code>.</p>
+<h2 id="grids-steps-and-moments">Grids, steps and moments<a class="headerlink" href="#grids-steps-and-moments" title="Permanent link">&para;</a></h2>
+<p><strong>Grids.</strong> Each kernel supports the grids that its accuracy tests cover. On another grid it plans, and warns that its
+accuracy there is not known. No built-in supports Mapped grids. A grid "from <span class="arithmatex">\(r = 0\)</span>" has its first node at <span class="arithmatex">\(r = 0\)</span>, and
+a grid "from half a step" has it half a step past <span class="arithmatex">\(r = 0\)</span> in <span class="arithmatex">\(t\)</span>: <code>Uniform</code> with <code>start=0</code> or <code>start=h / 2</code>, and <code>Sinh</code>
+or <code>Atomic</code> with <code>t0=0</code> or <code>t0=h / 2</code> (<a href="../grids/">grids</a>).</p>
+<table>
+<thead>
+<tr>
+<th>kernels</th>
+<th>Uniform</th>
+<th>Log</th>
+<th>Sinh</th>
+<th>Atomic</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1, 4 to 11</td>
+<td>any start</td>
+<td></td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>2, 3</td>
+<td>any start</td>
+<td>yes</td>
+<td>any start</td>
+<td>from <span class="arithmatex">\(r = 0\)</span> and from half a step</td>
+</tr>
+<tr>
+<td>12 to 15</td>
+<td>from <span class="arithmatex">\(r = 0\)</span> and from half a step</td>
+<td>yes</td>
+<td></td>
+<td>from <span class="arithmatex">\(r = 0\)</span> and from half a step</td>
+</tr>
+<tr>
+<td>16, 18, 19</td>
+<td></td>
+<td>yes</td>
+<td></td>
+<td>from <span class="arithmatex">\(r = 0\)</span> and from half a step</td>
+</tr>
+<tr>
+<td>17</td>
+<td>from <span class="arithmatex">\(r = 0\)</span></td>
+<td>yes</td>
+<td>from <span class="arithmatex">\(r = 0\)</span> and from half a step</td>
+<td></td>
+</tr>
+<tr>
+<td>20</td>
+<td></td>
+<td>yes</td>
+<td></td>
+<td></td>
+</tr>
+</tbody>
+</table>
+<p>Data that is even or odd about <span class="arithmatex">\(r = 0\)</span> (<a href="../grids/#data-that-is-even-or-odd">grids</a>) adds grids for kernels 5 and 10, and
+rules out kernels 16, 17 and 20, as their sections say.</p>
+<p><strong>Steps.</strong> The corrections handle the singular points of a kernel, not its length scales. Kernels 1, 4, 5, 18 and 19
+warn where the largest step passes a bound, and kernel 14 where the last six steps span too much, as their sections say.
+At order 6 the bounds keep the errors near the grid ends at about <span class="arithmatex">\(10^{-3}\)</span> or below in the tests and probes that set
+them, and the errors grow fast past them.</p>
+<p><strong>Moments.</strong> The package ships the moments of the corrections of the built-ins at the default order 6, for the outputs
+on the nodes and half a step past them, on their natural grids. Moments that depend on a parameter are computed at the
+first plan that needs them and cached on disk: those of the exponents of kernels 7, 8 and 15, of the powers at <span class="arithmatex">\(r = 0\)</span>
+of kernels 14, 18 and 19, and of the complex points of kernels 2 and 3. That first plan can take a minute or more
+(<a href="../backends-and-accuracy/#the-cache">backends and accuracy</a>).</p>
+<h2 id="1-gaussian">1. Gaussian<a class="headerlink" href="#1-gaussian" title="Permanent link">&para;</a></h2>
+<div class="arithmatex">\[
+K(y, r) = e^{-(y - r)^2 / (2\sigma^2)}
+\]</div>
+<p><code>gaussian(sigma)</code> has no singular points, so its plans correct only at the grid ends. It is a difference kernel and
+supports Uniform grids. The steps need <span class="arithmatex">\(h \le \sigma/2\)</span>. <a href="../examples/example001/">example001</a> applies it with
+<span class="arithmatex">\(\sigma = 1/2\)</span> to <span class="arithmatex">\(e^{-r^2}\)</span> on a Uniform grid from 0 to 3, against the closed form in erf.</p>
+<p><img alt="Kernel 1: the result against the reference, and the error." src="../examples/example001_gaussian.png" /></p>
+<h2 id="2-lorentzian">2. Lorentzian<a class="headerlink" href="#2-lorentzian" title="Permanent link">&para;</a></h2>
+<div class="arithmatex">\[
+K(y, r) = \frac{a}{\pi \bigl((y - r)^2 + a^2\bigr)}
+\]</div>
+<p><code>lorentzian(a)</code> has poles at <span class="arithmatex">\(y \pm \mathrm{i} a\)</span>, off the real axis. One complex point declares the pair. As <span class="arithmatex">\(a\)</span>
+shrinks the poles come near the axis, and the corrections keep their accuracy at any distance, so the steps need not
+resolve <span class="arithmatex">\(a\)</span>. It is a difference kernel. It supports Uniform and Sinh grids from any start, such as lines with <span class="arithmatex">\(r = 0\)</span> in
+their middle, Log grids, and Atomic grids from <span class="arithmatex">\(r = 0\)</span> and from half a step. On Uniform grids the moments depend on
+<span class="arithmatex">\(a/h\)</span>. On the other grids the poles move with the output in <span class="arithmatex">\(t\)</span>, and a first plan computes moments for each output.
+<a href="../examples/example002/">example002</a> applies it with <span class="arithmatex">\(a = 0.1\)</span> to <span class="arithmatex">\(e^{-r^2}\)</span> on a Uniform grid from <span class="arithmatex">\(-6\)</span> to 6, against
+the Voigt profile, the real part of the Faddeeva function.</p>
+<p><img alt="Kernel 2: the result against the reference, and the error." src="../examples/example002_lorentzian.png" /></p>
+<h2 id="3-soft-coulomb">3. Soft Coulomb<a class="headerlink" href="#3-soft-coulomb" title="Permanent link">&para;</a></h2>
+<div class="arithmatex">\[
+K(y, r) = \bigl((y - r)^2 + \varepsilon^2\bigr)^{-1/2}
+\]</div>
+<p><code>soft_coulomb(eps)</code> has branch points at <span class="arithmatex">\(y \pm \mathrm{i} \varepsilon\)</span>, which one complex point declares, as for kernel
+2. It is a difference kernel and supports the grids of kernel 2. <a href="../examples/example003/">example003</a> applies it with
+   <span class="arithmatex">\(\varepsilon = 0.1\)</span> to <span class="arithmatex">\(e^{-r^2}\)</span> on a Uniform grid from <span class="arithmatex">\(-6\)</span> to 6, against SciPy's quadrature in <span class="arithmatex">\(v\)</span>, where
+   <span class="arithmatex">\(r = y + \varepsilon \sinh v\)</span>.</p>
+<p><img alt="Kernel 3: the result against the reference, and the error." src="../examples/example003_soft_coulomb.png" /></p>
+<h2 id="4-exponential">4. Exponential<a class="headerlink" href="#4-exponential" title="Permanent link">&para;</a></h2>
+<div class="arithmatex">\[
+K(y, r) = e^{-\kappa \lvert y - r \rvert}
+\]</div>
+<p><code>exponential(kappa)</code> has a kink at <span class="arithmatex">\(y\)</span>, where its first derivative jumps. It is declared as two terms,
+<span class="arithmatex">\(\cosh(\kappa (r - y))\)</span> and a smooth coefficient times the factor <span class="arithmatex">\(\lvert r - y \rvert\)</span>, with the kernel itself as
+<code>value</code> where they cancel, so the rule reaches order <span class="arithmatex">\(k + 2\)</span> at the kink, and <span class="arithmatex">\(k + 1\)</span> near the grid ends. It is a
+difference kernel and supports Uniform grids. The steps need <span class="arithmatex">\(\kappa h \le 1/2\)</span>: near the grid ends the terms grow to
+about <span class="arithmatex">\(e^{(k - 1) \kappa h}\)</span> times the kernel, and where they pass 100 times, from about <span class="arithmatex">\(\kappa h = 0.92\)</span> at order 6,
+the plan raises. <a href="../examples/example004/">example004</a> applies it with <span class="arithmatex">\(\kappa = 2\)</span> to <span class="arithmatex">\(e^{-r^2}\)</span> on a Uniform grid from
+0 to 3, against the closed form in erfc.</p>
+<p><img alt="Kernel 4: the result against the reference, and the error." src="../examples/example004_exponential.png" /></p>
+<h2 id="5-causal-exponential">5. Causal exponential<a class="headerlink" href="#5-causal-exponential" title="Permanent link">&para;</a></h2>
+<div class="arithmatex">\[
+K(y, r) = e^{-(y - r)/\tau} \quad \text{for } r &lt; y, \qquad 0 \quad \text{for } r &gt; y
+\]</div>
+<p><code>causal_exponential(tau)</code> jumps at <span class="arithmatex">\(y\)</span>. It is a difference kernel and supports Uniform grids, and for data that is even
+or odd about <span class="arithmatex">\(r = 0\)</span> also Log grids and Atomic grids from <span class="arithmatex">\(r = 0\)</span> and from half a step. The steps need <span class="arithmatex">\(h \le \tau/2\)</span>.
+<a href="../examples/example005/">example005</a> applies it with <span class="arithmatex">\(\tau = 1/2\)</span> to <span class="arithmatex">\(e^{-r^2}\)</span> on a Uniform grid from 0 to 3, against
+the closed form in erf.</p>
+<p><img alt="Kernel 5: the result against the reference, and the error." src="../examples/example005_causal_exponential.png" /></p>
+<h2 id="6-running-integral">6. Running integral<a class="headerlink" href="#6-running-integral" title="Permanent link">&para;</a></h2>
+<div class="arithmatex">\[
+K(y, r) = 1 \quad \text{for } r &lt; y, \qquad 0 \quad \text{for } r &gt; y
+\]</div>
+<p>so that <span class="arithmatex">\(g(y) = \int_a^y f(r)\, \mathrm{d}r\)</span>. <code>running_integral()</code> jumps at <span class="arithmatex">\(y\)</span>. It is a difference kernel and supports
+Uniform grids. <a href="../examples/example006/">example006</a> applies it to <span class="arithmatex">\(e^{-r^2}\)</span> on a Uniform grid from 0 to 3, against
+<span class="arithmatex">\(\sqrt{\pi}\, \mathrm{erf}(y) / 2\)</span>.</p>
+<p><img alt="Kernel 6: the result against the reference, and the error." src="../examples/example006_running_integral.png" /></p>
+<h2 id="7-riesz">7. Riesz<a class="headerlink" href="#7-riesz" title="Permanent link">&para;</a></h2>
+<div class="arithmatex">\[
+K(y, r) = \lvert y - r \rvert^{-\alpha}, \quad 0 &lt; \alpha &lt; 1
+\]</div>
+<p><code>riesz(alpha)</code> has a power at <span class="arithmatex">\(y\)</span>. It is a difference kernel and supports Uniform grids. A first plan computes the
+moments of its exponent. <a href="../examples/example007/">example007</a> applies it with <span class="arithmatex">\(\alpha = 1/2\)</span> to <span class="arithmatex">\(e^r\)</span> on a Uniform grid
+from 0 to 3, against the closed form in the incomplete gamma function and <span class="arithmatex">\({}_1F_1\)</span>.</p>
+<p><img alt="Kernel 7: the result against the reference, and the error." src="../examples/example007_riesz.png" /></p>
+<h2 id="8-riemann-liouville">8. Riemann-Liouville<a class="headerlink" href="#8-riemann-liouville" title="Permanent link">&para;</a></h2>
+<div class="arithmatex">\[
+K(y, r) = \frac{(y - r)^{\nu - 1}}{\Gamma(\nu)} \quad \text{for } r &lt; y, \qquad 0 \quad \text{for } r &gt; y
+\]</div>
+<p><code>riemann_liouville(nu)</code>, for <span class="arithmatex">\(0 &lt; \nu \le 171\)</span>, is the fractional integral of order <span class="arithmatex">\(\nu\)</span>. Its one-sided power at <span class="arithmatex">\(y\)</span>
+meets the grid start at <span class="arithmatex">\(y = a\)</span>. It is a difference kernel and supports Uniform grids. A first plan computes the moments
+of its exponent. <a href="../examples/example008/">example008</a> applies it with <span class="arithmatex">\(\nu = 1/2\)</span> to <span class="arithmatex">\(e^r\)</span> on a Uniform grid from 0 to
+3, against <span class="arithmatex">\(e^y P(\nu, y)\)</span>, with the regularized incomplete gamma function <span class="arithmatex">\(P\)</span>.</p>
+<p><img alt="Kernel 8: the result against the reference, and the error." src="../examples/example008_riemann_liouville.png" /></p>
+<h2 id="9-logarithm">9. Logarithm<a class="headerlink" href="#9-logarithm" title="Permanent link">&para;</a></h2>
+<div class="arithmatex">\[
+K(y, r) = \log \lvert y - r \rvert
+\]</div>
+<p><code>logarithmic()</code> has a log at <span class="arithmatex">\(y\)</span>. It is a difference kernel and supports Uniform grids.
+<a href="../examples/example009/">example009</a> applies it to <span class="arithmatex">\(e^r\)</span> on a Uniform grid from 0 to 3, with the outputs half a step
+past the nodes, against the closed form in exponential integrals.</p>
+<p><img alt="Kernel 9: the result against the reference, and the error." src="../examples/example009_logarithmic.png" /></p>
+<h2 id="10-hilbert">10. Hilbert<a class="headerlink" href="#10-hilbert" title="Permanent link">&para;</a></h2>
+<div class="arithmatex">\[
+K(y, r) = \frac{1}{\pi (y - r)}
+\]</div>
+<p><code>hilbert()</code> has a principal value at <span class="arithmatex">\(y\)</span>, which needs nodes on both sides of <span class="arithmatex">\(y\)</span>. On an output at a grid end the
+integral diverges, and the plan raises and suggests <code>output_shift=0.5</code>. It is a difference kernel and supports Uniform
+grids, and for data that is even or odd about <span class="arithmatex">\(r = 0\)</span> also Log grids, Atomic grids from <span class="arithmatex">\(r = 0\)</span> and from half a step,
+and Sinh grids from <span class="arithmatex">\(r = 0\)</span> and from half a step. <a href="../examples/example010/">example010</a> applies it to <span class="arithmatex">\(e^r\)</span> on a Uniform
+grid from 0 to 3, with the outputs half a step past the nodes, against the closed form in exponential integrals.</p>
+<p><img alt="Kernel 10: the result against the reference, and the error." src="../examples/example010_hilbert.png" /></p>
+<h2 id="11-finite-hilbert">11. Finite Hilbert<a class="headerlink" href="#11-finite-hilbert" title="Permanent link">&para;</a></h2>
+<div class="arithmatex">\[
+K(y, r) = \frac{1}{\pi (y - r)}, \quad -1 \le r \le 1
+\]</div>
+<p><code>finite_hilbert()</code> is kernel 10 on a grid from <span class="arithmatex">\(-1\)</span> to 1, where the principal value meets the ends. It is a difference
+kernel and supports Uniform grids. <a href="../examples/example011/">example011</a> applies it to <span class="arithmatex">\(e^r\)</span>, with the outputs half a
+step past the nodes, against the closed form in exponential integrals.</p>
+<p><img alt="Kernel 11: the result against the reference, and the error." src="../examples/example011_finite_hilbert.png" /></p>
+<h2 id="12-abel">12. Abel<a class="headerlink" href="#12-abel" title="Permanent link">&para;</a></h2>
+<div class="arithmatex">\[
+K(y, r) = \frac{2r}{\sqrt{r^2 - y^2}} \quad \text{for } r &gt; y, \qquad 0 \quad \text{for } r &lt; y
+\]</div>
+<p><code>abel()</code> gives the integral of a radial function <span class="arithmatex">\(f(r)\)</span> in the plane along a line at distance <span class="arithmatex">\(y\)</span> from its center. It
+has powers at <span class="arithmatex">\(y\)</span> and at <span class="arithmatex">\(-y\)</span>, which meets <span class="arithmatex">\(y\)</span> at <span class="arithmatex">\(y = 0\)</span>, and declares the zero of <span class="arithmatex">\(2r\)</span> at <span class="arithmatex">\(r = 0\)</span>. It is homogeneous
+of degree 0 and supports Log grids, and Atomic and Uniform grids from <span class="arithmatex">\(r = 0\)</span> and from half a step.
+<a href="../examples/example012/">example012</a> applies it to <span class="arithmatex">\(e^{-r^2}\)</span> on a Log grid from <span class="arithmatex">\(10^{-3}\)</span> to 8.1, against
+<span class="arithmatex">\(\sqrt{\pi}\, e^{-y^2}\)</span>.</p>
+<p><img alt="Kernel 12: the result against the reference, and the error." src="../examples/example012_abel.png" /></p>
+<h2 id="13-inverse-abel-kernel">13. Inverse Abel kernel<a class="headerlink" href="#13-inverse-abel-kernel" title="Permanent link">&para;</a></h2>
+<div class="arithmatex">\[
+K(y, r) = \frac{1}{\sqrt{r^2 - y^2}} \quad \text{for } r &gt; y, \qquad 0 \quad \text{for } r &lt; y
+\]</div>
+<p><code>abel_inverse_kernel()</code> has the points of kernel 12. Applied to the derivative <span class="arithmatex">\(F'(r)\)</span> of a projection <span class="arithmatex">\(F\)</span>, it gives
+<span class="arithmatex">\(-\pi\)</span> times the radial function. It is homogeneous of degree <span class="arithmatex">\(-1\)</span> and supports the grids of kernel 12. On a grid from
+<span class="arithmatex">\(r = 0\)</span> with the outputs on the nodes, its integral at <span class="arithmatex">\(y = 0\)</span> diverges unless the data vanish at <span class="arithmatex">\(r = 0\)</span>, and the data
+form declares that zero (<a href="../forms-and-chains/">forms and chains</a>). <a href="../examples/example013/">example013</a> applies it to
+<span class="arithmatex">\(e^{-r}\)</span> on a Log grid from <span class="arithmatex">\(10^{-3}\)</span> to 41, against the Bessel function <span class="arithmatex">\(K_0(y)\)</span>.</p>
+<p><img alt="Kernel 13: the result against the reference, and the error." src="../examples/example013_abel_inverse_kernel.png" /></p>
+<h2 id="14-cormack">14. Cormack<a class="headerlink" href="#14-cormack" title="Permanent link">&para;</a></h2>
+<div class="arithmatex">\[
+K(y, r) = \frac{2r\, T_n(y/r)}{\sqrt{r^2 - y^2}} \quad \text{for } r &gt; y, \qquad 0 \quad \text{for } r &lt; y
+\]</div>
+<p><code>cormack(n)</code> gives the projections of the angular harmonics of order <span class="arithmatex">\(n\)</span> in the plane, so <code>cormack(0)</code> is kernel 12. It
+has the points of kernel 12, and for <span class="arithmatex">\(n \ge 2\)</span> a pole of order <span class="arithmatex">\(n - 1\)</span> at <span class="arithmatex">\(r = 0\)</span>, which it declares. For large <span class="arithmatex">\(n\)</span> the
+pole leaves float64 at the first nodes of a grid from <span class="arithmatex">\(r = 0\)</span>: <span class="arithmatex">\(r^{1 - n}\)</span> passes <span class="arithmatex">\(10^{308}\)</span> at <span class="arithmatex">\(r = 0.01\)</span> from
+<span class="arithmatex">\(n = 156\)</span> on, and the plan refuses such a grid with an error that names the factor. It is homogeneous of degree 0 and
+supports the grids of kernel 12. Data of order <span class="arithmatex">\(n\)</span> vanish like <span class="arithmatex">\(r^n\)</span> at <span class="arithmatex">\(r = 0\)</span>, and on the grids from
+<span class="arithmatex">\(r = 0\)</span> or half a step the data form declares that zero, such as <code>power(3, at=0)</code> for <code>cormack(3)</code>. Without it the order
+of <code>cormack(3)</code> near the grid start drops from about 6.7 to between 4 and 5.3 at order 6. Next to <span class="arithmatex">\(r = y\)</span>,
+<span class="arithmatex">\(T_n(y/r)\)</span> changes on about <span class="arithmatex">\(1/(2n^2)\)</span> in <span class="arithmatex">\(\log r\)</span>, and data of order <span class="arithmatex">\(n\)</span> put the largest errors at the outputs near
+the grid end. So for <span class="arithmatex">\(n \ge 2\)</span> it warns where the last six steps span more than <span class="arithmatex">\(\ln\cosh(6/n)\)</span> in <span class="arithmatex">\(\log r\)</span>, about
+<span class="arithmatex">\(3/n^2\)</span> per step for large <span class="arithmatex">\(n\)</span>. At order 6 that keeps its errors near <span class="arithmatex">\(10^{-3}\)</span> or below, up to <span class="arithmatex">\(3.4 \times 10^{-3}\)</span> on
+grids of 9 to 21 nodes for <span class="arithmatex">\(n = 3\)</span> to 6, and they grow 5 to 27 times at 1.5 times the bound.
+<a href="../examples/example014/">example014</a> applies it with <span class="arithmatex">\(n = 3\)</span> to <span class="arithmatex">\(r^3 e^{-r^2}\)</span> on a Log grid from <span class="arithmatex">\(10^{-3}\)</span> to 8.1,
+against <span class="arithmatex">\(\sqrt{\pi}\, y (y^2 - 3/2)\, e^{-y^2}\)</span>, a Hermite polynomial times a Gaussian.</p>
+<p><img alt="Kernel 14: the result against the reference, and the error." src="../examples/example014_cormack.png" /></p>
+<h2 id="15-erdelyi-kober">15. Erdélyi-Kober<a class="headerlink" href="#15-erdelyi-kober" title="Permanent link">&para;</a></h2>
+<div class="arithmatex">\[
+K(y, r) = \frac{2r\, (r^2 - y^2)^{\nu - 1}}{\Gamma(\nu)} \quad \text{for } r &gt; y, \qquad 0 \quad \text{for } r &lt; y
+\]</div>
+<p><code>erdelyi_kober(nu)</code>, for <span class="arithmatex">\(0 &lt; \nu \le 171\)</span>, is the fractional integral of order <span class="arithmatex">\(\nu\)</span> in <span class="arithmatex">\(r^2\)</span>, and <span class="arithmatex">\(\nu = 1/2\)</span> gives
+<span class="arithmatex">\(1/\sqrt{\pi}\)</span> times kernel 12. It has powers at <span class="arithmatex">\(y\)</span> and <span class="arithmatex">\(-y\)</span>, and declares the zero of <span class="arithmatex">\(2r\)</span> at <span class="arithmatex">\(r = 0\)</span>. It is
+homogeneous of degree <span class="arithmatex">\(2\nu - 1\)</span> and supports the grids of kernel 12. A first plan computes the moments of its exponent.
+<a href="../examples/example015/">example015</a> applies it with <span class="arithmatex">\(\nu = 1/4\)</span> to <span class="arithmatex">\(e^{-r^2}\)</span> on a Log grid from <span class="arithmatex">\(10^{-3}\)</span> to 8.1,
+against <span class="arithmatex">\(e^{-y^2}\)</span>.</p>
+<p><img alt="Kernel 15: the result against the reference, and the error." src="../examples/example015_erdelyi_kober.png" /></p>
+<h2 id="16-stieltjes">16. Stieltjes<a class="headerlink" href="#16-stieltjes" title="Permanent link">&para;</a></h2>
+<div class="arithmatex">\[
+K(y, r) = \frac{1}{y + r}
+\]</div>
+<p><code>stieltjes()</code> has a pole at <span class="arithmatex">\(r = -y\)</span>, which meets the grid start <span class="arithmatex">\(r = 0\)</span> at <span class="arithmatex">\(y = 0\)</span>. It is homogeneous of degree <span class="arithmatex">\(-1\)</span>
+and supports Log grids, and Atomic grids from <span class="arithmatex">\(r = 0\)</span> and from half a step. On the Atomic grids the data form declares a
+zero of the data at <span class="arithmatex">\(r = 0\)</span>, such as <code>power(1, at=0)</code> for <span class="arithmatex">\(r e^{-r}\)</span>. With data that is even or odd about <span class="arithmatex">\(r = 0\)</span> the
+line holds the pole, and the plan raises. <a href="../examples/example016/">example016</a> applies it to <span class="arithmatex">\(r e^{-r}\)</span> on a Log grid
+from <span class="arithmatex">\(10^{-3}\)</span> to 41, against the closed form in exponential integrals.</p>
+<p><img alt="Kernel 16: the result against the reference, and the error." src="../examples/example016_stieltjes.png" /></p>
+<h2 id="17-kramers-kronig">17. Kramers-Kronig<a class="headerlink" href="#17-kramers-kronig" title="Permanent link">&para;</a></h2>
+<div class="arithmatex">\[
+K(y, r) = \frac{2}{\pi} \frac{r}{r^2 - y^2}
+\]</div>
+<p><code>kramers_kronig()</code> gives the real part of a causal response from its imaginary part:</p>
+<div class="arithmatex">\[
+\chi'(\omega) = \frac{2}{\pi}\, \mathrm{p.v.} \int_0^\infty \frac{\omega' \chi''(\omega')}{\omega'^2 - \omega^2}\, \mathrm{d}\omega'
+\]</div>
+<p>It has a principal value at <span class="arithmatex">\(y\)</span> and a pole at <span class="arithmatex">\(-y\)</span>, and declares the zero of <span class="arithmatex">\(r\)</span> at <span class="arithmatex">\(r = 0\)</span>. It is homogeneous of degree
+<span class="arithmatex">\(-1\)</span> and supports Log grids, Uniform grids from <span class="arithmatex">\(r = 0\)</span>, and Sinh grids from <span class="arithmatex">\(r = 0\)</span> and from half a step, all with
+<code>output_shift=0.5</code>. With data that is even or odd about <span class="arithmatex">\(r = 0\)</span> the line holds its pole <span class="arithmatex">\(-y\)</span>, and the plan raises.
+<a href="../examples/example017/">example017</a> applies it to <span class="arithmatex">\(r e^{-r}\)</span> on a Log grid from <span class="arithmatex">\(10^{-3}\)</span> to 41, with the outputs half
+a step past the nodes, against the closed form in exponential integrals.</p>
+<p><img alt="Kernel 17: the result against the reference, and the error." src="../examples/example017_kramers_kronig.png" /></p>
+<h2 id="18-multipole">18. Multipole<a class="headerlink" href="#18-multipole" title="Permanent link">&para;</a></h2>
+<div class="arithmatex">\[
+K(y, r) = \frac{r_&lt;^l}{r_&gt;^{l + 1}}
+\]</div>
+<p><code>multipole(l)</code> is the coefficient of <span class="arithmatex">\(P_l(\cos \gamma)\)</span> in the expansion of
+<span class="arithmatex">\(1 / \lvert \mathbf{x} - \mathbf{x}' \rvert\)</span>. For a charge density <span class="arithmatex">\(\rho(r) P_l(\cos \theta)\)</span> in space, the data
+<span class="arithmatex">\(r^2 \rho(r)\)</span> give the potential <span class="arithmatex">\(\frac{4\pi}{2l + 1}\, g(y)\, P_l(\cos \theta)\)</span>. It has a kink at <span class="arithmatex">\(y\)</span>, and is declared
+as two pieces with their own support: the piece for <span class="arithmatex">\(r &lt; y\)</span> declares its zero <span class="arithmatex">\(r^l\)</span> at <span class="arithmatex">\(r = 0\)</span>, and the piece for
+<span class="arithmatex">\(r &gt; y\)</span> its pole <span class="arithmatex">\(r^{-(l + 1)}\)</span>. It is homogeneous of degree <span class="arithmatex">\(-1\)</span> and supports Log grids, and Atomic grids from <span class="arithmatex">\(r = 0\)</span>
+and from half a step. The steps need <span class="arithmatex">\(l h \le 0.3\)</span> in <span class="arithmatex">\(t\)</span>, since <span class="arithmatex">\((r/y)^l\)</span> changes by <span class="arithmatex">\(e^{l h}\)</span> from step to step.
+<a href="../examples/example018/">example018</a> applies it with <span class="arithmatex">\(l = 2\)</span> to <span class="arithmatex">\(r^4 e^{-r^2}\)</span> on a Log grid from <span class="arithmatex">\(10^{-3}\)</span> to 8.1, the
+quadrupole potential of the density <span class="arithmatex">\(r^2 e^{-r^2}\)</span>, against the closed form in the incomplete gamma function.</p>
+<p><img alt="Kernel 18: the result against the reference, and the error." src="../examples/example018_multipole.png" /></p>
+<h2 id="19-screened-multipole">19. Screened multipole<a class="headerlink" href="#19-screened-multipole" title="Permanent link">&para;</a></h2>
+<div class="arithmatex">\[
+K(y, r) = (2l + 1)\, \kappa\, i_l(\kappa r_&lt;)\, k_l(\kappa r_&gt;)
+\]</div>
+<p><code>screened_multipole(l, kappa)</code> is the coefficient of <span class="arithmatex">\(P_l(\cos \gamma)\)</span> in the expansion of the Yukawa potential
+<span class="arithmatex">\(e^{-\kappa \lvert \mathbf{x} - \mathbf{x}' \rvert} / \lvert \mathbf{x} - \mathbf{x}' \rvert\)</span>, and tends to kernel 18 as
+<span class="arithmatex">\(\kappa \to 0\)</span>. It has a kink at <span class="arithmatex">\(y\)</span>, and is declared as two pieces, with the zero and the pole at <span class="arithmatex">\(r = 0\)</span> of kernel 18.
+It has no structure, and supports Log grids, and Atomic grids from <span class="arithmatex">\(r = 0\)</span> and from half a step. The steps need
+<span class="arithmatex">\(l h \le 0.3\)</span> in <span class="arithmatex">\(t\)</span>, as for kernel 18, and <span class="arithmatex">\(\kappa \Delta r \le 1/2\)</span> for the largest step <span class="arithmatex">\(\Delta r\)</span>, as for kernel 4.
+A first plan computes the moments of its powers at <span class="arithmatex">\(r = 0\)</span>. <a href="../examples/example019/">example019</a> applies it with <span class="arithmatex">\(l = 0\)</span>
+and <span class="arithmatex">\(\kappa = 3\)</span> to <span class="arithmatex">\(r^2 e^{-r^2}\)</span> on an Atomic grid from 0 to 5, the Yukawa potential of the density <span class="arithmatex">\(e^{-r^2}\)</span>, with
+the factor <span class="arithmatex">\(r^2\)</span> in the data form, against the closed form in erf.</p>
+<p><img alt="Kernel 19: the result against the reference, and the error." src="../examples/example019_screened_multipole.png" /></p>
+<h2 id="20-thin-disc">20. Thin disc<a class="headerlink" href="#20-thin-disc" title="Permanent link">&para;</a></h2>
+<div class="arithmatex">\[
+K(y, r) = \frac{4r}{r + y}\, K\Bigl(\frac{4ry}{(r + y)^2}\Bigr)
+\]</div>
+<p><code>thin_disc()</code> gives the potential in its plane of a thin disc with the surface density <span class="arithmatex">\(f(r)\)</span>. It has a log at <span class="arithmatex">\(y\)</span>. It
+is declared as the log times its coefficient in closed form, and a rest that is smooth at <span class="arithmatex">\(y\)</span>. Its terms grow with
+<span class="arithmatex">\(\lvert \log r \rvert\)</span> and cancel, so units in which the grid ends near <span class="arithmatex">\(r = 1\)</span> keep them small. It is homogeneous of
+degree 0 and supports Log grids only: its coefficient behaves like <span class="arithmatex">\(r \log r\)</span> at <span class="arithmatex">\(r = 0\)</span>, so a plan on a grid from
+<span class="arithmatex">\(r = 0\)</span> raises. So does a plan of data that are even or odd about <span class="arithmatex">\(r = 0\)</span>, since the kernel is NaN at <span class="arithmatex">\(r &lt; 0\)</span>.
+<a href="../examples/example020/">example020</a> applies it to 1 on a Log grid from <span class="arithmatex">\(10^{-3}\)</span> to 2.98, the potential
+of a uniform annulus, against the closed form in complete elliptic integrals.</p>
+<p><img alt="Kernel 20: the result against the reference, and the error." src="../examples/example020_thin_disc.png" /></p>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+      <div class="md-progress" data-md-component="progress" role="progressbar"></div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["navigation.instant", "navigation.instant.progress", "navigation.tracking", "navigation.sections", "navigation.expand", "content.code.copy", "content.code.annotate"], "search": "../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": {"provider": "mike"}}</script>
+    
+    
+      <script src="../assets/javascripts/bundle.c21346df.min.js"></script>
+      
+        <script src="../javascripts/mathjax.js"></script>
+      
+        <script src="https://unpkg.com/mathjax@3/es5/tex-mml-chtml.js"></script>
+      
+    
+  </body>
+</html>

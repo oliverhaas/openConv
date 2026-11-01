@@ -1,0 +1,2663 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="One-dimensional integral transforms of sampled data with singular kernels">
+      
+      
+      
+        <link rel="canonical" href="https://oliverhaas.github.io/openConv/master/reference/api/">
+      
+      
+        <link rel="prev" href="../../examples/example202/">
+      
+      
+        <link rel="next" href="../changelog/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.0">
+    
+    
+      
+        <title>API reference - openConv</title>
+      
+    
+    
+      <link rel="stylesheet" href="../../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+    <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="red" data-md-color-accent="red">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#api-reference" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+      <div data-md-color-scheme="default" data-md-component="outdated" hidden>
+        
+      </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="../.." title="openConv" class="md-header__button md-logo" aria-label="openConv" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            openConv
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              API reference
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="red" data-md-color-accent="red"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a4 4 0 0 0-4 4 4 4 0 0 0 4 4 4 4 0 0 0 4-4 4 4 0 0 0-4-4m0 10a6 6 0 0 1-6-6 6 6 0 0 1 6-6 6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="red" data-md-color-accent="red"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 18c-.89 0-1.74-.2-2.5-.55C11.56 16.5 13 14.42 13 12s-1.44-4.5-3.5-5.45C10.26 6.2 11.11 6 12 6a6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/oliverhaas/openConv" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    oliverhaas/openConv
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="../.." title="openConv" class="md-nav__button md-logo" aria-label="openConv" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    openConv
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/oliverhaas/openConv" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    oliverhaas/openConv
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../.." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Home
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../getting-started/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Getting started
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_3" >
+        
+          
+          <label class="md-nav__link" for="__nav_3" id="__nav_3_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Guide
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Guide
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../kernels/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    The kernel catalogue
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../grids/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Grids
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../declaring-kernels/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Declaring kernels
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../forms-and-chains/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Forms and chains
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../backends-and-accuracy/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Backends and accuracy
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../math/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    The math
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Examples
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Examples
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../examples/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Examples
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../examples/example001/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    example001_gaussian
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../examples/example002/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    example002_lorentzian
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../examples/example003/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    example003_soft_coulomb
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../examples/example004/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    example004_exponential
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../examples/example005/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    example005_causal_exponential
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../examples/example006/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    example006_running_integral
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../examples/example007/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    example007_riesz
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../examples/example008/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    example008_riemann_liouville
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../examples/example009/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    example009_logarithmic
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../examples/example010/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    example010_hilbert
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../examples/example011/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    example011_finite_hilbert
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../examples/example012/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    example012_abel
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../examples/example013/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    example013_abel_inverse_kernel
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../examples/example014/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    example014_cormack
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../examples/example015/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    example015_erdelyi_kober
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../examples/example016/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    example016_stieltjes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../examples/example017/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    example017_kramers_kronig
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../examples/example018/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    example018_multipole
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../examples/example019/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    example019_screened_multipole
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../examples/example020/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    example020_thin_disc
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../examples/example101/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    example101_declared_kernel
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../examples/example102/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    example102_fitted_black_box
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../examples/example103/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    example103_mixed_grids
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../examples/example104/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    example104_parity
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../examples/example105/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    example105_backends
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../examples/example106/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    example106_error_estimate
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../examples/example201/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    example201_plane_convolution
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../examples/example202/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    example202_screened_hydrogen
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Reference
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Reference
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    API reference
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    API reference
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#openconvconv" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        openconv.Conv
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="openconv.Conv">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#convexecute" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Conv.execute
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#convestimate_error" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Conv.estimate_error
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#convsummary" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Conv.summary
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#declarations" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Declarations
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Declarations">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#openconvkernel" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        openconv.Kernel
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#openconvterm" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        openconv.Term
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#openconvpower-and-openconvlog" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        openconv.power and openconv.log
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#openconvform" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        openconv.Form
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#openconvgrids" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        openconv.grids
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#openconvkernels" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        openconv.kernels
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="openconv.kernels">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#fitted" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Fitted
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#sampled" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Sampled
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#limits" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Limits
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#warnings" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Warnings
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../changelog/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Changelog
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#openconvconv" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        openconv.Conv
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="openconv.Conv">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#convexecute" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Conv.execute
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#convestimate_error" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Conv.estimate_error
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#convsummary" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Conv.summary
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#declarations" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Declarations
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Declarations">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#openconvkernel" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        openconv.Kernel
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#openconvterm" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        openconv.Term
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#openconvpower-and-openconvlog" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        openconv.power and openconv.log
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#openconvform" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        openconv.Form
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#openconvgrids" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        openconv.grids
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#openconvkernels" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        openconv.kernels
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="openconv.kernels">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#fitted" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Fitted
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#sampled" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Sampled
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#limits" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Limits
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#warnings" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Warnings
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+  
+
+
+<h1 id="api-reference">API reference<a class="headerlink" href="#api-reference" title="Permanent link">&para;</a></h1>
+<p>The public API of openConv is the plan <code>oc.Conv</code>, the declarations <code>oc.Kernel</code>, <code>oc.Term</code>, <code>oc.power</code>, <code>oc.log</code> and
+<code>oc.Form</code>, and the modules <code>oc.grids</code> and <code>oc.kernels</code>. Other modules are internal, and so are the methods that this
+page does not list, such as <code>Kernel.by_terms</code>. The code blocks run in order, as one script.</p>
+<div class="language-python highlight"><pre><span></span><code><span id="__span-0-1"><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
+</span><span id="__span-0-2"><a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>
+</span><span id="__span-0-3"><a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="kn">import</span><span class="w"> </span><span class="nn">openconv</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">oc</span>
+</span><span id="__span-0-4"><a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>
+</span><span id="__span-0-5"><a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a><span class="n">oc</span><span class="o">.</span><span class="n">__version__</span>  <span class="c1"># "0.1.0.dev0"</span>
+</span><span id="__span-0-6"><a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a><span class="n">oc</span><span class="o">.</span><span class="n">__all__</span>  <span class="c1"># ["Conv", "Form", "Kernel", "Term", "grids", "kernels", "log", "power"]</span>
+</span></code></pre></div>
+<h2 id="openconvconv"><code>openconv.Conv</code><a class="headerlink" href="#openconvconv" title="Permanent link">&para;</a></h2>
+<div class="language-python highlight"><pre><span></span><code><span id="__span-1-1"><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="n">grid</span> <span class="o">=</span> <span class="n">oc</span><span class="o">.</span><span class="n">grids</span><span class="o">.</span><span class="n">Log</span><span class="p">(</span><span class="n">r0</span><span class="o">=</span><span class="mf">1e-3</span><span class="p">,</span> <span class="n">h</span><span class="o">=</span><span class="mi">1</span> <span class="o">/</span> <span class="mi">32</span><span class="p">,</span> <span class="n">n</span><span class="o">=</span><span class="mi">289</span><span class="p">)</span>
+</span><span id="__span-1-2"><a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a><span class="n">conv</span> <span class="o">=</span> <span class="n">oc</span><span class="o">.</span><span class="n">Conv</span><span class="p">(</span>
+</span><span id="__span-1-3"><a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a>    <span class="n">oc</span><span class="o">.</span><span class="n">kernels</span><span class="o">.</span><span class="n">abel</span><span class="p">(),</span>
+</span><span id="__span-1-4"><a id="__codelineno-1-4" name="__codelineno-1-4" href="#__codelineno-1-4"></a>    <span class="n">grid</span><span class="p">,</span>
+</span><span id="__span-1-5"><a id="__codelineno-1-5" name="__codelineno-1-5" href="#__codelineno-1-5"></a>    <span class="n">order</span><span class="o">=</span><span class="mi">6</span><span class="p">,</span>
+</span><span id="__span-1-6"><a id="__codelineno-1-6" name="__codelineno-1-6" href="#__codelineno-1-6"></a>    <span class="n">output_shift</span><span class="o">=</span><span class="mf">0.0</span><span class="p">,</span>
+</span><span id="__span-1-7"><a id="__codelineno-1-7" name="__codelineno-1-7" href="#__codelineno-1-7"></a>    <span class="n">eps</span><span class="o">=</span><span class="mi">10</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">finfo</span><span class="p">(</span><span class="nb">float</span><span class="p">)</span><span class="o">.</span><span class="n">eps</span><span class="p">,</span>
+</span><span id="__span-1-8"><a id="__codelineno-1-8" name="__codelineno-1-8" href="#__codelineno-1-8"></a>    <span class="n">parity</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
+</span><span id="__span-1-9"><a id="__codelineno-1-9" name="__codelineno-1-9" href="#__codelineno-1-9"></a>    <span class="n">backend</span><span class="o">=</span><span class="s2">"auto"</span><span class="p">,</span>
+</span><span id="__span-1-10"><a id="__codelineno-1-10" name="__codelineno-1-10" href="#__codelineno-1-10"></a>    <span class="n">data</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
+</span><span id="__span-1-11"><a id="__codelineno-1-11" name="__codelineno-1-11" href="#__codelineno-1-11"></a>    <span class="n">result</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
+</span><span id="__span-1-12"><a id="__codelineno-1-12" name="__codelineno-1-12" href="#__codelineno-1-12"></a><span class="p">)</span>
+</span></code></pre></div>
+<p>The plan of one transform on one grid,</p>
+<div class="arithmatex">\[
+g(y_i) = \int_a^b K(y_i, r)\, f(r)\, \mathrm{d}r,
+\]</div>
+<p>on the range <span class="arithmatex">\([a, b]\)</span> of the grid. Making the plan computes the corrections and sets up the backend, and <code>execute</code> then
+applies them to any number of data sets. The parameters after <code>grid</code> are keyword-only, and the call above passes their
+defaults.</p>
+<table>
+<thead>
+<tr>
+<th>Parameter</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>kernel</code></td>
+<td><code>Kernel</code></td>
+<td>A built-in from <code>oc.kernels</code>, a declaration with <code>oc.Kernel</code>, or a <code>Fitted</code> or <code>Sampled</code> kernel.</td>
+</tr>
+<tr>
+<td><code>grid</code></td>
+<td><code>Grid</code></td>
+<td>The grid of the data, from <code>oc.grids</code>.</td>
+</tr>
+<tr>
+<td><code>order</code></td>
+<td><code>int</code></td>
+<td>The order <span class="arithmatex">\(k\)</span> of the corrections, from 0 to 19, default 6. The grid needs <span class="arithmatex">\(n \ge k + 2\)</span> nodes.</td>
+</tr>
+<tr>
+<td><code>output_shift</code></td>
+<td><code>float</code></td>
+<td><span class="arithmatex">\(\theta\)</span>, from 0 to below 1, default 0: the outputs lie <span class="arithmatex">\(\theta\)</span> steps past the nodes in <span class="arithmatex">\(t\)</span>. A shift within <span class="arithmatex">\(10^{-12}\)</span> of a fraction with a denominator up to 1000 is that fraction.</td>
+</tr>
+<tr>
+<td><code>eps</code></td>
+<td><code>float</code></td>
+<td>The accuracy goal of each output, from the machine epsilon to <span class="arithmatex">\(10^{-2}\)</span>, default ten times the machine epsilon. It sets the interpolation order of the FMM and how far the corrections at the grid ends look for points of the kernel.</td>
+</tr>
+<tr>
+<td><code>parity</code></td>
+<td><code>str</code> or <code>None</code></td>
+<td><code>"even"</code> or <code>"odd"</code> declares the data even or odd about <span class="arithmatex">\(r = 0\)</span>, and the integral runs over both halves of the line. Default <code>None</code>.</td>
+</tr>
+<tr>
+<td><code>backend</code></td>
+<td><code>str</code></td>
+<td><code>"auto"</code>, the default, takes <code>"dense"</code> up to <span class="arithmatex">\(n = 2000\)</span> and <code>"fmm"</code> above, counting under parity the <span class="arithmatex">\(2n - 1\)</span> or <span class="arithmatex">\(2n\)</span> nodes of the full line. <code>"fft"</code> is a comparison only, for difference kernels on Uniform grids and homogeneous kernels on Log grids where the terms are the same at every output. It raises <code>ValueError</code> otherwise, and where the sums that it drops past the end of the grid exceed 10 times the largest output (<a href="../../backends-and-accuracy/">backends and accuracy</a>).</td>
+</tr>
+<tr>
+<td><code>data</code></td>
+<td><code>Form</code> or <code>None</code></td>
+<td>The singular form <span class="arithmatex">\(S\)</span> of the data: <code>execute</code> then takes the samples of <span class="arithmatex">\(f / S\)</span>.</td>
+</tr>
+<tr>
+<td><code>result</code></td>
+<td><code>Form</code> or <code>None</code></td>
+<td>The form <span class="arithmatex">\(R\)</span> of the result: <code>execute</code> then returns the samples of <span class="arithmatex">\(g / R\)</span>.</td>
+</tr>
+</tbody>
+</table>
+<p>The plan raises <code>TypeError</code> for a <code>kernel</code>, <code>grid</code>, <code>data</code> or <code>result</code> of the wrong type. It raises <code>ValueError</code> for a
+parameter out of its range, for a grid with fewer than <span class="arithmatex">\(k + 2\)</span> nodes, and for declarations that cannot hold: a kernel
+that is not finite at a node away from its declared points, points that meet at an output where the integral diverges,
+or a result form that is zero at an output. The message names the output or the node, and the remedy where there is one,
+such as <code>output_shift=0.5</code>. The dense backend checks the kernel at every pair of output and node, and the FMM at the
+pairs that it sums directly and at its interpolation nodes for the others. <code>NotImplementedError</code> marks the cases
+that the plan does not treat, such as log factors of a result form at an output. <a href="../../grids/">Grids</a>, <a href="../../backends-and-accuracy/">backends and
+accuracy</a> and <a href="../../forms-and-chains/">forms and chains</a> give the details.</p>
+<table>
+<thead>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>y</code></td>
+<td><code>numpy.ndarray</code></td>
+<td>The <span class="arithmatex">\(n\)</span> outputs <span class="arithmatex">\(y_i = \varphi(t_0 + (i + \theta) h)\)</span>.</td>
+</tr>
+<tr>
+<td><code>output_grid</code></td>
+<td><code>Grid</code></td>
+<td>The grid of the outputs, <code>grid.shifted(output_shift)</code>, for the next plan of a chain.</td>
+</tr>
+</tbody>
+</table>
+<p>A plan holds no state that <code>execute</code> changes, so threads can share one plan, and <code>copy.deepcopy</code> copies it.</p>
+<h3 id="convexecute"><code>Conv.execute</code><a class="headerlink" href="#convexecute" title="Permanent link">&para;</a></h3>
+<div class="language-python highlight"><pre><span></span><code><span id="__span-2-1"><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="n">f</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">exp</span><span class="p">(</span><span class="o">-</span><span class="p">(</span><span class="n">grid</span><span class="o">.</span><span class="n">r</span><span class="o">**</span><span class="mi">2</span><span class="p">))</span>
+</span><span id="__span-2-2"><a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a><span class="n">g</span> <span class="o">=</span> <span class="n">conv</span><span class="o">.</span><span class="n">execute</span><span class="p">(</span><span class="n">f</span><span class="p">)</span>
+</span></code></pre></div>
+<p>Returns <span class="arithmatex">\(g = T f + C f\)</span> at the outputs <code>conv.y</code>, as a new array of the shape of <code>f</code>. <code>f</code> holds the samples at <code>grid.r</code>,
+of shape <code>(n,)</code>, or <code>(n, m)</code> for <span class="arithmatex">\(m\)</span> data sets at once, real or complex. <code>execute</code> copies <code>f</code> and never changes it. With
+a data form, <code>f</code> holds the samples of <span class="arithmatex">\(f / S\)</span>, and with a result form, <code>g</code> holds the samples of <span class="arithmatex">\(g / R\)</span>. Raises
+<code>ValueError</code> for a wrong shape, for numbers beyond the range of float64, for a sample that is not finite, since the
+plan reads every sample but those on the point of an extra family of the data form that is not 0 there, and, with
+<code>backend="fft"</code>, for data whose sums past the end of the grid exceed 10 times the largest output. Raises
+<code>TypeError</code> for an <code>f</code> that is not a numeric array.</p>
+<h3 id="convestimate_error"><code>Conv.estimate_error</code><a class="headerlink" href="#convestimate_error" title="Permanent link">&para;</a></h3>
+<div class="language-python highlight"><pre><span></span><code><span id="__span-3-1"><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="n">estimate</span> <span class="o">=</span> <span class="n">conv</span><span class="o">.</span><span class="n">estimate_error</span><span class="p">(</span><span class="n">f</span><span class="p">)</span>
+</span><span id="__span-3-2"><a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a><span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"largest estimate </span><span class="si">{</span><span class="n">estimate</span><span class="o">.</span><span class="n">error</span><span class="o">.</span><span class="n">max</span><span class="p">()</span><span class="si">:</span><span class="s2">.1e</span><span class="si">}</span><span class="s2">, median order </span><span class="si">{</span><span class="n">np</span><span class="o">.</span><span class="n">nanmedian</span><span class="p">(</span><span class="n">estimate</span><span class="o">.</span><span class="n">order</span><span class="p">)</span><span class="si">:</span><span class="s2">.1f</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
+</span></code></pre></div>
+<p>It prints a largest estimate of <span class="arithmatex">\(1.4 \times 10^{-9}\)</span> and the median order 6.8. <code>estimate_error</code> returns
+<code>Estimate(y, error, order)</code>, a named tuple of three arrays at every fourth output: the outputs, the estimated error and
+the observed order, which is NaN where the differences reach the rounding of the result. The plans on every second and
+every fourth node are built at the first call and kept. Raises <code>ValueError</code> below <span class="arithmatex">\(4k + 5\)</span> nodes, and under parity on
+a grid that starts half a step from <span class="arithmatex">\(r = 0\)</span>, whose every second node would start a quarter step from it. An error of
+the plans on fewer nodes comes as the same exception, with the message naming their nodes. Warns where <span class="arithmatex">\(n - 1\)</span> is not
+divisible by 4. <a href="../../backends-and-accuracy/#the-error-estimate">The error estimate</a> gives the formulas and how far the
+estimate holds.</p>
+<h3 id="convsummary"><code>Conv.summary</code><a class="headerlink" href="#convsummary" title="Permanent link">&para;</a></h3>
+<div class="language-python highlight"><pre><span></span><code><span id="__span-4-1"><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="nb">print</span><span class="p">(</span><span class="n">conv</span><span class="o">.</span><span class="n">summary</span><span class="p">())</span>
+</span></code></pre></div>
+<p>For the plan above it prints</p>
+<div class="language-text highlight"><pre><span></span><code><span id="__span-5-1"><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a>abel() on Log(r0=0.001, h=0.03125, n=289): order 6, output_shift 0, eps 2.22e-15, parity None, backend 'auto'
+</span><span id="__span-5-2"><a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a>T: dense, a 289 x 289 matrix, 668 kB
+</span><span id="__span-5-3"><a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a>C: 3,423 entries, 57.6 kB
+</span><span id="__span-5-4"><a id="__codelineno-5-4" name="__codelineno-5-4" href="#__codelineno-5-4"></a>sites by weight class (spec 9.3):
+</span><span id="__span-5-5"><a id="__codelineno-5-5" name="__codelineno-5-5" href="#__codelineno-5-5"></a>  universal                            413
+</span><span id="__span-5-6"><a id="__codelineno-5-6" name="__codelineno-5-6" href="#__codelineno-5-6"></a>  table in n                           163
+</span><span id="__span-5-7"><a id="__codelineno-5-7" name="__codelineno-5-7" href="#__codelineno-5-7"></a>  per site                               0
+</span><span id="__span-5-8"><a id="__codelineno-5-8" name="__codelineno-5-8" href="#__codelineno-5-8"></a>  per site, Euler-Maclaurin              0
+</span><span id="__span-5-9"><a id="__codelineno-5-9" name="__codelineno-5-9" href="#__codelineno-5-9"></a>  folded                                 0
+</span><span id="__span-5-10"><a id="__codelineno-5-10" name="__codelineno-5-10" href="#__codelineno-5-10"></a>  mixed                                  0
+</span><span id="__span-5-11"><a id="__codelineno-5-11" name="__codelineno-5-11" href="#__codelineno-5-11"></a>weights: 38 shipped, 0 cached, 0 computed
+</span><span id="__span-5-12"><a id="__codelineno-5-12" name="__codelineno-5-12" href="#__codelineno-5-12"></a>meeting points (spec 8), where the result can carry the terms |y - y*|^e:
+</span><span id="__span-5-13"><a id="__codelineno-5-13" name="__codelineno-5-13" href="#__codelineno-5-13"></a>  y* = 8.10308: kernel point y, grid end 8.10308, support r &gt; y; e = 1/2, 3/2, 5/2, 7/2, 9/2, 11/2; warning: no family declared
+</span><span id="__span-5-14"><a id="__codelineno-5-14" name="__codelineno-5-14" href="#__codelineno-5-14"></a>plan time 0.0685 s: sites 0.0511 s, weights and C 0.00556 s, T 0.0119 s
+</span><span id="__span-5-15"><a id="__codelineno-5-15" name="__codelineno-5-15" href="#__codelineno-5-15"></a>estimate_error: plans on every second and every fourth node, 254 kB
+</span></code></pre></div>
+<p><code>summary()</code> returns a text report of the plan: the kernel, the grid and the options, the backend, the memory of <span class="arithmatex">\(T\)</span> and
+<span class="arithmatex">\(C\)</span>, the sites of the corrections and where their weights came from, the time of each part of the plan, the meeting
+points of the result, and the plans of <code>estimate_error</code> with their memory where they exist.</p>
+<h2 id="declarations">Declarations<a class="headerlink" href="#declarations" title="Permanent link">&para;</a></h2>
+<h3 id="openconvkernel"><code>openconv.Kernel</code><a class="headerlink" href="#openconvkernel" title="Permanent link">&para;</a></h3>
+<div class="language-python highlight"><pre><span></span><code><span id="__span-6-1"><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a><span class="n">abel</span> <span class="o">=</span> <span class="n">oc</span><span class="o">.</span><span class="n">Kernel</span><span class="p">(</span>
+</span><span id="__span-6-2"><a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a>    <span class="n">oc</span><span class="o">.</span><span class="n">Term</span><span class="p">(</span><span class="mf">2.0</span><span class="p">,</span> <span class="n">oc</span><span class="o">.</span><span class="n">power</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="n">at</span><span class="o">=</span><span class="mi">0</span><span class="p">),</span> <span class="n">oc</span><span class="o">.</span><span class="n">power</span><span class="p">(</span><span class="o">-</span><span class="mf">0.5</span><span class="p">,</span> <span class="n">at</span><span class="o">=</span><span class="k">lambda</span> <span class="n">y</span><span class="p">:</span> <span class="n">y</span><span class="p">),</span> <span class="n">oc</span><span class="o">.</span><span class="n">power</span><span class="p">(</span><span class="o">-</span><span class="mf">0.5</span><span class="p">,</span> <span class="n">at</span><span class="o">=</span><span class="k">lambda</span> <span class="n">y</span><span class="p">:</span> <span class="o">-</span><span class="n">y</span><span class="p">)),</span>
+</span><span id="__span-6-3"><a id="__codelineno-6-3" name="__codelineno-6-3" href="#__codelineno-6-3"></a>    <span class="n">value</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
+</span><span id="__span-6-4"><a id="__codelineno-6-4" name="__codelineno-6-4" href="#__codelineno-6-4"></a>    <span class="n">support</span><span class="o">=</span><span class="s2">"r &gt; y"</span><span class="p">,</span>
+</span><span id="__span-6-5"><a id="__codelineno-6-5" name="__codelineno-6-5" href="#__codelineno-6-5"></a>    <span class="n">difference</span><span class="o">=</span><span class="kc">False</span><span class="p">,</span>
+</span><span id="__span-6-6"><a id="__codelineno-6-6" name="__codelineno-6-6" href="#__codelineno-6-6"></a>    <span class="n">homogeneous</span><span class="o">=</span><span class="mi">0</span><span class="p">,</span>
+</span><span id="__span-6-7"><a id="__codelineno-6-7" name="__codelineno-6-7" href="#__codelineno-6-7"></a><span class="p">)</span>
+</span></code></pre></div>
+<p><span class="arithmatex">\(K(y, r)\)</span> as a sum of terms. The declaration above is the built-in <code>abel()</code>, <span class="arithmatex">\(2r / \sqrt{r^2 - y^2}\)</span> on <span class="arithmatex">\(r &gt; y\)</span>. A
+kernel holds no grid, planning never changes it, and <code>kernel(y, r)</code> returns its values. Kernels are real, and data can
+be complex.</p>
+<table>
+<thead>
+<tr>
+<th>Parameter</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>*terms</code></td>
+<td><code>Term</code></td>
+<td>The terms, at least one. The kernel is their sum.</td>
+</tr>
+<tr>
+<td><code>value</code></td>
+<td>callable or <code>None</code></td>
+<td>The whole kernel as a vectorized <code>value(y, r)</code>, for kernels whose terms add up to it only near their points. The trapezoidal sum then takes <code>value</code>, and so do the corrections at the sites that hold no point of the kernel.</td>
+</tr>
+<tr>
+<td><code>support</code></td>
+<td><code>str</code></td>
+<td><code>"all"</code>, the default, <code>"r &gt; y"</code> or <code>"r &lt; y"</code>: the kernel is zero outside it.</td>
+</tr>
+<tr>
+<td><code>difference</code></td>
+<td><code>bool</code></td>
+<td><code>True</code> declares <span class="arithmatex">\(K(y, r) = \kappa(y - r)\)</span>.</td>
+</tr>
+<tr>
+<td><code>homogeneous</code></td>
+<td><code>float</code> or <code>None</code></td>
+<td><span class="arithmatex">\(q\)</span> declares <span class="arithmatex">\(K(\lambda y, \lambda r) = \lambda^q K(y, r)\)</span> for <span class="arithmatex">\(\lambda &gt; 0\)</span>.</td>
+</tr>
+</tbody>
+</table>
+<p>The plan checks <code>difference</code> and <code>homogeneous</code> on sample points and raises where they do not hold. <a href="../../declaring-kernels/">Declaring
+kernels</a> gives the rules that keep a declaration complete.</p>
+<h3 id="openconvterm"><code>openconv.Term</code><a class="headerlink" href="#openconvterm" title="Permanent link">&para;</a></h3>
+<div class="language-python highlight"><pre><span></span><code><span id="__span-7-1"><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a><span class="n">term</span> <span class="o">=</span> <span class="n">oc</span><span class="o">.</span><span class="n">Term</span><span class="p">(</span><span class="k">lambda</span> <span class="n">y</span><span class="p">,</span> <span class="n">r</span><span class="p">:</span> <span class="n">np</span><span class="o">.</span><span class="n">exp</span><span class="p">(</span><span class="o">-</span><span class="p">((</span><span class="n">y</span> <span class="o">-</span> <span class="n">r</span><span class="p">)</span> <span class="o">**</span> <span class="mi">2</span><span class="p">)),</span> <span class="n">oc</span><span class="o">.</span><span class="n">log</span><span class="p">(</span><span class="n">at</span><span class="o">=</span><span class="k">lambda</span> <span class="n">y</span><span class="p">:</span> <span class="n">y</span><span class="p">),</span> <span class="n">support</span><span class="o">=</span><span class="kc">None</span><span class="p">)</span>
+</span></code></pre></div>
+<table>
+<thead>
+<tr>
+<th>Parameter</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>coefficient</code></td>
+<td>number or callable</td>
+<td>A real number, or a vectorized <code>c(y, r)</code> that is smooth over the stencils of the sites where the term is corrected.</td>
+</tr>
+<tr>
+<td><code>*factors</code></td>
+<td><code>Power</code></td>
+<td>The power and log factors of the term.</td>
+</tr>
+<tr>
+<td><code>support</code></td>
+<td><code>str</code> or <code>None</code></td>
+<td>Overrides the support of the kernel for this term.</td>
+</tr>
+</tbody>
+</table>
+<h3 id="openconvpower-and-openconvlog"><code>openconv.power</code> and <code>openconv.log</code><a class="headerlink" href="#openconvpower-and-openconvlog" title="Permanent link">&para;</a></h3>
+<div class="language-python highlight"><pre><span></span><code><span id="__span-8-1"><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a><span class="n">factor</span> <span class="o">=</span> <span class="n">oc</span><span class="o">.</span><span class="n">power</span><span class="p">(</span><span class="o">-</span><span class="mf">0.5</span><span class="p">,</span> <span class="n">at</span><span class="o">=</span><span class="k">lambda</span> <span class="n">y</span><span class="p">:</span> <span class="n">y</span><span class="p">,</span> <span class="n">odd</span><span class="o">=</span><span class="kc">False</span><span class="p">,</span> <span class="n">logs</span><span class="o">=</span><span class="mi">0</span><span class="p">)</span>
+</span><span id="__span-8-2"><a id="__codelineno-8-2" name="__codelineno-8-2" href="#__codelineno-8-2"></a><span class="n">logarithm</span> <span class="o">=</span> <span class="n">oc</span><span class="o">.</span><span class="n">log</span><span class="p">(</span><span class="n">at</span><span class="o">=</span><span class="k">lambda</span> <span class="n">y</span><span class="p">:</span> <span class="n">y</span><span class="p">)</span>
+</span></code></pre></div>
+<p><code>power(alpha, at, *, odd=False, logs=0)</code> returns the factor <span class="arithmatex">\(\lvert r - \sigma \rvert^\alpha\)</span>, and <code>log(at)</code> returns
+<span class="arithmatex">\(\log \lvert r - \sigma \rvert\)</span>, which is <code>power(0, at, logs=1)</code>. Both return an <code>oc.kernels.Power</code>, a frozen dataclass
+with the fields <code>alpha</code>, <code>at</code>, <code>odd</code> and <code>logs</code>.</p>
+<table>
+<thead>
+<tr>
+<th>Parameter</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>alpha</code></td>
+<td><code>float</code></td>
+<td>The exponent.</td>
+</tr>
+<tr>
+<td><code>at</code></td>
+<td>number or callable</td>
+<td>The point <span class="arithmatex">\(\sigma\)</span>: a real or complex number, or a vectorized callable of <span class="arithmatex">\(y\)</span> such as <code>lambda y: y</code>. A complex point stands for itself and its conjugate, the pair of points of a real kernel.</td>
+</tr>
+<tr>
+<td><code>odd</code></td>
+<td><code>bool</code></td>
+<td>Multiplies the factor by <span class="arithmatex">\(\operatorname{sign}(r - \sigma)\)</span>. It needs a real point.</td>
+</tr>
+<tr>
+<td><code>logs</code></td>
+<td><code>int</code></td>
+<td>Multiplies the factor by <span class="arithmatex">\(\log^p \lvert r - \sigma \rvert\)</span> with <span class="arithmatex">\(p\)</span> = <code>logs</code>, from 0 to 10.</td>
+</tr>
+</tbody>
+</table>
+<p>Both raise <code>TypeError</code> for a point that is neither a number nor a callable, and <code>ValueError</code> for an exponent or a point
+that is not finite.</p>
+<h3 id="openconvform"><code>openconv.Form</code><a class="headerlink" href="#openconvform" title="Permanent link">&para;</a></h3>
+<div class="language-python highlight"><pre><span></span><code><span id="__span-9-1"><a id="__codelineno-9-1" name="__codelineno-9-1" href="#__codelineno-9-1"></a><span class="n">form</span> <span class="o">=</span> <span class="n">oc</span><span class="o">.</span><span class="n">Form</span><span class="p">(</span><span class="n">oc</span><span class="o">.</span><span class="n">power</span><span class="p">(</span><span class="mf">0.5</span><span class="p">,</span> <span class="n">at</span><span class="o">=</span><span class="mi">0</span><span class="p">),</span> <span class="n">extra</span><span class="o">=</span><span class="p">[</span><span class="n">oc</span><span class="o">.</span><span class="n">power</span><span class="p">(</span><span class="mf">1.5</span><span class="p">,</span> <span class="n">at</span><span class="o">=</span><span class="mi">0</span><span class="p">)])</span>
+</span></code></pre></div>
+<p>A function <span class="arithmatex">\(S(r)\)</span> or <span class="arithmatex">\(R(y)\)</span> as a product of factors, and the extra families <span class="arithmatex">\(R_e\)</span> that the function still carries:</p>
+<div class="arithmatex">\[
+f(r) = S(r) \Big[ f_0(r) + \sum_e R_e(r)\, f_e(r) \Big].
+\]</div>
+<table>
+<thead>
+<tr>
+<th>Parameter</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>*factors</code></td>
+<td><code>Power</code></td>
+<td>The factors of <span class="arithmatex">\(S\)</span> or <span class="arithmatex">\(R\)</span>, at constant real or complex points.</td>
+</tr>
+<tr>
+<td><code>extra</code></td>
+<td>iterable of <code>Power</code></td>
+<td>The extra families, each a single factor, up to 8, with their mirror images in a data form under parity.</td>
+</tr>
+</tbody>
+</table>
+<p><code>Conv</code> takes a form as <code>data</code> or <code>result</code>, and <code>Sampled</code> takes one as <code>form</code>. A form holds no grid. <a href="../../forms-and-chains/">Forms and
+chains</a> gives the rules.</p>
+<h2 id="openconvgrids"><code>openconv.grids</code><a class="headerlink" href="#openconvgrids" title="Permanent link">&para;</a></h2>
+<div class="language-python highlight"><pre><span></span><code><span id="__span-10-1"><a id="__codelineno-10-1" name="__codelineno-10-1" href="#__codelineno-10-1"></a><span class="n">uniform</span> <span class="o">=</span> <span class="n">oc</span><span class="o">.</span><span class="n">grids</span><span class="o">.</span><span class="n">Uniform</span><span class="p">(</span><span class="n">h</span><span class="o">=</span><span class="mf">0.01</span><span class="p">,</span> <span class="n">n</span><span class="o">=</span><span class="mi">1000</span><span class="p">,</span> <span class="n">start</span><span class="o">=</span><span class="mf">0.0</span><span class="p">)</span>
+</span><span id="__span-10-2"><a id="__codelineno-10-2" name="__codelineno-10-2" href="#__codelineno-10-2"></a><span class="n">log_grid</span> <span class="o">=</span> <span class="n">oc</span><span class="o">.</span><span class="n">grids</span><span class="o">.</span><span class="n">Log</span><span class="p">(</span><span class="n">r0</span><span class="o">=</span><span class="mf">1e-6</span><span class="p">,</span> <span class="n">h</span><span class="o">=</span><span class="mf">0.02</span><span class="p">,</span> <span class="n">n</span><span class="o">=</span><span class="mi">1500</span><span class="p">)</span>
+</span><span id="__span-10-3"><a id="__codelineno-10-3" name="__codelineno-10-3" href="#__codelineno-10-3"></a><span class="n">sinh</span> <span class="o">=</span> <span class="n">oc</span><span class="o">.</span><span class="n">grids</span><span class="o">.</span><span class="n">Sinh</span><span class="p">(</span><span class="n">r0</span><span class="o">=</span><span class="mf">0.01</span><span class="p">,</span> <span class="n">h</span><span class="o">=</span><span class="mf">0.02</span><span class="p">,</span> <span class="n">n</span><span class="o">=</span><span class="mi">800</span><span class="p">,</span> <span class="n">t0</span><span class="o">=</span><span class="mf">0.0</span><span class="p">)</span>
+</span><span id="__span-10-4"><a id="__codelineno-10-4" name="__codelineno-10-4" href="#__codelineno-10-4"></a><span class="n">atomic</span> <span class="o">=</span> <span class="n">oc</span><span class="o">.</span><span class="n">grids</span><span class="o">.</span><span class="n">Atomic</span><span class="p">(</span><span class="n">r0</span><span class="o">=</span><span class="mf">0.01</span><span class="p">,</span> <span class="n">h</span><span class="o">=</span><span class="mf">0.02</span><span class="p">,</span> <span class="n">n</span><span class="o">=</span><span class="mi">800</span><span class="p">,</span> <span class="n">t0</span><span class="o">=</span><span class="mf">0.0</span><span class="p">)</span>
+</span><span id="__span-10-5"><a id="__codelineno-10-5" name="__codelineno-10-5" href="#__codelineno-10-5"></a><span class="n">mapped</span> <span class="o">=</span> <span class="n">oc</span><span class="o">.</span><span class="n">grids</span><span class="o">.</span><span class="n">Mapped</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">tanh</span><span class="p">,</span> <span class="k">lambda</span> <span class="n">t</span><span class="p">:</span> <span class="mi">1</span> <span class="o">/</span> <span class="n">np</span><span class="o">.</span><span class="n">cosh</span><span class="p">(</span><span class="n">t</span><span class="p">)</span> <span class="o">**</span> <span class="mi">2</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">arctanh</span><span class="p">,</span> <span class="n">h</span><span class="o">=</span><span class="mf">0.01</span><span class="p">,</span> <span class="n">n</span><span class="o">=</span><span class="mi">1000</span><span class="p">,</span> <span class="n">t0</span><span class="o">=-</span><span class="mf">5.0</span><span class="p">)</span>
+</span></code></pre></div>
+<table>
+<thead>
+<tr>
+<th>Grid</th>
+<th>Nodes</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>Uniform(h=0.01, n=1000, start=0.0)</code></td>
+<td><span class="arithmatex">\(r_j = \mathrm{start} + j h\)</span></td>
+</tr>
+<tr>
+<td><code>Log(r0=1e-6, h=0.02, n=1500)</code></td>
+<td><span class="arithmatex">\(r_j = r_0 e^{j h}\)</span></td>
+</tr>
+<tr>
+<td><code>Sinh(r0=0.01, h=0.02, n=800, t0=0.0)</code></td>
+<td><span class="arithmatex">\(r_j = r_0 \sinh(t_0 + j h)\)</span></td>
+</tr>
+<tr>
+<td><code>Atomic(r0=0.01, h=0.02, n=800, t0=0.0)</code></td>
+<td><span class="arithmatex">\(r_j = r_0 (e^{t_0 + j h} - 1)\)</span></td>
+</tr>
+<tr>
+<td><code>Mapped(phi, dphi, inverse, h=0.01, n=1000, t0=0.0)</code></td>
+<td><span class="arithmatex">\(r_j = \varphi(t_0 + j h)\)</span></td>
+</tr>
+</tbody>
+</table>
+<p>Grids are frozen dataclasses with these attributes:</p>
+<table>
+<thead>
+<tr>
+<th>Attribute</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>t</code></td>
+<td><code>numpy.ndarray</code></td>
+<td>The nodes <span class="arithmatex">\(t_j = t_0 + j h\)</span>, read-only.</td>
+</tr>
+<tr>
+<td><code>r</code></td>
+<td><code>numpy.ndarray</code></td>
+<td>The points <span class="arithmatex">\(r_j = \varphi(t_j)\)</span> of the samples, read-only.</td>
+</tr>
+<tr>
+<td><code>h</code>, <code>n</code>, <code>t0</code></td>
+<td><code>float</code>, <code>int</code>, <code>float</code></td>
+<td>The step in <span class="arithmatex">\(t\)</span>, the number of nodes and the first node in <span class="arithmatex">\(t\)</span>.</td>
+</tr>
+<tr>
+<td><code>start</code></td>
+<td><code>float</code></td>
+<td>The first point of a Uniform grid, its <code>t0</code>.</td>
+</tr>
+<tr>
+<td><code>map</code></td>
+<td><code>Map</code></td>
+<td>The map <span class="arithmatex">\(\varphi\)</span>, with the vectorized callables <code>phi</code>, <code>dphi</code> and <code>inverse</code>.</td>
+</tr>
+<tr>
+<td><code>shifted(theta)</code></td>
+<td>method</td>
+<td>The grid of the outputs <span class="arithmatex">\(\theta\)</span> steps past the nodes in <span class="arithmatex">\(t\)</span>.</td>
+</tr>
+</tbody>
+</table>
+<p>The grids raise <code>ValueError</code> for a step or an <span class="arithmatex">\(r_0\)</span> that is not positive, for <span class="arithmatex">\(n\)</span> outside 2 to <span class="arithmatex">\(10^{11}\)</span>, and, for
+<code>Mapped</code>, for a map that is not increasing and finite on the grid. A plan raises it for the other grids where a node
+overflows float64, or where two nodes are the same float since the step lies below the spacing of the floats there.
+<code>oc.grids.linear()</code>, <code>exponential(r0)</code>, <code>hyperbolic(r0)</code> and <code>shifted_exponential(r0)</code> return the maps of the built-in
+grids. <a href="../../grids/">Grids</a> gives the uses of each grid and the conditions on a map of your own.</p>
+<h2 id="openconvkernels"><code>openconv.kernels</code><a class="headerlink" href="#openconvkernels" title="Permanent link">&para;</a></h2>
+<p>The 20 built-in kernels of <a href="../../kernels/">the catalogue</a>:</p>
+<table>
+<thead>
+<tr>
+<th>Constructor</th>
+<th>Parameters</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>gaussian(sigma)</code>, <code>lorentzian(a)</code>, <code>soft_coulomb(eps)</code>, <code>exponential(kappa)</code>, <code>causal_exponential(tau)</code></td>
+<td>positive numbers</td>
+</tr>
+<tr>
+<td><code>riesz(alpha)</code></td>
+<td><span class="arithmatex">\(0 &lt; \alpha &lt; 1\)</span></td>
+</tr>
+<tr>
+<td><code>riemann_liouville(nu)</code>, <code>erdelyi_kober(nu)</code></td>
+<td><span class="arithmatex">\(0 &lt; \nu \le 171\)</span></td>
+</tr>
+<tr>
+<td><code>cormack(n)</code>, <code>multipole(l)</code></td>
+<td>integers from 0 to 1000</td>
+</tr>
+<tr>
+<td><code>screened_multipole(l, kappa)</code></td>
+<td>an integer from 0 to 1000 and <span class="arithmatex">\(\kappa &gt; 0\)</span></td>
+</tr>
+<tr>
+<td><code>running_integral()</code>, <code>logarithmic()</code>, <code>hilbert()</code>, <code>finite_hilbert()</code>, <code>abel()</code>, <code>abel_inverse_kernel()</code>, <code>stieltjes()</code>, <code>kramers_kronig()</code>, <code>thin_disc()</code></td>
+<td>none</td>
+</tr>
+</tbody>
+</table>
+<p>A built-in is a <code>Kernel</code> with its points declared, and it warns on a grid that its accuracy tests do not cover.</p>
+<h3 id="fitted"><code>Fitted</code><a class="headerlink" href="#fitted" title="Permanent link">&para;</a></h3>
+<div class="language-python highlight"><pre><span></span><code><span id="__span-11-1"><a id="__codelineno-11-1" name="__codelineno-11-1" href="#__codelineno-11-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">scipy.special</span><span class="w"> </span><span class="kn">import</span> <span class="n">airy</span>
+</span><span id="__span-11-2"><a id="__codelineno-11-2" name="__codelineno-11-2" href="#__codelineno-11-2"></a>
+</span><span id="__span-11-3"><a id="__codelineno-11-3" name="__codelineno-11-3" href="#__codelineno-11-3"></a><span class="n">fitted</span> <span class="o">=</span> <span class="n">oc</span><span class="o">.</span><span class="n">kernels</span><span class="o">.</span><span class="n">Fitted</span><span class="p">(</span><span class="k">lambda</span> <span class="n">x</span><span class="p">:</span> <span class="n">airy</span><span class="p">(</span><span class="n">x</span><span class="p">)[</span><span class="mi">0</span><span class="p">],</span> <span class="n">difference</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span> <span class="n">homogeneous</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">support</span><span class="o">=</span><span class="s2">"all"</span><span class="p">,</span> <span class="n">tail</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">tol</span><span class="o">=</span><span class="mf">1e-14</span><span class="p">)</span>
+</span></code></pre></div>
+<p>A smooth function <span class="arithmatex">\(s\)</span> of one variable times declared factors <span class="arithmatex">\(F_c\)</span>, fitted when the plan is made.</p>
+<table>
+<thead>
+<tr>
+<th>Parameter</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>smooth</code></td>
+<td>callable</td>
+<td>The function <span class="arithmatex">\(s\)</span>, vectorized. The plan calls it at plan time only.</td>
+</tr>
+<tr>
+<td><code>*factors</code></td>
+<td><code>Power</code></td>
+<td>The declared factors <span class="arithmatex">\(F_c\)</span>.</td>
+</tr>
+<tr>
+<td><code>difference</code></td>
+<td><code>bool</code></td>
+<td><code>True</code> gives <span class="arithmatex">\(K(y, r) = s(y - r) \prod_c F_c(y, r)\)</span>.</td>
+</tr>
+<tr>
+<td><code>homogeneous</code></td>
+<td><code>float</code> or <code>None</code></td>
+<td><span class="arithmatex">\(q\)</span> gives <span class="arithmatex">\(K(y, r) = y^{q - \sum_c \alpha_c}\, s(\log(r / y)) \prod_c F_c(y, r)\)</span>, on Log grids only.</td>
+</tr>
+<tr>
+<td><code>support</code></td>
+<td><code>str</code></td>
+<td>As for <code>Kernel</code>, default <code>"all"</code>.</td>
+</tr>
+<tr>
+<td><code>tail</code></td>
+<td><code>float</code> or <code>None</code></td>
+<td><span class="arithmatex">\(\kappa\)</span> declares <span class="arithmatex">\(s(x) = G(x)\, e^{-\kappa \lvert x \rvert}\)</span> with <span class="arithmatex">\(G\)</span> smooth across 0.</td>
+</tr>
+<tr>
+<td><code>tol</code></td>
+<td><code>float</code></td>
+<td>The relative tolerance of the fit, from the machine epsilon to <span class="arithmatex">\(10^{-2}\)</span>, default <span class="arithmatex">\(10^{-14}\)</span>.</td>
+</tr>
+</tbody>
+</table>
+<p>A Fitted kernel takes either <code>difference=True</code> or <code>homogeneous</code>, not both. The plan raises where the fit fails: values
+that are complex or not finite, or more than <span class="arithmatex">\(10^6\)</span> panels.</p>
+<h3 id="sampled"><code>Sampled</code><a class="headerlink" href="#sampled" title="Permanent link">&para;</a></h3>
+<div class="language-python highlight"><pre><span></span><code><span id="__span-12-1"><a id="__codelineno-12-1" name="__codelineno-12-1" href="#__codelineno-12-1"></a><span class="n">x</span> <span class="o">=</span> <span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">arange</span><span class="p">(</span><span class="mi">2</span> <span class="o">*</span> <span class="mi">97</span> <span class="o">-</span> <span class="mi">1</span><span class="p">)</span> <span class="o">-</span> <span class="mi">96</span><span class="p">)</span> <span class="o">/</span> <span class="mi">32</span>  <span class="c1"># the offsets y - r of Uniform(h=1 / 32, n=97)</span>
+</span><span id="__span-12-2"><a id="__codelineno-12-2" name="__codelineno-12-2" href="#__codelineno-12-2"></a><span class="n">sampled</span> <span class="o">=</span> <span class="n">oc</span><span class="o">.</span><span class="n">kernels</span><span class="o">.</span><span class="n">Sampled</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">exp</span><span class="p">(</span><span class="o">-</span><span class="p">(</span><span class="n">x</span><span class="o">**</span><span class="mi">2</span><span class="p">)),</span> <span class="n">difference</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">homogeneous</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">parity</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">support</span><span class="o">=</span><span class="s2">"all"</span><span class="p">,</span> <span class="n">form</span><span class="o">=</span><span class="kc">None</span><span class="p">)</span>
+</span></code></pre></div>
+<p>A kernel from its values at the offsets of one grid.</p>
+<table>
+<thead>
+<tr>
+<th>Parameter</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>values</code></td>
+<td><code>numpy.ndarray</code></td>
+<td>The values at the offsets <span class="arithmatex">\(y_i - r_j\)</span> of a Uniform grid, or at the ratios <span class="arithmatex">\(r_j / y_i\)</span> of a Log grid, as in <a href="../../declaring-kernels/#sampled-kernels">the table</a>.</td>
+</tr>
+<tr>
+<td><code>difference</code></td>
+<td><code>bool</code> or <code>None</code></td>
+<td>A difference kernel on a Uniform grid, the default where neither flag is given.</td>
+</tr>
+<tr>
+<td><code>homogeneous</code></td>
+<td><code>float</code> or <code>None</code></td>
+<td><span class="arithmatex">\(q\)</span> gives a homogeneous kernel on a Log grid.</td>
+</tr>
+<tr>
+<td><code>parity</code></td>
+<td><code>str</code> or <code>None</code></td>
+<td><code>"even"</code> or <code>"odd"</code> declares <span class="arithmatex">\(\kappa(-x) = \pm \kappa(x)\)</span>, and the values cover <span class="arithmatex">\(x \ge 0\)</span> only.</td>
+</tr>
+<tr>
+<td><code>support</code></td>
+<td><code>str</code></td>
+<td>As for <code>Kernel</code>, default <code>"all"</code>.</td>
+</tr>
+<tr>
+<td><code>form</code></td>
+<td><code>Form</code> or <code>None</code></td>
+<td>The singular structure of the kernel in <span class="arithmatex">\(x = y - r\)</span>, or in <span class="arithmatex">\(\rho = r / y\)</span>, with up to 8 extra families.</td>
+</tr>
+</tbody>
+</table>
+<p>A wrong count of values raises a <code>ValueError</code> that names the count and the offsets that the plan needs.</p>
+<h2 id="limits">Limits<a class="headerlink" href="#limits" title="Permanent link">&para;</a></h2>
+<p>Every count and size has an upper limit, and a value past it raises a <code>ValueError</code> that names the limit:</p>
+<table>
+<thead>
+<tr>
+<th>Quantity</th>
+<th>Limit</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>order</code></td>
+<td>19</td>
+</tr>
+<tr>
+<td><code>eps</code>, and <code>tol</code> of <code>Fitted</code></td>
+<td><span class="arithmatex">\(10^{-2}\)</span></td>
+</tr>
+<tr>
+<td>nodes of a grid</td>
+<td><span class="arithmatex">\(10^{11}\)</span></td>
+</tr>
+<tr>
+<td><code>logs</code> of a factor</td>
+<td>10</td>
+</tr>
+<tr>
+<td>factors of a <code>Term</code>, a <code>Form</code> or a <code>Fitted</code> kernel</td>
+<td>16</td>
+</tr>
+<tr>
+<td>terms of a <code>Kernel</code>, with their mirror images under parity</td>
+<td>1000</td>
+</tr>
+<tr>
+<td>extra families of a form, and of a data form with their mirror images under parity</td>
+<td>8</td>
+</tr>
+<tr>
+<td>weight sets at one site, one for each tuple of log powers of the site and the points it holds</td>
+<td>121</td>
+</tr>
+<tr>
+<td>panels of the fit of a <code>Fitted</code> kernel</td>
+<td><span class="arithmatex">\(10^6\)</span></td>
+</tr>
+<tr>
+<td><code>n</code> of <code>cormack</code>, <code>l</code> of <code>multipole</code> and <code>screened_multipole</code></td>
+<td>1000</td>
+</tr>
+<tr>
+<td><code>nu</code> of <code>riemann_liouville</code> and <code>erdelyi_kober</code></td>
+<td>171</td>
+</tr>
+<tr>
+<td>values of a <code>Sampled</code> kernel</td>
+<td><span class="arithmatex">\(3 \times 10^{11}\)</span></td>
+</tr>
+</tbody>
+</table>
+<h2 id="warnings">Warnings<a class="headerlink" href="#warnings" title="Permanent link">&para;</a></h2>
+<p>All warnings are <code>UserWarning</code>s, and the messages name the cause and the remedy:</p>
+<ul>
+<li>a built-in kernel on a grid that its accuracy tests do not cover;</li>
+<li>a built-in or <code>Fitted</code> kernel that changes faster than the steps of the grid resolve;</li>
+<li>mixed weights of the extra families of a data form or a <code>Sampled</code> kernel that lose digits to the rounding of the
+  samples;</li>
+<li>a <code>Sampled</code> kernel that the FMM cannot interpolate between its samples, so the FMM sums those pairs directly;</li>
+<li><code>estimate_error</code> on the leading nodes only, and the warnings of its plans on every fourth node;</li>
+<li>the moments that the package ships, where it cannot read them, a cache file that cannot be read, or a cache folder
+  that is not writable.</li>
+</ul>
+<p><code>warnings.simplefilter("error", UserWarning)</code> turns them into errors.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+      <div class="md-progress" data-md-component="progress" role="progressbar"></div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "../..", "features": ["navigation.instant", "navigation.instant.progress", "navigation.tracking", "navigation.sections", "navigation.expand", "content.code.copy", "content.code.annotate"], "search": "../../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": {"provider": "mike"}}</script>
+    
+    
+      <script src="../../assets/javascripts/bundle.c21346df.min.js"></script>
+      
+        <script src="../../javascripts/mathjax.js"></script>
+      
+        <script src="https://unpkg.com/mathjax@3/es5/tex-mml-chtml.js"></script>
+      
+    
+  </body>
+</html>
