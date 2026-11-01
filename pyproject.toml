@@ -75,7 +75,7 @@ where = ["src"]
 [tool.setuptools.package-data]
 "openconv" = ["py.typed"]
 "openconv._core" = ["*.pyi"]
-"openconv.weights" = ["*.npz"]
+"openconv.weights" = ["*.bin", "*.npz"]
 
 [tool.cibuildwheel]
 build = ["cp314-*", "cp314t-*"]

@@ -11,9 +11,10 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
+from openconv._core.keys import encode
 from openconv.weights import routes
 from openconv.weights.cache import moments
-from openconv.weights.problem import Earlier, Factor, Problem
+from openconv.weights.problem import FORMAT, RULE, Earlier, Factor, Problem
 from openconv.weights.routes import CTX, Mp, expansion, first_node, hurwitz, num, size, value
 from openconv.weights.solve import solve
 
@@ -158,6 +159,34 @@ def float_rows(problem: Problem, stencil: tuple[int, ...], k: int) -> np.ndarray
     if key not in _FLOAT_ROWS:
         _FLOAT_ROWS[key] = np.array([[float(w) for w in r] for r in row_weights(problem, stencil, k)])
     return _FLOAT_ROWS[key]
+
+
+def weights_key(problem: Problem, stencil: tuple[int, ...], k: int) -> bytes:
+    """The key of the weight record of a problem and stencil in the store of solved weights."""
+    return encode(("weights", RULE, FORMAT, problem.canon(), stencil, k))
+
+
+def rows_key(problem: Problem, stencil: tuple[int, ...], k: int) -> bytes:
+    """The key of the rows record of a problem: what row_weights() reads, which every member of its family shares."""
+    far = tuple((str(f.alpha), str(f.at / gap(problem)), f.logs, f.odd) for f in far_points(problem))
+    factor = problem.factor.canon()
+    return encode(("rows", RULE, FORMAT, problem.kind, factor, str(problem.theta), problem.sides, far, stencil, k))
+
+
+def solved_weights(problem: Problem, stencil: tuple[int, ...], k: int) -> tuple[tuple[int], np.ndarray]:
+    """The weight record: twos, then the sets of rounded() one after another in the order of powers()."""
+    sets, twos = rounded(problem, by_powers(problem, stencil, k))
+    return (twos,), np.concatenate([sets[p] for p in powers(problem)])
+
+
+def solved_rows(problem: Problem, stencil: tuple[int, ...], k: int) -> tuple[tuple[int], np.ndarray]:
+    """The rows record: spacing(), then the rows of row_weights() rounded to double, one after another."""
+    return (spacing(problem),), np.array([[float(w) for w in r] for r in row_weights(problem, stencil, k)]).ravel()
+
+
+def far_reduced(problem: Problem) -> list[Problem]:
+    """The reduced problems of powers() with far points, those whose rows batch() reads."""
+    return [q for q in map(problem.reduced, powers(problem)) if far_points(q)]
 
 
 def normal(x: np.ndarray) -> np.ndarray:

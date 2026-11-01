@@ -1203,6 +1203,25 @@ class Sites:
             out |= {q.key: q for q in mixed.needed(g.problem, g.families, g.offsets, self.order, g.settled)}
         return list(out.values())
 
+    def records(self) -> list[bytes | None]:
+        """The keys of the records of solved weights that rule() reads, each once, and None once per group with
+        families, whose mixed weights are not stored (core design 6.5)."""
+        rows, single, absorbers = {}, {}, {}
+        for g in self.groups.values():
+            if g.families:
+                absorbers[g.problem.key, g.offsets, g.families, g.settled, g.extra] = None
+            elif g.rows:
+                rows[tables.family(g.problem), g.offsets] = g
+            else:
+                single[g.problem.key, g.offsets] = g
+        keys = {
+            tables.rows_key(q, g.offsets, len(g.offsets)): None
+            for g in rows.values()
+            for q in tables.far_reduced(g.problem)
+        }
+        keys |= {tables.weights_key(g.problem, g.offsets, len(g.offsets)): None for g in single.values()}
+        return [*keys, *absorbers.values()]
+
     def smooth(self, group: Group, chunk: Chunk) -> np.ndarray:
         """u without the data at the stencil nodes of a chunk of sites: coefficient, distortion, loose factors, phi' and
         1/R (spec 10), as one product with the exponents apart. Values that are not finite stay, and rule() raises for

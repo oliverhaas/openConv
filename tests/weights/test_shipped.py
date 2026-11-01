@@ -8,7 +8,10 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from openconv.weights import Factor, Problem, cache, compute, moments, prefetch, shipped
+import openconv as oc
+from openconv._core.store import Store
+from openconv.trapezoid import Sites
+from openconv.weights import Factor, Problem, cache, compute, moments, prefetch, shipped, solved, stored
 
 ABEL = Problem(Factor(Fraction(-1, 2)), Fraction(1, 2), (1,))  # the point of Abel's kernel at y
 
@@ -48,7 +51,7 @@ def corrupt(path):
     path.write_bytes(data[:40] + bytes(50) + data[90:])
 
 
-def stored(path):
+def uncompressed(path):
     """The archive as np.savez writes it, without compression, with a keys.npy longer than the 4 kB that zipfile
     reads ahead."""
     np.savez(path, keys=np.array([ABEL.key] * 100, dtype="S"), moments=np.array([["1"] * 20] * 100, dtype="S"))
@@ -70,11 +73,11 @@ DAMAGE = [
     pytest.param(corrupt, id="corrupt"),
     pytest.param(lambda path: np.savez_compressed(path, moments=np.zeros(3)), id="without keys"),
     pytest.param(
-        lambda path: stored(path).write_bytes(path.read_bytes().replace(b"}", b" ", 1)),
+        lambda path: uncompressed(path).write_bytes(path.read_bytes().replace(b"}", b" ", 1)),
         id="header without its brace",
     ),
-    pytest.param(lambda path: entry(stored(path), 8, 1), id="marked encrypted"),
-    pytest.param(lambda path: entry(stored(path), 10, 99), id="unknown compression"),
+    pytest.param(lambda path: entry(uncompressed(path), 8, 1), id="marked encrypted"),
+    pytest.param(lambda path: entry(uncompressed(path), 10, 99), id="unknown compression"),
 ]
 
 
@@ -112,3 +115,32 @@ def test_the_shipped_moments_are_those_computed_afresh():
         strings = dict(zip(found, pool.map(cache.work, found.values()), strict=True))
     archive = cache.packaged()
     assert all([s.decode() for s in archive[key]] == strings[key] for key in found)
+
+
+def test_the_package_ships_the_solved_weights_of_the_builtins():
+    table = solved.table()
+    store = Store(stored.shipped(), None)
+    assert len(store) == len(table)
+    assert {store.origin(key) for key in table} == {"shipped"}
+
+
+@pytest.mark.parametrize(
+    ("kernel", "start"),
+    [(oc.kernels.abel(), 0), (oc.kernels.abel(), 1 / 128), (oc.kernels.abel_inverse_kernel(), 1 / 128)],
+    ids=["abel", "abel from half a step", "abel inverse from half a step"],
+)
+def test_plans_of_the_slice_need_only_shipped_weights(kernel, start):
+    sites = Sites(kernel, oc.grids.Uniform(h=1 / 64, n=2000, start=start), order=6)
+    store = Store(stored.shipped(), None)
+    assert {key and store.origin(key) for key in sites.records()} == {"shipped"}
+
+
+@pytest.mark.slow
+def test_the_shipped_weights_are_those_solved_afresh():
+    store = Store(stored.shipped(), None)
+    for key, work in solved.table().items():
+        ints, doubles = work()
+        found = store.get(key)
+        assert found is not None
+        assert found[0] == ints
+        assert found[1].tobytes() == np.asarray(doubles, float).tobytes()

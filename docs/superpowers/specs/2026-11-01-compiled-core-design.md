@@ -73,7 +73,7 @@ Built-in kernels carry C implementations of their formulas (`nogil`, per element
 The core encodes each local problem canonically as bytes and hashes it to 128 bits. A lookup compares the bytes as well, so a hash collision can never give wrong weights. It looks in this order:
 
 1. the table of the process;
-2. the shipped core table: the solved weights of the problems in `shipped.npz` (order 6, offsets $\theta = 0$ and 1/2 in the sense of core spec Section 9.5) that plans of the slice need, and the rows in $1/n$ of their families, built by `python -m openconv.weights.shipped` and committed as package data;
+2. the shipped core table `solved.bin`: the solved weights of the sites of the built-ins whose moments `shipped.npz` holds (order 6, $\theta = 0$ and 1/2 in the sense of core spec Section 9.5), and the rows in $1/n$ of their families, built by `python -m openconv.weights.solved` from the shipped moments and committed as package data;
 3. the core cache file in `$OPENCONV_CACHE_DIR` (or the user cache directory), read with `pread` into the store's memory, so that a file another process truncates gives a short read, never a fault;
 4. the Python path of M7a: the Problem object, its moments from memory, `shipped.npz` or the `.npy` files, and the solve. The core then writes the weights into the core cache file.
 
