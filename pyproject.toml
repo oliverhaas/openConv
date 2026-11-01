@@ -74,12 +74,13 @@ where = ["src"]
 
 [tool.setuptools.package-data]
 "openconv" = ["py.typed"]
+"openconv._core" = ["*.pyi"]
 "openconv.weights" = ["*.npz"]
 
 [tool.cibuildwheel]
 build = ["cp314-*", "cp314t-*"]
 skip = ["*-musllinux_*"]
-test-command = "python -m pytest -q -p no:cacheprovider {project}/tests/test_package.py {project}/tests/test_plan_digests.py {project}/tests/weights/test_shipped.py {project}/tests/weights/test_problem.py"
+test-command = "python -m pytest -q -p no:cacheprovider {project}/tests/test_package.py {project}/tests/test_plan_digests.py {project}/tests/weights/test_shipped.py {project}/tests/weights/test_problem.py {project}/tests/weights/test_stored.py"
 test-requires = ["pytest==9.2.0"]
 
 [tool.cibuildwheel.linux]

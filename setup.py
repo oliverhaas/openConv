@@ -13,4 +13,4 @@ extensions = [
     for pyx in sorted((SRC / "openconv").rglob("*.pyx"))
 ]
 
-setup(ext_modules=cythonize(extensions, compiler_directives=COMPILER_DIRECTIVES))
+setup(ext_modules=cythonize(extensions, compiler_directives=COMPILER_DIRECTIVES, include_path=[str(SRC)]))
