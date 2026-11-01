@@ -1,8 +1,6 @@
 """The store of solved weights: records under byte keys in C memory, from a shipped table and one shared cache file."""
 
-cimport cython
-from libc.stdint cimport uint8_t, uint32_t, uint64_t
-from libc.stdlib cimport calloc, free, realloc
+from libc.stdlib cimport calloc, free, malloc, realloc
 from libc.string cimport memcmp, memcpy, memset
 
 from openconv._core.murmur cimport murmur3_128
@@ -38,13 +36,6 @@ cdef uint32_t C_MAX_DOUBLES = MAX_DOUBLES
 cdef uint8_t SHIPPED = 1
 cdef uint8_t CACHED = 2
 cdef uint8_t COMPUTED = 3
-
-
-cdef struct entry_t:
-    uint64_t h1
-    uint64_t h2
-    size_t offset
-    uint8_t origin
 
 
 cdef inline uint32_t le32(const uint8_t *p) noexcept nogil:
@@ -92,18 +83,13 @@ cdef bytes pack(bytes key, ints, doubles):
     return head + struct.pack("<Q", out[0]) + body
 
 
-@cython.final
+cdef void record_free(record_t *record) noexcept nogil:
+    free(record.i)
+    record.i, record.d, record.ints, record.doubles = NULL, NULL, 0, 0
+
+
 cdef class Store:
     """Records (ints, doubles) under byte keys: shipped, then cached in folder/FILE, then put by this process."""
-
-    cdef cython.pymutex lock
-    cdef uint8_t *arena
-    cdef size_t used, size
-    cdef entry_t *table
-    cdef size_t capacity, count
-    cdef object folder, path, ident, head
-    cdef Py_ssize_t offset, limit, memory, last, tail
-    cdef bint memory_only, warned_file, warned_memory
 
     def __cinit__(self):
         self.arena, self.table = NULL, NULL
@@ -310,23 +296,44 @@ cdef class Store:
         finally:
             os.close(fd)
 
+    cdef int fetch(self, const uint8_t *key, size_t length, record_t *out) except -1:
+        """Copy the record under key into out and return its origin (1 shipped, 2 cached, 3 computed), or 0 on a
+        miss, which reads what the file gained; a copy, since a put of another thread can move the arena."""
+        cdef Py_ssize_t i = -1
+        cdef const uint8_t *record
+        cdef size_t start, size
+        out.ints, out.doubles, out.i, out.d = 0, 0, NULL, NULL
+        if length > C_MAX_KEY:
+            return 0
+        with self.lock:
+            i = self.slot(key, length)
+            if i < 0 and self.path is not None:
+                self.refresh()
+                i = self.slot(key, length)
+            if i < 0:
+                return 0
+            record = self.arena + self.table[i].offset
+            start = FIXED + ((le32(record + 4) + 7) & ~7)
+            size = 8 * (<size_t>le32(record + 8) + le32(record + 12))
+            out.i = <int64_t *>malloc(size if size else 8)
+            if out.i == NULL:
+                raise MemoryError
+            memcpy(out.i, record + start, size)
+            out.ints, out.doubles = le32(record + 8), le32(record + 12)
+            out.d = <double *>(out.i + out.ints)
+            return self.table[i].origin
+
     def get(self, bytes key not None):
         """(ints, doubles) under key, the doubles a fresh array, or None; a miss reads what the file gained."""
-        cdef const uint8_t *k = <const uint8_t *><const char *>key
-        cdef const uint8_t *record
-        cdef uint32_t ints, doubles
-        cdef Py_ssize_t start
-        with self.lock:
-            record = self.find(k, len(key))
-            if record == NULL and self.path is not None:
-                self.refresh()
-                record = self.find(k, len(key))
-            if record == NULL:
-                return None
-            ints, doubles = le32(record + 8), le32(record + 12)
-            start = FIXED + ((le32(record + 4) + 7) & ~7)
-            raw = (<const char *>record)[start : start + 8 * (ints + doubles)]
-        return tuple(np.frombuffer(raw, "<i8", ints).tolist()), np.frombuffer(raw, "<f8", doubles, 8 * ints).astype(float)
+        cdef record_t found
+        if self.fetch(<const uint8_t *><const char *>key, len(key), &found) == 0:
+            return None
+        try:
+            ints = tuple([found.i[j] for j in range(found.ints)])
+            doubles = np.array(<double[:found.doubles]>found.d) if found.doubles else np.zeros(0)
+        finally:
+            record_free(&found)
+        return ints, doubles
 
     def put(self, bytes key not None, ints, doubles):
         """Keep a record under key and append it to the file, unless the key is in memory or in the file."""

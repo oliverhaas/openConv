@@ -30,9 +30,9 @@ FOLD_TERMS = 40  # Lorentzian terms fall like (m + r)! / (2 pi rho)^(m + r): 2e-
 FOLD_DIGITS = 25  # the fall of the majorant to term FOLD_TERMS that folds: the weights at k = 19 then keep 1e-20
 TINY, BIG = np.finfo(float).tiny, np.finfo(float).max  # the normal floats
 _ROWS: dict[tuple[str, tuple[int, ...], int], list[list[Mp]]] = {}
-_FLOAT_ROWS: dict[bytes, np.ndarray] = {}
+_FLOAT_ROWS: dict[bytes, tuple[tuple[int], np.ndarray]] = {}
 _BASES: dict[tuple[Fraction, int, tuple[int, ...], int], list[list[Mp]]] = {}
-_SPACINGS: dict[tuple[tuple[Fraction, Fraction, int, bool], ...], int] = {}
+_SPACINGS: dict[bytes, int] = {}
 
 
 def far_points(problem: Problem) -> tuple[Factor, ...]:
@@ -92,16 +92,23 @@ def taylor(problem: Problem) -> list[Mp]:
 def spacing(problem: Problem) -> int:
     """The c of the rows: the least c >= 1 with c^6 >= |a_6| for the sixth coefficient a_6 of taylor() of each reduced
     problem with far points. The rows then miss by at most about 1.6e-18 of the largest weight (spec 9.3)."""
+    key = spacing_key(problem)
+    return stored.solved(key, partial(solved_spacing, problem, key))[0][0]
+
+
+def spacing_key(problem: Problem) -> bytes:
+    """The key of the spacing record of a problem in the store of solved weights: its far points over the gap."""
     shape = gap(problem)
-    return spaced(problem, tuple((f.alpha, f.at / shape, f.logs, f.odd) for f in far_points(problem)))
+    far = tuple((str(f.alpha), str(f.at / shape), f.logs, f.odd) for f in far_points(problem))
+    return encode(("spacing", RULE, FORMAT, far))
 
 
-def spaced(problem: Problem, key: tuple[tuple[Fraction, Fraction, int, bool], ...]) -> int:
-    """spacing() of a problem whose far points are key: exponent, position over the gap, logs and odd."""
+def solved_spacing(problem: Problem, key: bytes) -> tuple[tuple[int], np.ndarray]:
+    """The spacing record: spacing() and no doubles, solved once per process and put into the store of each folder."""
     if key not in _SPACINGS:
         sixth = [abs(taylor(q)[DEGREE + 1]) for q in map(problem.reduced, powers(problem)) if far_points(q)]
         _SPACINGS[key] = max((next(c for c in itertools.count(1) if c ** (DEGREE + 1) >= a) for a in sixth), default=1)
-    return _SPACINGS[key]
+    return (_SPACINGS[key],), np.zeros(0)
 
 
 def has_rows(problem: Problem) -> bool:
@@ -148,7 +155,7 @@ def family(problem: Problem) -> tuple[object, ...] | None:
         return None
     shape = min(abs(f.at) for f in far)
     moved = tuple((f.alpha, f.at / shape, f.logs, f.odd) for f in far)
-    if shape < FIRST_ROW_GAP * spaced(problem, moved):
+    if shape < FIRST_ROW_GAP * spacing(problem):
         return None
     return (problem.kind, problem.factor, problem.theta, problem.sides, moved)
 
@@ -156,9 +163,14 @@ def family(problem: Problem) -> tuple[object, ...] | None:
 def float_rows(problem: Problem, stencil: tuple[int, ...], k: int) -> np.ndarray:
     """The rows of row_weights() rounded to double: (row, stencil node), from the store of solved weights."""
     key = rows_key(problem, stencil, k)
+    _, rows = stored.solved(key, partial(kept_rows, problem, stencil, k, key))
+    return rows.reshape(-1, len(stencil))
+
+
+def kept_rows(problem: Problem, stencil: tuple[int, ...], k: int, key: bytes) -> tuple[tuple[int], np.ndarray]:
+    """solved_rows() once per process, so that the store of each folder gets the record."""
     if key not in _FLOAT_ROWS:
-        _, rows = stored.solved(key, partial(solved_rows, problem, stencil, k))
-        _FLOAT_ROWS[key] = rows.reshape(-1, len(stencil))
+        _FLOAT_ROWS[key] = solved_rows(problem, stencil, k)
     return _FLOAT_ROWS[key]
 
 

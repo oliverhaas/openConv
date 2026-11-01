@@ -9,7 +9,11 @@ SRC = Path("src")
 COMPILER_DIRECTIVES = {"binding": True, "freethreading_compatible": True, "language_level": "3"}
 
 extensions = [
-    Extension(pyx.relative_to(SRC).with_suffix("").as_posix().replace("/", "."), [str(pyx)], extra_compile_args=["-O3"])
+    Extension(
+        pyx.relative_to(SRC).with_suffix("").as_posix().replace("/", "."),
+        [str(pyx)],
+        extra_compile_args=["-O3", "-ffp-contract=off"],
+    )
     for pyx in sorted((SRC / "openconv").rglob("*.pyx"))
 ]
 

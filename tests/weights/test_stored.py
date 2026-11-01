@@ -10,6 +10,7 @@ import pytest
 import openconv as oc
 from openconv._core.keys import MAX_KEY, encode, hash128
 from openconv._core.store import FILE, FORMAT, MAX_CORE_CACHE, MAX_DOUBLES, MAX_INTS, Store, write
+from openconv.trapezoid import Sites
 from openconv.weights import shipped, stored, tables
 
 
@@ -344,3 +345,29 @@ def test_a_plan_after_another_solves_nothing(tmp_path, monkeypatch, forget_momen
     monkeypatch.setattr(tables, "by_powers", fail)
     monkeypatch.setattr(tables, "row_weights", fail)
     assert np.array_equal(oc.Conv(oc.kernels.abel(), grid).execute(f), first)
+
+
+@pytest.mark.skipif(stored.PURE, reason="the Python reference solves every weight")
+def test_a_python_plan_puts_its_records_into_the_store_of_each_folder(tmp_path, monkeypatch):
+    monkeypatch.setattr(stored, "shipped", lambda: None)
+    grid = oc.grids.Uniform(h=1 / 64, n=60, start=0.5 / 64)
+    for folder in ("first", "second"):
+        monkeypatch.setenv("OPENCONV_CACHE_DIR", str(tmp_path / folder))
+        sites = Sites(oc.kernels.abel(), grid, order=6)
+        sites.rule()
+    rows = [g for g in sites.groups.values() if g.rows]
+    spacings = {tables.spacing_key(g.problem) for g in rows}
+    keys = spacings | {
+        tables.rows_key(q, g.offsets, len(g.offsets)) for g in rows for q in tables.far_reduced(g.problem)
+    }
+    assert rows
+    assert {stored.store().origin(key) for key in keys} == {"computed"}
+    assert all(stored.store().get(key)[1].size == 0 for key in spacings)
+
+
+def test_the_shipped_table_holds_the_spacings_of_the_builtins():
+    sites = Sites(oc.kernels.abel(), oc.grids.Uniform(h=1 / 64, n=60, start=0.5 / 64), order=6)
+    table = Store(stored.shipped(), None)
+    keys = {tables.spacing_key(g.problem) for g in sites.groups.values() if tables.far_points(g.problem)}
+    assert keys
+    assert all(table.get(key) is not None for key in keys)

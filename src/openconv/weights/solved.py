@@ -19,10 +19,14 @@ if TYPE_CHECKING:
 
 
 def records(sites: Sites) -> dict[bytes, Compute]:
-    """The records of the sites that ship, by key: the rows of every family, and the weights of the problems whose
-    moments ship. Mixed weights are not stored."""
+    """The records of the sites that ship, by key: the spacing of every problem with far points, the rows of every
+    family, and the weights of the problems whose moments ship. Mixed weights are not stored."""
     rows = {(tables.family(g.problem), g.offsets): g for g in sites.groups.values() if g.rows and not g.families}
     out: dict[bytes, Compute] = {}
+    for g in sites.groups.values():
+        if tables.far_points(g.problem):
+            key = tables.spacing_key(g.problem)
+            out[key] = partial(tables.solved_spacing, g.problem, key)
     for g in rows.values():
         for q in tables.far_reduced(g.problem):
             key = tables.rows_key(q, g.offsets, len(g.offsets))
