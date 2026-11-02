@@ -21,6 +21,7 @@ if TYPE_CHECKING:
     from fractions import Fraction
 
     from openconv.backends.fmm import FMM
+    from openconv.core import CoreFMM
     from openconv.grids import Grid
     from openconv.kernels.builtin import Supported
     from openconv.kernels.terms import Kernel
@@ -206,7 +207,7 @@ def report(sites: Sites, timings: dict[str, float]) -> Report:
 
 def summary(
     head: str,
-    backend: Dense | FMM | FFT,
+    backend: Dense | FMM | CoreFMM | FFT,
     corrections: sparse.csr_array,
     mirror: sparse.csr_array | None,
     report: Report,
