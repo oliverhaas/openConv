@@ -1,5 +1,9 @@
 """The openAbel cross-check (spec Sections 3 and 14): the Abel plans against openAbel's transforms, mode -2 included."""
 
+import subprocess
+import sys
+from pathlib import Path
+
 import numpy as np
 import pytest
 
@@ -76,3 +80,19 @@ def test_agrees_with_openabel(mode, shift, k, tolerance):
     ours = factor * oc.Conv(kernel, grid, order=k, data=data, result=result).execute(f)
     theirs = openabel.Abel(N, mode, shift, grid.h, order=k).execute(f)
     assert np.max(np.abs(ours - theirs)[:-1] / np.abs(theirs[:-1])) < tolerance
+
+
+SCRIPT = Path(__file__).parents[1] / "benchmarks" / "vs_openabel.py"
+
+
+def test_the_timing_script_prints_the_ratios_of_goals_1_to_3():
+    args = ["--rounds", "1", "--sizes", "300", "--cases", "12:0.5", "--plans", "1", "--executes", "1"]
+    out = subprocess.run([sys.executable, SCRIPT, *args], capture_output=True, text=True, check=True)  # noqa: S603
+    rows = [line for line in out.stdout.splitlines() if line.split()[:3] == ["12", "0.5", "300"]]
+    assert len(rows) == 1
+    fields = rows[0].split("|")
+    assert fields[3].strip() == "core"
+    ratios = [float(x) for x in fields[4].split()]
+    assert len(ratios) == 4
+    assert all(r > 0 for r in ratios)
+    assert any(line.startswith("goals 1 and 2: ") for line in out.stdout.splitlines())
