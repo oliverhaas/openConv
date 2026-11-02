@@ -4,6 +4,7 @@ set by the far factors, or at a grid end after far complex points from a folded 
 import itertools
 import math
 import operator
+import os
 from copy import replace
 from fractions import Fraction
 from functools import partial, reduce
@@ -33,6 +34,7 @@ _ROWS: dict[tuple[str, tuple[int, ...], int], list[list[Mp]]] = {}
 _FLOAT_ROWS: dict[bytes, tuple[tuple[int], np.ndarray]] = {}
 _BASES: dict[tuple[Fraction, int, tuple[int, ...], int], list[list[Mp]]] = {}
 _SPACINGS: dict[bytes, int] = {}
+_SPACED: dict[tuple[str | None, tuple[tuple[Fraction, Fraction, int, bool], ...]], int] = {}
 
 
 def far_points(problem: Problem) -> tuple[Factor, ...]:
@@ -92,8 +94,17 @@ def taylor(problem: Problem) -> list[Mp]:
 def spacing(problem: Problem) -> int:
     """The c of the rows: the least c >= 1 with c^6 >= |a_6| for the sixth coefficient a_6 of taylor() of each reduced
     problem with far points. The rows then miss by at most about 1.6e-18 of the largest weight (spec 9.3)."""
-    key = spacing_key(problem)
-    return stored.solved(key, partial(solved_spacing, problem, key))[0][0]
+    shape = gap(problem)
+    return spaced(problem, tuple((f.alpha, f.at / shape, f.logs, f.odd) for f in far_points(problem)))
+
+
+def spaced(problem: Problem, moved: tuple[tuple[Fraction, Fraction, int, bool], ...]) -> int:
+    """spacing() of a problem whose far points over the gap are moved, from the store once per cache folder."""
+    memo = (os.environ.get("OPENCONV_CACHE_DIR"), moved)  # cache_dir() takes 5 us where unset, and a plan asks per site
+    if memo not in _SPACED:
+        key = spacing_key(problem)
+        _SPACED[memo] = stored.solved(key, partial(solved_spacing, problem, key))[0][0]
+    return _SPACED[memo]
 
 
 def spacing_key(problem: Problem) -> bytes:
@@ -155,7 +166,7 @@ def family(problem: Problem) -> tuple[object, ...] | None:
         return None
     shape = min(abs(f.at) for f in far)
     moved = tuple((f.alpha, f.at / shape, f.logs, f.odd) for f in far)
-    if shape < FIRST_ROW_GAP * spacing(problem):
+    if shape < FIRST_ROW_GAP * spaced(problem, moved):
         return None
     return (problem.kind, problem.factor, problem.theta, problem.sides, moved)
 

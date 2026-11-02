@@ -365,6 +365,21 @@ def test_a_python_plan_puts_its_records_into_the_store_of_each_folder(tmp_path, 
     assert all(stored.store().get(key)[1].size == 0 for key in spacings)
 
 
+def test_a_python_plan_reads_each_spacing_record_once(tmp_path, monkeypatch):
+    monkeypatch.setenv("OPENCONV_CACHE_DIR", str(tmp_path))
+    keys, solved = [], stored.solved
+
+    def counted(key, compute):
+        keys.append(key)
+        return solved(key, compute)
+
+    monkeypatch.setattr(stored, "solved", counted)
+    oc.Conv(oc.kernels.cormack(2), oc.grids.Uniform(h=1 / 200, n=200), order=6)
+    spacings = [key for key in keys if b"spacing" in key]
+    assert spacings
+    assert len(spacings) == len(set(spacings))
+
+
 def test_the_shipped_table_holds_the_spacings_of_the_builtins():
     sites = Sites(oc.kernels.abel(), oc.grids.Uniform(h=1 / 64, n=60, start=0.5 / 64), order=6)
     table = Store(stored.shipped(), None)
