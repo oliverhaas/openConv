@@ -9,7 +9,7 @@ import pytest
 
 import openconv as oc
 from openconv.trapezoid import Sites
-from openconv.weights import prefetch
+from openconv.weights import prefetch, stored
 
 openabel = pytest.importorskip("openabel")
 
@@ -85,6 +85,7 @@ def test_agrees_with_openabel(mode, shift, k, tolerance):
 SCRIPT = Path(__file__).parents[1] / "benchmarks" / "vs_openabel.py"
 
 
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
 def test_the_timing_script_prints_the_ratios_of_goals_1_to_3():
     args = ["--rounds", "1", "--sizes", "300", "--cases", "12:0.5", "--plans", "1", "--executes", "1"]
     out = subprocess.run([sys.executable, SCRIPT, *args], capture_output=True, text=True, check=True)  # noqa: S603
