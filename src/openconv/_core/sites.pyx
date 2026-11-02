@@ -225,6 +225,7 @@ ctypedef struct plan_t:
     size_t ccs
     table_t groups
     buf_t canon, key, ident, spacing
+    buf_t far  # the far points of the site in keep(), which its spacing and rows keys share
 
 
 cdef int no_memory() except -1 with gil:
@@ -1282,14 +1283,14 @@ cdef int64_t fetch(plan_t *P, const uint8_t *key, size_t length) except -1 with 
     return c
 
 
-cdef int64_t spacing(plan_t *P, size_t start, size_t count, q_t shape) except -1 nogil:
-    """tables.spacing: the c of the rows, fetched with the GIL for each distinct key."""
+cdef int64_t spacing(plan_t *P) except -1 nogil:
+    """tables.spacing of the far points in P.far: the c of the rows, fetched with the GIL for each distinct key."""
     cdef uint64_t hash
     cdef size_t slot
     cdef Py_ssize_t e
     P.spacing.used = 0
     write_head(&P.spacing, b"spacing", 4)
-    write_far(P, &P.spacing, start, count, shape)
+    buf_raw(&P.spacing, P.far.data, P.far.used)
     e = table_get(&P.spacings, P.spacing.data, P.spacing.used, &hash, &slot)
     if e < 0:
         e = table_put(&P.spacings, P.spacing.data, P.spacing.used, hash, slot)
@@ -1360,6 +1361,31 @@ cdef int new_group(plan_t *P, site_t *s, bint rows, size_t far, size_t nfar, q_t
     return 0
 
 
+cdef int write_canon(plan_t *P, site_t *s) except -1 nogil:
+    """Problem.canon of the site into P.canon."""
+    cdef size_t j
+    P.canon.used = 0
+    if s.kind == BOUNDARY:
+        buf_tuple(&P.canon, 4)
+        write_str(&P.canon, b"boundary")
+        buf_ratio(&P.canon, s.theta)
+        write_sides(&P.canon, s.on)
+        buf_tuple(&P.canon, s.nproduct)
+        for j in range(s.nproduct):
+            write_factor(&P.canon, P.facs[s.product + j])
+    else:
+        buf_tuple(&P.canon, 6)
+        write_str(&P.canon, KINDS[s.kind])
+        write_factor(&P.canon, s.own)
+        buf_ratio(&P.canon, s.theta)
+        write_sides(&P.canon, s.on)
+        buf_tuple(&P.canon, 0)
+        buf_tuple(&P.canon, s.noutside)
+        for j in range(s.noutside):
+            write_factor(&P.canon, P.facs[s.outside + j])
+    return 0
+
+
 cdef int keep(plan_t *P, Py_ssize_t i) except -1 nogil:
     """Sites.keep: the sites of the output into their groups, which come in the order of their first sites."""
     cdef size_t n, j, far, nfar
@@ -1390,36 +1416,20 @@ cdef int keep(plan_t *P, Py_ssize_t i) except -1 nogil:
                 if q_cmp(qabs(P.facs[far + j].at), shape) < 0:
                     shape = qabs(P.facs[far + j].at)
             if q_cmp(shape, q_of(C_FIRST_ROW_GAP, 1)) >= 0:  # c >= 1: a nearer gap has no rows whatever c is
-                c = spacing(P, far, nfar, shape)
+                P.far.used = 0
+                write_far(P, &P.far, far, nfar, shape)
+                c = spacing(P)
                 rows = q_cmp(shape, q_of(C_FIRST_ROW_GAP * c, 1)) >= 0
-        P.canon.used = 0  # Problem.canon
-        if s.kind == BOUNDARY:
-            buf_tuple(&P.canon, 4)
-            write_str(&P.canon, b"boundary")
-            buf_ratio(&P.canon, s.theta)
-            write_sides(&P.canon, s.on)
-            buf_tuple(&P.canon, s.nproduct)
-            for j in range(s.nproduct):
-                write_factor(&P.canon, P.facs[s.product + j])
-        else:
-            buf_tuple(&P.canon, 6)
-            write_str(&P.canon, KINDS[s.kind])
-            write_factor(&P.canon, s.own)
-            buf_ratio(&P.canon, s.theta)
-            write_sides(&P.canon, s.on)
-            buf_tuple(&P.canon, 0)
-            buf_tuple(&P.canon, s.noutside)
-            for j in range(s.noutside):
-                write_factor(&P.canon, P.facs[s.outside + j])
         P.key.used = 0
-        if rows:  # tables.rows_key, which the members of a family share
+        if rows:  # tables.rows_key, which the members of a family share; their canon waits for a new group
             write_head(&P.key, b"rows", 10)
             write_str(&P.key, KINDS[s.kind])
             write_factor(&P.key, s.own)
             buf_ratio(&P.key, s.theta)
             write_sides(&P.key, s.on)
-            write_far(P, &P.key, far, nfar, shape)
+            buf_raw(&P.key, P.far.data, P.far.used)
         else:  # tables.weights_key
+            write_canon(P, s)
             write_head(&P.key, b"weights", 6)
             buf_raw(&P.key, P.canon.data, P.canon.used)
         write_offsets(P, &P.key, s)
@@ -1446,6 +1456,8 @@ cdef int keep(plan_t *P, Py_ssize_t i) except -1 nogil:
             if P.r.ngroups >= C_MAX_GROUPS:
                 fail(b"a plan past MAX_CORE_GROUPS")
             e = table_put(&P.groups, P.ident.data, P.ident.used, hash, slot)
+            if rows:
+                write_canon(P, s)
             new_group(P, s, rows, far, nfar, shape)
         if P.r.count >= C_MAX_SITES:
             fail(b"a plan past MAX_CORE_SITES")
@@ -1525,6 +1537,7 @@ cdef void free_plan(plan_t *P) noexcept nogil:
     buf_free(&P.key)
     buf_free(&P.ident)
     buf_free(&P.spacing)
+    buf_free(&P.far)
 
 
 cdef int run(plan_t *P) except -1 nogil:
