@@ -882,7 +882,7 @@ cdef int merge(plan_t *P, size_t count, size_t *start) except -1 nogil:
     return kept
 
 
-cdef inline fac_t moved(place_t q, q_t x, bint cut) except * nogil:
+cdef inline fac_t moved(place_t q, q_t x, bint cut) noexcept nogil:
     """The factor of q in steps from x; a cut kink keeps only its data factors, none in the slice."""
     cdef q_t at = q_sub(q.x, x)
     if cut:

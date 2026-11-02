@@ -279,6 +279,13 @@ def test_the_core_finds_the_sites_of_a_kernel_of_19_digit_ratios(theta):
 
 
 @pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+@pytest.mark.parametrize("theta", [0.0, 0.5])
+def test_the_core_plans_a_kernel_of_19_digit_ratios_as_the_python_planner(theta):
+    python = Sites(USER["small"](), GRID, order=6, theta=theta).rule()
+    agree(core.CoreSites(USER["small"](), GRID, order=6, theta=theta).rule(), python)
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
 @pytest.mark.parametrize("name", [*KERNELS, *USER])
 def test_the_core_kernel_agrees_with_numpy(name):
     sites = Sites({**KERNELS, **USER}[name](), GRID, order=6)

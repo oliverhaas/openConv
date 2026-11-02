@@ -7,13 +7,33 @@ cdef extern from *:
     /* n/d in lowest terms with d > 0; d == 0 marks a value past int64, which the Fraction holds. */
     typedef struct { int64_t n; int64_t d; } q_t;
     #define Q_MAX ((__int128)INT64_MAX)
+    #define Q_EXACT ((int64_t)1 << 53)  /* every integer up to 2^53 is a double */
     static inline __int128 q_gcd(__int128 a, __int128 b) {
         if (a < 0) a = -a;
         while (b) { __int128 t = a % b; a = b; b = t; }
         return a;
     }
+    /* gcd(a, b) for b > 0, binary: no division, so no call into the 128-bit division of libgcc either. */
+    static inline uint64_t q_gcd64(uint64_t a, uint64_t b) {
+        if (!a) return b;
+        int shift = __builtin_ctzll(a | b);
+        a >>= __builtin_ctzll(a);
+        do {
+            b >>= __builtin_ctzll(b);
+            if (a > b) { uint64_t t = a; a = b; b = t; }
+            b -= a;
+        } while (b);
+        return a << shift;
+    }
     static inline q_t q_norm(__int128 n, __int128 d) {  /* d > 0 */
         q_t out = {0, 0};
+        if (n >= -Q_MAX && n <= Q_MAX && d <= Q_MAX) {
+            int64_t a = (int64_t)n, b = (int64_t)d;
+            int64_t g = (int64_t)q_gcd64(a < 0 ? (uint64_t)(-a) : (uint64_t)a, (uint64_t)b);
+            if (g > 1) { a /= g; b /= g; }
+            out.n = a; out.d = b;
+            return out;
+        }
         __int128 g = q_gcd(n, d);
         if (g > 1) { n /= g; d /= g; }
         if (n > Q_MAX || n < -Q_MAX || d > Q_MAX) return out;
@@ -52,6 +72,7 @@ cdef extern from *:
     static inline double q_to_double(q_t a) {
         if (!a.d) return NAN;
         if (a.d == 1) return (double)a.n;
+        if (a.n <= Q_EXACT && a.n >= -Q_EXACT && a.d <= Q_EXACT) return (double)a.n / (double)a.d;  /* one rounding */
         int neg = a.n < 0, k = 0, sticky;
         unsigned __int128 n = neg ? (unsigned __int128)(-(__int128)a.n) : (unsigned __int128)a.n;
         unsigned __int128 d = (unsigned __int128)a.d, q = n / d, r = n % d;
