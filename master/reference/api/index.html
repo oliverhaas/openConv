@@ -2145,14 +2145,17 @@ estimate holds.</p>
 </span><span id="__span-5-9"><a id="__codelineno-5-9" name="__codelineno-5-9" href="#__codelineno-5-9"></a>  folded                                 0
 </span><span id="__span-5-10"><a id="__codelineno-5-10" name="__codelineno-5-10" href="#__codelineno-5-10"></a>  mixed                                  0
 </span><span id="__span-5-11"><a id="__codelineno-5-11" name="__codelineno-5-11" href="#__codelineno-5-11"></a>weights: 38 shipped, 0 cached, 0 computed
-</span><span id="__span-5-12"><a id="__codelineno-5-12" name="__codelineno-5-12" href="#__codelineno-5-12"></a>meeting points (spec 8), where the result can carry the terms |y - y*|^e:
-</span><span id="__span-5-13"><a id="__codelineno-5-13" name="__codelineno-5-13" href="#__codelineno-5-13"></a>  y* = 8.10308: kernel point y, grid end 8.10308, support r &gt; y; e = 1/2, 3/2, 5/2, 7/2, 9/2, 11/2; warning: no family declared
-</span><span id="__span-5-14"><a id="__codelineno-5-14" name="__codelineno-5-14" href="#__codelineno-5-14"></a>plan time 0.0685 s: sites 0.0511 s, weights and C 0.00556 s, T 0.0119 s
-</span><span id="__span-5-15"><a id="__codelineno-5-15" name="__codelineno-5-15" href="#__codelineno-5-15"></a>estimate_error: plans on every second and every fourth node, 254 kB
+</span><span id="__span-5-12"><a id="__codelineno-5-12" name="__codelineno-5-12" href="#__codelineno-5-12"></a>planner: Python (a mapped grid)
+</span><span id="__span-5-13"><a id="__codelineno-5-13" name="__codelineno-5-13" href="#__codelineno-5-13"></a>meeting points (spec 8), where the result can carry the terms |y - y*|^e:
+</span><span id="__span-5-14"><a id="__codelineno-5-14" name="__codelineno-5-14" href="#__codelineno-5-14"></a>  y* = 8.10308: kernel point y, grid end 8.10308, support r &gt; y; e = 1/2, 3/2, 5/2, 7/2, 9/2, 11/2; warning: no family declared
+</span><span id="__span-5-15"><a id="__codelineno-5-15" name="__codelineno-5-15" href="#__codelineno-5-15"></a>plan time 0.0685 s: sites 0.0511 s, weights and C 0.00556 s, T 0.0119 s
+</span><span id="__span-5-16"><a id="__codelineno-5-16" name="__codelineno-5-16" href="#__codelineno-5-16"></a>estimate_error: plans on every second and every fourth node, 254 kB
 </span></code></pre></div>
 <p><code>summary()</code> returns a text report of the plan: the kernel, the grid and the options, the backend, the memory of <span class="arithmatex">\(T\)</span> and
 <span class="arithmatex">\(C\)</span>, the sites of the corrections and where their weights came from, the time of each part of the plan, the meeting
-points of the result, and the plans of <code>estimate_error</code> with their memory where they exist.</p>
+points of the result, and the plans of <code>estimate_error</code> with their memory where they exist. The line <code>planner:</code> names
+what planned the sites and C: <code>core</code>, the compiled core, for a plan of its slice (one-term kernels without logs on
+Uniform grids), else <code>Python</code> and why the core left the plan, here the Log grid.</p>
 <h2 id="declarations">Declarations<a class="headerlink" href="#declarations" title="Permanent link">&para;</a></h2>
 <h3 id="openconvkernel"><code>openconv.Kernel</code><a class="headerlink" href="#openconvkernel" title="Permanent link">&para;</a></h3>
 <div class="language-python highlight"><pre><span></span><code><span id="__span-6-1"><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a><span class="n">abel</span> <span class="o">=</span> <span class="n">oc</span><span class="o">.</span><span class="n">Kernel</span><span class="p">(</span>

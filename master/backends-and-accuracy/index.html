@@ -1917,7 +1917,9 @@ offsets from the nodes. So one set serves every grid with the same local problem
 </ul>
 <p><code>summary()</code> counts the weights that the plan reads and where they came from, as in
 <code>weights: 4 shipped, 0 cached, 33 computed</code> for the first run of the declared plan above. A later run reads them from
-the cache in milliseconds: <code>weights: 4 shipped, 33 cached, 0 computed</code>.</p>
+the cache in milliseconds: <code>weights: 4 shipped, 33 cached, 0 computed</code>. The next line names the planner: <code>planner: core</code>
+where the compiled core found the sites and built <span class="arithmatex">\(C\)</span>, which it does for kernels of one term without logs on Uniform
+grids, else <code>planner: Python</code> and the reason the core left the plan.</p>
 <h2 id="memory-and-threads">Memory and threads<a class="headerlink" href="#memory-and-threads" title="Permanent link">&para;</a></h2>
 <p><code>summary()</code> gives the memory of <span class="arithmatex">\(T\)</span> and <span class="arithmatex">\(C\)</span> as the bytes of their arrays, the backend and its parameters, and the time
 each part of the plan took. A plan holds no state that <code>execute</code> changes, so threads can share one plan.
