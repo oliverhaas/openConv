@@ -344,7 +344,8 @@ def test_a_plan_after_another_solves_nothing(tmp_path, monkeypatch, forget_momen
 
     monkeypatch.setattr(tables, "by_powers", fail)
     monkeypatch.setattr(tables, "row_weights", fail)
-    assert np.array_equal(oc.Conv(oc.kernels.abel(), grid).execute(f), first)
+    second = oc.Conv(oc.kernels.abel(), grid).execute(f)  # the core's plan, equal to the Python one up to rounding
+    np.testing.assert_allclose(second, first, rtol=0, atol=1e-12 * np.abs(first).max())
 
 
 @pytest.mark.skipif(stored.PURE, reason="the Python reference solves every weight")
