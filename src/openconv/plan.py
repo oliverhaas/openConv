@@ -109,9 +109,23 @@ class Conv:
         if line.sign is not None:  # the kernel folded onto the grid: each term and its mirror image (spec 7)
             images, kernel = len(kernel.terms), mirrors.folded(kernel, line.sign)
         sites = _sites(kernel, line, theta, options, data=data, images=images)
+        try:
+            self._build(sites, line, options["backend"], eps, clock)
+        except Fallback as err:  # the core cannot build T: the Python planner takes the whole plan (design 6.8)
+            sites = _sites(kernel, line, theta, options, data=data, images=images, why=str(err))
+            self._build(sites, line, options["backend"], eps, clock)
+        messages += sites.messages
+        if isinstance(kernel, Bound) and isinstance(self._backend, fmm.FMM):  # leaves are near up to two leaves away
+            messages += diagnostics.sampled(kernel, 2 * (self._backend.tree.size or 1))
+        clock.lap("T")
+        self._n, self.y = grid.n, sites.y
+        self._report = diagnostics.report(sites, clock.times)
+        return messages
+
+    def _build(self, sites: Sites, line: mirrors.Parity, backend: str, eps: float, clock: diagnostics.Clock) -> None:
+        """C, and T on the backend of that name: in the core for core sites, which raise Fallback where it cannot."""
         clock.lap("sites")
         rule = sites.rule()
-        messages += sites.messages
         self._mirror = line.mirror
         void = np.array(rule.void, dtype=int)  # the void nodes of extra families; under parity, the samples they take
         self._void = void if line.mirror is None else np.unique(line.mirror[void].indices)
@@ -119,16 +133,13 @@ class Conv:
         self._zeros = zeros if line.mirror is None else np.unique(line.mirror[zeros].indices)
         self._corrections = rule.corrections if line.mirror is None else (rule.corrections @ line.mirror).tocsr()
         clock.lap("weights and C")
+        if isinstance(sites, core.CoreSites):
+            self._backend = core.backend(backend, sites, rule.points, eps)
+            return
         try:
-            self._backend = choose(options["backend"], rule.points, eps)
+            self._backend = choose(backend, rule.points, eps)
         except NotFiniteError as err:
             raise sites.not_finite(err.target, err.source) from err
-        if isinstance(kernel, Bound) and isinstance(self._backend, fmm.FMM):  # leaves are near up to two leaves away
-            messages += diagnostics.sampled(kernel, 2 * (self._backend.tree.size or 1))
-        clock.lap("T")
-        self._n, self.y = grid.n, sites.y
-        self._report = diagnostics.report(sites, clock.times)
-        return messages
 
     def __getstate__(self) -> dict[str, Any]:
         """The plan without its lock, which copy.deepcopy cannot copy: __setstate__ gives the copy a lock of its own."""
@@ -161,6 +172,8 @@ class Conv:
                 f"the sample at r = {self._grid.r[j]:.6g}{where} is {f[tuple(bad[0])]}: the plan reads it, so it must"
                 f" be finite{hint if self._options['data'] is not None else ''}",
             )
+        if isinstance(self._backend, core.CoreDense | core.CoreFMM):  # T f + C f in one call; core plans have no mirror
+            return self._backend.execute(f, self._corrections)
         return self._backend.apply(f if self._mirror is None else self._mirror @ f) + self._corrections @ f
 
     def summary(self) -> str:
@@ -280,9 +293,10 @@ def _sites(  # noqa: PLR0913
     *,
     data: Form | None,
     images: int | None,
+    why: str | None = None,
 ) -> Sites:
-    """The sites of the plan (spec 10). Backend "fft" refuses sums without a Toeplitz form here, before the weights of
-    the sites, which take most of the time of a plan (spec 11)."""
+    """The sites of the plan (spec 10), in Python where why says why the core leaves it. Backend "fft" refuses sums
+    without a Toeplitz form here, before the weights of the sites, which take most of the time of a plan (spec 11)."""
     fft = options["backend"] == "fft"
     if fft and toeplitz_power(kernel, line.grid) is None:
         raise ValueError(TOEPLITZ)
@@ -298,7 +312,8 @@ def _sites(  # noqa: PLR0913
         "sampled": line.sampled,
     }
     sites: Sites | None = None
-    why = core.reason(kernel, line, theta, options, data=data, images=images)
+    if why is None:
+        why = core.reason(kernel, line, theta, options, data=data, images=images)
     if why is None:
         try:
             sites = core.CoreSites(kernel, line.grid, **arguments)

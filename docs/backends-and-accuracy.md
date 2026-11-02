@@ -13,7 +13,9 @@ $C$. `execute` calls no kernel, so its cost is the cost of the two products.
 | `"fft"` | never | $n \log n$ | $n$ |
 
 On the full line of data that are even or odd, `"auto"` counts its $2n - 1$ or $2n$ nodes
-([grids](grids.md#data-that-is-even-or-odd)).
+([grids](grids.md#data-that-is-even-or-odd)). Plans that the compiled core takes (`planner: core` in `summary()`) build
+$T$ and apply $T f + C f$ in compiled code, and there `"auto"` takes the dense matrix up to $n = 400$ and the FMM
+above, where the FMM is faster.
 
 - **dense** stores $T$ as a matrix and sums it with NumPy, so its error is the rounding of the sums. The tests take it
   as the reference.

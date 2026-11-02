@@ -1,5 +1,7 @@
+import copy
 import dataclasses
 import itertools
+import pickle
 from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
@@ -421,3 +423,67 @@ def test_the_core_fmm_takes_columns_in_chunks_that_blas_can_count(monkeypatch):
     f = data(300)
     monkeypatch.setattr(core.fmm, "MAX_BLAS", 2 << backend.depth)
     Reference(rule.points, f).check(backend.apply(f), EPS)
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+@pytest.mark.parametrize(("backend", "kind"), [("dense", "CoreDense"), ("fmm", "CoreFMM"), ("auto", "CoreDense")])
+def test_a_core_plan_builds_t_in_the_core(backend, kind):
+    conv = oc.Conv(K.abel(), GRID, order=6, backend=backend)
+    assert (planner(conv), type(conv._backend).__name__) == ("planner: core", kind)  # noqa: SLF001
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+def test_auto_takes_the_core_fmm_past_the_core_dense_limit():
+    grid = U(h=1 / 64, n=core.CORE_DENSE_LIMIT + 1, start=0.5 / 64)
+    assert isinstance(oc.Conv(K.abel(), grid, order=6)._backend, core.CoreFMM)  # noqa: SLF001
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+def test_a_t_that_the_core_cannot_build_sends_the_whole_plan_to_python(monkeypatch):
+    def refuse(*_args):
+        raise Fallback("a probe")
+
+    f = data(GRID.n)
+    want = oc.Conv(K.abel(), GRID, order=6).execute(f)
+    monkeypatch.setattr(core, "backend", refuse)
+    conv = oc.Conv(K.abel(), GRID, order=6)
+    assert planner(conv) == "planner: Python (a probe)"
+    assert np.all(np.abs(conv.execute(f) - want) <= 1e-12 * np.abs(want).max(0))
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+def test_a_term_that_is_not_finite_in_t_raises_the_python_planners_error(monkeypatch):
+    kernel = oc.Kernel(
+        oc.Term(lambda y, r: np.where((r - y > 0.5) & (r < 0.75), np.inf, 1.0), oc.power(-0.5, at=lambda y: y)),
+        support="r > y",
+    )
+    with pytest.raises(ValueError, match="overflows") as core_error:
+        oc.Conv(kernel, GRID, order=6)
+    monkeypatch.setattr(stored, "PURE", True)
+    with pytest.raises(ValueError, match="overflows") as python_error:
+        oc.Conv(kernel, GRID, order=6)
+    assert str(core_error.value) == str(python_error.value)
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+@pytest.mark.parametrize("backend", ["dense", "fmm"])
+def test_a_core_plan_copies_and_executes_in_threads_alike(backend):
+    conv = oc.Conv(K.abel(), U(h=1 / 64, n=300, start=0.5 / 64), order=6, backend=backend)
+    f = data(300)
+    other = copy.deepcopy(conv)
+    backend = pickle.loads(pickle.dumps(conv._backend))  # noqa: S301, SLF001
+    with ThreadPoolExecutor(4) as pool:
+        results = list(pool.map(conv.execute, [f] * 8))
+    for got in [other.execute(f), backend.execute(f, conv._corrections), *results]:  # noqa: SLF001
+        np.testing.assert_array_equal(got, conv.execute(f))
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+@pytest.mark.parametrize("backend", ["dense", "fmm"])
+def test_the_core_backends_meet_criterion_4_on_a_user_kernel(backend):
+    grid = U(h=1 / 64, n=300, start=0.5 / 64)
+    rule = Sites(USER["user"](), grid, order=6).rule()
+    conv = oc.Conv(USER["user"](), grid, order=6, backend=backend)
+    f = data(300)
+    assert planner(conv) == "planner: core"
+    Reference(rule.points, f).check(conv._backend.apply(f), EPS)  # noqa: SLF001

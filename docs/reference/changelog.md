@@ -18,6 +18,8 @@
 - Plans of one-term kernels on uniform grids (the Abel transform, its inverse kernel, Cormack and Erdélyi-Kober kernels
   without logs, Stieltjes) now find their sites and build C in compiled code, from weights that the package ships or
   that an earlier plan stored. `summary()` names the planner on a new line. No action is needed.
+- Plans that the compiled core takes build T and run `execute` in C: T at n = 2000 takes 7.7 ms instead of 0.2 s, and
+  `execute` of one column 0.14 ms. `summary()` names the planner as before.
 
 ### Kernels
 

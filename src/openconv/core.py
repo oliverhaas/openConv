@@ -1,10 +1,11 @@
-"""Which plans the compiled core takes (core design of 2026-11-01, Section 7), and the sites of a core plan."""
+"""Which plans the compiled core takes (core design of 2026-11-01, Section 7), and the sites and T of a core plan."""
 
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from openconv._core import Fallback, dense, fmm
 from openconv._core.assemble import assemble
+from openconv._core.kernel import describe
 from openconv._core.sites import analyse
 from openconv.backends.dense import Dense
 from openconv.grids import Uniform
@@ -22,6 +23,8 @@ if TYPE_CHECKING:
     from openconv.backends import Points
     from openconv.forms import Form
     from openconv.kernels.terms import Kernel
+
+CORE_DENSE_LIMIT = 400  # "auto" takes the core's dense backend up to 400 sources, where it builds and runs faster
 
 
 def reason(  # noqa: PLR0913
@@ -141,3 +144,11 @@ class CoreFMM:
     def execute(self, f: np.ndarray, corrections: sparse.csr_array) -> np.ndarray:
         """T f + C f, for f of shape (n,) or (n, m), real or complex."""
         return fmm.run(self, f, corrections)
+
+
+def backend(name: str, sites: Sites, points: Points, eps: float) -> CoreDense | CoreFMM:
+    """T of a core plan in the core: the FMM for "fmm", and for "auto" past CORE_DENSE_LIMIT sources, else dense."""
+    kern = describe(sites)
+    if name == "fmm" or (name == "auto" and len(points.sources) > CORE_DENSE_LIMIT):
+        return CoreFMM(kern, points, eps)
+    return CoreDense(kern, points)
