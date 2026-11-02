@@ -119,6 +119,10 @@ def test_the_core_finds_the_sites_of_the_python_planner(name, order, start, thet
     sites = python_sites(name, order, start, theta, n)
     if sites is None:
         pytest.skip("the Python planner rejects this plan")
+    same_sites(sites)
+
+
+def same_sites(sites):
     found = analyse(sites)
     assert len(found) == len(sites.groups)
     for g, (canon, offsets, rows, members) in enumerate(groups_of(sites)):
@@ -262,7 +266,16 @@ USER = {
         oc.Term(1e-305, oc.power(-0.5, at=lambda y: y), oc.power(3, at=0)),
         support="r > y",
     ),
+    "small": lambda: oc.Kernel(oc.Term(1.0, oc.power(-0.001, at=lambda y: y)), support="r > y"),
 }
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+@pytest.mark.parametrize("theta", [0.0, 0.5])
+def test_the_core_finds_the_sites_of_a_kernel_of_19_digit_ratios(theta):
+    sites = Sites(USER["small"](), GRID, order=6, theta=theta)
+    assert any(b"/1152921504606846976" in encode(g.problem.canon()) for g in sites.groups.values())
+    same_sites(sites)
 
 
 @pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
