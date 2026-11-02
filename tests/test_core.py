@@ -2,10 +2,12 @@ import copy
 import dataclasses
 import itertools
 import pickle
+import warnings
 from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 import pytest
+from scipy import sparse
 from test_fmm import Reference, data
 
 import openconv as oc
@@ -367,6 +369,16 @@ def test_a_far_pair_at_rates_of_its_own_leaves_the_core():
 
 
 @pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+def test_the_core_dense_refuses_samples_and_corrections_of_other_shapes():
+    sites, rule = core_points("12")
+    backend = core.CoreDense(describe(sites), rule.points)
+    with pytest.raises(ValueError, match="rows"):
+        backend.apply(np.ones(59))
+    with pytest.raises(ValueError, match="corrections must have shape"):
+        backend.execute(np.ones(60), sparse.csr_array((60, 61)))
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
 @pytest.mark.parametrize("name", KERNELS)
 @pytest.mark.parametrize(("n", "start"), [(8, 0.5), (21, 0), (300, 0), (300, 0.5)])
 def test_the_core_fmm_meets_criterion_4(name, n, start):
@@ -487,3 +499,17 @@ def test_the_core_backends_meet_criterion_4_on_a_user_kernel(backend):
     f = data(300)
     assert planner(conv) == "planner: core"
     Reference(rule.points, f).check(conv._backend.apply(f), EPS)  # noqa: SLF001
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+def test_a_steep_kernel_plans_in_the_core_fmm_without_a_numpy_warning():
+    kernel = oc.Kernel(
+        oc.Term(lambda y, r: np.exp(-100 * np.abs(r - y)), oc.power(-0.5, at=lambda y: y)),
+        support="r > y",
+    )
+    grid = U(h=1 / 64, n=1000, start=0.5 / 64)
+    Sites(kernel, grid, order=6).rule()
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", RuntimeWarning)
+        conv = oc.Conv(kernel, grid, order=6, backend="fmm")
+    assert planner(conv) == "planner: core"

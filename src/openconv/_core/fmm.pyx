@@ -150,7 +150,8 @@ def admit(Kern kern, tree, chebyshev, rates, sides, size, eps, int level, a, b, 
     code = np.full(len(a), SPLIT, np.int8)
     todo = np.flatnonzero(~held)
     x = w / 2 * chebyshev.nodes
-    shifts = np.array([np.exp(r * (x[None, :] - x[:, None])) for r in rates])  # [i, j]: exp(lam (x_j - x_i))
+    with np.errstate(over="ignore"):  # rates past LIMIT overflow here; usable leaves their pairs out
+        shifts = np.array([np.exp(r * (x[None, :] - x[:, None])) for r in rates])  # [i, j]: exp(lam (x_j - x_i))
     ops = [np.zeros((0, p, p))]
     for lo in range(0, len(todo), CHUNK):
         j = todo[lo : lo + CHUNK]

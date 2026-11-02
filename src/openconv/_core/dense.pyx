@@ -98,6 +98,10 @@ def execute(matrix, corrections, f):
     """matrix @ f + corrections @ f in C, for f of shape (n,) or (n, m), real or complex."""
     x, complex_, shape = split(f)
     cdef const double[:, ::1] M = np.ascontiguousarray(matrix, float)
+    if x.shape[0] != M.shape[1]:
+        raise ValueError(f"f must have {M.shape[1]} rows, got {x.shape[0]}")
+    if corrections is not None and corrections.shape != (M.shape[0], M.shape[1]):
+        raise ValueError(f"the corrections must have shape {(M.shape[0], M.shape[1])}, got {corrections.shape}")
     cdef int rows = M.shape[0], cols = M.shape[1], k = x.shape[1], ld = max(cols, 1), ldo = max(rows, 1)
     cdef double one = 1.0, zero = 0.0
     cdef char ta = b"T", tb = b"N"
