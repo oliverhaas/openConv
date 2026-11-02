@@ -4,14 +4,18 @@
 backends/fmm.py is the reference: the same tree, rates, admissibility and operators, on the General kernel and Slots.
 """
 
-from libc.math cimport INFINITY, exp, fabs, isfinite, log, sqrt
+from libc.math cimport INFINITY, exp, fabs, frexp, isfinite, ldexp, log, sqrt
 from libc.stdint cimport int64_t, uint8_t
+from libc.string cimport memset
+from scipy.linalg.cython_blas cimport dgemm
 
 import numpy as np
 
 from openconv._core import Fallback
+from openconv._core.dense import join, split
 from openconv.backends import fmm as python
 
+from openconv._core.apply cimport csr_add
 from openconv._core.kernel cimport Kern, kern_t
 
 cdef double MACHINE = python.MACHINE
@@ -20,6 +24,8 @@ cdef double RHO = python.RHO
 cdef double LIMIT = python.LIMIT
 cdef double APART = python.APART
 cdef int SAMPLES = python.SAMPLES
+cdef int SPAN = python.SPAN
+MAX_BLAS = 2**31 - 1  # the sizes of a dgemm call are C ints
 CHUNK = python.CHUNK
 SIGNS = {"r > y": 1.0, "r < y": -1.0}
 EDGES = np.array([-1.0, 0.0, 1.0])  # the flat test of a zero pair, in half widths
@@ -47,6 +53,8 @@ def setup(Kern kern, points, double eps):
     p = python.order(eps)
     chebyshev = python.Chebyshev(p)
     tree = python.tree(points, p)
+    if 2**tree.depth * max(tree.size, p) > MAX_BLAS:
+        raise Fallback("a tree past the ints of BLAS")
     lay = points.layout
     targets = np.asarray(points.targets, float)
     left_rate, right_rate = python.rates(Line(kern, targets), tree)
@@ -65,6 +73,7 @@ def setup(Kern kern, points, double eps):
     far, near = traverse(kern, points, tree, chebyshev, rates, sides, size, eps)
     slots = python.Slots(lay, tree, chebyshev, rates)
     used = [[level for level, groups in enumerate(far) if len(groups[r]["b"])] for r in range(len(rates))]
+    top = [min(levels, default=tree.depth + 1) for levels in used]
     return {
         "p": p,
         "depth": tree.depth,
@@ -73,15 +82,30 @@ def setup(Kern kern, points, double eps):
         "targets": len(targets),
         "sources": len(points.sources),
         "rates": rates,
-        "top": [min(levels, default=tree.depth + 1) for levels in used],
+        "top": top,
         "left": left,
         "right": right,
         "up": slots.up,
         "down": slots.down,
         "children": np.array(chebyshev.children),
+        "steps": [steps(chebyshev, tree, lam, level) for lam, level in zip(rates, top)],
         "far": far,
         "near": blocks(kern, points, tree, near),
     }
+
+
+def steps(chebyshev, tree, double lam, int top):
+    """The steps up and down from each parent level from top on, as FMM.far_field takes them, by columns.
+
+    [level, 0] is the p x 2p step up [e L | R / e], [level, 1] the 2p x p step down [L^T / e; e R^T]: e = exp(lam w / 4)
+    """
+    left, right = (np.asarray(c, float) for c in chebyshev.children)
+    out = np.zeros((tree.depth, 2, 2 * chebyshev.p**2))
+    for level in range(top, tree.depth):
+        e = exp(lam * tree.w(level) / 4)  # the children's centres lie w / 4 left and right
+        out[level, 0] = np.hstack([e * left, right / e]).T.ravel()
+        out[level, 1] = np.hstack([left / e, e * right]).ravel()
+    return out
 
 
 def traverse(Kern kern, points, tree, chebyshev, rates, sides, double size, double eps):
@@ -397,3 +421,151 @@ def blocks(Kern kern, points, tree, near):
         raise Fallback("a term that is not finite")
     boxes, starts = np.unique(a, return_index=True)
     return {"boxes": boxes, "starts": starts.astype(np.int64), "b": b, "values": values}
+
+
+cdef void runs(
+    int rows,
+    int cols,
+    Py_ssize_t boxes,
+    const int64_t *a,
+    const int64_t *starts,
+    Py_ssize_t count,
+    const int64_t *b,
+    const double *blocks,
+    const double *src,
+    int lds,
+    double *dst,
+    int ldd,
+) noexcept nogil:
+    """dst += the blocks times src for the pairs of each target box, one product per run of consecutive source boxes.
+
+    Box j holds rows j rows to (j + 1) rows - 1 of src and of dst; the block of pair q is rows x rows, by columns.
+    """
+    cdef Py_ssize_t t, q, r, hi
+    cdef int k
+    cdef double one = 1.0
+    cdef char no = b"N"
+    for t in range(boxes):
+        q, hi = starts[t], starts[t + 1] if t + 1 < boxes else count
+        while q < hi:
+            r = q + 1
+            while r < hi and b[r] == b[r - 1] + 1:
+                r += 1
+            k = <int> ((r - q) * rows)
+            dgemm(
+                &no, &no, &rows, &cols, &k, &one, <double *> blocks + q * rows * rows, &rows,
+                <double *> src + b[q] * rows, &lds, &one, dst + a[t] * rows, &ldd,
+            )
+            q = r
+
+
+cdef void group(dict pairs, int rows, int cols, const double *src, int lds, double *dst, int ldd) except *:
+    """runs over the pairs of a near or far group (boxes, starts, b and their blocks), without the GIL."""
+    cdef const int64_t[::1] a = pairs["boxes"], starts = pairs["starts"], b = pairs["b"]
+    cdef const double[:, :, ::1] V = pairs["values"] if "values" in pairs else pairs["ops"]
+    if b.shape[0] == 0:
+        return
+    with nogil:
+        runs(rows, cols, a.shape[0], &a[0], &starts[0], b.shape[0], &b[0], &V[0, 0, 0], src, lds, dst, ldd)
+
+
+def run(backend, f, corrections):
+    """T f, plus C f where corrections is given, for f of shape (n,) or (n, m), real or complex: FMM.apply in C.
+
+    Each column is scaled by its own power of 2 within 2^SPAN, as FMM.apply; columns go in chunks that BLAS can count.
+    """
+    x, complex_, shape = split(f)
+    cdef Py_ssize_t n = backend.sources, m = backend.targets, kc = x.shape[1]
+    if x.shape[0] != n:
+        raise ValueError(f"f must have {n} rows, got {x.shape[0]}")
+    if corrections is not None and corrections.shape != (m, n):
+        raise ValueError(f"the corrections must have shape {(m, n)}, got {corrections.shape}")
+    out = np.zeros((m, kc), order="F")
+    if m == 0 or kc == 0:
+        return join(out, complex_, shape)
+    cdef const double[::1, :] X = x
+    cdef double[::1, :] R = out
+    cdef const double[::1] left = np.ascontiguousarray(backend.left, float)
+    cdef const double[::1] right = np.ascontiguousarray(backend.right, float)
+    cdef int p = backend.p, size = backend.size, depth = backend.depth, top, level, high = 2 * p, ld, wide, cols
+    cdef Py_ssize_t leaves = 1 << depth, N = leaves * size, first = backend.first, c0, c, i, j, B
+    cdef Py_ssize_t chunk = max(1, min(kc, MAX_BLAS // leaves)), ch
+    cdef double v, most, one = 1.0, zero = 0.0
+    cdef char no = b"N", yes = b"T"
+    ld = <int> N
+    scale = np.zeros(kc, np.intc)
+    cdef int[::1] k = scale
+    with nogil:
+        for c in range(kc):
+            most = 0.0
+            for j in range(n):
+                v = fabs(X[j, c])
+                if v > most or v != v:
+                    most = v
+            if isfinite(most):
+                frexp(most, &k[c])
+            k[c] = k[c] - min(max(k[c], -SPAN), SPAN)
+    used = [rate for rate in range(len(backend.rates)) if backend.top[rate] <= depth]
+    cdef double[::1] G = np.zeros(N * chunk), O = np.empty(N * chunk)
+    cdef double[::1] Mu = np.empty(p * chunk * (2 * leaves - 1) if used else 1), Loc = np.empty_like(Mu)
+    cdef const double[:, ::1] U, D
+    cdef const double[:, :, ::1] S
+    for c0 in range(0, kc, chunk):
+        ch = min(chunk, kc - c0)
+        cols = <int> ch
+        with nogil:
+            for c in range(ch):
+                for j in range(n):
+                    G[c * N + j] = right[j] * ldexp(X[j, c0 + c], -k[c0 + c])
+            memset(&O[0], 0, N * ch * sizeof(double))
+        group(backend.near, size, cols, &G[0], ld, &O[0], ld)
+        for rate in used:
+            top = backend.top[rate]
+            U = backend.up[rate]
+            D = backend.down[rate]
+            S = backend.steps[rate]
+            with nogil:  # the moments at the leaves, then up to top
+                wide = <int> (leaves * ch)
+                dgemm(
+                    &no, &no, &p, &wide, &size, &one, <double *> &U[0, 0], &p, &G[0], &size,
+                    &zero, &Mu[p * ch * (leaves - 1)], &p,
+                )
+                for level in range(depth - 1, top - 1, -1):
+                    B = 1 << level
+                    wide = <int> (B * ch)
+                    dgemm(
+                        &no, &no, &p, &wide, &high, &one, <double *> &S[level, 0, 0], &p,
+                        &Mu[p * ch * (2 * B - 1)], &high, &zero, &Mu[p * ch * (B - 1)], &p,
+                    )
+                B = 1 << top
+                memset(&Loc[p * ch * (B - 1)], 0, p * ch * B * sizeof(double))
+            for level in range(top, depth + 1):
+                B = 1 << level
+                with nogil:  # the local expansions down from the parents, before this level's far pairs add theirs
+                    if level > top:
+                        wide = <int> (B // 2 * ch)
+                        dgemm(
+                            &no, &no, &high, &wide, &p, &one, <double *> &S[level - 1, 1, 0], &high,
+                            &Loc[p * ch * (B // 2 - 1)], &p, &zero, &Loc[p * ch * (B - 1)], &high,
+                        )
+                wide = <int> (p * B)
+                group(backend.far[level][rate], p, cols, &Mu[p * ch * (B - 1)], wide, &Loc[p * ch * (B - 1)], wide)
+            with nogil:
+                wide = <int> (leaves * ch)
+                dgemm(
+                    &yes, &no, &size, &wide, &p, &one, <double *> &D[0, 0], &p, &Loc[p * ch * (leaves - 1)], &p,
+                    &one, &O[0], &size,
+                )
+        with nogil:
+            for c in range(ch):
+                for i in range(m):
+                    R[i, c0 + c] = ldexp(O[c * N + first + i] * left[i], k[c0 + c])
+    cdef const int64_t[::1] indptr, indices
+    cdef const double[::1] data
+    if corrections is not None and corrections.nnz:
+        indptr = np.ascontiguousarray(corrections.indptr, np.int64)
+        indices = np.ascontiguousarray(corrections.indices, np.int64)
+        data = np.ascontiguousarray(corrections.data, float)
+        with nogil:
+            csr_add(m, &indptr[0], &indices[0], &data[0], &X[0, 0], n, kc, &R[0, 0], m)
+    return join(out, complex_, shape)

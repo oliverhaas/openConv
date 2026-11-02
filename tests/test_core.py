@@ -4,6 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 import pytest
+from test_fmm import Reference, data
 
 import openconv as oc
 from openconv import core
@@ -361,3 +362,62 @@ def test_a_far_pair_at_rates_of_its_own_leaves_the_core():
     sites = core.CoreSites(OWN(), OWN_GRID, order=6)
     with pytest.raises(Fallback, match="rates of its own"):
         core.CoreFMM(describe(sites), sites.rule().points, EPS)
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+@pytest.mark.parametrize("name", KERNELS)
+@pytest.mark.parametrize(("n", "start"), [(8, 0.5), (21, 0), (300, 0), (300, 0.5)])
+def test_the_core_fmm_meets_criterion_4(name, n, start):
+    sites, rule = core_points(name, n, start)
+    f = data(n)
+    Reference(rule.points, f).check(core.CoreFMM(describe(sites), rule.points, EPS).apply(f), EPS)
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+def test_the_core_fmm_takes_complex_data_and_columns():
+    sites, rule = core_points("12", 300)
+    backend = core.CoreFMM(describe(sites), rule.points, EPS)
+    f = data(300)
+    got = backend.apply(f[:, :4] + 1j * f[:, 4:8])
+    assert got.shape == (len(rule.points.targets), 4)
+    for part, value in ((f[:, :4], got.real), (f[:, 4:8], got.imag)):
+        Reference(rule.points, part).check(value, EPS)
+    column = backend.apply(f[:, 1])
+    assert column.shape == (len(rule.points.targets),)
+    Reference(rule.points, f[:, 1:2]).check(column[:, None], EPS)
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+@pytest.mark.parametrize("scale", [2.0**1010, 2.0**-1010])
+def test_the_core_fmm_gives_data_near_the_ends_of_float64_at_unit_scale_times_their_scale(scale):
+    sites, rule = core_points("13", 300)
+    backend = core.CoreFMM(describe(sites), rule.points, EPS)
+    f = data(300)[:, :8] * scale / scale
+    np.testing.assert_allclose(backend.apply(f * scale), backend.apply(f) * scale, rtol=1e-15, atol=0)
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+def test_the_core_fmm_executes_t_and_c():
+    sites, rule = core_points("12", 300)
+    backend = core.CoreFMM(describe(sites), rule.points, EPS)
+    f = data(300)
+    size = np.abs(rule.corrections) @ np.abs(f) + Reference(rule.points, f).plain
+    got = backend.execute(f, rule.corrections)
+    assert np.all(np.abs(got - backend.apply(f) - rule.corrections @ f) <= 1e-14 * size)
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+def test_a_tree_past_the_ints_of_blas_leaves_the_core(monkeypatch):
+    sites, rule = core_points("12", 300)
+    monkeypatch.setattr(core.fmm, "MAX_BLAS", 64)
+    with pytest.raises(Fallback, match="ints of BLAS"):
+        core.CoreFMM(describe(sites), rule.points, EPS)
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+def test_the_core_fmm_takes_columns_in_chunks_that_blas_can_count(monkeypatch):
+    sites, rule = core_points("12", 300)
+    backend = core.CoreFMM(describe(sites), rule.points, EPS)
+    f = data(300)
+    monkeypatch.setattr(core.fmm, "MAX_BLAS", 2 << backend.depth)
+    Reference(rule.points, f).check(backend.apply(f), EPS)

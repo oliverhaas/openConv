@@ -125,6 +125,7 @@ class CoreFMM:
     up: list[np.ndarray]
     down: list[np.ndarray]
     children: np.ndarray
+    steps: list[np.ndarray]
     far: list[list[dict[str, np.ndarray]]]
     near: dict[str, np.ndarray]
 
@@ -132,3 +133,11 @@ class CoreFMM:
         vars(self).update(fmm.setup(kern, points, eps))
         self.tree = CoreTree(self.depth, self.size)
         self.shared, self.own = False, []
+
+    def apply(self, f: np.ndarray) -> np.ndarray:
+        """T f for f of shape (n,) or (n, m), real or complex."""
+        return fmm.run(self, f, None)
+
+    def execute(self, f: np.ndarray, corrections: sparse.csr_array) -> np.ndarray:
+        """T f + C f, for f of shape (n,) or (n, m), real or complex."""
+        return fmm.run(self, f, corrections)

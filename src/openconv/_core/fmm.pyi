@@ -1,10 +1,13 @@
 import numpy as np
+from scipy import sparse
 
 from openconv._core.kernel import Kern
 from openconv.backends import Points
 from openconv.backends.fmm import Chebyshev, Tree
+from openconv.core import CoreFMM
 
 CHUNK: int
+MAX_BLAS: int
 SIGNS: dict[str, float]
 EDGES: np.ndarray
 
@@ -13,6 +16,7 @@ class Line:
     def line(self, side: int, u: np.ndarray) -> np.ndarray: ...
 
 def setup(kern: Kern, points: Points, eps: float) -> dict[str, object]: ...
+def steps(chebyshev: Chebyshev, tree: Tree, lam: float, top: int) -> np.ndarray: ...
 def traverse(
     kern: Kern,
     points: Points,
@@ -55,3 +59,4 @@ def batch(
     usable: np.ndarray,
 ) -> tuple[np.ndarray, np.ndarray]: ...
 def blocks(kern: Kern, points: Points, tree: Tree, near: tuple[np.ndarray, np.ndarray]) -> dict[str, np.ndarray]: ...
+def run(backend: CoreFMM, f: np.ndarray, corrections: sparse.csr_array | None) -> np.ndarray: ...
