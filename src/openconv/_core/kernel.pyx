@@ -80,33 +80,31 @@ cdef double wide(const kern_t *K, double c, double t, const double *point) noexc
 
 
 cdef void multiply(const factor_t *f, double point, Py_ssize_t n, const double *t, double *row, double *low) noexcept nogil:
-    """row times the factor at t - point, and the least size of each partial product into low."""
+    """row times the factor at t - point, and the least size of each partial product into low.
+
+    low takes a select, not a branch, so that GCC vectorizes the loops of sqrt and 1 / sqrt."""
     cdef Py_ssize_t j
     cdef double x
     if f.odd or f.kind == POW:
         for j in range(n):
             x = row[j] * factor(f, t[j] - point)
             row[j] = x
-            if fabs(x) < low[j]:
-                low[j] = fabs(x)
+            low[j] = fabs(x) if fabs(x) < low[j] else low[j]
     elif f.kind == RSQRT:
         for j in range(n):
             x = row[j] * (1.0 / sqrt(fabs(t[j] - point)))
             row[j] = x
-            if fabs(x) < low[j]:
-                low[j] = fabs(x)
+            low[j] = fabs(x) if fabs(x) < low[j] else low[j]
     elif f.kind == SQRT:
         for j in range(n):
             x = row[j] * sqrt(fabs(t[j] - point))
             row[j] = x
-            if fabs(x) < low[j]:
-                low[j] = fabs(x)
+            low[j] = fabs(x) if fabs(x) < low[j] else low[j]
     else:
         for j in range(n):
             x = row[j] * magnitude(f, fabs(t[j] - point))
             row[j] = x
-            if fabs(x) < low[j]:
-                low[j] = fabs(x)
+            low[j] = fabs(x) if fabs(x) < low[j] else low[j]
 
 
 cdef inline bint outside(const kern_t *K, double si, const double *tr, Py_ssize_t n) noexcept nogil:
