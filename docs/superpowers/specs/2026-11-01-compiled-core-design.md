@@ -127,27 +127,28 @@ Kernels 12 and 13 at every order 1 to 19, on grids from 0 and from half a step, 
 
 ### 8.1 Measured at M7b4 (2026-11-02)
 
-`benchmarks/vs_openabel.py` with its defaults: in each fresh process the first plan, the best of 3 later plans and the best of 20 executes of one column; the least of 3 interleaved rounds; cores 8 to 15 and 24 to 31 at nice 19; openAbel 0.7.0, method 3, order 6. The ratios are the first, later and cold plans to openAbel's plan, and `execute` to openAbel's `execute`. M7b3 is master at `8ff88a2`, M7b4 the branch at `4734335`.
+`benchmarks/vs_openabel.py` with its defaults: in each fresh process the first plan, the best of 3 later plans and the best of 20 executes of one column; the least of 3 interleaved rounds; cores 8 to 15 and 24 to 31 at nice 19; openAbel 0.7.0, method 3, order 6. The ratios are the first, later and cold plans to openAbel's plan, and `execute` to openAbel's `execute`. M7b3 is master at `8ff88a2`, measured at a load average of 6.5; M7b4 is the branch at `b63067c`, measured at 1.8.
 
 | kernel, shift, $n$ | openAbel plan, execute (ms) | M7b4 first, later, cold plan, execute (ms) | ratios at M7b3 | ratios at M7b4 |
 |---|---|---|---|---|
-| 12, 0, 2000 | 2.85, 0.05 | 17.0, 12.5, 16.8, 0.13 | 8.16, 6.35, 8.13, 2.41 | 5.97, 4.37, 5.90, 2.46 |
-| 12, 1/2, 2000 | 2.88, 0.06 | 17.1, 12.6, 17.1, 0.13 | 8.26, 6.52, 8.24, 2.44 | 5.95, 4.39, 5.92, 2.31 |
-| 13, 1/2, 2000 | 2.86, 0.06 | 15.8, 11.4, 15.7, 0.14 | 7.44, 5.64, 7.42, 2.49 | 5.54, 4.00, 5.48, 2.27 |
-| 12, 0, $10^4$ | 16.9, 0.30 | 69.2, 51.0, 69.9, 0.55 | 5.69, 4.55, 5.68, 1.82 | 4.08, 3.01, 4.12, 1.84 |
-| 12, 1/2, $10^4$ | 17.2, 0.30 | 69.9, 51.4, 70.0, 0.55 | 5.93, 4.79, 5.92, 1.84 | 4.06, 2.98, 4.06, 1.85 |
-| 13, 1/2, $10^4$ | 16.9, 0.30 | 65.1, 46.6, 64.9, 0.55 | 5.10, 3.98, 5.09, 1.82 | 3.85, 2.76, 3.84, 1.84 |
+| 12, 0, 2000 | 2.84, 0.06 | 15.7, 11.4, 15.6, 0.13 | 8.16, 6.35, 8.13, 2.41 | 5.53, 4.02, 5.48, 2.42 |
+| 12, 1/2, 2000 | 2.86, 0.05 | 15.8, 11.5, 15.7, 0.13 | 8.26, 6.52, 8.24, 2.44 | 5.51, 4.02, 5.50, 2.43 |
+| 13, 1/2, 2000 | 2.81, 0.05 | 14.4, 10.3, 14.4, 0.13 | 7.44, 5.64, 7.42, 2.49 | 5.12, 3.67, 5.13, 2.42 |
+| 12, 0, $10^4$ | 17.0, 0.30 | 65.1, 47.1, 64.4, 0.55 | 5.69, 4.55, 5.68, 1.82 | 3.83, 2.77, 3.79, 1.83 |
+| 12, 1/2, $10^4$ | 17.1, 0.30 | 64.7, 47.2, 64.7, 0.55 | 5.93, 4.79, 5.92, 1.84 | 3.78, 2.76, 3.77, 1.83 |
+| 13, 1/2, $10^4$ | 16.8, 0.30 | 59.3, 41.1, 59.4, 0.55 | 5.10, 3.98, 5.09, 1.82 | 3.52, 2.44, 3.53, 1.84 |
 
-The core plans every row. Goal 2 is met: `execute` takes 1.8 to 2.5 times openAbel's. Goal 1 is missed: first plans take 3.9 to 6.0 times openAbel's plan, and later plans 2.8 to 3.0 times at $n = 10^4$ and 4.0 to 4.4 times at 2000. A cold plan reads the shipped table and takes the time of a first plan, so goal 3 is met where goal 1 is. **M7b stays open.**
+The core plans every row. Goal 2 is met: `execute` takes 1.8 to 2.4 times openAbel's. Goal 1 is met by the later plans at $n = 10^4$, 2.4 to 2.8 times openAbel's plan, and missed by the later plans at 2000, 3.7 to 4.0 times, and by every first plan, 3.5 to 5.5 times. A cold plan reads the shipped table and takes the time of a first plan, so goal 3 is met where goal 1 is. **M7b stays open.**
 
-**M7b5** takes the rest of goal 1. A profile of 200 warm plans of kernel 12 at shift 1/2 and $n = 2000$, and of 40 at $10^4$ (py-spy at 1 kHz with native frames), gives these shares of a plan at the two sizes:
+**M7b5** takes the rest of goal 1. A profile at `4734335`, before the fix pass, of 200 warm plans of kernel 12 at shift 1/2 and $n = 2000$, and of 40 at $10^4$ (py-spy at 1 kHz with native frames), gives these shares of a plan at the two sizes:
 
-- $T$ by the FMM, 58 and 54 %: the kernel on the blocks of the admission tests 25 and 22 %, and the traversal with its lists of pairs 32 and 32 %;
-- the analysis of the sites, 30 and 40 %, most of it per output;
-- the assembly of $C$, 9 and 12 %;
+- $T$ by the FMM, 58 and 54 %: the kernel 25 and 22 % (on the near blocks 15 and 8 %, in the admission tests 10 and 14 %), and the traversal with its lists of pairs 32 and 32 %;
+- the sites with the assembly of $C$, 30 and 40 %: the analysis 21 and 27 %, most of it per output, and the assembly 9 and 12 %;
 - the report, 3 %.
 
-A first plan in a fresh process costs 4.5 ms more at $n = 2000$ and 18 ms more at $10^4$ than a later one, spread over the laps of the sites, the weights and $T$. At 3 times openAbel's plan, a later plan at $n = 2000$ must lose 4 of its 12.6 ms, and a first plan 8.5 of its 17.1 ms at 2000 and 18 of its 70 ms at $10^4$.
+The factor loop of the kernel (`multiply`) was the largest cost of its own, 15 % at both sizes. Its loops of `sqrt` and `1 / sqrt` did not vectorize there, since the least partial product took a branch. The fix pass makes it a select, so that the loops compile to `sqrtpd` and `minpd`. That takes 9 % off a later plan, and $T$ to 5.6 ms at $n = 2000$ and 23 ms at $10^4$ (the laps of `summary`).
+
+A first plan in a fresh process costs 4.3 ms more at $n = 2000$ and 18 ms more at $10^4$ than a later one, spread over the laps of the sites, the weights and $T$. At 3 times openAbel's plan, a later plan at $n = 2000$ must lose 3 of its 11.5 ms, and a first plan 7 of its 15.8 ms at 2000 and 13 of its 65 ms at $10^4$.
 
 ## 9. Stages
 
