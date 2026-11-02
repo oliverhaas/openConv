@@ -125,9 +125,33 @@ Kernels 12 and 13 at every order 1 to 19, on grids from 0 and from half a step, 
 - **Cache.** Tests cover a torn record, two processes writing at once, a checksum mismatch and the size limit.
 - **Target.** A script in the repository times openAbel and openConv interleaved on a quiet machine (best of 3, three rounds, the protocol of Section 2) and prints the ratios of goals 1 to 3. M7b is done when every ratio of goals 1 and 2 is at most 3. The spec records the table, as it records M7a's times.
 
+### 8.1 Measured at M7b4 (2026-11-02)
+
+`benchmarks/vs_openabel.py` with its defaults: in each fresh process the first plan, the best of 3 later plans and the best of 20 executes of one column; the least of 3 interleaved rounds; cores 8 to 15 and 24 to 31 at nice 19; openAbel 0.7.0, method 3, order 6. The ratios are the first, later and cold plans to openAbel's plan, and `execute` to openAbel's `execute`. M7b3 is master at `8ff88a2`, M7b4 the branch at `4734335`.
+
+| kernel, shift, $n$ | openAbel plan, execute (ms) | M7b4 first, later, cold plan, execute (ms) | ratios at M7b3 | ratios at M7b4 |
+|---|---|---|---|---|
+| 12, 0, 2000 | 2.85, 0.05 | 17.0, 12.5, 16.8, 0.13 | 8.16, 6.35, 8.13, 2.41 | 5.97, 4.37, 5.90, 2.46 |
+| 12, 1/2, 2000 | 2.88, 0.06 | 17.1, 12.6, 17.1, 0.13 | 8.26, 6.52, 8.24, 2.44 | 5.95, 4.39, 5.92, 2.31 |
+| 13, 1/2, 2000 | 2.86, 0.06 | 15.8, 11.4, 15.7, 0.14 | 7.44, 5.64, 7.42, 2.49 | 5.54, 4.00, 5.48, 2.27 |
+| 12, 0, $10^4$ | 16.9, 0.30 | 69.2, 51.0, 69.9, 0.55 | 5.69, 4.55, 5.68, 1.82 | 4.08, 3.01, 4.12, 1.84 |
+| 12, 1/2, $10^4$ | 17.2, 0.30 | 69.9, 51.4, 70.0, 0.55 | 5.93, 4.79, 5.92, 1.84 | 4.06, 2.98, 4.06, 1.85 |
+| 13, 1/2, $10^4$ | 16.9, 0.30 | 65.1, 46.6, 64.9, 0.55 | 5.10, 3.98, 5.09, 1.82 | 3.85, 2.76, 3.84, 1.84 |
+
+The core plans every row. Goal 2 is met: `execute` takes 1.8 to 2.5 times openAbel's. Goal 1 is missed: first plans take 3.9 to 6.0 times openAbel's plan, and later plans 2.8 to 3.0 times at $n = 10^4$ and 4.0 to 4.4 times at 2000. A cold plan reads the shipped table and takes the time of a first plan, so goal 3 is met where goal 1 is. **M7b stays open.**
+
+**M7b5** takes the rest of goal 1. A profile of 200 warm plans of kernel 12 at shift 1/2 and $n = 2000$, and of 40 at $10^4$ (py-spy at 1 kHz with native frames), gives these shares of a plan at the two sizes:
+
+- $T$ by the FMM, 58 and 54 %: the kernel on the blocks of the admission tests 25 and 22 %, and the traversal with its lists of pairs 32 and 32 %;
+- the analysis of the sites, 30 and 40 %, most of it per output;
+- the assembly of $C$, 9 and 12 %;
+- the report, 3 %.
+
+A first plan in a fresh process costs 4.5 ms more at $n = 2000$ and 18 ms more at $10^4$ than a later one, spread over the laps of the sites, the weights and $T$. At 3 times openAbel's plan, a later plan at $n = 2000$ must lose 4 of its 12.6 ms, and a first plan 8.5 of its 17.1 ms at 2000 and 18 of its 70 ms at $10^4$.
+
 ## 9. Stages
 
-- **M7b, the slice.** The core's modules and data, exact numbers, the caches and the shipped core table, the analysis of the sites, the assembly of C, the C FMM and dense backends, the built-ins' C kernels and `execute`, with the gates of Section 8. M7b can take several plans; its done-when is the target.
+- **M7b, the slice.** The core's modules and data, exact numbers, the caches and the shipped core table, the analysis of the sites, the assembly of C, the C FMM and dense backends, the built-ins' C kernels and `execute`, with the gates of Section 8. M7b can take several plans; its done-when is the target. M7b1 to M7b4 leave goal 1 open (Section 8.1), and M7b5 takes it.
 - **M7c, the rest of the real line on Uniform grids.** Difference kernels, with the FMM's shared operators and rates of their own; logs, kinks, principal values and jumps; data and result forms with their extra families and limit rows; parity.
 - **M7d, everything else.** Mapped grids and complex points, `Fitted` and `Sampled` kernels, and the FMM features of those plans (the interpolation of `Sampled` kernels). After M7d the core plans every plan, and the Python planner runs only under `OPENCONV_PURE=1` and in the tests.
 - **M7e, the cold path.** Moments and solves in C, with a C library such as FLINT/Arb if a measurement favors it over series in double-double, so that a first plan of a new kernel or order costs little. mpmath stays for the Python reference and for building the shipped tables.
