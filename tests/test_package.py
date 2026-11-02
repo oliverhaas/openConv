@@ -97,13 +97,13 @@ def test_help_prints_the_default_eps_as_a_number():
 def test_page_code_prints_what_the_page_quotes(page, tmp_path, monkeypatch, capsys):
     """The code blocks of a page run in order, as one script. The numbers of the lines of output that give a largest
     error or estimate agree, in order, with the numbers of the paragraph after the block. Each line of a text block, but
-    the plan time, and in pure mode the origins of the weights, is a line of the output of the code block before it."""
+    the plan time, and in pure mode the weights and planner lines, is a line of the output of the block before it."""
     monkeypatch.chdir(tmp_path)
     text, namespace, output = page.read_text(), {}, []
     checked, stale = 0, []
     for kind, code, end in [(block[1], block[2], block.end()) for block in BLOCK.finditer(text)]:
         if kind == "text":
-            exempt = ("plan time", "weights:") if stored.PURE else ("plan time",)
+            exempt = ("plan time", "weights:", "planner:") if stored.PURE else ("plan time",)
             stale += [line for line in code.splitlines() if not line.startswith(exempt) and line not in output]
             continue
         exec(compile(code, str(page), "exec"), namespace)  # noqa: S102

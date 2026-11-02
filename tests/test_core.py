@@ -24,6 +24,7 @@ def logged():
     return oc.Kernel(oc.Term(1.0, oc.power(-0.5, at=lambda y: y, logs=1)), support="r > y")
 
 
+@pytest.mark.skipif(stored.PURE, reason="pure mode names itself as the reason")
 @pytest.mark.parametrize(
     ("kernel", "grid", "options", "expected"),
     [

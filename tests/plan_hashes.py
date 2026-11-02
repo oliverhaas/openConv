@@ -18,11 +18,15 @@ state = SimpleNamespace(id="collect", n=0)
 patch = pytest.MonkeyPatch()
 
 
-def digest(rule):
+def digest(rule, *, exact: bool = False):
+    """The sha256 of a plan's parts, or with exact of the parts free of rounding: the pattern of C, the void and zero
+    nodes and the left-out pairs."""
     h = hashlib.sha256()
     c, p = rule.corrections, rule.points
-    parts = [c.data, c.indices, c.indptr, np.array(c.shape), np.array(rule.void, int), np.array(rule.zeros, int)]
-    parts += [p.targets, p.sources, p.weights, *p.left_out, np.zeros(0) if p.scale is None else p.scale]
+    pattern = [c.indices, c.indptr, np.array(c.shape), np.array(rule.void, int), np.array(rule.zeros, int)]
+    floats = [p.targets, p.sources, p.weights]
+    scale = np.zeros(0) if p.scale is None else p.scale
+    parts = [*pattern, *p.left_out] if exact else [c.data, *pattern, *floats, *p.left_out, scale]
     for a in parts:
         h.update(np.ascontiguousarray(a).tobytes())
     return h.hexdigest()
@@ -37,7 +41,9 @@ def pytest_configure():
     def hashed(self):
         out = rule(self)
         with base.with_suffix(".jsonl").open("a") as f:
-            f.write(json.dumps({"id": state.id, "n": state.n, "h": digest(out)}) + "\n")
+            line = {"id": state.id, "n": state.n, "h": digest(out), "x": digest(out, exact=True)}
+            line["core"] = getattr(self, "planner", "Python") == "core"
+            f.write(json.dumps(line) + "\n")
         state.n += 1
         return out
 
@@ -64,7 +70,7 @@ def plans(folder):
     for path in Path(folder).glob("*.jsonl"):
         for line in path.read_text().splitlines():
             r = json.loads(line)
-            out[r["id"], r["n"]] = r["h"]
+            out[r["id"], r["n"]] = r
     return out
 
 
@@ -76,9 +82,14 @@ def compare(first, second):
     """The lines that compare two runs: plans by test and number, tests with other plan counts, and moment keys."""
     a, b = plans(first), plans(second)
     common = a.keys() & b.keys()
-    differ = sorted(k for k in common if a[k] != b[k])
+    differ = sorted(k for k in common if a[k]["h"] != b[k]["h"])
     lines = [f"plans: {len(a)} and {len(b)}, {len(common)} compared, {len(differ)} differ"]
     lines += [f"  differ: {test} plan {n}" for test, n in differ[:20]]
+    exact = sorted(k for k in common if a[k].get("x") != b[k].get("x"))
+    lines.append(f"plans differ in exact parts: {len(exact)}")
+    lines += [f"  exact parts differ: {test} plan {n}" for test, n in exact[:20]]
+    core_a, core_b = (sum(r.get("core", False) for r in x.values()) for x in (a, b))
+    lines.append(f"core plans: {core_a} and {core_b}")
     count_a, count_b = ({t for t, _ in x} for x in (a, b))
     uneven = sorted(t for t in count_a & count_b if sum(k[0] == t for k in a) != sum(k[0] == t for k in b))
     lines.append(f"tests: {len(count_a)} and {len(count_b)}, {len(uneven)} with other plan counts")
