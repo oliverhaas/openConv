@@ -12,7 +12,7 @@ extensions = [
     Extension(
         pyx.relative_to(SRC).with_suffix("").as_posix().replace("/", "."),
         [str(pyx)],
-        extra_compile_args=["-O3", "-ffp-contract=off"],
+        extra_compile_args=["-O3", "-ffp-contract=off", "-fno-math-errno"],
     )
     for pyx in sorted((SRC / "openconv").rglob("*.pyx"))
 ]

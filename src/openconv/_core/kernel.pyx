@@ -109,6 +109,22 @@ cdef void multiply(const factor_t *f, double point, Py_ssize_t n, const double *
                 low[j] = fabs(x)
 
 
+cdef inline bint outside(const kern_t *K, double si, const double *tr, Py_ssize_t n) noexcept nogil:
+    """True where the support holds none of the n columns, by the comparison of its mask."""
+    cdef Py_ssize_t j
+    if K.support == ABOVE:
+        for j in range(n):
+            if tr[j] > si:
+                return False
+        return True
+    if K.support == BELOW:
+        for j in range(n):
+            if tr[j] < si:
+                return False
+        return True
+    return False
+
+
 cdef void kern_outer(
     const kern_t *K,
     Py_ssize_t pairs,
@@ -137,6 +153,10 @@ cdef void kern_outer(
                 n = min(<Py_ssize_t>TILE, cols - j0)
                 e = (q * rows + i) * cols + j0
                 row, tr = out + e, t + q * cols + j0
+                if outside(K, si, tr, n):
+                    for j in range(n):
+                        row[j] = 0.0
+                    continue
                 for j in range(n):
                     row[j] = coefficient(K, si, tr[j], coef, e + j)
                     low[j] = fabs(row[j])

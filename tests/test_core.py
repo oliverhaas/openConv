@@ -301,6 +301,28 @@ def test_the_core_kernel_agrees_with_numpy(name):
     np.testing.assert_allclose(got[ok], want[ok], rtol=1e-12, atol=0)
 
 
+EDGES = {
+    "12": (K.abel, -1e-9, 2.0),
+    "user": (USER["user"], -1e-9, 2.0),
+    "below": (lambda: oc.Kernel(oc.Term(1.0, oc.power(-0.5, at=lambda y: y)), support="r < y"), 1e-9, -1.0),
+}
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+@pytest.mark.parametrize("name", EDGES)
+def test_the_core_kernel_keeps_a_tile_at_the_edge_of_the_support(name):
+    kernel, step, outside = EDGES[name]
+    sites = Sites(kernel(), GRID, order=6)
+    t = np.tile(np.linspace(0.0, 1.0, 512), (3, 1))
+    s = np.array([[t[0, 255] + step], [t[0, 256] + step], [outside]])
+    got = describe(sites).outer(s, t)
+    with np.errstate(all="ignore"):
+        want = sites.kernel_in_t(s[:, :, None], t[:, None, :])
+    np.testing.assert_array_equal(got == 0, want == 0)
+    ok = np.isfinite(want) & (want != 0)
+    np.testing.assert_allclose(got[ok], want[ok], rtol=1e-12, atol=0)
+
+
 @pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
 def test_a_point_that_is_not_affine_in_y_leaves_the_core():
     kernel = oc.Kernel(oc.Term(1.0, oc.power(-0.5, at=lambda y: y * y)), support="r > y")

@@ -1,7 +1,6 @@
 """The store of solved weights (core design 6.5): the table that ships, then the cache file, then a solve."""
 
 import os
-from importlib import resources
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -20,7 +19,7 @@ _STORES: dict[Path, Store] = {}  # by cache folder
 
 def shipped() -> Path | None:
     """The table of solved weights in the package."""
-    return Path(str(resources.files("openconv.weights") / SOLVED))
+    return Path(__file__).with_name(SOLVED)
 
 
 def store() -> Store | None:
