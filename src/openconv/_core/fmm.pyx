@@ -1,0 +1,399 @@
+# cython: boundscheck=False, wraparound=False, initializedcheck=False, cdivision=True
+"""The FMM of a core plan in C (core design of 2026-11-01, Sections 6.6 and 6.7): its pairs, operators and near blocks.
+
+backends/fmm.py is the reference: the same tree, rates, admissibility and operators, on the General kernel and Slots.
+"""
+
+from libc.math cimport INFINITY, exp, fabs, isfinite, log, sqrt
+from libc.stdint cimport int64_t, uint8_t
+
+import numpy as np
+
+from openconv._core import Fallback
+from openconv.backends import fmm as python
+
+from openconv._core.kernel cimport Kern, kern_t
+
+cdef double MACHINE = python.MACHINE
+cdef double TINY = python.TINY
+cdef double RHO = python.RHO
+cdef double LIMIT = python.LIMIT
+cdef double APART = python.APART
+cdef int SAMPLES = python.SAMPLES
+CHUNK = python.CHUNK
+SIGNS = {"r > y": 1.0, "r < y": -1.0}
+EDGES = np.array([-1.0, 0.0, 1.0])  # the flat test of a zero pair, in half widths
+
+cdef enum:  # the codes of backends.fmm
+    SPLIT = 0
+    FAR = 1
+    DROP = 2
+
+
+class Line:
+    """The kernel on a line t = s + u from the outermost target on the other side, for fmm.rates."""
+
+    def __init__(self, kern, targets):
+        self.kern, self.targets = kern, targets
+
+    def line(self, side, u):
+        s = self.targets.max() if side < 0 else self.targets.min()
+        u = np.asarray(u, float)
+        return self.kern.outer(np.full((1, 1), s), (s + u).reshape(1, -1)).reshape(u.shape)
+
+
+def setup(Kern kern, points, double eps):
+    """The tree, rates, far pairs with their operators and near blocks of a core plan, as the attributes of CoreFMM."""
+    p = python.order(eps)
+    chebyshev = python.Chebyshev(p)
+    tree = python.tree(points, p)
+    lay = points.layout
+    targets = np.asarray(points.targets, float)
+    left_rate, right_rate = python.rates(Line(kern, targets), tree)
+    # a one-sided support leaves the kernel zero on the other side, which takes this side's rate
+    left_rate, right_rate = {"r > y": (right_rate, right_rate), "r < y": (left_rate, left_rate)}.get(
+        points.support,
+        (left_rate, right_rate),
+    )
+    rates = tuple(sorted({left_rate, right_rate}))
+    sides = (rates.index(left_rate), rates.index(right_rate))
+    left = np.ones(len(targets)) if points.scale is None else np.asarray(points.scale, float)
+    right = np.asarray(points.weights, float)
+    if python.outer(left, right, points) is not None:
+        raise Fallback("a term that is not finite")
+    size = python._largest(left) * python._largest(right)
+    far, near = traverse(kern, points, tree, chebyshev, rates, sides, size, eps)
+    slots = python.Slots(lay, tree, chebyshev, rates)
+    used = [[level for level, groups in enumerate(far) if len(groups[r]["b"])] for r in range(len(rates))]
+    return {
+        "p": p,
+        "depth": tree.depth,
+        "size": tree.size,
+        "first": lay.first,
+        "targets": len(targets),
+        "sources": len(points.sources),
+        "rates": rates,
+        "top": [min(levels, default=tree.depth + 1) for levels in used],
+        "left": left,
+        "right": right,
+        "up": slots.up,
+        "down": slots.down,
+        "children": np.array(chebyshev.children),
+        "far": far,
+        "near": blocks(kern, points, tree, near),
+    }
+
+
+def traverse(Kern kern, points, tree, chebyshev, rates, sides, double size, double eps):
+    """The far pairs of each level as groups per rate, and the near pairs of leaves, as FMM.traverse."""
+    depth = tree.depth
+    tb, sb = (np.asarray(x, np.int64) for x in (tree.target_boxes, tree.source_boxes))
+    rows, cols = (np.asarray(x, np.int64) for x in points.left_out)
+    leaf = np.unique((tb[rows] << depth) + sb[cols])  # the pairs of leaves that hold a left-out pair
+    la, lb = leaf >> depth, leaf & ((1 << depth) - 1)
+    sign = SIGNS.get(points.support)
+    least, most = np.full(2**depth, np.inf), np.full(2**depth, -np.inf)
+    if sign is not None:  # the least sign s of each target leaf and the largest sign t of each source leaf
+        np.minimum.at(least, tb, sign * np.asarray(points.targets, float))
+        np.maximum.at(most, sb, sign * np.asarray(points.sources, float))
+    a, b = np.zeros(1, np.int64), np.zeros(1, np.int64)
+    far = []
+    for level in range(depth + 1):
+        shift = depth - level
+        targets = np.bincount(tb >> shift, minlength=2**level) > 0
+        sources = np.bincount(sb >> shift, minlength=2**level) > 0
+        keep = targets[a] & sources[b]
+        if sign is not None:
+            keep &= most.reshape(2**level, -1).max(1)[b] > least.reshape(2**level, -1).min(1)[a]
+        a, b = a[keep], b[keep]
+        held = np.isin((a << level) + b, np.unique(((la >> shift) << level) + (lb >> shift)))
+        code, groups = admit(kern, tree, chebyshev, rates, sides, size, eps, level, a, b, held)
+        far.append(groups)
+        a, b = a[code == SPLIT], b[code == SPLIT]
+        if level < depth:
+            a = ((a[:, None] << 1) + np.array([0, 0, 1, 1])).ravel()
+            b = ((b[:, None] << 1) + np.array([0, 1, 0, 1])).ravel()
+    return far, (a, b)
+
+
+def admit(Kern kern, tree, chebyshev, rates, sides, size, eps, int level, a, b, held):
+    """The code of each pair, and its far pairs per rate as FMM.admit and _group: boxes, starts, b and the operators."""
+    p = chebyshev.p
+    rate = np.where(b >= a, sides[1], sides[0]).astype(np.int64)
+    lam = np.asarray(rates)[rate]
+    w = tree.w(level)
+    usable = ~((a == b) & (sides[0] != sides[1])) & (np.abs(lam) * w / 2 <= LIMIT)
+    code = np.full(len(a), SPLIT, np.int8)
+    todo = np.flatnonzero(~held)
+    x = w / 2 * chebyshev.nodes
+    shifts = np.array([np.exp(r * (x[None, :] - x[:, None])) for r in rates])  # [i, j]: exp(lam (x_j - x_i))
+    ops = [np.zeros((0, p, p))]
+    for lo in range(0, len(todo), CHUNK):
+        j = todo[lo : lo + CHUNK]
+        found, m = batch(
+            kern,
+            tree.start,
+            w,
+            depth=tree.depth,
+            level=level,
+            size=size,
+            eps=eps,
+            x=x,
+            coefficients=chebyshev.coefficients,
+            shifts=shifts,
+            rates=np.asarray(rates, float),
+            a=np.ascontiguousarray(a[j]),
+            b=np.ascontiguousarray(b[j]),
+            rate=rate[j],
+            usable=usable[j].view(np.uint8),
+        )
+        code[j] = found
+        ops.append(m)
+    ops = np.concatenate(ops)
+    f = np.flatnonzero(code == FAR)
+    order = np.lexsort((b[f], a[f], rate[f]))
+    f, ops = f[order], ops[order]
+    groups = []
+    for r in range(len(rates)):
+        lo, hi = np.searchsorted(rate[f], [r, r + 1])
+        boxes, starts = np.unique(a[f[lo:hi]], return_index=True)
+        groups.append({"boxes": boxes, "starts": starts.astype(np.int64), "b": b[f[lo:hi]], "ops": ops[lo:hi]})
+    return code, groups
+
+
+cdef bint clear(const kern_t *K, double ca, double cb, double w) noexcept nogil:
+    """Whether every curve keeps outside the ellipse RHO around box b, for s over box a widened by w / 2."""
+    cdef int c, k
+    cdef double s, z, least
+    for c in range(K.curves):
+        least = INFINITY
+        for k in range(SAMPLES):
+            s = ca + (-1.0 + 2.0 * k / (SAMPLES - 1)) * w
+            z = fabs((K.curve_a[c] * s + K.curve_b[c] - cb) / (w / 2))
+            if isfinite(z):  # fmm.bernstein at real z, as NumPy rounds it
+                least = min(least, 1.0 if z <= 1 else z + sqrt(z - 1) * sqrt(z + 1))
+        if not least >= RHO:
+            return False
+    return True
+
+
+cdef bint resolved(int p, const double *C, const double *m, double floor, double *work) noexcept nogil:
+    """fmm.resolved of one operator, from the last two rows and the last two columns of C m C^T."""
+    cdef int r, i, j, k
+    cdef double v, tail = 0.0, size = INFINITY, lo, hi, x
+    cdef bint pos, neg
+    cdef double *R = work  # rows p - 2 and p - 1 of C m
+    cdef double *Q = work + 2 * p  # m times rows p - 2 and p - 1 of C
+    for r in range(2):
+        for j in range(p):
+            v = 0.0
+            for k in range(p):
+                v = v + C[(p - 2 + r) * p + k] * m[k * p + j]
+            R[r * p + j] = v
+        for i in range(p):
+            v = 0.0
+            for j in range(p):
+                v = v + m[i * p + j] * C[(p - 2 + r) * p + j]
+            Q[r * p + i] = v
+    for r in range(2):
+        for k in range(p):
+            v = 0.0
+            for j in range(p):
+                v = v + R[r * p + j] * C[k * p + j]
+            if not isfinite(v):
+                return False
+            tail = max(tail, fabs(v))
+            v = 0.0
+            for i in range(p):
+                v = v + C[k * p + i] * Q[r * p + i]
+            if not isfinite(v):
+                return False
+            tail = max(tail, fabs(v))
+    for i in range(p):
+        pos, neg, lo, hi = True, True, INFINITY, 0.0
+        for j in range(p):
+            x = m[i * p + j]
+            pos, neg = pos and x > 0, neg and x < 0
+            lo, hi = min(lo, fabs(x)), max(hi, fabs(x))
+        size = min(size, lo if pos or neg else hi)
+    return tail <= floor * size and size > 0
+
+
+cdef double noise(int p, const double *k, double condition) noexcept nogil:
+    """fmm.noise of one pair: the float64 noise of samples of one sign, relative to their size, else 0."""
+    cdef int e
+    cdef bint pos = True, neg = True
+    cdef double lo = INFINITY, hi = 0.0
+    for e in range(p * p):
+        pos, neg = pos and k[e] > 0, neg and k[e] < 0
+        lo, hi = min(lo, fabs(k[e])), max(hi, fabs(k[e]))
+    if not (pos or neg):
+        return 0.0
+    return (condition * (log(hi) - log(lo)) + 1) * MACHINE
+
+
+cdef bint own(
+    int p,
+    const double *k,
+    const double *x,
+    double lam,
+    double half,
+    double floor,
+    const double *C,
+    double *tilted,
+    double *work,
+) noexcept nogil:
+    """Whether a pair its side's rate leaves unresolved resolves at the rates that flatten its samples (fmm.slopes)."""
+    cdef int i, j
+    cdef double unit = 0.0, zz = 0.0, za = 0.0, zb = 0.0, row, col, lam_a, lam_b, d1, d2
+    for i in range(p):
+        unit = max(unit, fabs(x[i]))
+    for i in range(p):
+        zz = zz + (x[i] / unit) * (x[i] / unit)
+    for i in range(p):
+        row, col = 0.0, 0.0
+        for j in range(p):
+            row = row + log(fabs(k[i * p + j]))
+            col = col + log(fabs(k[j * p + i]))
+        za = za + row / p * (x[i] / unit)
+        zb = zb + col / p * (x[i] / unit)
+    lam_a, lam_b = za / zz / unit, -zb / zz / unit
+    d1, d2 = fabs(lam_a - lam), fabs(lam_b - lam)
+    if not (d1 == d1 and d2 == d2 and max(d1, d2) * half > APART):
+        return False
+    if not (fabs(lam_a) * half <= LIMIT and fabs(lam_b) * half <= LIMIT):
+        return False
+    for i in range(p):
+        for j in range(p):
+            tilted[i * p + j] = k[i * p + j] * exp(lam_b * x[j] - lam_a * x[i])
+    return resolved(p, C, tilted, floor, work)
+
+
+def batch(
+    Kern kern,
+    double start,
+    double w,
+    *,
+    int depth,
+    int level,
+    double size,
+    double eps,
+    const double[::1] x,
+    const double[:, ::1] coefficients,
+    const double[:, :, ::1] shifts,
+    const double[::1] rates,
+    const int64_t[::1] a,
+    const int64_t[::1] b,
+    const int64_t[::1] rate,
+    const uint8_t[::1] usable,
+):
+    """The codes of a batch of pairs as FMM.batch, and the operators of the far ones in order, each stored by columns.
+
+    A pair its side's rate leaves unresolved that rates of its own would resolve raises Fallback: the core has none.
+    """
+    cdef Py_ssize_t count = a.shape[0], nc = 0, nf = 0, q, e, i, j
+    cdef int p = x.shape[0]
+    cdef double half = w / 2, ca, cb, floor, least = max(eps, 4 * MACHINE)
+    cdef bint finite, zero, taken = False
+    code = np.full(count, SPLIT, np.int8)
+    cdef signed char[::1] codes = code
+    picked = np.empty(count, np.int64)
+    cdef int64_t[::1] cl = picked
+    with nogil:
+        for q in range(count):
+            ca, cb = start + (<double> a[q] + 0.5) * w, start + (<double> b[q] + 0.5) * w
+            if clear(&kern.K, ca, cb, w):
+                cl[nc] = q
+                nc += 1
+    picked = picked[:nc]
+    centre_a = start + (np.asarray(a)[picked] + 0.5) * w
+    centre_b = start + (np.asarray(b)[picked] + 0.5) * w
+    K = kern.outer(centre_a[:, None] + np.asarray(x), centre_b[:, None] + np.asarray(x))
+    cdef const double[:, :, ::1] Kv = K
+    state = np.zeros(nc, np.int8)  # 1 for a zero pair, 2 for a good one
+    cdef signed char[::1] st = state
+    with nogil:
+        for q in range(nc):
+            finite, zero = True, True
+            for e in range(p * p):
+                finite = finite and isfinite((&Kv[q, 0, 0])[e])
+                zero = zero and fabs((&Kv[q, 0, 0])[e]) * size < TINY
+            if finite and zero:
+                st[q] = 1
+            elif finite and usable[cl[q]]:
+                st[q] = 2
+    zeros = np.flatnonzero(state == 1)
+    if len(zeros):
+        edges = half * EDGES
+        with np.errstate(all="ignore"):
+            k3 = kern.outer(centre_a[zeros, None] + edges, centre_b[zeros, None] + edges)
+            flat = (np.abs(k3) * size < TINY).all(axis=(1, 2))
+        code[picked[zeros[flat]]] = DROP
+    ops = np.empty((np.count_nonzero(state == 2), p, p))
+    cdef double[:, :, ::1] O = ops
+    m, tilt, work = np.empty((p, p)), np.empty((p, p)), np.empty(4 * p)
+    cdef double[:, ::1] M = m, Tl = tilt
+    cdef double[::1] W = work
+    cdef const double[:, ::1] C = coefficients
+    with nogil:
+        for q in range(nc):
+            if st[q] != 2:
+                continue
+            ca, cb = start + (<double> a[cl[q]] + 0.5) * w, start + (<double> b[cl[q]] + 0.5) * w
+            for i in range(p):
+                for j in range(p):
+                    M[i, j] = Kv[q, i, j] * shifts[rate[cl[q]], i, j]
+            floor = max(least, noise(p, &Kv[q, 0, 0], (max(fabs(ca), fabs(cb)) + w) / w))
+            if resolved(p, &C[0, 0], &M[0, 0], floor, &W[0]):
+                codes[cl[q]] = FAR
+                for i in range(p):
+                    for j in range(p):
+                        O[nf, j, i] = M[i, j]
+                nf += 1
+            elif level < depth and own(p, &Kv[q, 0, 0], &x[0], rates[rate[cl[q]]], half, floor, &C[0, 0], &Tl[0, 0], &W[0]):
+                taken = True
+                break
+    if taken:
+        raise Fallback("a far pair at rates of its own")
+    return code, ops[:nf]
+
+
+def blocks(Kern kern, points, tree, near):
+    """The near blocks of the leaves as fmm.blocks, sorted by target leaf, then source leaf, each stored by columns:
+    the kernel, zero at padding, zero weights, left-out pairs and outside the support."""
+    order = np.lexsort(near[::-1])
+    a, b = (np.ascontiguousarray(x[order], np.int64) for x in near)
+    cdef Py_ssize_t size = tree.size, n = len(points.sources), m = len(points.targets), first = points.layout.first
+    cdef Py_ssize_t count = len(a), lo, hi, q, i, j, ii, jj
+    s = np.asarray(points.targets, float)
+    t = np.asarray(points.sources, float)
+    cdef const double[::1] wt = np.ascontiguousarray(points.weights, float)
+    cdef const int64_t[::1] av = a, bv = b
+    values = np.zeros((count, size, size))
+    cdef double[:, :, ::1] out = values
+    cdef const double[:, :, ::1] V
+    k = np.arange(size)
+    for lo in range(0, count, CHUNK):
+        hi = min(count, lo + CHUNK)
+        rows = np.clip(a[lo:hi, None] * size + k - first, 0, m - 1)
+        cols = np.minimum(b[lo:hi, None] * size + k, n - 1)
+        V = kern.outer(s[rows], t[cols])
+        with nogil:
+            for q in range(hi - lo):
+                for i in range(size):
+                    ii = av[lo + q] * size + i - first
+                    if ii < 0 or ii >= m:
+                        continue
+                    for j in range(size):
+                        jj = bv[lo + q] * size + j
+                        if jj < n and wt[jj] != 0:
+                            out[lo + q, j, i] = V[q, i, j]
+    rows, cols = (np.asarray(x, np.int64) for x in points.left_out)
+    keys, held = (a << tree.depth) + b, (((rows + first) // size) << tree.depth) + cols // size
+    at = np.minimum(np.searchsorted(keys, held), max(count - 1, 0))
+    kept = (keys[at] == held) if count else np.zeros(len(held), bool)
+    values[at[kept], cols[kept] % size, (rows[kept] + first) % size] = 0.0
+    if not np.isfinite(values).all():
+        raise Fallback("a term that is not finite")
+    boxes, starts = np.unique(a, return_index=True)
+    return {"boxes": boxes, "starts": starts.astype(np.int64), "b": b, "values": values}

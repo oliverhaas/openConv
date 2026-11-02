@@ -11,12 +11,16 @@ from openconv._core import Fallback
 from openconv._core.kernel import describe
 from openconv._core.keys import encode
 from openconv._core.sites import analyse
+from openconv.backends import fmm
 from openconv.backends.dense import Dense
 from openconv.trapezoid import Sites
 from openconv.weights import stored
 
 K, U = oc.kernels, oc.grids.Uniform
 GRID = U(h=1 / 64, n=60, start=0.5 / 64)
+EPS = 10 * np.finfo(float).eps
+FMM_EPS = 1e-6
+OWN_GRID = U(h=1 / 512, n=4000, start=0.5 / 512)
 
 
 def planner(conv):
@@ -33,6 +37,13 @@ def principal():
 
 def jump():
     return oc.Kernel(oc.Term(1.0, oc.power(0, at=lambda y: y, odd=True)))
+
+
+def OWN():  # noqa: N802
+    return oc.Kernel(
+        oc.Term(lambda y, r: np.exp(-(((r - y) / 0.3) ** 2)), oc.power(-0.5, at=lambda y: y)),
+        support="r > y",
+    )
 
 
 @pytest.mark.skipif(stored.PURE, reason="pure mode names itself as the reason")
@@ -313,3 +324,40 @@ def test_the_core_dense_executes_t_and_c(shape):
     want = backend.matrix @ f + rule.corrections @ f
     size = np.abs(backend.matrix) @ np.abs(f) + np.abs(rule.corrections) @ np.abs(f)
     assert np.all(np.abs(backend.execute(f, rule.corrections) - want) <= 1e-14 * size)
+
+
+def python_fmm_pairs(points, eps):
+    python = fmm.FMM(points, eps)
+    far = [sorted(zip(level.a.tolist(), level.b.tolist(), level.rate.tolist(), strict=True)) for level in python.far]
+    return python, far, sorted(zip(*(x.tolist() for x in python.near), strict=True))
+
+
+def core_fmm_pairs(backend):
+    far = [
+        sorted((a, b, r) for r, group in enumerate(level) for a, b in core_far_pairs(group)) for level in backend.far
+    ]
+    return far, sorted(core_far_pairs(backend.near))
+
+
+def core_far_pairs(group):
+    a = np.repeat(group["boxes"], np.diff(np.r_[group["starts"], len(group["b"])]))
+    return list(zip(a.tolist(), group["b"].tolist(), strict=True))
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+@pytest.mark.parametrize("name", KERNELS)
+@pytest.mark.parametrize(("n", "start"), [(8, 0.5), (300, 0), (300, 0.5)])
+def test_the_core_fmm_takes_the_pairs_of_the_python_fmm(name, n, start):
+    sites, rule = core_points(name, n, start)
+    python, far, near = python_fmm_pairs(rule.points, FMM_EPS)
+    backend = core.CoreFMM(describe(sites), rule.points, FMM_EPS)
+    assert (backend.p, backend.tree.depth) == (python.p, python.tree.depth)
+    np.testing.assert_allclose(backend.rates, python.rates, rtol=1e-12, atol=1e-12 / python.tree.width)
+    assert core_fmm_pairs(backend) == (far, near)
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+def test_a_far_pair_at_rates_of_its_own_leaves_the_core():
+    sites = core.CoreSites(OWN(), OWN_GRID, order=6)
+    with pytest.raises(Fallback, match="rates of its own"):
+        core.CoreFMM(describe(sites), sites.rule().points, EPS)

@@ -1,8 +1,9 @@
 """Which plans the compiled core takes (core design of 2026-11-01, Section 7), and the sites of a core plan."""
 
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-from openconv._core import Fallback, dense
+from openconv._core import Fallback, dense, fmm
 from openconv._core.assemble import assemble
 from openconv._core.sites import analyse
 from openconv.backends.dense import Dense
@@ -98,3 +99,36 @@ class CoreDense(Dense):
     def execute(self, f: np.ndarray, corrections: sparse.csr_array) -> np.ndarray:
         """T f + C f, for f of shape (n,) or (n, m), real or complex."""
         return dense.execute(self.matrix, corrections, f)
+
+
+@dataclass(frozen=True)
+class CoreTree:
+    """The depth and the points per leaf of a core FMM's tree, as diagnostics reads them."""
+
+    depth: int
+    size: int
+
+
+class CoreFMM:
+    """The FMM on a core plan: its tree, far pairs with their operators and near blocks, set up in C."""
+
+    p: int
+    depth: int
+    size: int
+    first: int
+    targets: int
+    sources: int
+    rates: tuple[float, ...]
+    top: list[int]
+    left: np.ndarray
+    right: np.ndarray
+    up: list[np.ndarray]
+    down: list[np.ndarray]
+    children: np.ndarray
+    far: list[list[dict[str, np.ndarray]]]
+    near: dict[str, np.ndarray]
+
+    def __init__(self, kern: Kern, points: Points, eps: float) -> None:
+        vars(self).update(fmm.setup(kern, points, eps))
+        self.tree = CoreTree(self.depth, self.size)
+        self.shared, self.own = False, []
