@@ -360,9 +360,11 @@ def test_a_python_plan_puts_its_records_into_the_store_of_each_folder(tmp_path, 
     keys = spacings | {
         tables.rows_key(q, g.offsets, len(g.offsets)) for g in rows for q in tables.far_reduced(g.problem)
     }
+    into = stored.store()
     assert rows
-    assert {stored.store().origin(key) for key in keys} == {"computed"}
-    assert all(stored.store().get(key)[1].size == 0 for key in spacings)
+    assert into is not None
+    assert {into.origin(key) for key in keys} == {"computed"}
+    assert all(found is not None and found[1].size == 0 for found in map(into.get, spacings))
 
 
 def test_a_python_plan_reads_each_spacing_record_once(tmp_path, monkeypatch):
