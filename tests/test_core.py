@@ -1,3 +1,4 @@
+import dataclasses
 import itertools
 from concurrent.futures import ThreadPoolExecutor
 
@@ -10,6 +11,7 @@ from openconv._core import Fallback
 from openconv._core.kernel import describe
 from openconv._core.keys import encode
 from openconv._core.sites import analyse
+from openconv.backends.dense import Dense
 from openconv.trapezoid import Sites
 from openconv.weights import stored
 
@@ -268,3 +270,46 @@ def test_a_point_that_is_not_affine_in_y_leaves_the_core():
     kernel = oc.Kernel(oc.Term(1.0, oc.power(-0.5, at=lambda y: y * y)), support="r > y")
     with pytest.raises(Fallback, match="not affine in y"):
         describe(Sites(kernel, GRID, order=6))
+
+
+DENSE = {**KERNELS, "two-sided": lambda: oc.Kernel(oc.Term(1.0, oc.power(-0.5, at=lambda y: y)))}
+
+
+def core_points(name, n=60, start=0.5):
+    args = (DENSE[name](), U(h=1 / 64, n=n, start=start / 64))
+    try:
+        Sites(*args, order=6).rule()
+    except ValueError:
+        pytest.skip("the Python planner rejects this plan")
+    sites = core.CoreSites(*args, order=6)
+    return sites, sites.rule()
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+@pytest.mark.parametrize("name", DENSE)
+def test_the_core_dense_matrix_agrees_with_the_python_one(name):
+    sites, rule = core_points(name)
+    got, want = core.CoreDense(describe(sites), rule.points).matrix, Dense(rule.points).matrix
+    np.testing.assert_array_equal(got == 0, want == 0)
+    assert np.all(np.abs(got - want) <= 1e-12 * np.abs(want).max(1, keepdims=True))
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+def test_a_term_that_is_not_finite_leaves_the_core_dense():
+    sites, rule = core_points("12")
+    weights = np.array(rule.points.weights, float)
+    weights[30] = np.inf
+    with pytest.raises(Fallback, match="not finite"):
+        core.CoreDense(describe(sites), dataclasses.replace(rule.points, weights=weights))
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+@pytest.mark.parametrize("shape", [(60,), (60, 3)])
+def test_the_core_dense_executes_t_and_c(shape):
+    sites, rule = core_points("13")
+    backend = core.CoreDense(describe(sites), rule.points)
+    rng = np.random.default_rng(4)
+    f = rng.standard_normal(shape) + 1j * rng.standard_normal(shape)
+    want = backend.matrix @ f + rule.corrections @ f
+    size = np.abs(backend.matrix) @ np.abs(f) + np.abs(rule.corrections) @ np.abs(f)
+    assert np.all(np.abs(backend.execute(f, rule.corrections) - want) <= 1e-14 * size)

@@ -2,9 +2,10 @@
 
 from typing import TYPE_CHECKING, Any
 
-from openconv._core import Fallback
+from openconv._core import Fallback, dense
 from openconv._core.assemble import assemble
 from openconv._core.sites import analyse
+from openconv.backends.dense import Dense
 from openconv.grids import Uniform
 from openconv.kernels.fitted import Fitted
 from openconv.kernels.sampled import Bound, Sampled
@@ -16,6 +17,8 @@ if TYPE_CHECKING:
     from scipy import sparse
 
     from openconv import parity as mirrors
+    from openconv._core.kernel import Kern
+    from openconv.backends import Points
     from openconv.forms import Form
     from openconv.kernels.terms import Kernel
 
@@ -81,3 +84,17 @@ class CoreSites(Sites):
     def corrections(self) -> sparse.csr_array:
         found = self.assembly
         return self.with_plain(self.plain(), [found.rows], [found.cols], [found.values])
+
+
+class CoreDense(Dense):
+    """Dense on a core plan: its matrix built in C, and T f + C f in one call."""
+
+    def __init__(self, kern: Kern, points: Points) -> None:
+        self.matrix = dense.matrix(kern, points)
+
+    def apply(self, f: np.ndarray) -> np.ndarray:
+        return dense.execute(self.matrix, None, f)
+
+    def execute(self, f: np.ndarray, corrections: sparse.csr_array) -> np.ndarray:
+        """T f + C f, for f of shape (n,) or (n, m), real or complex."""
+        return dense.execute(self.matrix, corrections, f)
