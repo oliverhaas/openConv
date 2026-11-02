@@ -218,6 +218,24 @@ def abel_inverse_kernel() -> Builtin:
     return Builtin("abel_inverse_kernel()", ABEL, term, support="r > y", homogeneous=-1)
 
 
+@dataclass(frozen=True)
+class Cormack:
+    """2 r^m T_m(y / r), the coefficient of kernel 14 at m = 0 and odd m; the compiled core runs it in C."""
+
+    m: int
+
+    def chebyshev(self, y: np.ndarray, r: np.ndarray) -> np.ndarray:
+        """P_m = r^m T_m(y / r), from P_0 = 1 and P_1 = y with P_j = 2y P_(j-1) - r^2 P_(j-2)."""
+        before, now = np.ones_like(y), y
+        with np.errstate(over="ignore", invalid="ignore"):  # r^j overflows far past y: the plan checks what it keeps
+            for _ in range(self.m - 1):
+                before, now = now, 2 * y * now - r**2 * before
+        return now if self.m else before
+
+    def __call__(self, y: np.ndarray, r: np.ndarray) -> np.ndarray:
+        return 2 * self.chebyshev(y, r)
+
+
 def cormack(n: int) -> Builtin:
     """Kernel 14: 2r T_n(y / r) / sqrt(r^2 - y^2) for r > y, as the polynomial r^n T_n(y / r) times r^(1 - n).
 
@@ -225,19 +243,12 @@ def cormack(n: int) -> Builtin:
     n >= 2 the term 2 T_n(0) r / sqrt(r^2 - y^2) splits off, so that the rest vanishes at y = 0 as for odd n.
     """
     m = count("n", n, 0, MAX_CORMACK)
-
-    def chebyshev(y: np.ndarray, r: np.ndarray) -> np.ndarray:
-        before, now = np.ones_like(y), y  # P_0 and P_1, with P_j = r^j T_j(y / r) = 2y P_(j-1) - r^2 P_(j-2)
-        with np.errstate(over="ignore", invalid="ignore"):  # r^j overflows far past y: the plan checks what it keeps
-            for _ in range(m - 1):
-                before, now = now, 2 * y * now - r**2 * before
-        return now if m else before
-
+    chebyshev = Cormack(m).chebyshev
     points = (power(-0.5, at=lambda y: y), power(-0.5, at=lambda y: -y))
     scales = (Scale("span", math.log(math.cosh(6 / m)), "ln cosh(6 / n)"),) if m >= 2 else ()  # noqa: PLR2004
     if m == 0 or m % 2:
         at_zero = [] if m == 1 else [power(1 - m, at=0)]
-        term = Term(lambda y, r: 2 * chebyshev(y, r), *at_zero, *points)
+        term = Term(Cormack(m), *at_zero, *points)
         return Builtin(f"cormack({m})", ABEL, term, support="r > y", scales=scales, homogeneous=0)
     return Builtin(
         f"cormack({m})",

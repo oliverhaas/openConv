@@ -7,6 +7,7 @@ import pytest
 import openconv as oc
 from openconv import core
 from openconv._core import Fallback
+from openconv._core.kernel import describe
 from openconv._core.keys import encode
 from openconv._core.sites import analyse
 from openconv.trapezoid import Sites
@@ -232,3 +233,38 @@ def test_the_python_planner_takes_what_the_core_cannot_hold(kernel, grid, reason
 def test_a_divergent_plan_raises_the_python_planners_error():
     with pytest.raises(ValueError, match="diverges"):
         oc.Conv(K.abel_inverse_kernel(), U(h=1 / 64, n=60), order=6)
+
+
+USER = {
+    "user": lambda: oc.Kernel(
+        oc.Term(lambda _y, r: 1 + r * r, oc.power(-0.5, at=lambda y: y + 1 / 128)),
+        support="r > y",
+    ),
+    "tiny": lambda: oc.Kernel(
+        oc.Term(1e-305, oc.power(-0.5, at=lambda y: y), oc.power(3, at=0)),
+        support="r > y",
+    ),
+}
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+@pytest.mark.parametrize("name", [*KERNELS, *USER])
+def test_the_core_kernel_agrees_with_numpy(name):
+    sites = Sites({**KERNELS, **USER}[name](), GRID, order=6)
+    rng = np.random.default_rng(1)
+    s = np.concatenate([rng.uniform(-0.5, 1.5, (40, 7)), np.tile(GRID.t[:7], (5, 1))])
+    t = np.concatenate([rng.uniform(-0.5, 1.5, (40, 9)), np.tile(np.r_[GRID.t[:7], 0.0, -GRID.t[3]], (5, 1))])
+    got = describe(sites).outer(s, t)
+    with np.errstate(all="ignore"):
+        want = sites.kernel_in_t(s[:, :, None], t[:, None, :])
+    np.testing.assert_array_equal(np.isnan(got), np.isnan(want))
+    np.testing.assert_array_equal(np.isinf(got), np.isinf(want))
+    ok = np.isfinite(want)
+    np.testing.assert_allclose(got[ok], want[ok], rtol=1e-12, atol=0)
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+def test_a_point_that_is_not_affine_in_y_leaves_the_core():
+    kernel = oc.Kernel(oc.Term(1.0, oc.power(-0.5, at=lambda y: y * y)), support="r > y")
+    with pytest.raises(Fallback, match="not affine in y"):
+        describe(Sites(kernel, GRID, order=6))

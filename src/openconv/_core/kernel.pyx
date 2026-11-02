@@ -1,0 +1,250 @@
+# cython: boundscheck=False, wraparound=False, initializedcheck=False, cdivision=True
+"""The kernel of a plan of the slice in C (core design of 2026-11-01, Section 6.4): its one term on blocks of pairs."""
+
+from libc.math cimport fabs, frexp, ldexp, pow, sqrt
+
+import numpy as np
+
+from openconv._core import Fallback
+from openconv.kernels.builtin import Cormack
+from openconv.kernels.terms import BIG, TINY
+from openconv.trapezoid import polynomial
+
+cdef double C_TINY = TINY
+cdef double C_BIG = BIG
+ROUNDING = 8 * float(np.finfo(float).eps)  # a fitted point lies within this of the point, relative
+PROBES = (-2.0, -1.0, 2.0, 4.0)  # off the outputs, in lengths of the grid from its start: the FMM reads points there
+KINDS = {1.0: ONE, 2.0: TWO, 0.5: SQRT, -0.5: RSQRT, -1.0: INV}
+SUPPORTS = {"all": ALL, "r > y": ABOVE, "r < y": BELOW}
+
+cdef enum:
+    TILE = 256  # columns of a row at a time
+
+
+cdef inline double sign(double d) noexcept nogil:
+    """np.sign: nan at nan."""
+    if d != d:
+        return d
+    return 1.0 if d > 0 else (-1.0 if d < 0 else 0.0)
+
+
+cdef inline double magnitude(const factor_t *f, double size) noexcept nogil:
+    """size^alpha, by the operation NumPy takes for the exponent."""
+    if f.kind == ONE:
+        return size
+    if f.kind == TWO:
+        return size * size
+    if f.kind == SQRT:
+        return sqrt(size)
+    if f.kind == RSQRT:
+        return 1.0 / sqrt(size)
+    if f.kind == INV:
+        return 1.0 / size
+    return pow(size, f.alpha)
+
+
+cdef inline double factor(const factor_t *f, double d) noexcept nogil:
+    """Power.of at r - sigma = d."""
+    if f.odd:
+        return magnitude(f, fabs(d)) * sign(d)
+    return magnitude(f, fabs(d))
+
+
+cdef inline double cormack(int m, double s, double t) noexcept nogil:
+    """builtin.Cormack: P_0 = 1, P_1 = s and P_j = 2 s P_(j-1) - t^2 P_(j-2), times 2."""
+    cdef double before = 1.0, now = s, after
+    cdef int j
+    for j in range(m - 1):
+        after = (2.0 * s) * now - (t * t) * before
+        before = now
+        now = after
+    return 2.0 * (now if m else before)
+
+
+cdef inline double coefficient(const kern_t *K, double s, double t, const double *coef, Py_ssize_t e) noexcept nogil:
+    if K.coefficient == CONSTANT:
+        return K.constant
+    if K.coefficient == CORMACK:
+        return cormack(K.m, s, t)
+    return coef[e]
+
+
+cdef double wide(const kern_t *K, double c, double t, const double *point) noexcept nogil:
+    """terms.wide_product of the coefficient and the factors: the exponents summed apart."""
+    cdef int e, fe, f
+    cdef double m = frexp(c, &e)
+    for f in range(K.count):
+        m = m * frexp(factor(&K.factors[f], t - point[f]), &fe)
+        e = e + fe
+    return ldexp(m, e)
+
+
+cdef void multiply(const factor_t *f, double point, Py_ssize_t n, const double *t, double *row, double *low) noexcept nogil:
+    """row times the factor at t - point, and the least size of each partial product into low."""
+    cdef Py_ssize_t j
+    cdef double x
+    if f.odd or f.kind == POW:
+        for j in range(n):
+            x = row[j] * factor(f, t[j] - point)
+            row[j] = x
+            if fabs(x) < low[j]:
+                low[j] = fabs(x)
+    elif f.kind == RSQRT:
+        for j in range(n):
+            x = row[j] * (1.0 / sqrt(fabs(t[j] - point)))
+            row[j] = x
+            if fabs(x) < low[j]:
+                low[j] = fabs(x)
+    elif f.kind == SQRT:
+        for j in range(n):
+            x = row[j] * sqrt(fabs(t[j] - point))
+            row[j] = x
+            if fabs(x) < low[j]:
+                low[j] = fabs(x)
+    else:
+        for j in range(n):
+            x = row[j] * magnitude(f, fabs(t[j] - point))
+            row[j] = x
+            if fabs(x) < low[j]:
+                low[j] = fabs(x)
+
+
+cdef void kern_outer(
+    const kern_t *K,
+    Py_ssize_t pairs,
+    Py_ssize_t rows,
+    Py_ssize_t cols,
+    const double *s,
+    const double *t,
+    const double *coef,
+    double *out,
+) noexcept nogil:
+    """out[q, i, j] = K(s[q, i], t[q, j]) as Kernel.by_terms: the coefficient, the factors in order with the checks of
+    Term.__call__, and 0 outside the support; coef holds the coefficient where it is CALLABLE."""
+    cdef Py_ssize_t q, i, j, j0, n, e
+    cdef int f
+    cdef double si
+    cdef double point[MAX_TERM_FACTORS]
+    cdef double low[TILE]
+    cdef double *row
+    cdef const double *tr
+    for q in range(pairs):
+        for i in range(rows):
+            si = s[q * rows + i]
+            for f in range(K.count):
+                point[f] = K.factors[f].a * si + K.factors[f].b
+            for j0 in range(0, cols, 256):  # TILE
+                n = min(<Py_ssize_t>TILE, cols - j0)
+                e = (q * rows + i) * cols + j0
+                row, tr = out + e, t + q * cols + j0
+                for j in range(n):
+                    row[j] = coefficient(K, si, tr[j], coef, e + j)
+                    low[j] = fabs(row[j])
+                for f in range(K.count):
+                    multiply(&K.factors[f], point[f], n, tr, row, low)
+                for j in range(n):
+                    if not (low[j] >= C_TINY and fabs(row[j]) <= C_BIG):
+                        row[j] = wide(K, coefficient(K, si, tr[j], coef, e + j), tr[j], point)
+                if K.support == ABOVE:
+                    for j in range(n):
+                        if not tr[j] > si:
+                            row[j] = 0.0
+                elif K.support == BELOW:
+                    for j in range(n):
+                        if not tr[j] < si:
+                            row[j] = 0.0
+
+
+cdef class Kern:
+    """The one term of a slice kernel in C, from describe()."""
+
+    cdef int values(
+        self,
+        Py_ssize_t pairs,
+        Py_ssize_t rows,
+        Py_ssize_t cols,
+        const double *s,
+        const double *t,
+        double *out,
+    ) except -1:
+        """kern_outer with the coefficient called once on the block where it is a callable."""
+        cdef const double[::1] c
+        if pairs == 0 or rows == 0 or cols == 0:
+            return 0
+        if self.K.coefficient != CALLABLE:
+            with nogil:
+                kern_outer(&self.K, pairs, rows, cols, s, t, NULL, out)
+            return 0
+        y = np.array(<double[:pairs * rows]> <double *> s).reshape(pairs, rows, 1)
+        r = np.array(<double[:pairs * cols]> <double *> t).reshape(pairs, 1, cols)
+        with np.errstate(all="ignore"):
+            c = np.ascontiguousarray(self.term.coefficient_at(y, r), float).ravel()
+        with nogil:
+            kern_outer(&self.K, pairs, rows, cols, s, t, &c[0], out)
+        return 0
+
+    def outer(self, s, t):
+        """The kernel at s[q, i] and t[q, j], of shape (pairs, rows, cols)."""
+        cdef const double[:, ::1] S = np.ascontiguousarray(s, float)
+        cdef const double[:, ::1] T = np.ascontiguousarray(t, float)
+        out = np.empty((S.shape[0], S.shape[1], T.shape[1]))
+        cdef double[:, :, ::1] O = out
+        if out.size:
+            self.values(S.shape[0], S.shape[1], T.shape[1], &S[0, 0], &T[0, 0], &O[0, 0, 0])
+        return out
+
+
+def affine(power, y):
+    """a and b with a y + b the point of the factor at y, or Fallback where no such doubles reproduce it."""
+    with np.errstate(all="ignore"):
+        x = power.point(y)
+    if np.iscomplexobj(x) and np.any(np.imag(x) != 0):
+        raise Fallback("a point that is not affine in y")
+    x = np.asarray(np.real(x), float)
+    if not np.all(np.isfinite(x)):
+        raise Fallback("a point that is not affine in y")
+    lo, hi = int(np.argmin(y)), int(np.argmax(y))
+    a = float((x[hi] - x[lo]) / (y[hi] - y[lo]))
+    if abs(a - round(a)) <= ROUNDING * max(abs(a), 1.0):
+        a = float(round(a))
+    b = float(x[0] - a * y[0])
+    if abs(b) <= ROUNDING * float(np.abs(x).max()):
+        b = 0.0
+    with np.errstate(all="ignore"):
+        fit = a * y + b
+        size = np.maximum(np.maximum(np.abs(x), np.abs(a * y)), abs(b))
+    if not np.all(np.abs(x - fit) <= ROUNDING * size):
+        raise Fallback("a point that is not affine in y")
+    return a, b
+
+
+def describe(sites):
+    """The kernel of a plan of the slice as a Kern: its coefficient, its factors at affine points and its support."""
+    cdef Kern out = Kern.__new__(Kern)
+    cdef kern_t *K = &out.K
+    cdef int f
+    kernel = sites.kernel
+    term = kernel.terms[0]
+    out.term = term
+    if isinstance(term.coefficient, Cormack):
+        K.coefficient, K.m = CORMACK, term.coefficient.m
+    elif callable(term.coefficient):
+        K.coefficient = CALLABLE
+    else:
+        K.coefficient, K.constant = CONSTANT, float(term.coefficient)
+    K.support = SUPPORTS[kernel.support_of(term)]
+    grid = sites.grid
+    y = np.concatenate([np.asarray(sites.targets, float), grid.t0 + grid.n * grid.h * np.array(PROBES)])
+    K.count, K.curves = len(term.factors), 0
+    for f, power in enumerate(term.factors):
+        a, b = affine(power, y)
+        alpha = float(power.alpha)
+        K.factors[f].alpha, K.factors[f].a, K.factors[f].b = alpha, a, b
+        K.factors[f].kind, K.factors[f].odd = KINDS.get(alpha, POW), bool(power.odd)
+        if not polynomial(power):
+            K.curve_a[K.curves], K.curve_b[K.curves] = a, b
+            K.curves += 1
+    if K.support != ALL:
+        K.curve_a[K.curves], K.curve_b[K.curves] = 1.0, 0.0
+        K.curves += 1
+    return out

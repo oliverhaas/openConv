@@ -1,6 +1,6 @@
 [build-system]
 build-backend = "setuptools.build_meta"
-requires = ["cython>=3.1", "setuptools>=77"]
+requires = ["cython>=3.1", "scipy>=1.13", "setuptools>=77"]
 
 [project]
 authors = [{ email = "ohaas@e1plus.de", name = "Oliver Haas" }]
