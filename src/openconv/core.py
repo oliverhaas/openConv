@@ -54,8 +54,6 @@ def reason(  # noqa: PLR0913
             "a data or result form",
         ),
         (lambda: isinstance(kernel, Fitted | Sampled | Bound), "a fitted or sampled kernel"),
-        (lambda: kernel.value is not None, "a kernel with a value"),
-        (lambda: len(kernel.terms) != 1, "a kernel of several terms"),
         (lambda: any(p.logs for term in kernel.terms for p in term.factors), "log factors"),
         (lambda: any(p.odd and p.alpha <= -1 for term in kernel.terms for p in term.factors), "a principal value"),
         (lambda: any(p.odd and p.alpha == 0 for term in kernel.terms for p in term.factors), "a jump"),

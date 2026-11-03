@@ -25,6 +25,10 @@
 - Plans of difference kernels of one term (the Gaussian, the causal exponential, the running integral, Riesz and
   Riemann-Liouville kernels) now run in the compiled core: a later plan at n = 2000 takes 6 to 15 ms instead of 0.28 to
   0.53 s, and `execute` of one column 0.10 to 0.21 ms. `summary()` names the planner as before. No action is needed.
+- Plans of kernels of several terms and kernels with a value (the exponential, Cormack kernels of order 2 and more, the
+  multipole kernels and the screened ones) now run in the compiled core: a later plan at n = 2000 takes 13 to 42 ms
+  instead of 0.63 to 1.5 s, and 0.24 s instead of 2.0 s for the screened multipole kernel. `summary()` names the planner
+  as before. No action is needed.
 
 ### Kernels
 

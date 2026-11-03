@@ -116,7 +116,7 @@ A plan lies in the slice when all of these hold:
 
 Kernels 12 and 13 at every order 1 to 19, on grids from 0 and from half a step, are in the slice. The builder checks which other built-ins and test plans fall in the slice (kernels 14 to 16 are candidates, kernel 17 is out for its principal value) and records the list in the plan.
 
-Since M7c1 (Section 8.2) the core also plans the difference kernels of one term: kernels 1, 5, 6, 7 and 8, and user kernels declared `difference=True`. Their T comes from the Toeplitz form, with one call of its core per level, the FMM's shared operators and the dense matrix from a table of lags; the C FMM of the other core plans takes far pairs at rates of their own. The rows of `core.reason` that remain send to Python a mapped grid, parity, a data or result form, a `Fitted`, `Sampled` or bound kernel, a kernel with a value or of several terms, log factors, a principal value, a jump, order 0 and an output shift that does not snap; a complex offset of the Toeplitz form falls back from the FMM.
+Since M7c1 (Section 8.2) the core also plans the difference kernels of one term: kernels 1, 5, 6, 7 and 8, and user kernels declared `difference=True`. Their T comes from the Toeplitz form, with one call of its core per level, the FMM's shared operators and the dense matrix from a table of lags; the C FMM of the other core plans takes far pairs at rates of their own. Since M7c2 (Section 8.3) the core also plans kernels of several terms and kernels with a value: kernels 4, 14 at $m \ge 2$, 18 and 19, and user kernels of that kind. It finds the sites of every term of an output in turn and joins them at a range end as `Sites.merge` does, its FMM tests far pairs against the curves of every term, and values and callable coefficients stay Python calls. The rows of `core.reason` that remain send to Python a mapped grid, parity, a data or result form, a `Fitted`, `Sampled` or bound kernel, log factors, a principal value, a jump, order 0 and an output shift that does not snap; a complex offset of the Toeplitz form falls back from the FMM.
 
 ## 8. Gates and measurement
 
@@ -171,10 +171,31 @@ A scratch script of the M7c1 plan times warm plans of order 6 on `Uniform(h = 3 
 
 Every core plan takes 34 to 58 times less time than the Python plan, and its `execute` 2.0 to 4.8 times less. Before the shared operators, the core planned the Riesz kernel at $n = 2000$ in 808 ms, since its FMM evaluated the kernel on every pair of boxes.
 
+### 8.3 Kernels of several terms at M7c2 (2026-11-03)
+
+A scratch script of the M7c2 plan times warm plans of order 6 on `Uniform(h = 3 / (n - 0.5), n, start = h / 2)` under `auto`, by the core and by the Python planner in the same process, and the `execute` of one column of each, as in Section 8.2: interleaved, best of 3 in each of 3 rounds, cores 8 to 15 and 24 to 31 at nice 19, load average 1.3 to 1.9, on `01b5561` with the gate lifted. Under `auto` the Python planner takes the dense backend at $n = 2000$, the core its FMM. The results of the two planners agree within $1.7 \times 10^{-15}$ of the largest output.
+
+| kernel | $n$ | Python plan, execute (ms) | core plan, execute (ms) | plan ratio |
+|---|---|---|---|---|
+| 4, $\kappa = 1$ | 2000 | 787, 0.48 | 12.7, 0.20 | 62 |
+| 4, $\kappa = 1$ | $10^4$ | 3481, 2.2 | 49.2, 0.53 | 71 |
+| 14, $m = 2$ | 2000 | 1368, 0.46 | 26.9, 0.29 | 51 |
+| 14, $m = 2$ | $10^4$ | 5236, 1.8 | 135, 0.96 | 39 |
+| 14, $m = 4$ | 2000 | 1453, 0.48 | 42.4, 0.27 | 34 |
+| 14, $m = 4$ | $10^4$ | 5445, 2.2 | 270, 1.3 | 20 |
+| 18, $l = 0$ | 2000 | 634, 0.47 | 14.5, 0.29 | 44 |
+| 18, $l = 0$ | $10^4$ | 2973, 2.7 | 67.4, 1.1 | 44 |
+| 18, $l = 2$ | 2000 | 764, 0.48 | 19.6, 0.35 | 39 |
+| 18, $l = 2$ | $10^4$ | 3606, 3.2 | 100, 1.6 | 36 |
+| 19, $l = 1$, $\kappa = 1$ | 2000 | 1977, 0.37 | 244, 0.34 | 8.1 |
+| 19, $l = 1$, $\kappa = 1$ | $10^4$ | 4627, 3.0 | 1120, 1.4 | 4.1 |
+
+Every core plan takes less time than the Python plan: 20 to 71 times less for kernels 4, 14 and 18, and 4.1 to 8.1 times less for kernel 19. Its `execute` takes 1.1 to 4.2 times less. A profile of the core plan of kernel 19 at $n = 2000$ puts 85 % of it in the value of the kernel, a NumPy function that calls `scipy.special.hyp0f1` at about 170 ns per entry once per block of T, since values stay Python calls at M7c2. M7c5 takes into C the values of the built-ins that dominate a plan.
+
 ## 9. Stages
 
 - **M7b, the slice.** The core's modules and data, exact numbers, the caches and the shipped core table, the analysis of the sites, the assembly of C, the C FMM and dense backends, the built-ins' C kernels and `execute`, with the gates of Section 8. M7b can take several plans. M7b1 to M7b4 leave goal 1 open at $n = 2000$ and for first plans, and M7b closed with M7b4 (Section 8.1).
-- **M7c, the rest of the real line on Uniform grids**, in five plans: M7c1, difference kernels, with the FMM's shared operators and rates of their own (Section 8.2); M7c2, kernels of several terms and kernels with a value (4, 14 at $m \ge 2$, 17 to 20 where they lie on Uniform grids); M7c3, logs, kinks the plan keeps, principal values and jumps (9, 10, 11 and the rest of 17); M7c4, data and result forms with their extra families and limit rows; M7c5, parity, order 0, output shifts that do not snap and what the core still leaves to Python on Uniform grids.
+- **M7c, the rest of the real line on Uniform grids**, in five plans: M7c1, difference kernels, with the FMM's shared operators and rates of their own (Section 8.2); M7c2, kernels of several terms and kernels with a value (4, 14 at $m \ge 2$, 18 and 19; Section 8.3); M7c3, logs, kinks the plan keeps, principal values and jumps (9, 10, 11, 17 and 20); M7c4, data and result forms with their extra families and limit rows; M7c5, parity, order 0, output shifts that do not snap and what the core still leaves to Python on Uniform grids, with C values of the built-ins whose values dominate a plan (kernel 19, Section 8.3).
 - **M7d, everything else.** Mapped grids and complex points, `Fitted` and `Sampled` kernels, and the FMM features of those plans (the interpolation of `Sampled` kernels). After M7d the core plans every plan, and the Python planner runs only under `OPENCONV_PURE=1` and in the tests.
 - **M7e, the cold path.** Moments and solves in C, with a C library such as FLINT/Arb if a measurement favors it over series in double-double, so that a first plan of a new kernel or order costs little. mpmath stays for the Python reference and for building the shipped tables.
 - **M7f, threads.** Outputs in parallel under free-threaded Python, if a measurement after M7e shows a need.

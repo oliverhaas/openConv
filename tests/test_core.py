@@ -58,7 +58,13 @@ def OWN():  # noqa: N802
     [
         (K.abel, oc.grids.Log(r0=1e-3, h=0.05, n=40), {}, "planner: Python (a mapped grid)"),
         (K.abel, GRID, {"order": 0}, "planner: Python (order 0)"),
-        (lambda: K.cormack(2), GRID, {}, "planner: Python (a kernel of several terms)"),
+        pytest.param(
+            K.thin_disc,
+            GRID,
+            {},
+            "planner: Python (log factors)",
+            marks=pytest.mark.filterwarnings("ignore:the accuracy tests of"),
+        ),
         (K.hilbert, U(h=0.05, n=41, start=-1), {"output_shift": 0.5}, "planner: Python (a principal value)"),
         (logged, GRID, {"order": 2}, "planner: Python (log factors)"),
         (principal, GRID, {"output_shift": 0.5}, "planner: Python (a principal value)"),
@@ -614,7 +620,10 @@ def test_the_core_kernel_of_several_terms_agrees_with_numpy(name):
     kernel = sites.kernel
     with np.errstate(all="ignore"):
         want = sites.kernel_in_t(y, r)
-        size = sum(np.abs(np.where(inside(kernel.support_of(q), y, r), q(y, r), 0.0)) for q in kernel.terms)
+        size = np.sum(
+            [np.abs(np.where(inside(kernel.support_of(q), y, r), q(y, r), 0.0)) for q in kernel.terms],
+            axis=0,
+        )
     if kernel.value is not None:
         np.testing.assert_array_equal(got, want)
         return
@@ -772,11 +781,25 @@ def test_a_difference_kernel_plans_in_the_core(name, n):
 
 
 @pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
-@pytest.mark.parametrize(("backend", "name"), [("dense", "12"), ("fmm", "12"), ("fmm", "7-0.7")])
+@pytest.mark.filterwarnings("ignore:the accuracy tests of")
+@pytest.mark.parametrize("name", MULTI)
+@pytest.mark.parametrize("n", [60, 500])
+def test_a_kernel_of_several_terms_plans_in_the_core(name, n):
+    grid = U(h=1 / 64, n=n, start=0.5 / 64)
+    rule = Sites(MULTI[name](), grid, order=6).rule()
+    conv = oc.Conv(MULTI[name](), grid, order=6)
+    assert planner(conv) == "planner: core"
+    f = data(n)
+    Reference(rule.points, f).check(conv._backend.apply(f), EPS)  # noqa: SLF001
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+@pytest.mark.filterwarnings("ignore:the accuracy tests of")
+@pytest.mark.parametrize(("backend", "name"), [("dense", "12"), ("fmm", "12"), ("fmm", "7-0.7"), ("fmm", "18-1")])
 def test_a_core_plan_copies_and_executes_in_threads_alike(backend, name):
     grid = U(h=1 / 64, n=300, start=0.5 / 64)
-    Sites(PLANS[name](), grid, order=6).rule()
-    conv = oc.Conv(PLANS[name](), grid, order=6, backend=backend)
+    Sites({**PLANS, **MULTI}[name](), grid, order=6).rule()
+    conv = oc.Conv({**PLANS, **MULTI}[name](), grid, order=6, backend=backend)
     assert planner(conv) == "planner: core"
     f = data(300)
     other = copy.deepcopy(conv)
