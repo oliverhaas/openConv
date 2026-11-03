@@ -26,6 +26,7 @@ CASES = {
 CORE = {
     "abel": lambda: core.CoreSites(K.abel(), U(h=1 / 48, n=48, start=0.5 / 48), order=6),
     "abel-10-theta": lambda: core.CoreSites(K.abel(), U(h=1 / 40, n=40), order=10, theta=0.5),
+    "riemann-liouville": lambda: core.CoreSites(K.riemann_liouville(0.5), U(h=0.05, n=40), order=6),
 }
 SLOW = {"riemann-liouville", "abel-data"}
 EXACT = {"indices", "indptr", "shape", "void", "zeros", "rows", "cols"}
@@ -80,7 +81,7 @@ def test_corrections_and_points_match_the_stored_ones(name):
 
 
 @pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
-@pytest.mark.parametrize("name", CORE)
+@pytest.mark.parametrize("name", [pytest.param(n, marks=pytest.mark.slow) if n in SLOW else n for n in CORE])
 def test_core_plans_match_the_stored_digests_of_the_python_planner(name):
     CASES[name]().rule()
     match_the_stored(name, parts(CORE[name]().rule()))

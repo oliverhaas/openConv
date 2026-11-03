@@ -252,7 +252,10 @@ def describe(sites):
         K.coefficient, K.constant = CONSTANT, float(term.coefficient)
     K.support = SUPPORTS[kernel.support_of(term)]
     grid = sites.grid
-    y = np.concatenate([np.asarray(sites.targets, float), grid.t0 + grid.n * grid.h * np.array(PROBES)])
+    with np.errstate(over="ignore", invalid="ignore"):
+        y = np.concatenate([np.asarray(sites.targets, float), grid.t0 + grid.n * grid.h * np.array(PROBES)])
+    if not np.isfinite(y).all():
+        raise Fallback("a grid near the largest float")
     K.count, K.curves = len(term.factors), 0
     for f, power in enumerate(term.factors):
         a, b = affine(power, y)

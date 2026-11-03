@@ -58,7 +58,7 @@ def OWN():  # noqa: N802
         (K.abel, oc.grids.Log(r0=1e-3, h=0.05, n=40), {}, "planner: Python (a mapped grid)"),
         (K.abel, GRID, {"order": 0}, "planner: Python (order 0)"),
         (lambda: K.cormack(2), GRID, {}, "planner: Python (a kernel of several terms)"),
-        (K.hilbert, U(h=0.05, n=41, start=-1), {"output_shift": 0.5}, "planner: Python (a difference kernel)"),
+        (K.hilbert, U(h=0.05, n=41, start=-1), {"output_shift": 0.5}, "planner: Python (a principal value)"),
         (logged, GRID, {"order": 2}, "planner: Python (log factors)"),
         (principal, GRID, {"output_shift": 0.5}, "planner: Python (a principal value)"),
         (jump, GRID, {}, "planner: Python (a jump)"),
@@ -228,10 +228,10 @@ def test_the_core_plans_agree_with_the_python_plans(request, name, order, start,
 @pytest.mark.parametrize("name", ["1", "7-0.7", "8-0.5"])
 @pytest.mark.parametrize(("start", "theta"), [(0, 0.0), (0.5, 0.0), (0, 0.5)])
 def test_the_core_finds_the_kept_pair_of_the_python_planner(name, start, theta):
-    args, options = (DIFFERENCE[name](), U(h=1 / 64, n=60, start=start / 64)), {"order": 6, "theta": theta}
-    python = Sites(*args, **options)
+    grid = U(h=1 / 64, n=60, start=start / 64)
+    python = Sites(DIFFERENCE[name](), grid, order=6, theta=theta)
     python.rule()
-    found = core.CoreSites(*args, **options)
+    found = core.CoreSites(DIFFERENCE[name](), grid, order=6, theta=theta)
     weights, pairs = python.left_out()
     lags = np.arange(-59, len(python.y))
     for some in (lags, lags[::7], lags[lags <= 0], lags[lags >= 0], np.unique(pairs[:, 0] - pairs[:, 1])):
@@ -590,9 +590,24 @@ def test_a_term_that_is_not_finite_in_t_raises_the_python_planners_error(monkeyp
 
 
 @pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
-@pytest.mark.parametrize("backend", ["dense", "fmm"])
-def test_a_core_plan_copies_and_executes_in_threads_alike(backend):
-    conv = oc.Conv(K.abel(), U(h=1 / 64, n=300, start=0.5 / 64), order=6, backend=backend)
+@pytest.mark.parametrize("name", DIFFERENCE)
+@pytest.mark.parametrize("n", [60, 500])
+def test_a_difference_kernel_plans_in_the_core(name, n):
+    grid = U(h=1 / 64, n=n, start=0.5 / 64)
+    rule = Sites(DIFFERENCE[name](), grid, order=6).rule()
+    conv = oc.Conv(DIFFERENCE[name](), grid, order=6)
+    assert planner(conv) == "planner: core"
+    f = data(n)
+    Reference(rule.points, f).check(conv._backend.apply(f), EPS)  # noqa: SLF001
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+@pytest.mark.parametrize(("backend", "name"), [("dense", "12"), ("fmm", "12"), ("fmm", "7-0.7")])
+def test_a_core_plan_copies_and_executes_in_threads_alike(backend, name):
+    grid = U(h=1 / 64, n=300, start=0.5 / 64)
+    Sites(PLANS[name](), grid, order=6).rule()
+    conv = oc.Conv(PLANS[name](), grid, order=6, backend=backend)
+    assert planner(conv) == "planner: core"
     f = data(300)
     other = copy.deepcopy(conv)
     backend = pickle.loads(pickle.dumps(conv._backend))  # noqa: S301, SLF001

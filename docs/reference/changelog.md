@@ -22,6 +22,9 @@
   `execute` of one column 0.14 ms. `summary()` names the planner as before.
 - Plans that the compiled core takes need less time: the Abel transform at n = 2000 plans in 16 ms in a fresh process
   and 11 ms after, instead of 23 and 19 ms. No action is needed.
+- Plans of difference kernels of one term (the Gaussian, the causal exponential, the running integral, Riesz and
+  Riemann-Liouville kernels) now run in the compiled core: a later plan at n = 2000 takes 6 to 15 ms instead of 0.28 to
+  0.53 s, and `execute` of one column 0.10 to 0.21 ms. `summary()` names the planner as before. No action is needed.
 
 ### Kernels
 

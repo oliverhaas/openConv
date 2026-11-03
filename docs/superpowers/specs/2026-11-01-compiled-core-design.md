@@ -114,7 +114,9 @@ A plan lies in the slice when all of these hold:
 - the kernel is not `Fitted` or `Sampled`;
 - the backend is `auto`, `dense` or `fmm`.
 
-Kernels 12 and 13 at every order 1 to 19, on grids from 0 and from half a step, are in the slice. The difference kernels (1 and 4 to 11) are not: they need the FMM's shared operators and rates of their own, which come with M7c. The builder checks which other built-ins and test plans fall in the slice (kernels 14 to 16 are candidates, kernel 17 is out for its principal value) and records the list in the plan.
+Kernels 12 and 13 at every order 1 to 19, on grids from 0 and from half a step, are in the slice. The builder checks which other built-ins and test plans fall in the slice (kernels 14 to 16 are candidates, kernel 17 is out for its principal value) and records the list in the plan.
+
+Since M7c1 (Section 8.2) the core also plans the difference kernels of one term: kernels 1, 5, 6, 7 and 8, and user kernels declared `difference=True`. Their T comes from the Toeplitz form, with one call of its core per level, the FMM's shared operators and the dense matrix from a table of lags; the C FMM of the other core plans takes far pairs at rates of their own. The rows of `core.reason` that remain send to Python a mapped grid, parity, a data or result form, a `Fitted`, `Sampled` or bound kernel, a kernel with a value or of several terms, log factors, a principal value, a jump, order 0 and an output shift that does not snap; a complex offset of the Toeplitz form falls back from the FMM.
 
 ## 8. Gates and measurement
 
@@ -138,9 +140,9 @@ Kernels 12 and 13 at every order 1 to 19, on grids from 0 and from half a step, 
 | 12, 1/2, $10^4$ | 17.1, 0.30 | 64.7, 47.2, 64.7, 0.55 | 5.93, 4.79, 5.92, 1.84 | 3.78, 2.76, 3.77, 1.83 |
 | 13, 1/2, $10^4$ | 16.8, 0.30 | 59.3, 41.1, 59.4, 0.55 | 5.10, 3.98, 5.09, 1.82 | 3.52, 2.44, 3.53, 1.84 |
 
-The core plans every row. Goal 2 is met: `execute` takes 1.8 to 2.4 times openAbel's. Goal 1 is met by the later plans at $n = 10^4$, 2.4 to 2.8 times openAbel's plan, and missed by the later plans at 2000, 3.7 to 4.0 times, and by every first plan, 3.5 to 5.5 times. A cold plan reads the shipped table and takes the time of a first plan, so goal 3 is met where goal 1 is. **M7b stays open.**
+The core plans every row. Goal 2 is met: `execute` takes 1.8 to 2.4 times openAbel's. Goal 1 is met by the later plans at $n = 10^4$, 2.4 to 2.8 times openAbel's plan, and missed by the later plans at 2000, 3.7 to 4.0 times, and by every first plan, 3.5 to 5.5 times. A cold plan reads the shipped table and takes the time of a first plan, so goal 3 is met where goal 1 is. The author accepted these results on 2026-11-03, and M7b closes.
 
-**M7b5** takes the rest of goal 1. A profile at `4734335`, before the fix pass, of 200 warm plans of kernel 12 at shift 1/2 and $n = 2000$, and of 40 at $10^4$ (py-spy at 1 kHz with native frames), gives these shares of a plan at the two sizes:
+M7b5 was not taken. The profile stays as the record: a profile at `4734335`, before the fix pass, of 200 warm plans of kernel 12 at shift 1/2 and $n = 2000$, and of 40 at $10^4$ (py-spy at 1 kHz with native frames), gives these shares of a plan at the two sizes:
 
 - $T$ by the FMM, 58 and 54 %: the kernel 25 and 22 % (on the near blocks 15 and 8 %, in the admission tests 10 and 14 %), and the traversal with its lists of pairs 32 and 32 %;
 - the sites with the assembly of $C$, 30 and 40 %: the analysis 21 and 27 %, most of it per output, and the assembly 9 and 12 %;
@@ -150,10 +152,29 @@ The factor loop of the kernel (`multiply`) was the largest cost of its own, 15 %
 
 A first plan in a fresh process costs 4.3 ms more at $n = 2000$ and 18 ms more at $10^4$ than a later one, spread over the laps of the sites, the weights and $T$. At 3 times openAbel's plan, a later plan at $n = 2000$ must lose 3 of its 11.5 ms, and a first plan 7 of its 15.8 ms at 2000 and 13 of its 65 ms at $10^4$.
 
+### 8.2 Difference kernels at M7c1 (2026-11-03)
+
+A scratch script of the M7c1 plan times warm plans of order 6 on `Uniform(h = 3 / (n - 0.5), n)` under `auto`, by the core and by the Python planner in the same process, and the `execute` of one column of each: interleaved, best of 3 in each of 3 rounds, cores 8 to 15 and 24 to 31 at nice 19, load average 1.0 to 2.0, on `76524a1` with the gate lifted. The script forces the Python planner through `core.reason`, so both planners read the same stored weights. Under `auto` the Python planner takes the dense backend at $n = 2000$, the core its FMM. The results of the two planners agree within $2.2 \times 10^{-15}$ of the largest output.
+
+| kernel | $n$ | Python plan, execute (ms) | core plan, execute (ms) | plan ratio |
+|---|---|---|---|---|
+| 1, $\sigma = 0.5$ | 2000 | 304, 0.43 | 8.7, 0.21 | 35 |
+| 1, $\sigma = 0.5$ | $10^4$ | 1045, 3.11 | 23.7, 0.88 | 44 |
+| 5, $\tau = 0.5$ | 2000 | 309, 0.43 | 6.3, 0.10 | 49 |
+| 5, $\tau = 0.5$ | $10^4$ | 1061, 1.21 | 25.7, 0.35 | 41 |
+| 6 | 2000 | 280, 0.45 | 6.0, 0.10 | 47 |
+| 6 | $10^4$ | 1058, 1.21 | 24.7, 0.51 | 43 |
+| 7, $\alpha = 0.5$ | 2000 | 527, 0.37 | 15.4, 0.14 | 34 |
+| 7, $\alpha = 0.5$ | $10^4$ | 1904, 2.55 | 49.6, 0.59 | 38 |
+| 8, $\nu = 0.5$ | 2000 | 427, 0.48 | 7.4, 0.10 | 58 |
+| 8, $\nu = 0.5$ | $10^4$ | 1446, 1.41 | 27.3, 0.37 | 53 |
+
+Every core plan takes 34 to 58 times less time than the Python plan, and its `execute` 2.0 to 4.8 times less. Before the shared operators, the core planned the Riesz kernel at $n = 2000$ in 808 ms, since its FMM evaluated the kernel on every pair of boxes.
+
 ## 9. Stages
 
-- **M7b, the slice.** The core's modules and data, exact numbers, the caches and the shipped core table, the analysis of the sites, the assembly of C, the C FMM and dense backends, the built-ins' C kernels and `execute`, with the gates of Section 8. M7b can take several plans; its done-when is the target. M7b1 to M7b4 leave goal 1 open (Section 8.1), and M7b5 takes it.
-- **M7c, the rest of the real line on Uniform grids.** Difference kernels, with the FMM's shared operators and rates of their own; logs, kinks, principal values and jumps; data and result forms with their extra families and limit rows; parity.
+- **M7b, the slice.** The core's modules and data, exact numbers, the caches and the shipped core table, the analysis of the sites, the assembly of C, the C FMM and dense backends, the built-ins' C kernels and `execute`, with the gates of Section 8. M7b can take several plans. M7b1 to M7b4 leave goal 1 open at $n = 2000$ and for first plans, and M7b closed with M7b4 (Section 8.1).
+- **M7c, the rest of the real line on Uniform grids**, in five plans: M7c1, difference kernels, with the FMM's shared operators and rates of their own (Section 8.2); M7c2, kernels of several terms and kernels with a value (4, 14 at $m \ge 2$, 17 to 20 where they lie on Uniform grids); M7c3, logs, kinks the plan keeps, principal values and jumps (9, 10, 11 and the rest of 17); M7c4, data and result forms with their extra families and limit rows; M7c5, parity, order 0, output shifts that do not snap and what the core still leaves to Python on Uniform grids.
 - **M7d, everything else.** Mapped grids and complex points, `Fitted` and `Sampled` kernels, and the FMM features of those plans (the interpolation of `Sampled` kernels). After M7d the core plans every plan, and the Python planner runs only under `OPENCONV_PURE=1` and in the tests.
 - **M7e, the cold path.** Moments and solves in C, with a C library such as FLINT/Arb if a measurement favors it over series in double-double, so that a first plan of a new kernel or order costs little. mpmath stays for the Python reference and for building the shipped tables.
 - **M7f, threads.** Outputs in parallel under free-threaded Python, if a measurement after M7e shows a need.
@@ -167,6 +188,7 @@ The author decided:
 - `execute` within the same factor (2026-11-01).
 - A vertical slice first, with a plan outside the slice going whole to the Python planner (2026-11-01).
 - The Python planner stays as the reference (2026-10-28).
+- M7b closes with the results of M7b4, and every kernel goes to the core (2026-11-03).
 
 Calls in this document that the author has not seen yet:
 

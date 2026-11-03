@@ -307,8 +307,9 @@ def test_summary_reports_an_fft_plan(result, scaled):
     [(2000, None, "dense"), (2001, None, "FMM"), (1000, "even", "dense"), (1001, "even", "FMM")],
     ids=["2000 nodes", "2001 nodes", "1999 on the full line", "2001 on the full line"],
 )
-def test_auto_takes_the_fmm_above_2000_nodes(n, parity, backend):
-    """Under parity "auto" counts the 2n - 1 nodes of the full line from -r_(n-1) to r_(n-1)."""
+def test_auto_takes_the_fmm_above_2000_nodes(monkeypatch, n, parity, backend):
+    """Under parity "auto" counts the 2n - 1 nodes of the full line from -r_(n-1) to r_(n-1), in the Python planner."""
+    monkeypatch.setattr(stored, "PURE", True)
     grid = oc.grids.Uniform(h=1 / 64, n=n)
     assert f"T: {backend}" in oc.Conv(oc.kernels.gaussian(0.05), grid, parity=parity).summary()
 
