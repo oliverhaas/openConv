@@ -89,10 +89,28 @@ KERNELS = {
     "15-1.5": lambda: K.erdelyi_kober(1.5),
     "16": K.stieltjes,
 }
+DIFFERENCE = {
+    "1": lambda: K.gaussian(0.5),
+    "5": lambda: K.causal_exponential(0.5),
+    "6": K.running_integral,
+    "7-0.2": lambda: K.riesz(0.2),
+    "7-0.7": lambda: K.riesz(0.7),
+    "8-0.5": lambda: K.riemann_liouville(0.5),
+    "8-1.5": lambda: K.riemann_liouville(1.5),
+}
+PLANS = {**KERNELS, **DIFFERENCE}
+FAST_DIFFERENCE = {
+    "1": (1, 6, 19),
+    "5": (1, 6, 19),
+    "6": (1, 6, 19),
+    "7-0.7": (6,),
+    "8-0.5": (1, 6, 19),
+    "8-1.5": (1, 6, 19),
+}
 FAST = [
     pytest.param(name, order, start, theta, n, id=f"{name}-k{order}-s{start}-t{theta}-n{n}")
-    for name in KERNELS
-    for order in (1, 2, 6, 10, 19)
+    for name, orders in [*((name, (1, 2, 6, 10, 19)) for name in KERNELS), *FAST_DIFFERENCE.items()]
+    for order in orders
     for start in (0, 0.5)
     for theta in (0.0, 0.5)
     for n in (order + 2, 60)
@@ -101,7 +119,7 @@ FAST = [
 
 def python_sites(name, order, start, theta, n):
     try:
-        return Sites(KERNELS[name](), U(h=1 / 64, n=n, start=start / 64), order=order, theta=theta)
+        return Sites(PLANS[name](), U(h=1 / 64, n=n, start=start / 64), order=order, theta=theta)
     except ValueError:
         return None
 
@@ -149,7 +167,7 @@ def test_the_core_leaves_a_point_off_the_lattice_to_python():
 
 SLOW = [
     pytest.param(name, order, start, theta, n, id=f"{name}-k{order}-s{start}-t{theta}-n{n}", marks=pytest.mark.slow)
-    for name in KERNELS
+    for name in PLANS
     for start in (0, 0.5)
     for theta in (0.0, 0.5)
     for order, n in [*((k, m) for k in range(1, 20) for m in (k + 2, k + 9, 300)), (1, 3000), (6, 3000), (19, 3000)]
@@ -181,12 +199,18 @@ def agree(core_rule, python):
         np.testing.assert_array_equal(x, y)
     np.testing.assert_allclose(core_rule.points.weights, python.points.weights, rtol=1e-12, atol=0)
     assert (core_rule.void, core_rule.zeros) == (python.void, python.zeros)
+    got, want = core_rule.points.toeplitz, python.points.toeplitz
+    assert (got is None) == (want is None)
+    if want is not None:
+        np.testing.assert_allclose(got.left, want.left, rtol=1e-12, atol=0)
+        np.testing.assert_allclose(got.right, want.right, rtol=1e-12, atol=0)
+        assert (got.offsets, got.power) == (want.offsets, want.power)
 
 
 @pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
 @pytest.mark.parametrize(("name", "order", "start", "theta", "n"), FAST + SLOW)
 def test_the_core_plans_agree_with_the_python_plans(request, name, order, start, theta, n):  # noqa: PLR0913, PLR0917
-    args, options = (KERNELS[name](), U(h=1 / 64, n=n, start=start / 64)), {"order": order, "theta": theta}
+    args, options = (PLANS[name](), U(h=1 / 64, n=n, start=start / 64)), {"order": order, "theta": theta}
     python = python_rule(*args, **options)
     if python is None:
         with pytest.raises(Fallback):
@@ -198,6 +222,20 @@ def test_the_core_plans_agree_with_the_python_plans(request, name, order, start,
         assert EXPECTED_FALLBACKS.get(request.node.callspec.id) == str(err)  # noqa: PT017
         return
     agree(found.rule(), python)
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+@pytest.mark.parametrize("name", ["1", "7-0.7", "8-0.5"])
+@pytest.mark.parametrize(("start", "theta"), [(0, 0.0), (0.5, 0.0), (0, 0.5)])
+def test_the_core_finds_the_kept_pair_of_the_python_planner(name, start, theta):
+    args, options = (DIFFERENCE[name](), U(h=1 / 64, n=60, start=start / 64)), {"order": 6, "theta": theta}
+    python = Sites(*args, **options)
+    python.rule()
+    found = core.CoreSites(*args, **options)
+    weights, pairs = python.left_out()
+    lags = np.arange(-59, len(python.y))
+    for some in (lags, lags[::7], lags[lags <= 0], lags[lags >= 0], np.unique(pairs[:, 0] - pairs[:, 1])):
+        assert found.kept_pair(some, weights) == python.kept_pair(some, weights)
 
 
 @pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")

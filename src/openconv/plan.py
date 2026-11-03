@@ -322,7 +322,7 @@ def _sites(  # noqa: PLR0913
     if sites is None:
         sites = Sites(kernel, line.grid, **arguments)
         sites.planner = f"Python ({why})"
-    if fft and isinstance(lost := sites.toeplitz(), str):
+    if fft and isinstance(lost := sites.toeplitz(sites.node_weights()[0]), str):
         raise ValueError(f"{SAME}, but {lost}: the dense and FMM backends take these sums (spec 11)")
     return sites
 

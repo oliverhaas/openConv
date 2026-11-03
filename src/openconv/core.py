@@ -3,6 +3,8 @@
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
+import numpy as np
+
 from openconv._core import Fallback, dense, fmm
 from openconv._core.assemble import assemble
 from openconv._core.kernel import describe
@@ -15,7 +17,6 @@ from openconv.trapezoid import DENOMINATOR, Sites, exact_shift
 from openconv.weights import stored
 
 if TYPE_CHECKING:
-    import numpy as np
     from scipy import sparse
 
     from openconv import parity as mirrors
@@ -24,6 +25,7 @@ if TYPE_CHECKING:
     from openconv.forms import Form
     from openconv.kernels.terms import Kernel
 
+CANDIDATES = 2**20  # pairs of output and node at a time in CoreSites.kept_pair
 CORE_DENSE_LIMIT = 400  # "auto" takes the core's dense backend up to 400 sources, where it builds and runs faster
 
 
@@ -88,6 +90,23 @@ class CoreSites(Sites):
     def corrections(self) -> sparse.csr_array:
         found = self.assembly
         return self.with_plain(self.plain(), [found.rows], [found.cols], [found.values])
+
+    def kept_pair(self, lags: np.ndarray, weights: np.ndarray) -> tuple[int, int] | None:
+        """Sites.kept_pair from the left-out pairs of the core, by NumPy on outputs in chunks of CANDIDATES pairs."""
+        n, pairs = self.grid.n, self.left_out()[1]
+        left = np.unique(pairs[:, 0].astype(np.int64) * n + pairs[:, 1])
+        e = np.asarray(lags, np.int64)[::-1]  # j from the smallest
+        step = max(1, CANDIDATES // max(len(e), 1))
+        for lo in range(0, len(self.y), step):
+            i = np.arange(lo, min(len(self.y), lo + step), dtype=np.int64)[:, None]
+            j = i - e
+            kept = (j >= 0) & (j < n)
+            j = np.where(kept, j, 0)
+            kept &= (weights[j] != 0) & ~np.isin(i * n + j, left)
+            if kept.any():
+                row, col = divmod(int(np.argmax(kept)), kept.shape[1])
+                return int(i[row, 0]), int(j[row, col])
+        return None
 
 
 class CoreDense(Dense):

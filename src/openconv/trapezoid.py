@@ -1398,9 +1398,10 @@ class Sites:
             out.append(diagonal)
         return tuple(out)
 
-    def toeplitz(self) -> Toeplitz | str:
-        """The terms as a function of t - s (difference kernels on a uniform grid, homogeneous ones on a log grid), or why
-        they are not: the factors must be normal floats, and the core finite at each pair that the sum keeps (spec 11)."""
+    def toeplitz(self, weights: np.ndarray) -> Toeplitz | str:
+        """The terms as a function of t - s (difference kernels on a uniform grid, homogeneous ones on a log grid) at the
+        node weights of left_out, or why they are not: the factors must be normal floats, and the core finite at each
+        pair that the sum keeps (spec 11)."""
         grid, kernel, power = self.grid, self.kernel, toeplitz_power(self.kernel, self.grid)
         if power is None:
             return "the terms are no function of t - s"
@@ -1420,7 +1421,6 @@ class Sites:
             i = int(np.argmin(normal))
             factor = ("1" if not power else f"y^{power:g}") + ("/R(y)" if self.result.factors else "")
             return f"{factor} is {left[i]:.3g} at y = {self.y[i]:.6g}, outside the normal floats"
-        weights, _ = self.node_weights()
         lag = np.arange(-(grid.n - 1), len(self.y))  # i - j
         u = (-lag - self.first - self.theta) * grid.h  # t - s at each lag
         with np.errstate(all="ignore"):
@@ -1559,7 +1559,7 @@ class Sites:
         supports = {self.kernel.support_of(term) for term in self.kernel.terms}
         if self.kernel.value is not None:
             supports = {self.kernel.support}
-        form = self.toeplitz()
+        form = self.toeplitz(weights)
         return Points(
             self.targets,
             grid.t,
