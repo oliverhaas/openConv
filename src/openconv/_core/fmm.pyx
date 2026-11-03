@@ -756,9 +756,9 @@ cdef void owns(
     cdef double one = 1.0, zero = 0.0
     cdef char no = b"N", yes = b"T"
     cdef double *X = work
-    cdef double *mu = X + size * cols
-    cdef double *loc = mu + p * cols
-    cdef double *ta = loc + p * cols
+    cdef double *mu = X + <Py_ssize_t> size * cols
+    cdef double *loc = mu + <Py_ssize_t> p * cols
+    cdef double *ta = loc + <Py_ssize_t> p * cols
     cdef double *tb = ta + size
     cdef double *fine = tb + size
     for q in range(count):
