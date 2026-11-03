@@ -368,7 +368,7 @@ def test_a_point_that_is_not_affine_in_y_leaves_the_core():
         describe(Sites(kernel, GRID, order=6))
 
 
-DENSE = {**KERNELS, "two-sided": lambda: oc.Kernel(oc.Term(1.0, oc.power(-0.5, at=lambda y: y)))}
+DENSE = {**PLANS, "two-sided": lambda: oc.Kernel(oc.Term(1.0, oc.power(-0.5, at=lambda y: y)))}
 
 
 def core_points(name, n=60, start=0.5):
@@ -388,6 +388,16 @@ def test_the_core_dense_matrix_agrees_with_the_python_one(name):
     got, want = core.CoreDense(describe(sites), rule.points).matrix, Dense(rule.points).matrix
     np.testing.assert_array_equal(got == 0, want == 0)
     assert np.all(np.abs(got - want) <= 1e-12 * np.abs(want).max(1, keepdims=True))
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+@pytest.mark.parametrize("name", DIFFERENCE)
+@pytest.mark.parametrize("start", [0, 0.5])
+def test_the_core_dense_matrix_of_a_toeplitz_form_is_the_python_one(name, start):
+    sites, rule = core_points(name, 60, start)
+    assert rule.points.toeplitz is not None
+    got = core.CoreDense(describe(sites), rule.points).matrix
+    np.testing.assert_array_equal(got, Dense(rule.points).matrix)
 
 
 @pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")

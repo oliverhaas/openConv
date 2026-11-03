@@ -8,9 +8,10 @@ from scipy.linalg.cython_blas cimport dgemm
 import numpy as np
 
 from openconv._core import Fallback
+from openconv._core.kernel import SUPPORTS
 
 from openconv._core.apply cimport csr_add
-from openconv._core.kernel cimport Kern
+from openconv._core.kernel cimport ABOVE, BELOW, Kern
 
 CHUNK = 4096  # rows of the matrix at a time, as backends.fmm.CHUNK
 
@@ -68,17 +69,60 @@ cdef Py_ssize_t keep(
     return -1
 
 
+cdef void lags(
+    Py_ssize_t rows,
+    Py_ssize_t cols,
+    Py_ssize_t first,
+    Py_ssize_t n,
+    const double *c,
+    const double *s,
+    const double *t,
+    int support,
+    double *out,
+) noexcept nogil:
+    """Rows from first of the core at the lags j - i, from c over j - i + n - 1, and 0 outside the support."""
+    cdef Py_ssize_t i, j
+    cdef const double *base
+    cdef double *row
+    cdef double si
+    for i in range(rows):
+        row, base, si = out + i * cols, c + (n - 1 - first - i), s[first + i]
+        for j in range(cols):
+            row[j] = base[j]
+        if support == ABOVE:
+            for j in range(cols):
+                if not t[j] > si:
+                    row[j] = 0.0
+        elif support == BELOW:
+            for j in range(cols):
+                if not t[j] < si:
+                    row[j] = 0.0
+
+
 def matrix(Kern kern, points):
-    """The matrix of Dense, where(keep, scale K w, 0), or Fallback at a kept term that is not finite."""
+    """The matrix of Dense, where(keep, scale K w, 0), or Fallback at a kept term that is not finite.
+
+    On a Toeplitz form the terms are left[i] core(u) right[j] with the core called once on the lags, as Dense takes them."""
     s = np.ascontiguousarray(points.targets, float)
     t = np.ascontiguousarray(points.sources, float)
     cdef Py_ssize_t n = s.size, cols = t.size, first, rows, bad
-    scale = np.ones(n) if points.scale is None else np.ascontiguousarray(points.scale, float)
+    z, lay = points.toeplitz, points.layout
+    form = z is not None and lay is not None
+    cdef const double[::1] C
+    cdef int support = SUPPORTS[points.support]
+    if form:
+        scale = np.ascontiguousarray(z.left, float)
+        weights = np.ascontiguousarray(z.right, float)
+        with np.errstate(all="ignore"):
+            C = np.ascontiguousarray(z.core((np.arange(-(n - 1), cols) - lay.first - lay.theta) * lay.h), float)
+    else:
+        scale = np.ones(n) if points.scale is None else np.ascontiguousarray(points.scale, float)
+        weights = np.ascontiguousarray(points.weights, float)
     lo_rows, lo_cols = (np.asarray(x, np.int64) for x in points.left_out)
     order = np.lexsort((lo_cols, lo_rows))
     cdef const int64_t[::1] dropped = np.ascontiguousarray(lo_cols[order])
     cdef const int64_t[::1] starts = np.searchsorted(lo_rows[order], np.arange(n + 1)).astype(np.int64)
-    cdef const double[::1] S = s, T = t, W = np.ascontiguousarray(points.weights, float), A = scale
+    cdef const double[::1] S = s, T = t, W = weights, A = scale
     cdef unsigned char[::1] drop = np.zeros(cols + 1, np.uint8)
     out = np.empty((n, cols))
     if out.size == 0:
@@ -86,7 +130,11 @@ def matrix(Kern kern, points):
     cdef double[:, ::1] O = out
     for first in range(0, n, CHUNK):
         rows = min(CHUNK, n - first)
-        kern.values(1, rows, cols, &S[first], &T[0], &O[first, 0])
+        if form:
+            with nogil:
+                lags(rows, cols, first, n, &C[0], &S[0], &T[0], support, &O[first, 0])
+        else:
+            kern.values(1, rows, cols, &S[first], &T[0], &O[first, 0])
         with nogil:
             bad = keep(rows, cols, first, &A[0], &W[0], &starts[0], &dropped[0] if dropped.shape[0] else NULL, &drop[0], &O[first, 0])
         if bad >= 0:
