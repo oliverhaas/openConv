@@ -140,41 +140,63 @@ FAST = [
     for theta in (0.0, 0.5)
     for n in (order + 2, 60)
 ]
+FAST_MULTI = [
+    pytest.param(name, order, start, theta, n, id=f"{name}-k{order}-s{start}-t{theta}-n{n}")
+    for name in MULTI
+    for order in (1, 6, 19)
+    for start in (0, 0.5)
+    for theta in (0.0, 0.5)
+    for n in (order + 2, 60)
+]
 
 
 def python_sites(name, order, start, theta, n):
     try:
-        return Sites(PLANS[name](), U(h=1 / 64, n=n, start=start / 64), order=order, theta=theta)
+        return Sites({**PLANS, **MULTI}[name](), U(h=1 / 64, n=n, start=start / 64), order=order, theta=theta)
     except ValueError:
         return None
 
 
 def groups_of(sites):
     return [
-        (encode(g.problem.canon()), g.offsets, g.rows, np.frombuffer(g.values).reshape(-1, g.width)[:, :4])
+        (g.term, encode(g.problem.canon()), g.offsets, g.rows, np.frombuffer(g.values).reshape(-1, g.width)[:, :4])
         for g in sites.groups.values()
     ]
 
 
 @pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
-@pytest.mark.parametrize(("name", "order", "start", "theta", "n"), FAST)
-def test_the_core_finds_the_sites_of_the_python_planner(name, order, start, theta, n):
+@pytest.mark.parametrize(("name", "order", "start", "theta", "n"), FAST + FAST_MULTI)
+def test_the_core_finds_the_sites_of_the_python_planner(request, name, order, start, theta, n):  # noqa: PLR0913, PLR0917
     sites = python_sites(name, order, start, theta, n)
     if sites is None:
         pytest.skip("the Python planner rejects this plan")
+    if request.node.callspec.id in EXPECTED_FALLBACKS:
+        with pytest.raises(Fallback, match=EXPECTED_FALLBACKS[request.node.callspec.id]):
+            analyse(sites)
+        return
     same_sites(sites)
 
 
 def same_sites(sites):
     found = analyse(sites)
     assert len(found) == len(sites.groups)
-    for g, (canon, offsets, rows, members) in enumerate(groups_of(sites)):
-        assert (found.canon(g), found.offsets(g), found.rows(g)) == (canon, offsets, rows)
+    for g, (term, canon, offsets, rows, members) in enumerate(groups_of(sites)):
+        assert (found.term(g), found.canon(g), found.offsets(g), found.rows(g)) == (term, canon, offsets, rows)
         np.testing.assert_array_equal(np.column_stack(found.members(g)), members)
     pairs = [(i, j) for i, left in enumerate(sites.left) for j in sorted(left)]
     assert list(zip(*found.left(), strict=True)) == pairs
     np.testing.assert_array_equal(found.plain(), np.array(sites.nodes, float).reshape(-1, 4))
     assert found.count == sites.count
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+def test_the_core_joins_the_sites_of_kernel_4_at_the_range_ends():
+    sites = python_sites("4", 6, 0.5, 0.0, 60)
+    sites.rule()
+    found = analyse(sites)
+    joined = [g for g in range(len(found)) if found.term(g) is None]
+    assert sum(len(found.members(g)[0]) for g in joined) == sum(len(g) for g in sites.groups.values() if g.term is None)
+    assert joined
 
 
 @pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
@@ -197,7 +219,11 @@ SLOW = [
     for theta in (0.0, 0.5)
     for order, n in [*((k, m) for k in range(1, 20) for m in (k + 2, k + 9, 300)), (1, 3000), (6, 3000), (19, 3000)]
 ]
-EXPECTED_FALLBACKS: dict[str, str] = {}
+EXPECTED_FALLBACKS: dict[str, str] = {
+    f"18-2-k{k}-s0-t{theta}-n{n}": "a problem the core does not build"
+    for k, n in ((6, 8), (6, 60), (19, 21), (19, 60))
+    for theta in (0.0, 0.5)
+}
 
 
 def python_rule(*args, **options):

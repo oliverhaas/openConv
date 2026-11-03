@@ -105,6 +105,8 @@ ctypedef struct earl_t:  # an Earlier of a site: its place, factor in steps from
 ctypedef struct held_t:
     q_t alpha
     double tau
+    q_t x  # the held place
+    bint plain  # its factor is trivial
 
 
 ctypedef struct loose_t:
@@ -114,6 +116,7 @@ ctypedef struct loose_t:
 
 
 ctypedef struct site_t:  # a site of the output in planning, with its problem
+    int term  # -1 where Sites.merge joined the sites of every term
     int place
     int64_t base
     size_t offsets  # into offs, k of them
@@ -165,6 +168,15 @@ ctypedef struct plan_t:
     const double *tau
     const double *window
     int ndecl
+    int nterms
+    int t  # the term in planning
+    int *term_decl  # nterms + 1 offsets into the declared factors of every term
+    int *term_support
+    size_t spoil_mark  # the spoiled pairs of the earlier terms
+    bint whole  # several terms or a value, so Sites.merge joins sites
+    bint partial  # a term's support ends at y
+    bint need_above, need_below  # where a joined stencil lies, by the supports of the kernel and its terms
+    const double *gr
     int *decl_loc
     q_t *decl_alpha
     uint8_t *decl_odd
@@ -225,6 +237,15 @@ ctypedef struct plan_t:
     size_t ccs
     table_t groups
     buf_t canon, key, ident, spacing
+    buf_t other  # the canon of a second site in merge_sites()
+    Py_ssize_t *mgroup  # per site: its group in merge_sites(), or -1
+    size_t cmgroup
+    size_t *mfirst  # per group: its first site and its size
+    size_t cmfirst
+    size_t *msize
+    size_t cmsize
+    site_t *mfound
+    size_t cmfound
     buf_t far  # the far points of the site in keep(), which its spacing and rows keys share
 
 
@@ -513,24 +534,12 @@ cdef bint pinned(plan_t *P, q_t s, q_t q) noexcept nogil:
     return False
 
 
-cdef int output(plan_t *P, Py_ssize_t i) except -1 nogil:
-    """Sites.output: the sites of output i, kept in their groups, and the nodes that T leaves out for it."""
-    cdef int loc, d, g, m
-    cdef q_t x, x_y
-    cdef size_t mark, s
-    positions(P, i)
-    x_y = P.known[0]
-    P.nleft = 0
-    add_left(P, 0)
-    add_left(P, P.n - 1)
-    for loc in range(P.nloc):
-        x = P.pos[loc]
-        if x.d == 1 and 0 <= x.n < P.n:
-            add_left(P, x.n)
-    if x_y.d == 1 and x_y.n < P.n and P.support != ALL:
-        add_left(P, x_y.n)
+cdef int grouped(plan_t *P, int t) except -1 nogil:
+    """grouped(): the declared factors of term t by position, in order, as the places of the term."""
+    cdef int d, g
+    cdef q_t x
     P.ngroups = 0
-    for d in range(P.ndecl):  # grouped(): the declared factors by position, in order
+    for d in range(P.term_decl[t], P.term_decl[t + 1]):
         x = P.pos[P.decl_loc[d]]
         for g in range(P.ngroups + 1):
             if g == P.ngroups or qeq(P.pl[g].x, x):
@@ -544,13 +553,35 @@ cdef int output(plan_t *P, Py_ssize_t i) except -1 nogil:
     for g in range(P.ngroups):
         P.pl[g].alpha = q_tied(P.pl[g].alpha)
         P.pl[g].rank = END if trivial(P.pl[g]) else KINK if bends(P.pl[g]) else KERNEL
+    return 0
+
+
+cdef int output(plan_t *P, Py_ssize_t i) except -1 nogil:
+    """Sites.output: the sites of output i, kept in their groups, and the nodes that T leaves out for it."""
+    cdef int loc, m, t
+    cdef q_t x, x_y
+    cdef size_t mark, s
+    positions(P, i)
+    x_y = P.known[0]
+    P.nleft = 0
+    add_left(P, 0)
+    add_left(P, P.n - 1)
+    for loc in range(P.nloc):
+        x = P.pos[loc]
+        if x.d == 1 and 0 <= x.n < P.n:
+            add_left(P, x.n)
+    if x_y.d == 1 and x_y.n < P.n and P.partial:
+        add_left(P, x_y.n)
     P.npinned = 0
     mark = P.r.nplain
     while True:  # a site keeps the points within its stencil
         P.nfound = P.nfacs = P.nearls = P.nhelds = P.nlooses = P.noffs = P.nidx = 0
         P.r.nplain = mark
         P.nspoiled = 0
-        term(P, i)
+        for t in range(P.nterms):
+            grouped(P, t)
+            P.t, P.support, P.spoil_mark = t, P.term_support[t], P.nspoiled
+            term(P, i)
         if P.nspoiled == 0:
             break
         for s in range(P.nspoiled):
@@ -559,6 +590,8 @@ cdef int output(plan_t *P, Py_ssize_t i) except -1 nogil:
                 P.pinned[2 * P.npinned] = P.spoiled[2 * s]
                 P.pinned[2 * P.npinned + 1] = P.spoiled[2 * s + 1]
                 P.npinned += 1
+    if P.whole:
+        merge_sites(P, i)
     keep(P, i)
     reserve(<void **>&P.r.left, &P.r.cleft, 2 * (P.r.nleft + P.nleft), sizeof(int64_t))
     for m in range(P.nleft):
@@ -570,7 +603,7 @@ cdef int output(plan_t *P, Py_ssize_t i) except -1 nogil:
 
 cdef bint vanishes(plan_t *P, Py_ssize_t i, q_t lo, q_t hi) except -1 with gil:
     """Sites.vanishes, in Python: whether the coefficient is zero on the range at output i."""
-    return bool((<object>P.sites).vanishes(i, 0, (Fraction(lo.n, lo.d), Fraction(hi.n, hi.d))))
+    return bool((<object>P.sites).vanishes(i, P.t, (Fraction(lo.n, lo.d), Fraction(hi.n, hi.d))))
 
 
 cdef int term(plan_t *P, Py_ssize_t i) except -1 nogil:
@@ -600,7 +633,7 @@ cdef int term(plan_t *P, Py_ssize_t i) except -1 nogil:
         reserve(<void **>&P.r.plain, &P.r.cplain, 4 * (P.r.nplain + 1), sizeof(double))
         P.r.plain[4 * P.r.nplain] = i
         P.r.plain[4 * P.r.nplain + 1] = P.left[m]
-        P.r.plain[4 * P.r.nplain + 2] = 0
+        P.r.plain[4 * P.r.nplain + 2] = P.t
         P.r.plain[4 * P.r.nplain + 3] = 1.0
         P.r.nplain += 1
     P.lo, P.hi = lo, hi
@@ -902,7 +935,7 @@ cdef int build(plan_t *P, Py_ssize_t i, int p, int on, int nearl, int nheld, int
     cdef span_t r
     cdef q_t minus
     memset(&s, 0, sizeof(site_t))
-    s.place, s.base, s.on = p, base, on
+    s.term, s.place, s.base, s.on = P.t, p, base, on
     reserve(<void **>&P.offs, &P.coffs, P.noffs + P.k, sizeof(int64_t))
     s.offsets = P.noffs
     for m in range(P.k):
@@ -991,7 +1024,9 @@ cdef int build(plan_t *P, Py_ssize_t i, int p, int on, int nearl, int nheld, int
         c = p if m == 0 else P.done[P.earl[m - 1]].place if m <= nearl else P.held[m - 1 - nearl]
         q = P.pl[c]
         f = moved(q, place.x, m and m <= nearl and P.cut[c])
-        P.helds[P.nhelds] = held_t(f.alpha, P.tau[q.loc * P.n + i] if q.loc >= 0 else P.t0 + q_to_double(q.x) * P.h)
+        P.helds[P.nhelds] = held_t(
+            f.alpha, P.tau[q.loc * P.n + i] if q.loc >= 0 else P.t0 + q_to_double(q.x) * P.h, q.x, trivial(q)
+        )
         P.nhelds += 1
     s.nheld = 1 + nearl + nheld
     reserve(<void **>&P.looses, &P.clooses, P.nlooses + nloose + 1, sizeof(loose_t))
@@ -1019,7 +1054,7 @@ cdef int layout(plan_t *P, Py_ssize_t i) except -1 nogil:
     cdef size_t s
     kept(P)
     ni = P.ninner
-    P.nspoiled = 0
+    P.nspoiled = P.spoil_mark
     P.ndone = 0
     for number in range(ni):
         p = P.ordered[number]
@@ -1073,7 +1108,7 @@ cdef int layout(plan_t *P, Py_ssize_t i) except -1 nogil:
             q = P.pl[P.leftl[m]]
             if not spoils(q, base + P.nodes[0], base + P.nodes[P.k - 1]):
                 continue
-            for s in range(P.nspoiled):
+            for s in range(P.spoil_mark, P.nspoiled):
                 if qeq(P.spoiled[2 * s], place.x) and qeq(P.spoiled[2 * s + 1], q.x):
                     break
             else:
@@ -1210,6 +1245,89 @@ cdef int carry(plan_t *P, size_t first) except -1 nogil:
     return 0
 
 
+cdef bint agrees(plan_t *P, site_t *a, site_t *b) except -1 nogil:
+    """shape(a) == shape(b) of trapezoid: problem, stencil and the held points."""
+    cdef int m
+    cdef size_t j
+    cdef held_t *x
+    cdef held_t *y
+    if a.base != b.base or a.nheld != b.nheld:
+        return False
+    for m in range(P.k):
+        if P.offs[a.offsets + m] != P.offs[b.offsets + m]:
+            return False
+    for j in range(a.nheld):
+        x, y = &P.helds[a.held + j], &P.helds[b.held + j]
+        if not qeq(x.x, y.x) or x.plain != y.plain or not qeq(x.alpha, y.alpha):
+            return False
+    write_canon(P, a, &P.canon)
+    write_canon(P, b, &P.other)
+    return P.canon.used == P.other.used and memcmp(P.canon.data, P.other.data, P.canon.used) == 0
+
+
+cdef bint joins(plan_t *P, Py_ssize_t i, site_t *s) noexcept nogil:
+    """Sites.merge on the first site of a group: every held point plain, and the stencil inside every support."""
+    cdef size_t j
+    cdef int m
+    cdef double r
+    for j in range(s.nheld):
+        if not P.helds[s.held + j].plain:
+            return False
+    for m in range(P.k):
+        r = P.gr[s.base + P.offs[s.offsets + m]]
+        if (P.need_above and not r > P.y[i]) or (P.need_below and not r < P.y[i]):
+            return False
+    return True
+
+
+cdef int merge_sites(plan_t *P, Py_ssize_t i) except -1 nogil:
+    """Sites.merge: the sites of every term at one range end as one site of the kernel, where they agree.
+
+    The sites that do not join keep their order, and the joined ones follow in the order of their groups."""
+    cdef size_t n, g, ngrp = 0, out = 0
+    cdef site_t s
+    reserve(<void **>&P.mgroup, &P.cmgroup, P.nfound + 1, sizeof(Py_ssize_t))
+    reserve(<void **>&P.mfirst, &P.cmfirst, P.nfound + 1, sizeof(size_t))
+    reserve(<void **>&P.msize, &P.cmsize, P.nfound + 1, sizeof(size_t))
+    reserve(<void **>&P.mfound, &P.cmfound, P.nfound + 1, sizeof(site_t))
+    for n in range(P.nfound):  # absorbers merge with absorbers only
+        P.mgroup[n] = -1
+        if not P.helds[P.found[n].held].plain:
+            continue
+        for g in range(ngrp + 1):
+            if g == ngrp or qeq(P.helds[P.found[P.mfirst[g]].held].x, P.helds[P.found[n].held].x):
+                break
+        if g == ngrp:
+            P.mfirst[g], P.msize[g] = n, 0
+            ngrp += 1
+        P.mgroup[n] = g
+        P.msize[g] += 1
+    for g in range(ngrp):  # msize becomes 1 where the group joins
+        n = P.mfirst[g]
+        if P.msize[g] != <size_t>P.nterms or not joins(P, i, &P.found[n]):
+            P.msize[g] = 0
+            continue
+        P.msize[g] = 1
+        for out in range(n + 1, P.nfound):
+            if P.mgroup[out] == <Py_ssize_t>g and not agrees(P, &P.found[n], &P.found[out]):
+                P.msize[g] = 0
+                break
+    out = 0
+    for n in range(P.nfound):
+        if P.mgroup[n] < 0 or not P.msize[P.mgroup[n]]:
+            P.mfound[out] = P.found[n]
+            out += 1
+    for g in range(ngrp):
+        if P.msize[g]:
+            s = P.found[P.mfirst[g]]
+            s.term, s.nloose = -1, 0
+            P.mfound[out] = s
+            out += 1
+    memcpy(P.found, P.mfound, out * sizeof(site_t))
+    P.nfound = out
+    return 0
+
+
 cdef int write_factor(buf_t *b, fac_t f) except -1 nogil:
     """Factor.canon without unit and lift."""
     buf_tuple(b, 4)
@@ -1316,7 +1434,7 @@ cdef int new_group(plan_t *P, site_t *s, bint rows, size_t far, size_t nfar, q_t
     g = &P.r.groups[P.r.ngroups]
     memset(g, 0, sizeof(group_t))
     P.r.ngroups += 1
-    g.term, g.k, g.rows, g.kind = 0, P.k, rows, s.kind
+    g.term, g.k, g.rows, g.kind = s.term, P.k, rows, s.kind
     g.offsets = <int64_t *>copied(<uint8_t *>&P.offs[s.offsets], P.k * sizeof(int64_t))
     g.canon, g.canon_length = copied(P.canon.data, P.canon.used), P.canon.used
     g.key, g.key_length = copied(P.key.data, P.key.used), P.key.used
@@ -1361,28 +1479,28 @@ cdef int new_group(plan_t *P, site_t *s, bint rows, size_t far, size_t nfar, q_t
     return 0
 
 
-cdef int write_canon(plan_t *P, site_t *s) except -1 nogil:
-    """Problem.canon of the site into P.canon."""
+cdef int write_canon(plan_t *P, site_t *s, buf_t *out) except -1 nogil:
+    """Problem.canon of the site into out."""
     cdef size_t j
-    P.canon.used = 0
+    out.used = 0
     if s.kind == BOUNDARY:
-        buf_tuple(&P.canon, 4)
-        write_str(&P.canon, b"boundary")
-        buf_ratio(&P.canon, s.theta)
-        write_sides(&P.canon, s.on)
-        buf_tuple(&P.canon, s.nproduct)
+        buf_tuple(out, 4)
+        write_str(out, b"boundary")
+        buf_ratio(out, s.theta)
+        write_sides(out, s.on)
+        buf_tuple(out, s.nproduct)
         for j in range(s.nproduct):
-            write_factor(&P.canon, P.facs[s.product + j])
+            write_factor(out, P.facs[s.product + j])
     else:
-        buf_tuple(&P.canon, 6)
-        write_str(&P.canon, KINDS[s.kind])
-        write_factor(&P.canon, s.own)
-        buf_ratio(&P.canon, s.theta)
-        write_sides(&P.canon, s.on)
-        buf_tuple(&P.canon, 0)
-        buf_tuple(&P.canon, s.noutside)
+        buf_tuple(out, 6)
+        write_str(out, KINDS[s.kind])
+        write_factor(out, s.own)
+        buf_ratio(out, s.theta)
+        write_sides(out, s.on)
+        buf_tuple(out, 0)
+        buf_tuple(out, s.noutside)
         for j in range(s.noutside):
-            write_factor(&P.canon, P.facs[s.outside + j])
+            write_factor(out, P.facs[s.outside + j])
     return 0
 
 
@@ -1429,12 +1547,13 @@ cdef int keep(plan_t *P, Py_ssize_t i) except -1 nogil:
             write_sides(&P.key, s.on)
             buf_raw(&P.key, P.far.data, P.far.used)
         else:  # tables.weights_key
-            write_canon(P, s)
+            write_canon(P, s, &P.canon)
             write_head(&P.key, b"weights", 6)
             buf_raw(&P.key, P.canon.data, P.canon.used)
         write_offsets(P, &P.key, s)
         buf_int(&P.key, P.k)
-        P.ident.used = 0  # the group key: rows or not, the record key, and the exponents of the points
+        P.ident.used = 0  # the group key: the term, rows or not, the record key, and the exponents of the points
+        buf_int(&P.ident, s.term)
         flag = rows
         buf_raw(&P.ident, &flag, 1)
         buf_raw(&P.ident, P.key.data, P.key.used)
@@ -1457,7 +1576,7 @@ cdef int keep(plan_t *P, Py_ssize_t i) except -1 nogil:
                 fail(b"a plan past MAX_CORE_GROUPS")
             e = table_put(&P.groups, P.ident.data, P.ident.used, hash, slot)
             if rows:
-                write_canon(P, s)
+                write_canon(P, s, &P.canon)
             new_group(P, s, rows, far, nfar, shape)
         if P.r.count >= C_MAX_SITES:
             fail(b"a plan past MAX_CORE_SITES")
@@ -1495,6 +1614,13 @@ cdef void free_result(result_t *r) noexcept nogil:
 
 
 cdef void free_plan(plan_t *P) noexcept nogil:
+    free(P.term_decl)
+    free(P.term_support)
+    free(P.mgroup)
+    free(P.mfirst)
+    free(P.msize)
+    free(P.mfound)
+    buf_free(&P.other)
     free(P.decl_loc)
     free(P.decl_alpha)
     free(P.decl_odd)
@@ -1567,6 +1693,11 @@ cdef class Analysis:
     def __len__(self):
         return self.r.ngroups
 
+    def term(self, Py_ssize_t g):
+        """The term of the group's sites, or None where they take the kernel as a whole."""
+        cdef int t = group_at(self, g).term
+        return None if t < 0 else t
+
     def canon(self, Py_ssize_t g):
         cdef group_t *group = group_at(self, g)
         return PyBytes_FromStringAndSize(<char *>group.canon, group.canon_length)
@@ -1615,6 +1746,7 @@ def analyse(sites):
     cdef Analysis out = Analysis()
     cdef double[:, ::1] sigma, tau, window
     cdef double[::1] y
+    cdef const double[::1] gr
     cdef int d, m, size
     cdef q_t alpha
     store = stored.store()
@@ -1622,8 +1754,6 @@ def analyse(sites):
         raise Fallback("pure mode")
     kernel = sites.kernel
     rows = (
-        (len(kernel.terms) != 1, "a kernel of several terms"),
-        (kernel.value is not None, "a kernel with a value"),
         (bool(sites.data.factors) or bool(sites.mixing), "a data form"),
         (bool(sites.limits), "limit rows"),
         (bool(sites.first) or bool(sites.ends[0]) or sites.images is not None, "parity"),
@@ -1635,7 +1765,7 @@ def analyse(sites):
     why = next((why for applies, why in rows if applies), None)
     if why is not None:
         raise Fallback(why)
-    declared = sites.declared[0]
+    declared = [f for term in sites.declared for f in term]
     located = list(sites.located)
     if any(p.logs for p, _ in declared):
         raise Fallback("log factors")
@@ -1653,11 +1783,26 @@ def analyse(sites):
     tau = np.ascontiguousarray(np.real([a[1] for a in arrays]), float).reshape(shape)
     window = np.ascontiguousarray([a[3] for a in arrays], float).reshape(shape)
     y = np.ascontiguousarray(sites.y, float)
+    gr = np.ascontiguousarray(sites.grid.r, float)
+    supports = [kernel.support_of(term) for term in kernel.terms]
     memset(&P, 0, sizeof(plan_t))
     try:
         P.sites, P.store, P.r = <PyObject *>sites, <PyObject *>store, &out.r
         P.n, P.k, P.lattice = n, sites.order, sites.lattice
-        P.support = {"all": ALL, "r > y": ABOVE, "r < y": BELOW}[kernel.support_of(kernel.terms[0])]
+        P.nterms = len(kernel.terms)
+        P.whole = P.nterms > 1 or kernel.value is not None
+        P.partial = any(support != "all" for support in supports)
+        P.need_above = "r > y" in {kernel.support, *supports}
+        P.need_below = "r < y" in {kernel.support, *supports}
+        P.gr = &gr[0]
+        P.term_decl = <int *>malloc((P.nterms + 1) * sizeof(int))
+        P.term_support = <int *>malloc(P.nterms * sizeof(int) + 1)
+        if P.term_decl == NULL or P.term_support == NULL:
+            raise MemoryError
+        P.term_decl[0] = 0
+        for t in range(P.nterms):
+            P.term_decl[t + 1] = P.term_decl[t] + len(sites.declared[t])
+            P.term_support[t] = {"all": ALL, "r > y": ABOVE, "r < y": BELOW}[supports[t]]
         P.h, P.t0, P.eps = sites.grid.h, sites.grid.t0, sites.eps
         ratio(sites.shift, &P.shift)
         P.reach = q_of_double(sites.real_reach)
@@ -1666,7 +1811,7 @@ def analyse(sites):
         P.sigma = &sigma[0, 0] if P.nloc else NULL
         P.tau = &tau[0, 0] if P.nloc else NULL
         P.window = &window[0, 0] if P.nloc else NULL
-        size = P.size = P.ndecl + 2
+        size = P.size = max(len(term) for term in sites.declared) + 2
         P.decl_loc = <int *>malloc(P.ndecl * sizeof(int) + 1)
         P.decl_alpha = <q_t *>malloc(P.ndecl * sizeof(q_t) + 1)
         P.decl_odd = <uint8_t *>malloc(P.ndecl + 1)
