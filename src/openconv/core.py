@@ -22,6 +22,7 @@ if TYPE_CHECKING:
     from openconv import parity as mirrors
     from openconv._core.kernel import Kern
     from openconv.backends import Points
+    from openconv.backends.fmm import Own
     from openconv.forms import Form
     from openconv.kernels.terms import Kernel
 
@@ -151,11 +152,14 @@ class CoreFMM:
     far: list[list[dict[str, np.ndarray]]]
     near: dict[str, np.ndarray]
     shared: bool
+    own: list[Own]
+    bases: list[tuple[np.ndarray, np.ndarray] | None]
+    h: float
+    theta: float
 
     def __init__(self, kern: Kern, points: Points, eps: float) -> None:
         vars(self).update(fmm.setup(kern, points, eps))
         self.tree = CoreTree(self.depth, self.size)
-        self.own = []
 
     def apply(self, f: np.ndarray) -> np.ndarray:
         """T f for f of shape (n,) or (n, m), real or complex."""

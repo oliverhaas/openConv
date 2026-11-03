@@ -2,8 +2,8 @@ import numpy as np
 from scipy import sparse
 
 from openconv._core.kernel import Kern
-from openconv.backends import Curve, Points, Toeplitz
-from openconv.backends.fmm import Chebyshev, Tree
+from openconv.backends import Curve, Layout, Points, Toeplitz
+from openconv.backends.fmm import Chebyshev, Own, Tree
 from openconv.core import CoreFMM
 
 CHUNK: int
@@ -16,6 +16,7 @@ class Line:
     def line(self, side: int, u: np.ndarray) -> np.ndarray: ...
 
 def setup(kern: Kern, points: Points, eps: float) -> dict[str, object]: ...
+def bases(chebyshev: Chebyshev, tree: Tree, lay: Layout, level: int) -> tuple[np.ndarray, np.ndarray]: ...
 def steps(chebyshev: Chebyshev, tree: Tree, lam: float, top: int) -> np.ndarray: ...
 def traverse(
     kern: Kern,
@@ -26,7 +27,7 @@ def traverse(
     sides: tuple[int, int],
     size: float,
     eps: float,
-) -> tuple[list[list[dict[str, np.ndarray]]], tuple[np.ndarray, np.ndarray]]: ...
+) -> tuple[list[list[dict[str, np.ndarray]]], list[Own], tuple[np.ndarray, np.ndarray]]: ...
 def admit(
     kern: Kern,
     tree: Tree,
@@ -40,7 +41,7 @@ def admit(
     b: np.ndarray,
     held: np.ndarray,
     form: Toeplitz | None = None,
-) -> tuple[np.ndarray, list[dict[str, np.ndarray]]]: ...
+) -> tuple[np.ndarray, list[dict[str, np.ndarray]], Own]: ...
 def admit_shared(
     form: Toeplitz,
     chebyshev: Chebyshev,
@@ -89,7 +90,7 @@ def batch(
     b: np.ndarray,
     rate: np.ndarray,
     usable: np.ndarray,
-) -> tuple[np.ndarray, np.ndarray]: ...
+) -> tuple[np.ndarray, np.ndarray, tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]]: ...
 def blocks(kern: Kern, points: Points, tree: Tree, near: tuple[np.ndarray, np.ndarray]) -> dict[str, np.ndarray]: ...
 def diagonals(points: Points, tree: Tree, near: tuple[np.ndarray, np.ndarray]) -> dict[str, np.ndarray]: ...
 def run(backend: CoreFMM, f: np.ndarray, corrections: sparse.csr_array | None) -> np.ndarray: ...

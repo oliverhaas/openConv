@@ -468,10 +468,16 @@ def test_the_core_fmm_shares_the_operators_of_the_python_fmm(name):
 
 
 @pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
-def test_a_far_pair_at_rates_of_its_own_leaves_the_core():
+def test_the_core_fmm_takes_far_pairs_at_rates_of_their_own():
     sites = core.CoreSites(OWN(), OWN_GRID, order=6)
-    with pytest.raises(Fallback, match="rates of its own"):
-        core.CoreFMM(describe(sites), sites.rule().points, EPS)
+    points = sites.rule().points
+    python = fmm.FMM(points, EPS)
+    backend = core.CoreFMM(describe(sites), points, EPS)
+    want = [sorted(zip(o.a.tolist(), o.b.tolist(), strict=True)) for o in python.own]
+    assert [sorted(zip(o.a.tolist(), o.b.tolist(), strict=True)) for o in backend.own] == want
+    assert sum(map(len, want)) > 0
+    f = data(OWN_GRID.n)
+    Reference(points, f).check(backend.apply(f), EPS)
 
 
 @pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
