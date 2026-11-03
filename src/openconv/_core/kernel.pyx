@@ -1,7 +1,9 @@
 # cython: boundscheck=False, wraparound=False, initializedcheck=False, cdivision=True
-"""The kernel of a plan of the slice in C (core design of 2026-11-01, Section 6.4): its one term on blocks of pairs."""
+"""The kernel of a plan of the slice in C (core design of 2026-11-01, Section 6.4): its terms on blocks of pairs."""
 
 from libc.math cimport fabs, frexp, ldexp, pow, sqrt
+from libc.stdlib cimport calloc, free
+from libc.string cimport memcpy, memset
 
 import numpy as np
 
@@ -174,7 +176,10 @@ cdef void kern_outer(
 
 
 cdef class Kern:
-    """The one term of a slice kernel in C, from describe()."""
+    """The terms of a slice kernel in C, from describe(), or its value."""
+
+    def __dealloc__(self):
+        free(self.K)
 
     cdef int values(
         self,
@@ -185,20 +190,53 @@ cdef class Kern:
         const double *t,
         double *out,
     ) except -1:
-        """kern_outer with the coefficient called once on the block where it is a callable."""
-        cdef const double[::1] c
-        if pairs == 0 or rows == 0 or cols == 0:
+        """The value on the block where the kernel has one, else the terms added in order as Kernel.by_terms."""
+        cdef Py_ssize_t size = pairs * rows * cols, e
+        cdef const double[::1] v
+        cdef double[::1] scratch
+        cdef int k
+        if size == 0:
             return 0
-        if self.K.coefficient != CALLABLE:
+        if self.value is not None:
+            y = np.array(<double[:pairs * rows]> <double *> s).reshape(pairs, rows, 1)
+            r = np.array(<double[:pairs * cols]> <double *> t).reshape(pairs, 1, cols)
+            with np.errstate(all="ignore"):
+                v = np.ascontiguousarray(self.value(y, r), float).ravel()
+            memcpy(out, &v[0], size * sizeof(double))
+            return 0
+        if self.nterms == 1:
+            return self.term(0, pairs, rows, cols, s, t, out)
+        scratch = np.empty(size)
+        memset(out, 0, size * sizeof(double))
+        for k in range(self.nterms):
+            self.term(k, pairs, rows, cols, s, t, &scratch[0])
             with nogil:
-                kern_outer(&self.K, pairs, rows, cols, s, t, NULL, out)
+                for e in range(size):
+                    out[e] += scratch[e]
+        return 0
+
+    cdef int term(
+        self,
+        int k,
+        Py_ssize_t pairs,
+        Py_ssize_t rows,
+        Py_ssize_t cols,
+        const double *s,
+        const double *t,
+        double *out,
+    ) except -1:
+        """kern_outer of term k with its coefficient called once on the block where it is a callable."""
+        cdef const double[::1] c
+        if self.K[k].coefficient != CALLABLE:
+            with nogil:
+                kern_outer(&self.K[k], pairs, rows, cols, s, t, NULL, out)
             return 0
         y = np.array(<double[:pairs * rows]> <double *> s).reshape(pairs, rows, 1)
         r = np.array(<double[:pairs * cols]> <double *> t).reshape(pairs, 1, cols)
         with np.errstate(all="ignore"):
-            c = np.ascontiguousarray(self.term.coefficient_at(y, r), float).ravel()
+            c = np.ascontiguousarray(self.terms[k].coefficient_at(y, r), float).ravel()
         with nogil:
-            kern_outer(&self.K, pairs, rows, cols, s, t, &c[0], out)
+            kern_outer(&self.K[k], pairs, rows, cols, s, t, &c[0], out)
         return 0
 
     def outer(self, s, t):
@@ -210,6 +248,10 @@ cdef class Kern:
         if out.size:
             self.values(S.shape[0], S.shape[1], T.shape[1], &S[0, 0], &T[0, 0], &O[0, 0, 0])
         return out
+
+    def curves(self):
+        """The (a, b) of the curves a s + b where the kernel is not smooth in t."""
+        return [(self.C.a[c], self.C.b[c]) for c in range(self.C.count)]
 
 
 def affine(power, y):
@@ -237,35 +279,42 @@ def affine(power, y):
 
 
 def describe(sites):
-    """The kernel of a plan of the slice as a Kern: its coefficient, its factors at affine points and its support."""
+    """The kernel of a plan of the slice as a Kern: each term's coefficient, factors at affine points and support."""
     cdef Kern out = Kern.__new__(Kern)
-    cdef kern_t *K = &out.K
-    cdef int f
+    cdef kern_t *K
+    cdef int f, k
     kernel = sites.kernel
-    term = kernel.terms[0]
-    out.term = term
-    if isinstance(term.coefficient, Cormack):
-        K.coefficient, K.m = CORMACK, term.coefficient.m
-    elif callable(term.coefficient):
-        K.coefficient = CALLABLE
-    else:
-        K.coefficient, K.constant = CONSTANT, float(term.coefficient)
-    K.support = SUPPORTS[kernel.support_of(term)]
     grid = sites.grid
     with np.errstate(over="ignore", invalid="ignore"):
         y = np.concatenate([np.asarray(sites.targets, float), grid.t0 + grid.n * grid.h * np.array(PROBES)])
     if not np.isfinite(y).all():
         raise Fallback("a grid near the largest float")
-    K.count, K.curves = len(term.factors), 0
-    for f, power in enumerate(term.factors):
-        a, b = affine(power, y)
-        alpha = float(power.alpha)
-        K.factors[f].alpha, K.factors[f].a, K.factors[f].b = alpha, a, b
-        K.factors[f].kind, K.factors[f].odd = KINDS.get(alpha, POW), bool(power.odd)
-        if not polynomial(power):
-            K.curve_a[K.curves], K.curve_b[K.curves] = a, b
-            K.curves += 1
-    if K.support != ALL:
-        K.curve_a[K.curves], K.curve_b[K.curves] = 1.0, 0.0
-        K.curves += 1
+    out.terms, out.value = kernel.terms, kernel if kernel.value is not None else None
+    out.K = <kern_t *> calloc(len(kernel.terms), sizeof(kern_t))
+    if out.K == NULL:
+        raise MemoryError
+    out.nterms = len(kernel.terms)
+    curves = {}
+    for k, term in enumerate(kernel.terms):
+        K = &out.K[k]
+        if isinstance(term.coefficient, Cormack):
+            K.coefficient, K.m = CORMACK, term.coefficient.m
+        elif callable(term.coefficient):
+            K.coefficient = CALLABLE
+        else:
+            K.coefficient, K.constant = CONSTANT, float(term.coefficient)
+        K.support, K.count = SUPPORTS[kernel.support_of(term)], len(term.factors)
+        for f, power in enumerate(term.factors):
+            a, b = affine(power, y)
+            alpha = float(power.alpha)
+            K.factors[f].alpha, K.factors[f].a, K.factors[f].b = alpha, a, b
+            K.factors[f].kind, K.factors[f].odd = KINDS.get(alpha, POW), bool(power.odd)
+            if not polynomial(power):
+                curves.setdefault((a, b))
+    found = list(curves) + [(1.0, 0.0)] * any(out.K[k].support != ALL for k in range(out.nterms))
+    if len(found) > MAX_CURVES:
+        raise Fallback("a kernel past MAX_CURVES curves")
+    out.C.count = len(found)
+    for k, (a, b) in enumerate(found):
+        out.C.a[k], out.C.b[k] = a, b
     return out

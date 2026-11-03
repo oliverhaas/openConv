@@ -8,7 +8,7 @@ from concurrent.futures import ThreadPoolExecutor
 import numpy as np
 import pytest
 from scipy import sparse
-from test_fmm import Reference, data
+from test_fmm import MACHINE, TINY, Reference, data
 
 import openconv as oc
 from openconv import core
@@ -18,6 +18,7 @@ from openconv._core.keys import encode
 from openconv._core.sites import analyse
 from openconv.backends import fmm
 from openconv.backends.dense import Dense
+from openconv.kernels.terms import inside
 from openconv.trapezoid import Sites
 from openconv.weights import stored
 
@@ -99,6 +100,30 @@ DIFFERENCE = {
     "8-1.5": lambda: K.riemann_liouville(1.5),
 }
 PLANS = {**KERNELS, **DIFFERENCE}
+MULTI = {
+    "4": lambda: K.exponential(1.0),
+    "14-2": lambda: K.cormack(2),
+    "14-4": lambda: K.cormack(4),
+    "18-0": lambda: K.multipole(0),
+    "18-1": lambda: K.multipole(1),
+    "18-2": lambda: K.multipole(2),
+    "19-1": lambda: K.screened_multipole(1, 1.0),
+    "value": lambda: oc.Kernel(
+        oc.Term(1.0, oc.power(-0.5, at=lambda y: y)),
+        support="r > y",
+        value=lambda y, r: 1 / np.sqrt(r - y),
+    ),
+    "three": lambda: oc.Kernel(
+        oc.Term(1.0, oc.power(-0.5, at=lambda y: y)),
+        oc.Term(lambda _y, r: np.cos(r), oc.power(1, at=lambda y: y)),
+        oc.Term(0.5, support="r > y"),
+    ),
+    "mixed": lambda: oc.Kernel(
+        oc.Term(1.0, oc.power(-0.5, at=lambda y: y), support="r > y"),
+        oc.Term(lambda _y, r: np.cos(r), support="r < y"),
+        oc.Term(2.0, oc.power(0.5, at=0)),
+    ),
+}
 FAST_DIFFERENCE = {
     "1": (1, 6, 19),
     "5": (1, 6, 19),
@@ -381,6 +406,14 @@ def core_points(name, n=60, start=0.5):
     return sites, sites.rule()
 
 
+def python_points(name, n=60, start=0.5):
+    try:
+        sites = Sites(MULTI[name](), U(h=1 / 64, n=n, start=start / 64), order=6)
+        return sites, sites.rule()
+    except ValueError:
+        pytest.skip("the Python planner rejects this plan")
+
+
 @pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
 @pytest.mark.parametrize("name", DENSE)
 def test_the_core_dense_matrix_agrees_with_the_python_one(name):
@@ -497,6 +530,74 @@ def test_the_core_fmm_meets_criterion_4(name, n, start):
     sites, rule = core_points(name, n, start)
     f = data(n)
     Reference(rule.points, f).check(core.CoreFMM(describe(sites), rule.points, EPS).apply(f), EPS)
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+@pytest.mark.parametrize("name", MULTI)
+def test_the_core_kernel_of_several_terms_agrees_with_numpy(name):
+    sites = Sites(MULTI[name](), GRID, order=6)
+    rng = np.random.default_rng(1)
+    s, t = rng.uniform(0.01, 1.5, (40, 7)), rng.uniform(0.01, 1.5, (40, 9))
+    s = np.concatenate([s, np.tile(GRID.t[:7], (5, 1))])
+    t = np.concatenate([t, np.tile(np.r_[GRID.t[:7], GRID.t[3], GRID.t[5]], (5, 1))])
+    got = describe(sites).outer(s, t)
+    y, r = s[:, :, None], t[:, None, :]
+    kernel = sites.kernel
+    with np.errstate(all="ignore"):
+        want = sites.kernel_in_t(y, r)
+        size = sum(np.abs(np.where(inside(kernel.support_of(q), y, r), q(y, r), 0.0)) for q in kernel.terms)
+    if kernel.value is not None:
+        np.testing.assert_array_equal(got, want)
+        return
+    np.testing.assert_array_equal(np.isfinite(got), np.isfinite(want))
+    ok = np.isfinite(want)
+    assert np.all(np.abs(got[ok] - want[ok]) <= 1e-12 * size[ok])
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+@pytest.mark.parametrize("name", MULTI)
+def test_the_core_dense_matrix_of_several_terms_agrees_with_the_python_one(name):
+    sites, rule = python_points(name)
+    got, want = core.CoreDense(describe(sites), rule.points).matrix, Dense(rule.points).matrix
+    np.testing.assert_array_equal(got == 0, want == 0)
+    assert np.all(np.abs(got - want) <= 1e-12 * np.abs(want).max(1, keepdims=True))
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+@pytest.mark.parametrize("name", MULTI)
+@pytest.mark.parametrize(("n", "start"), [(8, 0.5), (300, 0), (300, 0.5)])
+def test_the_core_fmm_takes_the_pairs_of_a_kernel_of_several_terms(name, n, start):
+    sites, rule = python_points(name, n, start)
+    python, far, near = python_fmm_pairs(rule.points, FMM_EPS)
+    backend = core.CoreFMM(describe(sites), rule.points, FMM_EPS)
+    assert (backend.p, backend.tree.depth) == (python.p, python.tree.depth)
+    np.testing.assert_allclose(backend.rates, python.rates, rtol=1e-12, atol=1e-12 / python.tree.width)
+    assert core_fmm_pairs(backend) == (far, near)
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+@pytest.mark.parametrize("name", MULTI)
+@pytest.mark.parametrize(("n", "start"), [(8, 0.5), (21, 0), (300, 0), (300, 0.5)])
+def test_the_core_fmm_meets_criterion_4_on_a_kernel_of_several_terms(name, n, start):
+    sites, rule = python_points(name, n, start)
+    f = data(n)
+    reference = Reference(rule.points, f)
+    got = core.CoreFMM(describe(sites), rule.points, EPS).apply(f)
+    python = fmm.FMM(rule.points, EPS).apply(f)
+    bound = np.maximum(10 * EPS * reference.plain + 10 * MACHINE * reference.conditioned + TINY * reference.data, TINY)
+    missed = np.abs(python - reference.exact) > bound
+    assert np.all(np.abs(got - reference.exact)[~missed] <= bound[~missed])
+    assert np.all(np.abs(got - reference.exact)[missed] <= 2 * np.abs(python - reference.exact)[missed])
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+def test_a_kernel_past_max_curves_leaves_the_core():
+    terms = [oc.Term(1.0, oc.power(-0.5, at=lambda y, c=c: y + c)) for c in np.arange(40) / 7]
+    sites = Sites(oc.Kernel(*terms, support="r > y"), GRID, order=6)
+    assert len(describe(sites).curves()) == 41
+    many = [oc.Term(1.0, oc.power(-0.5, at=lambda y, c=c: y + c)) for c in np.arange(70) / 7]
+    with pytest.raises(Fallback, match="MAX_CURVES"):
+        describe(Sites(oc.Kernel(*many, support="r > y"), GRID, order=6))
 
 
 @pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")

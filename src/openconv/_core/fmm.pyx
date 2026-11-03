@@ -19,7 +19,7 @@ from openconv._core.dense import join, split
 from openconv.backends import fmm as python
 
 from openconv._core.apply cimport csr_add
-from openconv._core.kernel cimport Kern, kern_t
+from openconv._core.kernel cimport Kern, curves_t
 
 cdef double MACHINE = python.MACHINE
 cdef double TINY = python.TINY
@@ -267,15 +267,15 @@ def admit_shared(form, chebyshev, size, eps, int level, double w, x, shifts, a, 
     return code, groups
 
 
-cdef bint clear(const kern_t *K, double ca, double cb, double w) noexcept nogil:
+cdef bint clear(const curves_t *C, double ca, double cb, double w) noexcept nogil:
     """Whether every curve keeps outside the ellipse RHO around box b, for s over box a widened by w / 2."""
     cdef int c, k
     cdef double s, z, least
-    for c in range(K.curves):
+    for c in range(C.count):
         least = INFINITY
         for k in range(SAMPLES):
             s = ca + (-1.0 + 2.0 * k / (SAMPLES - 1)) * w
-            z = fabs((K.curve_a[c] * s + K.curve_b[c] - cb) / (w / 2))
+            z = fabs((C.a[c] * s + C.b[c] - cb) / (w / 2))
             if isfinite(z):  # fmm.bernstein at real z, as NumPy rounds it
                 least = min(least, 1.0 if z <= 1 else z + sqrt(z - 1) * sqrt(z + 1))
         if not least >= RHO:
@@ -504,7 +504,7 @@ def batch(
     with nogil:
         for q in range(count):
             ca, cb = start + (<double> a[q] + 0.5) * w, start + (<double> b[q] + 0.5) * w
-            if clear(&kern.K, ca, cb, w):
+            if clear(&kern.C, ca, cb, w):
                 cl[nc] = q
                 nc += 1
     picked = picked[:nc]
