@@ -9,6 +9,8 @@ class Assembly:
     rows: np.ndarray
     cols: np.ndarray
     values: np.ndarray
+    numbers: np.ndarray
+    terms: np.ndarray
     weights: np.ndarray
     pairs: np.ndarray
     classes: dict[str, int]

@@ -35,7 +35,7 @@ REASONS = (None, "a power of h past the doubles", "sizes past the doubles", "val
 cdef class Assembly:
     """The entries of C from the sites, the node weights and left-out pairs of T, and the counts of the report."""
 
-    cdef readonly object rows, cols, values, weights, pairs, classes, origins
+    cdef readonly object rows, cols, values, numbers, terms, weights, pairs, classes, origins
 
 
 ctypedef struct work_t:
@@ -202,7 +202,7 @@ def assemble(sites, Analysis analysis not None):
     cdef size_t *which = NULL
     cdef size_t g, total = 0, e = 0, s, nrecords = 0
     cdef int code, m
-    cdef int64_t[::1] rows, cols
+    cdef int64_t[::1] rows, cols, numbers, terms
     cdef double[::1] values, weights
     cdef const double[::1] coefficient, dphi, scale, grid_r
     cdef group_t *group
@@ -213,16 +213,27 @@ def assemble(sites, Analysis analysis not None):
     for g in range(r.ngroups):
         total += r.groups[g].count * r.groups[g].k
     rows, cols, values = np.empty(total, np.int64), np.empty(total, np.int64), np.empty(total)
+    numbers, terms = np.empty(total, np.int64), np.empty(total, np.int64)
     for g in range(r.ngroups):  # the outputs and nodes of the entries, for one call of the coefficient
         group = &r.groups[g]
         for s in range(group.count):
             for m in range(group.k):
                 rows[e] = <int64_t>group.values[s * group.width + 1]
                 cols[e] = <int64_t>group.values[s * group.width + 2] + group.offsets[m]
+                numbers[e] = <int64_t>group.values[s * group.width]
+                terms[e] = group.term
                 e += 1
     y, r_nodes = np.asarray(sites.y, float), np.asarray(grid.r, float)
-    found = sites.kernel.terms[0].coefficient_at(y[rows.base], r_nodes[cols.base])
-    coefficient = np.ascontiguousarray(found, float).reshape(total)
+    found, kernel = np.empty(total), sites.kernel
+    for t in np.unique(terms.base):  # one call per term, and the kernel as a whole where Sites.merge joined them
+        at = terms.base == t
+        try:
+            with np.errstate(divide="ignore", over="ignore", invalid="ignore"):
+                v = (kernel if t < 0 else kernel.terms[t].coefficient_at)(y[rows.base[at]], r_nodes[cols.base[at]])
+        except ValueError as err:
+            raise Fallback("a coefficient the core cannot take") from err
+        found[at] = v
+    coefficient = found
     with np.errstate(all="ignore"):
         dphi = np.ascontiguousarray(np.broadcast_to(grid.map.dphi(grid.t), (n,)), float)
         weights = np.array(np.broadcast_to(grid.h * grid.map.dphi(grid.t) * sites.data(grid.r), (n,)), float)
@@ -264,6 +275,7 @@ def assemble(sites, Analysis analysis not None):
         free(which)
     out = Assembly()
     out.rows, out.cols, out.values = rows.base, cols.base, values.base
+    out.numbers, out.terms = numbers.base, terms.base
     out.weights, out.pairs = left_out(analysis, len(sites.y), weights)
     classes = {}
     for g in range(r.ngroups):

@@ -166,12 +166,12 @@ def groups_of(sites):
 
 @pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
 @pytest.mark.parametrize(("name", "order", "start", "theta", "n"), FAST + FAST_MULTI)
-def test_the_core_finds_the_sites_of_the_python_planner(request, name, order, start, theta, n):  # noqa: PLR0913, PLR0917
+def test_the_core_finds_the_sites_of_the_python_planner(name, order, start, theta, n):
     sites = python_sites(name, order, start, theta, n)
     if sites is None:
         pytest.skip("the Python planner rejects this plan")
-    if request.node.callspec.id in EXPECTED_FALLBACKS:
-        with pytest.raises(Fallback, match=EXPECTED_FALLBACKS[request.node.callspec.id]):
+    if f"{name}-k{order}-s{start}-t{theta}-n{n}" in EXPECTED_FALLBACKS:
+        with pytest.raises(Fallback, match=EXPECTED_FALLBACKS[f"{name}-k{order}-s{start}-t{theta}-n{n}"]):
             analyse(sites)
         return
     same_sites(sites)
@@ -219,9 +219,17 @@ SLOW = [
     for theta in (0.0, 0.5)
     for order, n in [*((k, m) for k in range(1, 20) for m in (k + 2, k + 9, 300)), (1, 3000), (6, 3000), (19, 3000)]
 ]
+SLOW_MULTI = [
+    pytest.param(name, order, start, theta, n, id=f"{name}-k{order}-s{start}-t{theta}-n{n}", marks=pytest.mark.slow)
+    for name in MULTI
+    for start in (0, 0.5)
+    for theta in (0.0, 0.5)
+    for order, n in [*((k, m) for k in (1, 2, 6, 10, 19) for m in (k + 2, k + 9, 300)), (6, 3000)]
+]
 EXPECTED_FALLBACKS: dict[str, str] = {
     f"18-2-k{k}-s0-t{theta}-n{n}": "a problem the core does not build"
-    for k, n in ((6, 8), (6, 60), (19, 21), (19, 60))
+    for k in (6, 10, 19)
+    for n in (k + 2, k + 9, 60, 300, 3000)
     for theta in (0.0, 0.5)
 }
 
@@ -229,8 +237,8 @@ EXPECTED_FALLBACKS: dict[str, str] = {
 def python_rule(*args, **options):
     try:
         return Sites(*args, **options).rule()
-    except ValueError:
-        return None
+    except ValueError as err:
+        return err
 
 
 def same_matrix(a, b):
@@ -259,20 +267,55 @@ def agree(core_rule, python):
 
 
 @pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
-@pytest.mark.parametrize(("name", "order", "start", "theta", "n"), FAST + SLOW)
-def test_the_core_plans_agree_with_the_python_plans(request, name, order, start, theta, n):  # noqa: PLR0913, PLR0917
-    args, options = (PLANS[name](), U(h=1 / 64, n=n, start=start / 64)), {"order": order, "theta": theta}
+@pytest.mark.parametrize(("name", "order", "start", "theta", "n"), FAST + FAST_MULTI + SLOW + SLOW_MULTI)
+def test_the_core_plans_agree_with_the_python_plans(name, order, start, theta, n):
+    args = ({**PLANS, **MULTI}[name](), U(h=1 / 64, n=n, start=start / 64))
+    options = {"order": order, "theta": theta}
     python = python_rule(*args, **options)
-    if python is None:
-        with pytest.raises(Fallback):
-            core.CoreSites(*args, **options)
+    if isinstance(python, ValueError):
+        with pytest.raises((Fallback, ValueError)) as caught:
+            core.CoreSites(*args, **options).rule()
+        assert isinstance(caught.value, Fallback) or str(caught.value) == str(python)
         return
     try:
         found = core.CoreSites(*args, **options)
     except Fallback as err:
-        assert EXPECTED_FALLBACKS.get(request.node.callspec.id) == str(err)  # noqa: PT017
+        assert EXPECTED_FALLBACKS.get(f"{name}-k{order}-s{start}-t{theta}-n{n}") == str(err)  # noqa: PT017
         return
     agree(found.rule(), python)
+
+
+WRONG = {
+    "mismatch": lambda: oc.Kernel(
+        oc.Term(1.0, oc.power(-0.5, at=lambda y: y)),
+        support="r > y",
+        value=lambda y, r: 2 / np.sqrt(r - y),
+    ),
+    "growth": lambda: oc.Kernel(
+        oc.Term(1.0, oc.power(-0.5, at=lambda y: y)),
+        oc.Term(-1.0, oc.power(-0.5, at=lambda y: y)),
+        support="r > y",
+        value=lambda y, r: np.zeros(np.broadcast_shapes(np.shape(y), np.shape(r))),
+    ),
+}
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+@pytest.mark.parametrize("name", WRONG)
+def test_the_core_checks_that_the_terms_add_up_to_the_value(name):
+    with pytest.raises(ValueError) as python:
+        Sites(WRONG[name](), GRID, order=6).rule()
+    found = core.CoreSites(WRONG[name](), GRID, order=6)
+    with pytest.raises(ValueError) as caught:
+        found.rule()
+    assert str(caught.value) == str(python.value)
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+def test_a_complex_coefficient_leaves_the_core():
+    kernel = oc.Kernel(oc.Term(lambda y, r: 1j * np.cos(r - y), oc.power(-0.5, at=lambda y: y)), support="r > y")
+    with pytest.raises(Fallback, match="coefficient"):
+        core.CoreSites(kernel, GRID, order=6)
 
 
 @pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")

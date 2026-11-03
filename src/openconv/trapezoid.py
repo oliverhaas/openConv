@@ -1493,8 +1493,7 @@ class Sites:
         if self.kernel.value is not None:  # before the weights, which a rejected plan would compute in vain
             number, i, j = entries([c for g, c in chunks if g.term is not None])  # where the terms count one by one
             first = np.argsort(number, kind="stable")
-            used = [(i[first], j[first])] + [(i, j) for term, (i, j, _) in plain if term is not None]
-            self.check_value(np.concatenate([u[0] for u in used]), np.concatenate([u[1] for u in used]))
+            self.check_terms(i[first], j[first], plain)
         smooth = [self.smooth(group, chunk) for group, chunk in chunks]  # before the weights too
         bad = [
             (c.number[s], c.output[s], c.nodes[s][~np.isfinite(u[s])][0], g.term)
@@ -1681,6 +1680,16 @@ class Sites:
                 f"at y = {self.y[o]:.6g} the terms reach {growth[o]:.3g} times value where the rule takes"
                 f" them one by one (rule 3), but at most {MAX_GROWTH} times keeps the errors of the rule small: {hint}",
             )
+
+    def check_terms(
+        self,
+        i: np.ndarray,
+        j: np.ndarray,
+        plain: list[tuple[Term | None, tuple[np.ndarray, np.ndarray, np.ndarray]]],
+    ) -> None:
+        """check_value on the entries of the sites of single terms, then on the plain rule of single terms."""
+        used = [(i, j)] + [(a, b) for term, (a, b, _) in plain if term is not None]
+        self.check_value(np.concatenate([u[0] for u in used]), np.concatenate([u[1] for u in used]))
 
     def smaller(self, parts: np.ndarray) -> str:
         """What makes the terms smaller, from their values at the nodes of an output. Under parity, where the kernel's

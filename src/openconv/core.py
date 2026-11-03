@@ -88,8 +88,12 @@ class CoreSites(Sites):
         return self.assembly.weights, self.assembly.pairs
 
     def corrections(self) -> sparse.csr_array:
-        found = self.assembly
-        return self.with_plain(self.plain(), [found.rows], [found.cols], [found.values])
+        found, plain = self.assembly, self.plain()
+        if self.kernel.value is not None:  # in the order of Sites.corrections, so both raise for the same pair
+            one = found.terms >= 0
+            first = np.argsort(found.numbers[one], kind="stable")
+            self.check_terms(found.rows[one][first], found.cols[one][first], plain)
+        return self.with_plain(plain, [found.rows], [found.cols], [found.values])
 
     def kept_pair(self, lags: np.ndarray, weights: np.ndarray) -> tuple[int, int] | None:
         """Sites.kept_pair from the left-out pairs of the core, by NumPy on outputs in chunks of CANDIDATES pairs."""
