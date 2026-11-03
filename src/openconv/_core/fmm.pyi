@@ -2,7 +2,7 @@ import numpy as np
 from scipy import sparse
 
 from openconv._core.kernel import Kern
-from openconv.backends import Points
+from openconv.backends import Curve, Points, Toeplitz
 from openconv.backends.fmm import Chebyshev, Tree
 from openconv.core import CoreFMM
 
@@ -39,7 +39,39 @@ def admit(
     a: np.ndarray,
     b: np.ndarray,
     held: np.ndarray,
+    form: Toeplitz | None = None,
 ) -> tuple[np.ndarray, list[dict[str, np.ndarray]]]: ...
+def admit_shared(
+    form: Toeplitz,
+    chebyshev: Chebyshev,
+    size: float,
+    eps: float,
+    level: int,
+    w: float,
+    x: np.ndarray,
+    shifts: np.ndarray,
+    a: np.ndarray,
+    b: np.ndarray,
+    rate: np.ndarray,
+    usable: np.ndarray,
+    todo: np.ndarray,
+    count: int,
+) -> tuple[np.ndarray, list[dict[str, np.ndarray]]]: ...
+def shared_batch(
+    core: Curve,
+    w: float,
+    *,
+    level: int,
+    size: float,
+    eps: float,
+    x: np.ndarray,
+    coefficients: np.ndarray,
+    shifts: np.ndarray,
+    offsets: np.ndarray,
+    d: np.ndarray,
+    rate: np.ndarray,
+    usable: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray]: ...
 def batch(
     kern: Kern,
     start: float,
@@ -59,4 +91,5 @@ def batch(
     usable: np.ndarray,
 ) -> tuple[np.ndarray, np.ndarray]: ...
 def blocks(kern: Kern, points: Points, tree: Tree, near: tuple[np.ndarray, np.ndarray]) -> dict[str, np.ndarray]: ...
+def diagonals(points: Points, tree: Tree, near: tuple[np.ndarray, np.ndarray]) -> dict[str, np.ndarray]: ...
 def run(backend: CoreFMM, f: np.ndarray, corrections: sparse.csr_array | None) -> np.ndarray: ...

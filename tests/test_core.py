@@ -435,12 +435,16 @@ def core_fmm_pairs(backend):
 
 
 def core_far_pairs(group):
+    if "d" in group:
+        a = group["a"]
+        d = np.repeat(group["d"], np.diff(np.r_[group["starts"], len(a)]))
+        return list(zip(a.tolist(), (a + d).tolist(), strict=True))
     a = np.repeat(group["boxes"], np.diff(np.r_[group["starts"], len(group["b"])]))
     return list(zip(a.tolist(), group["b"].tolist(), strict=True))
 
 
 @pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
-@pytest.mark.parametrize("name", KERNELS)
+@pytest.mark.parametrize("name", PLANS)
 @pytest.mark.parametrize(("n", "start"), [(8, 0.5), (300, 0), (300, 0.5)])
 def test_the_core_fmm_takes_the_pairs_of_the_python_fmm(name, n, start):
     sites, rule = core_points(name, n, start)
@@ -449,6 +453,18 @@ def test_the_core_fmm_takes_the_pairs_of_the_python_fmm(name, n, start):
     assert (backend.p, backend.tree.depth) == (python.p, python.tree.depth)
     np.testing.assert_allclose(backend.rates, python.rates, rtol=1e-12, atol=1e-12 / python.tree.width)
     assert core_fmm_pairs(backend) == (far, near)
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+@pytest.mark.parametrize("name", DIFFERENCE)
+def test_the_core_fmm_shares_the_operators_of_the_python_fmm(name):
+    sites, rule = core_points(name, 300, 0.5)
+    python = fmm.FMM(rule.points, FMM_EPS)
+    backend = core.CoreFMM(describe(sites), rule.points, FMM_EPS)
+    assert backend.shared
+    assert python.shared
+    got = [len(group["d"]) for level in backend.far for group in level]
+    assert got == [len(groups) for level in python.groups for groups in level]
 
 
 @pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
@@ -469,7 +485,7 @@ def test_the_core_dense_refuses_samples_and_corrections_of_other_shapes():
 
 
 @pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
-@pytest.mark.parametrize("name", KERNELS)
+@pytest.mark.parametrize("name", PLANS)
 @pytest.mark.parametrize(("n", "start"), [(8, 0.5), (21, 0), (300, 0), (300, 0.5)])
 def test_the_core_fmm_meets_criterion_4(name, n, start):
     sites, rule = core_points(name, n, start)

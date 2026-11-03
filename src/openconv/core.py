@@ -150,11 +150,12 @@ class CoreFMM:
     steps: list[np.ndarray]
     far: list[list[dict[str, np.ndarray]]]
     near: dict[str, np.ndarray]
+    shared: bool
 
     def __init__(self, kern: Kern, points: Points, eps: float) -> None:
         vars(self).update(fmm.setup(kern, points, eps))
         self.tree = CoreTree(self.depth, self.size)
-        self.shared, self.own = False, []
+        self.own = []
 
     def apply(self, f: np.ndarray) -> np.ndarray:
         """T f for f of shape (n,) or (n, m), real or complex."""

@@ -1,7 +1,8 @@
 # cython: boundscheck=False, wraparound=False, initializedcheck=False, cdivision=True
 """The FMM of a core plan in C (core design of 2026-11-01, Sections 6.6 and 6.7): its pairs, operators and near blocks.
 
-backends/fmm.py is the reference: the same tree, rates, admissibility and operators, on the General kernel and Slots.
+backends/fmm.py is the reference: the same tree, rates, admissibility and operators, on the General kernel and Slots,
+and on the Shared kernel of a Toeplitz form with its Diagonals.
 """
 
 from libc.math cimport INFINITY, exp, fabs, frexp, isfinite, ldexp, log, sqrt
@@ -55,9 +56,12 @@ def setup(Kern kern, points, double eps):
     tree = python.tree(points, p)
     if 2**tree.depth * max(tree.size, p) > MAX_BLAS:
         raise Fallback("a tree past the ints of BLAS")
-    lay = points.layout
+    lay, form = points.layout, points.toeplitz
+    shared = form is not None
+    if shared and any(complex(u).imag != 0 for u in form.offsets):
+        raise Fallback("a complex offset of the Toeplitz form")
     targets = np.asarray(points.targets, float)
-    left_rate, right_rate = python.rates(Line(kern, targets), tree)
+    left_rate, right_rate = python.rates(python.Shared(form, tree) if shared else Line(kern, targets), tree)
     # a one-sided support leaves the kernel zero on the other side, which takes this side's rate
     left_rate, right_rate = {"r > y": (right_rate, right_rate), "r < y": (left_rate, left_rate)}.get(
         points.support,
@@ -65,14 +69,17 @@ def setup(Kern kern, points, double eps):
     )
     rates = tuple(sorted({left_rate, right_rate}))
     sides = (rates.index(left_rate), rates.index(right_rate))
-    left = np.ones(len(targets)) if points.scale is None else np.asarray(points.scale, float)
-    right = np.asarray(points.weights, float)
+    if shared:
+        left, right = np.asarray(form.left, float), np.asarray(form.right, float)
+    else:
+        left = np.ones(len(targets)) if points.scale is None else np.asarray(points.scale, float)
+        right = np.asarray(points.weights, float)
     if python.outer(left, right, points) is not None:
         raise Fallback("a term that is not finite")
     size = python._largest(left) * python._largest(right)
     far, near = traverse(kern, points, tree, chebyshev, rates, sides, size, eps)
     slots = python.Slots(lay, tree, chebyshev, rates)
-    used = [[level for level, groups in enumerate(far) if len(groups[r]["b"])] for r in range(len(rates))]
+    used = [[level for level, groups in enumerate(far) if len(groups[r]["ops"])] for r in range(len(rates))]
     top = [min(levels, default=tree.depth + 1) for levels in used]
     return {
         "p": p,
@@ -90,7 +97,8 @@ def setup(Kern kern, points, double eps):
         "children": np.array(chebyshev.children),
         "steps": [steps(chebyshev, tree, lam, level) for lam, level in zip(rates, top)],
         "far": far,
-        "near": blocks(kern, points, tree, near),
+        "near": diagonals(points, tree, near) if shared else blocks(kern, points, tree, near),
+        "shared": shared,
     }
 
 
@@ -131,7 +139,7 @@ def traverse(Kern kern, points, tree, chebyshev, rates, sides, double size, doub
             keep &= most.reshape(2**level, -1).max(1)[b] > least.reshape(2**level, -1).min(1)[a]
         a, b = a[keep], b[keep]
         held = np.isin((a << level) + b, np.unique(((la >> shift) << level) + (lb >> shift)))
-        code, groups = admit(kern, tree, chebyshev, rates, sides, size, eps, level, a, b, held)
+        code, groups = admit(kern, tree, chebyshev, rates, sides, size, eps, level, a, b, held, points.toeplitz)
         far.append(groups)
         a, b = a[code == SPLIT], b[code == SPLIT]
         if level < depth:
@@ -140,8 +148,10 @@ def traverse(Kern kern, points, tree, chebyshev, rates, sides, double size, doub
     return far, (a, b)
 
 
-def admit(Kern kern, tree, chebyshev, rates, sides, size, eps, int level, a, b, held):
-    """The code of each pair, and its far pairs per rate as FMM.admit and _group: boxes, starts, b and the operators."""
+def admit(Kern kern, tree, chebyshev, rates, sides, size, eps, int level, a, b, held, form=None):
+    """The code of each pair, and its far pairs per rate as FMM.admit and _group: boxes, starts, b and the operators.
+
+    On a Toeplitz form one operator serves each b - a and rate, and the groups are diagonals: d, starts, a and ops."""
     p = chebyshev.p
     rate = np.where(b >= a, sides[1], sides[0]).astype(np.int64)
     lam = np.asarray(rates)[rate]
@@ -152,6 +162,8 @@ def admit(Kern kern, tree, chebyshev, rates, sides, size, eps, int level, a, b, 
     x = w / 2 * chebyshev.nodes
     with np.errstate(over="ignore"):  # rates past LIMIT overflow here; usable leaves their pairs out
         shifts = np.array([np.exp(r * (x[None, :] - x[:, None])) for r in rates])  # [i, j]: exp(lam (x_j - x_i))
+    if form is not None:
+        return admit_shared(form, chebyshev, size, eps, level, w, x, shifts, a, b, rate, usable, todo, len(rates))
     ops = [np.zeros((0, p, p))]
     for lo in range(0, len(todo), CHUNK):
         j = todo[lo : lo + CHUNK]
@@ -183,6 +195,53 @@ def admit(Kern kern, tree, chebyshev, rates, sides, size, eps, int level, a, b, 
         lo, hi = np.searchsorted(rate[f], [r, r + 1])
         boxes, starts = np.unique(a[f[lo:hi]], return_index=True)
         groups.append({"boxes": boxes, "starts": starts.astype(np.int64), "b": b[f[lo:hi]], "ops": ops[lo:hi]})
+    return code, groups
+
+
+def admit_shared(form, chebyshev, size, eps, int level, double w, x, shifts, a, b, rate, usable, todo, int count):
+    """admit on a Toeplitz form: one pair per key (b - a) 2 + rate goes to shared_batch, and its code to all of them."""
+    p = chebyshev.p
+    d = b - a
+    _, first, inverse = np.unique(d[todo] * 2 + rate[todo], return_index=True, return_inverse=True)
+    j = todo[first]
+    offsets = np.array([complex(u).real for u in form.offsets])
+    found, ops = [np.zeros(0, np.int8)], [np.zeros((0, p, p))]
+    for lo in range(0, len(j), CHUNK):
+        k = j[lo : lo + CHUNK]
+        c, m = shared_batch(
+            form.core,
+            w,
+            level=level,
+            size=size,
+            eps=eps,
+            x=x,
+            coefficients=chebyshev.coefficients,
+            shifts=shifts,
+            offsets=offsets,
+            d=np.ascontiguousarray(d[k]),
+            rate=rate[k],
+            usable=usable[k].view(np.uint8),
+        )
+        found.append(c)
+        ops.append(m)
+    found, ops = np.concatenate(found), np.concatenate(ops)
+    code, op = np.full(len(a), SPLIT, np.int8), np.zeros(len(a), np.int64)
+    code[todo], op[todo] = found[inverse], (np.cumsum(found == FAR) - 1)[inverse]
+    f = np.flatnonzero(code == FAR)
+    f = f[np.lexsort((b[f], a[f], rate[f]))]
+    groups = []
+    for r in range(count):
+        lo, hi = np.searchsorted(rate[f], [r, r + 1])
+        g = f[lo:hi][np.argsort(op[f[lo:hi]], kind="stable")]
+        k, starts = np.unique(op[g], return_index=True)
+        groups.append(
+            {
+                "d": np.ascontiguousarray(d[g[starts]], np.int64),
+                "starts": starts.astype(np.int64),
+                "a": np.ascontiguousarray(a[g], np.int64),
+                "ops": np.ascontiguousarray(ops[k]),
+            },
+        )
     return code, groups
 
 
@@ -292,6 +351,100 @@ cdef bint own(
         for j in range(p):
             tilted[i * p + j] = k[i * p + j] * exp(lam_b * x[j] - lam_a * x[i])
     return resolved(p, C, tilted, floor, work)
+
+
+cdef bint shared_clear(Py_ssize_t count, const double *offsets, const double *lin, double d, double w) noexcept nogil:
+    """Shared.clear of a pair at b - a = d: every curve t = s + u keeps outside the ellipse RHO, as NumPy rounds it."""
+    cdef Py_ssize_t c
+    cdef int k
+    cdef double z, least, inverse = 1.0 / (w / 2)  # NumPy divides a complex by a real as times its inverse
+    for c in range(count):
+        least = INFINITY
+        for k in range(SAMPLES):
+            z = fabs(((lin[k] * w - d * w) + offsets[c]) * inverse)
+            least = min(least, 1.0 if z <= 1 else z + sqrt(z - 1) * sqrt(z + 1))
+        if not least >= RHO:
+            return False
+    return True
+
+
+def shared_batch(
+    core,
+    double w,
+    *,
+    int level,
+    double size,
+    double eps,
+    const double[::1] x,
+    const double[:, ::1] coefficients,
+    const double[:, :, ::1] shifts,
+    const double[::1] offsets,
+    const int64_t[::1] d,
+    const int64_t[::1] rate,
+    const uint8_t[::1] usable,
+):
+    """The codes of a batch of pairs at b - a = d as FMM.batch on the Shared kernel, and the operators of the far ones
+    in order, each stored by columns: the kernel at the nodes is the core at d w + x_j - x_i."""
+    cdef Py_ssize_t count = d.shape[0], nc = 0, nf = 0, q, e, i, j
+    cdef int p = x.shape[0]
+    cdef double half = w / 2, floor, least = max(eps, 4 * MACHINE)
+    cdef bint finite, zero
+    cdef const double[::1] lin = np.linspace(-1, 1, SAMPLES)
+    code = np.full(count, SPLIT, np.int8)
+    cdef signed char[::1] codes = code
+    picked = np.empty(count, np.int64)
+    cdef int64_t[::1] cl = picked
+    with nogil:
+        for q in range(count):
+            if shared_clear(offsets.shape[0], &offsets[0] if offsets.shape[0] else NULL, &lin[0], <double> d[q], w):
+                cl[nc] = q
+                nc += 1
+    picked = picked[:nc]
+    lag, nodes = np.asarray(d)[picked], np.asarray(x)
+    with np.errstate(all="ignore"):
+        u = lag[:, None, None] * w + (nodes - nodes[:, None])
+        K = np.ascontiguousarray(np.broadcast_to(np.asarray(core(u), float), u.shape))
+    cdef const double[:, :, ::1] Kv = K
+    state = np.zeros(nc, np.int8)  # 1 for a zero pair, 2 for a good one
+    cdef signed char[::1] st = state
+    with nogil:
+        for q in range(nc):
+            finite, zero = True, True
+            for e in range(p * p):
+                finite = finite and isfinite((&Kv[q, 0, 0])[e])
+                zero = zero and fabs((&Kv[q, 0, 0])[e]) * size < TINY
+            if finite and zero:
+                st[q] = 1
+            elif finite and usable[cl[q]]:
+                st[q] = 2
+    zeros = np.flatnonzero(state == 1)
+    if len(zeros):
+        edges = half * EDGES
+        with np.errstate(all="ignore"):
+            u = lag[zeros, None, None] * w + (edges - edges[:, None])
+            flat = (np.abs(np.broadcast_to(np.asarray(core(u), float), u.shape)) * size < TINY).all(axis=(1, 2))
+        code[picked[zeros[flat]]] = DROP
+    ops = np.empty((np.count_nonzero(state == 2), p, p))
+    cdef double[:, :, ::1] O = ops
+    m, work = np.empty((p, p)), np.empty(4 * p)
+    cdef double[:, ::1] M = m
+    cdef double[::1] W = work
+    cdef const double[:, ::1] C = coefficients
+    with nogil:
+        for q in range(nc):
+            if st[q] != 2:
+                continue
+            for i in range(p):
+                for j in range(p):
+                    M[i, j] = Kv[q, i, j] * shifts[rate[cl[q]], i, j]
+            floor = max(least, noise(p, &Kv[q, 0, 0], (fabs(<double> d[cl[q]]) + 1) / 2))
+            if resolved(p, &C[0, 0], &M[0, 0], floor, &W[0]):
+                codes[cl[q]] = FAR
+                for i in range(p):
+                    for j in range(p):
+                        O[nf, j, i] = M[i, j]
+                nf += 1
+    return code, ops[:nf]
 
 
 def batch(
@@ -424,6 +577,25 @@ def blocks(Kern kern, points, tree, near):
     return {"boxes": boxes, "starts": starts.astype(np.int64), "b": b, "values": values}
 
 
+def diagonals(points, tree, near):
+    """The near field of a Toeplitz form as fmm.diagonals: d, starts, a and the blocks at each d, stored by columns, and
+    the CSR of minus the left-out terms; Fallback at a kept term that is not finite."""
+    field, bad = python.diagonals(points, tree, near)
+    if bad is not None:
+        raise Fallback("a term that is not finite")
+    lengths = np.array([len(a) for a in field.a], np.int64)
+    minus = field.left_out
+    return {
+        "d": np.array(field.d, np.int64),
+        "starts": np.cumsum(lengths) - lengths,
+        "a": np.concatenate([np.zeros(0, np.int64), *field.a]).astype(np.int64),
+        "values": np.ascontiguousarray(np.array([v.T for v in field.values]).reshape(-1, field.size, field.size)),
+        "indptr": np.ascontiguousarray(minus.indptr, np.int64),
+        "indices": np.ascontiguousarray(minus.indices, np.int64),
+        "data": np.ascontiguousarray(minus.data, float),
+    }
+
+
 cdef void runs(
     int rows,
     int cols,
@@ -460,10 +632,54 @@ cdef void runs(
             q = r
 
 
+cdef void diagonal(
+    int rows,
+    int cols,
+    Py_ssize_t count,
+    const int64_t *d,
+    const int64_t *starts,
+    Py_ssize_t pairs,
+    const int64_t *a,
+    const double *blocks,
+    const double *src,
+    int lds,
+    double *dst,
+    int ldd,
+) noexcept nogil:
+    """dst at box a += block q times src at box a + d[q], for the boxes a of each diagonal q, one product per run of
+    consecutive boxes and column: box j holds rows j rows to (j + 1) rows - 1 of each column."""
+    cdef Py_ssize_t q, i, r, hi, c
+    cdef int k
+    cdef double one = 1.0
+    cdef char no = b"N"
+    for q in range(count):
+        i, hi = starts[q], starts[q + 1] if q + 1 < count else pairs
+        while i < hi:
+            r = i + 1
+            while r < hi and a[r] == a[r - 1] + 1:
+                r += 1
+            k = <int> (r - i)
+            for c in range(cols):
+                dgemm(
+                    &no, &no, &rows, &k, &rows, &one, <double *> blocks + q * rows * rows, &rows,
+                    <double *> src + c * lds + (a[i] + d[q]) * rows, &rows, &one, dst + c * ldd + a[i] * rows, &rows,
+                )
+            i = r
+
+
 cdef void group(dict pairs, int rows, int cols, const double *src, int lds, double *dst, int ldd) except *:
-    """runs over the pairs of a near or far group (boxes, starts, b and their blocks), without the GIL."""
-    cdef const int64_t[::1] a = pairs["boxes"], starts = pairs["starts"], b = pairs["b"]
+    """runs over the pairs of a near or far group (boxes, starts, b and their blocks), or diagonal over its diagonals
+    (d, starts, a and their blocks), without the GIL."""
+    cdef const int64_t[::1] a, b, d, starts = pairs["starts"]
     cdef const double[:, :, ::1] V = pairs["values"] if "values" in pairs else pairs["ops"]
+    if "d" in pairs:
+        d, a = pairs["d"], pairs["a"]
+        if a.shape[0] == 0:
+            return
+        with nogil:
+            diagonal(rows, cols, d.shape[0], &d[0], &starts[0], a.shape[0], &a[0], &V[0, 0, 0], src, lds, dst, ldd)
+        return
+    a, b = pairs["boxes"], pairs["b"]
     if b.shape[0] == 0:
         return
     with nogil:
@@ -511,6 +727,13 @@ def run(backend, f, corrections):
     cdef double[::1] Mu = np.empty(p * chunk * (2 * leaves - 1) if used else 1), Loc = np.empty_like(Mu)
     cdef const double[:, ::1] U, D
     cdef const double[:, :, ::1] S
+    cdef const int64_t[::1] near_indptr, near_indices
+    cdef const double[::1] near_data
+    cdef Py_ssize_t minus = 0  # the left-out terms of a shared near field
+    if backend.shared:
+        near_indptr, near_indices = backend.near["indptr"], backend.near["indices"]
+        near_data = backend.near["data"]
+        minus = near_data.shape[0]
     for c0 in range(0, kc, chunk):
         ch = min(chunk, kc - c0)
         cols = <int> ch
@@ -520,6 +743,9 @@ def run(backend, f, corrections):
                     G[c * N + j] = right[j] * ldexp(X[j, c0 + c], -k[c0 + c])
             memset(&O[0], 0, N * ch * sizeof(double))
         group(backend.near, size, cols, &G[0], ld, &O[0], ld)
+        if minus:
+            with nogil:
+                csr_add(m, &near_indptr[0], &near_indices[0], &near_data[0], &G[0], N, ch, &O[first], N)
         for rate in used:
             top = backend.top[rate]
             U = backend.up[rate]
