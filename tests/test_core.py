@@ -65,10 +65,7 @@ def OWN():  # noqa: N802
             "planner: Python (log factors)",
             marks=pytest.mark.filterwarnings("ignore:the accuracy tests of"),
         ),
-        (K.hilbert, U(h=0.05, n=41, start=-1), {"output_shift": 0.5}, "planner: Python (a principal value)"),
         (logged, GRID, {"order": 2}, "planner: Python (log factors)"),
-        (principal, GRID, {"output_shift": 0.5}, "planner: Python (a principal value)"),
-        (jump, GRID, {}, "planner: Python (a jump)"),
         (
             K.running_integral,
             U(h=0.05, n=21),
@@ -148,6 +145,21 @@ LATER = {
         oc.Term(lambda _y, r: np.cos(r), oc.power(2, at=lambda y: y), oc.power(0, at=1 / 32, odd=True)),
     ),
 }
+SINGULAR = {
+    "10": K.hilbert,
+    "11": K.finite_hilbert,
+    "pv": principal,
+    "pv-coef": lambda: oc.Kernel(oc.Term(lambda y, r: np.cos(r + y), oc.power(-1, at=lambda y: y, odd=True))),
+    "pv-2y": lambda: oc.Kernel(oc.Term(1.0, oc.power(-1, at=lambda y: 2 * y, odd=True))),
+    "jump": jump,
+    "jump-0": lambda: oc.Kernel(oc.Term(1.0, oc.power(0, at=0.25, odd=True))),
+    "jump-pow": lambda: oc.Kernel(oc.Term(1.0, oc.power(0.5, at=lambda y: y, odd=True))),
+    "pv+smooth": lambda: oc.Kernel(
+        oc.Term(1.0, oc.power(-1, at=lambda y: y, odd=True)),
+        oc.Term(lambda _y, r: np.cos(r)),
+    ),
+}
+THETA = dict.fromkeys((*SINGULAR, *LATER), 0.5)
 FAST_DIFFERENCE = {
     "1": (1, 6, 19),
     "5": (1, 6, 19),
@@ -180,11 +192,19 @@ FAST_LATER = [
     for theta in (0.0, 0.5)
     for n in (order + 2, 60)
 ]
+FAST_SINGULAR = [
+    pytest.param(name, order, start, theta, n, id=f"{name}-k{order}-s{start}-t{theta}-n{n}")
+    for name in SINGULAR
+    for order in (1, 6, 19)
+    for start in (0, 0.5)
+    for theta in (0.0, 0.5)
+    for n in (order + 2, 60)
+]
 
 
 def python_sites(name, order, start, theta, n):
     try:
-        kernel = {**PLANS, **MULTI, **LATER}[name]()
+        kernel = {**PLANS, **MULTI, **LATER, **SINGULAR}[name]()
         return Sites(kernel, U(h=1 / 64, n=n, start=start / 64), order=order, theta=theta)
     except ValueError:
         return None
@@ -198,7 +218,7 @@ def groups_of(sites):
 
 
 @pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
-@pytest.mark.parametrize(("name", "order", "start", "theta", "n"), FAST + FAST_MULTI + FAST_LATER)
+@pytest.mark.parametrize(("name", "order", "start", "theta", "n"), FAST + FAST_MULTI + FAST_LATER + FAST_SINGULAR)
 def test_the_core_finds_the_sites_of_the_python_planner(name, order, start, theta, n):
     sites = python_sites(name, order, start, theta, n)
     if sites is None:
@@ -307,6 +327,13 @@ SLOW_LATER = [
         ("17", 6, 0, 0.5, 300),
     ]
 ]
+SLOW_SINGULAR = [
+    pytest.param(name, order, start, theta, n, id=f"{name}-k{order}-s{start}-t{theta}-n{n}", marks=pytest.mark.slow)
+    for name in SINGULAR
+    for start in (0, 0.5)
+    for theta in (0.0, 0.5)
+    for order, n in [*((k, m) for k in (1, 2, 6, 10, 19) for m in (k + 2, k + 9, 300)), (6, 3000)]
+]
 EXPECTED_FALLBACKS: dict[str, str] = {
     **{
         f"18-2-k{k}-s0-t{theta}-n{n}": "a range end that carries"
@@ -361,10 +388,10 @@ def agree(core_rule, python):
 @pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
 @pytest.mark.parametrize(
     ("name", "order", "start", "theta", "n"),
-    FAST + FAST_MULTI + LATER_PLANS + SLOW + SLOW_MULTI + SLOW_LATER,
+    FAST + FAST_MULTI + LATER_PLANS + FAST_SINGULAR + SLOW + SLOW_MULTI + SLOW_LATER + SLOW_SINGULAR,
 )
 def test_the_core_plans_agree_with_the_python_plans(name, order, start, theta, n):
-    args = ({**PLANS, **MULTI, **LATER}[name](), U(h=1 / 64, n=n, start=start / 64))
+    args = ({**PLANS, **MULTI, **LATER, **SINGULAR}[name](), U(h=1 / 64, n=n, start=start / 64))
     options = {"order": order, "theta": theta}
     python = python_rule(*args, **options)
     if isinstance(python, ValueError):
@@ -572,7 +599,8 @@ def core_points(name, n=60, start=0.5):
 
 def python_points(name, n=60, start=0.5):
     try:
-        sites = Sites(MULTI[name](), U(h=1 / 64, n=n, start=start / 64), order=6)
+        kernel = {**MULTI, **SINGULAR, **LATER}[name]()
+        sites = Sites(kernel, U(h=1 / 64, n=n, start=start / 64), order=6, theta=THETA.get(name, 0.0))
         return sites, sites.rule()
     except ValueError:
         pytest.skip("the Python planner rejects this plan")
@@ -697,9 +725,10 @@ def test_the_core_fmm_meets_criterion_4(name, n, start):
 
 
 @pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
-@pytest.mark.parametrize("name", MULTI)
+@pytest.mark.parametrize("name", {**MULTI, **SINGULAR, **LATER})
 def test_the_core_kernel_of_several_terms_agrees_with_numpy(name):
-    sites = Sites(MULTI[name](), GRID, order=6)
+    grid = U(h=1 / 64, n=60) if name == "pv+jump" else GRID
+    sites = Sites({**MULTI, **SINGULAR, **LATER}[name](), grid, order=6, theta=THETA.get(name, 0.0))
     rng = np.random.default_rng(1)
     s, t = rng.uniform(0.01, 1.5, (40, 7)), rng.uniform(0.01, 1.5, (40, 9))
     s = np.concatenate([s, np.tile(GRID.t[:7], (5, 1))])
@@ -722,7 +751,7 @@ def test_the_core_kernel_of_several_terms_agrees_with_numpy(name):
 
 
 @pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
-@pytest.mark.parametrize("name", MULTI)
+@pytest.mark.parametrize("name", {**MULTI, **SINGULAR})
 def test_the_core_dense_matrix_of_several_terms_agrees_with_the_python_one(name):
     sites, rule = python_points(name)
     got, want = core.CoreDense(describe(sites), rule.points).matrix, Dense(rule.points).matrix
@@ -731,7 +760,7 @@ def test_the_core_dense_matrix_of_several_terms_agrees_with_the_python_one(name)
 
 
 @pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
-@pytest.mark.parametrize("name", MULTI)
+@pytest.mark.parametrize("name", {**MULTI, **SINGULAR})
 @pytest.mark.parametrize(("n", "start"), [(8, 0.5), (300, 0), (300, 0.5)])
 def test_the_core_fmm_takes_the_pairs_of_a_kernel_of_several_terms(name, n, start):
     sites, rule = python_points(name, n, start)
@@ -743,7 +772,7 @@ def test_the_core_fmm_takes_the_pairs_of_a_kernel_of_several_terms(name, n, star
 
 
 @pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
-@pytest.mark.parametrize("name", MULTI)
+@pytest.mark.parametrize("name", {**MULTI, **SINGULAR})
 @pytest.mark.parametrize(("n", "start"), [(8, 0.5), (21, 0), (300, 0), (300, 0.5)])
 def test_the_core_fmm_meets_criterion_4_on_a_kernel_of_several_terms(name, n, start):
     sites, rule = python_points(name, n, start)
@@ -877,6 +906,22 @@ def test_a_kernel_of_several_terms_plans_in_the_core(name, n):
     grid = U(h=1 / 64, n=n, start=0.5 / 64)
     rule = Sites(MULTI[name](), grid, order=6).rule()
     conv = oc.Conv(MULTI[name](), grid, order=6)
+    assert planner(conv) == "planner: core"
+    f = data(n)
+    Reference(rule.points, f).check(conv._backend.apply(f), EPS)  # noqa: SLF001
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+@pytest.mark.filterwarnings("ignore:the accuracy tests of")
+@pytest.mark.parametrize(
+    ("name", "start", "n"),
+    [*((name, 0.5, n) for name in SINGULAR for n in (60, 500)), ("17", 0, 80)],
+)
+def test_a_principal_value_or_a_jump_plans_in_the_core(name, start, n):
+    kernel = {**SINGULAR, **LATER}[name]
+    grid = U(h=1 / 64, n=n, start=start / 64)
+    rule = Sites(kernel(), grid, order=6, theta=0.5).rule()
+    conv = oc.Conv(kernel(), grid, order=6, output_shift=0.5)
     assert planner(conv) == "planner: core"
     f = data(n)
     Reference(rule.points, f).check(conv._backend.apply(f), EPS)  # noqa: SLF001
