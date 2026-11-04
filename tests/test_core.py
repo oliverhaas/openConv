@@ -267,6 +267,22 @@ def test_the_core_writes_later_problems_of_two_earlier_sites():
 
 
 @pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+@pytest.mark.parametrize("theta", [0.0, 0.5])
+def test_a_range_end_holds_an_outside_point_of_two_earlier_sites_once(theta):
+    kernel = oc.Kernel(
+        oc.Term(
+            1.0,
+            oc.power(1, at=1 / 128),
+            oc.power(-0.5, at=9 / 128),
+            oc.power(-0.5, at=13 / 128),
+            oc.power(-0.5, at=0.5),
+        ),
+        support="r > y",
+    )
+    same_sites(Sites(kernel, U(h=1 / 64, n=20), order=6, theta=theta))
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
 @pytest.mark.filterwarnings("ignore:the accuracy tests of")
 def test_a_store_miss_of_a_later_problem_hands_the_next_plan_to_the_core(tmp_path, monkeypatch):
     monkeypatch.setenv("OPENCONV_CACHE_DIR", str(tmp_path))

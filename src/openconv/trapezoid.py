@@ -1005,7 +1005,7 @@ class Sites:
         held = plain + [q for q in beyond if q not in plain and (spoils(q, hull) or q in kinks or self.steep(q, place))]
         held += near
         if earlier and any(on[0] * (q.x - place.x) < 0 for q in held):  # a later problem holds what earlier ones hold
-            held += [q for *_, h in earlier for q in h if q not in held]
+            held += [q for q in dict.fromkeys(q for *_, h in earlier for q in h) if q not in held]
         return held
 
     def steep(self, q: Place, place: Place) -> bool:
