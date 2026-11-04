@@ -1,15 +1,18 @@
 # cython: boundscheck=False, wraparound=False, initializedcheck=False, cdivision=True
 """The weights and C of a plan of the slice in C (core design of 2026-11-01, Section 6): rule() of trapezoid, ported."""
 
-from libc.math cimport fabs, floor, frexp, isfinite, ldexp, pow
+from libc.math cimport fabs, floor, frexp, isfinite, ldexp, log, pow
 from libc.stdint cimport int64_t, uint32_t
 from libc.stdlib cimport calloc, free, malloc
+
+import math
 
 import numpy as np
 
 from openconv._core import Fallback
+from openconv._core.kernel cimport npow
 from openconv._core.ratio cimport q_to_double
-from openconv._core.sites cimport Analysis, group_t, result_t
+from openconv._core.sites cimport LOGGED, Analysis, group_t, result_t
 from openconv._core.store cimport Store, record_free, record_t
 
 from openconv._core.sites import CLASSES
@@ -40,13 +43,16 @@ cdef class Assembly:
 
 ctypedef struct work_t:
     result_t *r
-    record_t *records  # each once: the rows record of a group with rows, else its weight record
-    size_t *which  # the record of each group
+    record_t *records  # each once, as Sites.records lists them
+    size_t *which  # the records of each group, from first
+    size_t *first
     const double *coefficient  # by entry
     const double *dphi  # by node
     const double *scale  # by output
     const double *grid_r  # by node
     double h
+    double ell  # log(h): ell_c of Sites.logs on a uniform grid
+    double *scratch  # 3 nsets k doubles of the largest group
     int64_t *rows
     int64_t *cols
     double *values
@@ -75,10 +81,11 @@ cdef int sizes(group_t *g, double gap, double *size) noexcept nogil:
     return DONE
 
 
-cdef void interpolated(group_t *g, record_t *rows, double gap, double size, double *w) noexcept nogil:
-    """tables.batch at one gap without logs: size times the Lagrange basis on nodes 0 to 5 applied to the rows."""
+cdef void interpolated(group_t *g, record_t *rows, double x, double size, double *w) noexcept nogil:
+    """tables.batch for one reduced problem at x = 1 / (ratio gap): size times the Lagrange basis on nodes 0 to 5
+    applied to the rows."""
     cdef double basis[8]
-    cdef double x = 1 / gap, at = <double>(C_REFERENCE * rows.i[0]) * x, t, product, total
+    cdef double at = <double>(C_REFERENCE * rows.i[0]) * x, t, product, total
     cdef int64_t start = <int64_t>floor(at) - 2
     cdef int a, b, s
     cdef bint first
@@ -101,24 +108,136 @@ cdef void interpolated(group_t *g, record_t *rows, double gap, double size, doub
         w[s] = size * total
 
 
-cdef int assemble_group(work_t *W, group_t *g, record_t *record, size_t *entry, double *w) noexcept nogil:
+cdef inline int64_t comb(int n, int k) noexcept nogil:
+    """math.comb for the few logs of a factor."""
+    cdef int64_t out = 1
+    cdef int j
+    for j in range(k):
+        out = out * (n - j) // (j + 1)
+    return out
+
+
+cdef inline int index_of(const group_t *g, const int *p) noexcept nogil:
+    """The place of the tuple p in tables.powers."""
+    cdef int c, out = 0
+    for c in range(g.nlogged):
+        out = out * (g.top[c] + 1) + p[c]
+    return out
+
+
+cdef inline bint advance(const int *low, const int *high, int *p, int n) noexcept nogil:
+    """p to the next tuple of itertools.product from low to high, the last index fastest; False after the last."""
+    cdef int c
+    for c in range(n - 1, -1, -1):
+        if p[c] < high[c]:
+            p[c] += 1
+            return True
+        p[c] = low[c]
+    return False
+
+
+cdef void with_logs(work_t *W, group_t *g, const double *sets, bint turned, double *w) noexcept nogil:
+    """Sites.logs on a uniform grid: w = sum over p of set p times prod_c log(h)^p_c, in the order of tables.powers.
+    Where turned, set p is the binomials of p times set top - p, as tables.batch returns it."""
+    cdef int p[LOGGED]
+    cdef int rest[LOGGED]
+    cdef int zero[LOGGED]
+    cdef int c, m, j = 0
+    cdef double power, binomial
+    cdef const double *own
+    for m in range(g.k):
+        w[m] = 0.0
+    for c in range(g.nlogged):
+        p[c], zero[c] = 0, 0
+    while True:
+        power, binomial = 1.0, 1.0
+        for c in range(g.nlogged):
+            power = power * npow(W.ell, p[c])
+            rest[c] = g.top[c] - p[c]
+            binomial = binomial * <double>comb(g.top[c], p[c])
+        own = sets + (index_of(g, rest) if turned else j) * g.k
+        for m in range(g.k):
+            w[m] = w[m] + ((binomial * own[m]) if turned else own[m]) * power
+        j += 1
+        if not advance(zero, g.top, p, g.nlogged):
+            return
+
+
+cdef int batch(work_t *W, group_t *g, const size_t *recs, double gap, double *w, int *twos) noexcept nogil:
+    """tables.batch at one gap and Sites.logs: each reduced problem's rows or first weight set, scaled to the largest
+    power of 2, turned to unit 1 by the shifts log(|a_c| gap), then w and that power apart."""
+    cdef double *sets = W.scratch
+    cdef double *out = W.scratch + g.nsets * g.k
+    cdef double size = 0.0, c
+    cdef double shift[LOGGED]
+    cdef int p[LOGGED]
+    cdef int b[LOGGED]
+    cdef int low[LOGGED]
+    cdef int zero[LOGGED]
+    cdef int j, m, f, common = 0
+    cdef record_t *R
+    if sizes(g, gap, &size) != DONE:
+        return SIZES
+    for j in range(g.nrecords):
+        if not g.record_rows[j]:
+            common = max(common, <int>W.records[recs[j]].i[0])
+    for j in range(g.nrecords):
+        R = &W.records[recs[j]]
+        if g.record_rows[j]:
+            interpolated(g, R, 1 / (g.record_ratio[j] * gap), size, sets + j * g.k)
+            for m in range(g.k):
+                sets[j * g.k + m] = ldexp(sets[j * g.k + m], -common)
+        else:
+            for m in range(g.k):
+                sets[j * g.k + m] = ldexp(R.d[m], <int>R.i[0] - common)
+    for f in range(g.nlogged):
+        shift[f] = log(g.shift[f] * gap) if g.shift[f] != 0 else 0.0
+        p[f], zero[f] = 0, 0
+    j = 0
+    while True:
+        for f in range(g.nlogged):
+            low[f] = 0 if g.shift[f] != 0 else p[f]
+            b[f] = low[f]
+        for m in range(g.k):
+            out[j * g.k + m] = 0.0
+        while True:
+            c = 1.0
+            for f in range(g.nlogged):
+                if g.shift[f] != 0:
+                    c = c * (<double>comb(p[f], b[f]) * npow(shift[f], p[f] - b[f]))
+            for m in range(g.k):
+                out[j * g.k + m] = out[j * g.k + m] + c * sets[index_of(g, b) * g.k + m]
+            if not advance(low, p, b, g.nlogged):
+                break
+        j += 1
+        if not advance(zero, g.top, p, g.nlogged):
+            break
+    with_logs(W, g, out, True, w)
+    twos[0] = common
+    return DONE
+
+
+cdef int assemble_group(work_t *W, group_t *g, const size_t *recs, size_t *entry) noexcept nogil:
     """The entries of a group's sites, as rule() forms them: step times the weight times u, the exponents apart."""
-    cdef double v = pow(W.h, 1.0 + g.p), m0, size, d, value, u, mass
-    cdef int e0, twos, e, ue, we, fe, l, m
+    cdef double v = pow(W.h, 1.0 + g.p), m0, d, value, u, mass
+    cdef double *w = W.scratch + 2 * g.nsets * g.k
+    cdef int e0, twos = 0, e, ue, we, fe, l, m, code
     cdef size_t s
     cdef int64_t i, j
     cdef const double *row
     if not C_TINY <= v <= C_BIG:
         return POWER
     m0 = frexp(v, &e0)
-    twos = 0 if g.rows else <int>record.i[0]
+    if not g.rows:  # the same weights at every site
+        twos = <int>W.records[recs[0]].i[0]
+        with_logs(W, g, W.records[recs[0]].d, False, w)
     for s in range(g.count):
         row = g.values + s * g.width
         i = <int64_t>row[1]
         if g.rows:
-            if sizes(g, row[3], &size) != DONE:
-                return SIZES
-            interpolated(g, record, row[3], size, w)
+            code = batch(W, g, recs, row[3], w, &twos)
+            if code != DONE:
+                return code
         for m in range(g.k):
             j = <int64_t>row[2] + g.offsets[m]
             mass = frexp(W.coefficient[entry[0]], &e)  # Sites.smooth: the held factors are 1 on a uniform grid
@@ -131,12 +250,16 @@ cdef int assemble_group(work_t *W, group_t *g, record_t *record, size_t *entry, 
                 value = pow(fabs(d), g.loose_alpha[l])
                 if g.loose_odd[l]:
                     value = value * sign(d)
+                if g.loose_logs[l]:  # Power.of
+                    value = value * npow(log(fabs(d)), g.loose_logs[l])
+                    if g.loose_alpha[l] > 0 and fabs(d) == 0:
+                        value = 0.0
                 mass = mass * frexp(value, &fe)
                 e += fe
             u = ldexp(mass, e)
             if not isfinite(u):
                 return NOT_FINITE
-            mass = m0 * frexp(w[m] if g.rows else record.d[m], &we)
+            mass = m0 * frexp(w[m], &we)
             mass = mass * frexp(u, &ue)
             value = ldexp(mass, we + ue + e0 + twos)
             if not isfinite(value):
@@ -149,26 +272,19 @@ cdef int assemble_group(work_t *W, group_t *g, record_t *record, size_t *entry, 
 cdef int run(work_t *W) noexcept nogil:
     cdef size_t g, entry = 0
     cdef int code = DONE
-    cdef double w[32]
     for g in range(W.r.ngroups):
-        code = assemble_group(W, &W.r.groups[g], &W.records[W.which[g]], &entry, w)
+        code = assemble_group(W, &W.r.groups[g], &W.which[W.first[g]], &entry)
         if code != DONE:
             break
     return code
 
 
-cdef int fetch(Store store, group_t *g, record_t *out) except -1:
-    """The record of a group from the store, whose origin code it returns; Fallback on a miss or a record of another
+cdef int fetch(Store store, group_t *g, int j, record_t *out) except -1:
+    """Record j of a group from the store, whose origin code it returns; Fallback on a miss or a record of another
     size."""
     cdef int origin
-    cdef uint32_t doubles = ROWS * g.k if g.rows else g.k
-    cdef int j
-    for j in range(g.loose):
-        if g.loose_logs[j]:
-            raise Fallback("log factors")
-    if g.nsets > 1:
-        raise Fallback("log factors")
-    origin = store.fetch(g.key, g.key_length, out)
+    cdef uint32_t doubles = ROWS * g.k if g.record_rows[j] else g.record_sets[j] * g.k
+    origin = store.fetch(g.records[j], g.record_length[j], out)
     if origin == 0 or out.ints < 1 or out.doubles != doubles:
         raise Fallback("a record the store lacks")
     return origin
@@ -207,8 +323,10 @@ def assemble(sites, Analysis analysis not None):
     cdef work_t W
     cdef record_t *records = NULL
     cdef size_t *which = NULL
-    cdef size_t g, total = 0, e = 0, s, nrecords = 0
-    cdef int code, m
+    cdef size_t *first = NULL
+    cdef double *scratch = NULL
+    cdef size_t g, total = 0, e = 0, s, nrecords = 0, listed = 0, most = 1
+    cdef int code, m, j
     cdef int64_t[::1] rows, cols, numbers, terms
     cdef double[::1] values, weights
     cdef const double[::1] coefficient, dphi, scale, grid_r
@@ -219,6 +337,8 @@ def assemble(sites, Analysis analysis not None):
     grid, n = sites.grid, sites.grid.n
     for g in range(r.ngroups):
         total += r.groups[g].count * r.groups[g].k
+        listed += r.groups[g].nrecords
+        most = max(most, <size_t>(3 * r.groups[g].nsets * r.groups[g].k))
     rows, cols, values = np.empty(total, np.int64), np.empty(total, np.int64), np.empty(total)
     numbers, terms = np.empty(total, np.int64), np.empty(total, np.int64)
     for g in range(r.ngroups):  # the outputs and nodes of the entries, for one call of the coefficient
@@ -246,25 +366,33 @@ def assemble(sites, Analysis analysis not None):
         weights = np.array(np.broadcast_to(grid.h * grid.map.dphi(grid.t) * sites.data(grid.r), (n,)), float)
     scale = np.ascontiguousarray(sites.scale, float)
     grid_r = np.ascontiguousarray(r_nodes)
-    records = <record_t *>calloc(r.ngroups + 1, sizeof(record_t))
-    which = <size_t *>malloc((r.ngroups + 1) * sizeof(size_t))
+    records = <record_t *>calloc(listed + 1, sizeof(record_t))
+    which = <size_t *>malloc((listed + 1) * sizeof(size_t))
+    first = <size_t *>malloc((r.ngroups + 1) * sizeof(size_t))
+    scratch = <double *>malloc(most * sizeof(double))
     try:
-        if records == NULL or which == NULL:
+        if records == NULL or which == NULL or first == NULL or scratch == NULL:
             raise MemoryError
+        listed = 0
+        for g in range(r.ngroups):
+            first[g] = listed
+            listed += r.groups[g].nrecords
         keys, origins = {}, {}
-        for rows_first in (True, False):  # Sites.records: the rows keys, then the weight keys, each once
+        for rows_first in (True, False):  # Sites.records: the keys of the families with rows, then the rest, each once
             for g in range(r.ngroups):
                 group = &r.groups[g]
                 if bool(group.rows) != rows_first:
                     continue
-                key = group.key[:group.key_length]
-                if key not in keys:
-                    code = fetch(store, group, &records[nrecords])
-                    keys[key] = nrecords
-                    nrecords += 1
-                    origins[ORIGINS[code]] = origins.get(ORIGINS[code], 0) + 1
-                which[g] = keys[key]
-        W.r, W.records, W.which, W.h = r, records, which, grid.h
+                for j in range(group.nrecords):
+                    key = group.records[j][:group.record_length[j]]
+                    if key not in keys:
+                        code = fetch(store, group, j, &records[nrecords])
+                        keys[key] = nrecords
+                        nrecords += 1
+                        origins[ORIGINS[code]] = origins.get(ORIGINS[code], 0) + 1
+                    which[first[g] + j] = keys[key]
+        W.r, W.records, W.which, W.first, W.h = r, records, which, first, grid.h
+        W.ell, W.scratch = math.log(grid.h), scratch
         W.coefficient = &coefficient[0] if total else NULL
         W.dphi, W.scale, W.grid_r = &dphi[0], &scale[0], &grid_r[0]
         W.rows = &rows[0] if total else NULL
@@ -280,6 +408,8 @@ def assemble(sites, Analysis analysis not None):
                 record_free(&records[g])
         free(records)
         free(which)
+        free(first)
+        free(scratch)
     out = Assembly()
     out.rows, out.cols, out.values = rows.base, cols.base, values.base
     out.numbers, out.terms = numbers.base, terms.base

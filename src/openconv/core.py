@@ -54,7 +54,6 @@ def reason(  # noqa: PLR0913
             "a data or result form",
         ),
         (lambda: isinstance(kernel, Fitted | Sampled | Bound), "a fitted or sampled kernel"),
-        (lambda: any(p.logs for term in kernel.terms for p in term.factors), "log factors"),
         (lambda: options["order"] == 0, "order 0"),
         (lambda: exact_shift(theta)[0].denominator > DENOMINATOR, "an output shift that does not snap"),
     )

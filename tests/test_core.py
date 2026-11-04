@@ -58,14 +58,6 @@ def OWN():  # noqa: N802
     [
         (K.abel, oc.grids.Log(r0=1e-3, h=0.05, n=40), {}, "planner: Python (a mapped grid)"),
         (K.abel, GRID, {"order": 0}, "planner: Python (order 0)"),
-        pytest.param(
-            K.thin_disc,
-            GRID,
-            {},
-            "planner: Python (log factors)",
-            marks=pytest.mark.filterwarnings("ignore:the accuracy tests of"),
-        ),
-        (logged, GRID, {"order": 2}, "planner: Python (log factors)"),
         (
             K.running_integral,
             U(h=0.05, n=21),
@@ -361,24 +353,57 @@ def test_a_family_whose_nearest_point_is_a_pure_log_reads_wider_rows():
     same_sites(sites)
 
 
-@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
-@pytest.mark.parametrize(
-    ("factors", "why"),
-    [
-        ((oc.power(0.5, at=lambda y: y, logs=6), oc.power(0.5, at=lambda y: y, logs=5)), "MAX_LOGS"),
+LOG_BOUNDS = [
+    ((oc.power(0.5, at=lambda y: y, logs=6), oc.power(0.5, at=lambda y: y, logs=5)), "MAX_LOGS", "add up to 11"),
+    (
         (
-            (
-                oc.power(0.5, at=lambda y: y, logs=10),
-                oc.power(0.5, at=lambda y: y - 80 / 64, logs=10),
-                oc.log(at=lambda y: y - 96 / 64),
-            ),
-            "MAX_LOG_SETS",
+            oc.power(0.5, at=lambda y: y, logs=10),
+            oc.power(0.5, at=lambda y: y - 80 / 64, logs=10),
+            oc.log(at=lambda y: y - 96 / 64),
         ),
-    ],
-)
+        "MAX_LOG_SETS",
+        "take 242 sets",
+    ),
+]
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+@pytest.mark.parametrize(("factors", "why"), [bound[:2] for bound in LOG_BOUNDS])
 def test_the_log_bounds_leave_the_core(factors, why):
     with pytest.raises(Fallback, match=why):
         core.CoreSites(oc.Kernel(oc.Term(1.0, *factors), support="r > y"), GRID, order=6)
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+@pytest.mark.parametrize(("factors", "error"), [(factors, error) for factors, _, error in LOG_BOUNDS])
+def test_the_log_bounds_raise_the_python_errors(factors, error):
+    with pytest.raises(ValueError, match=error):
+        oc.Conv(oc.Kernel(oc.Term(1.0, *factors), support="r > y"), GRID, order=6)
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+@pytest.mark.filterwarnings("ignore:the accuracy tests of")
+@pytest.mark.parametrize(("name", "n"), [(name, n) for name in ("9", "20", "two-below") for n in (60, 500)])
+def test_a_log_kernel_plans_in_the_core(name, n):
+    grid = U(h=1 / 64, n=n, start=0.5 / 64)
+    rule = Sites(LOGS[name](), grid, order=6, theta=0.5).rule()
+    conv = oc.Conv(LOGS[name](), grid, order=6, output_shift=0.5)
+    assert planner(conv) == "planner: core"
+    same_matrix(conv._corrections, rule.corrections)  # noqa: SLF001
+    f = data(n)
+    Reference(rule.points, f).check(conv._backend.apply(f), EPS)  # noqa: SLF001
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+@pytest.mark.filterwarnings("ignore:the accuracy tests of")
+def test_a_store_miss_of_a_log_kernel_hands_the_next_plan_to_the_core(tmp_path, monkeypatch):
+    monkeypatch.setenv("OPENCONV_CACHE_DIR", str(tmp_path))
+    monkeypatch.setattr(stored, "shipped", lambda: None)
+    grid = U(h=1 / 64, n=3)
+    first = oc.Conv(LOGS["log-out"](), grid, order=1, output_shift=0.5)
+    second = oc.Conv(LOGS["log-out"](), grid, order=1, output_shift=0.5)
+    assert (planner(first), planner(second)) == ("planner: Python (a record the store lacks)", "planner: core")
+    same_matrix(second._corrections, first._corrections)  # noqa: SLF001
 
 
 @pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
@@ -433,6 +458,46 @@ SLOW_SINGULAR = [
     for theta in (0.0, 0.5)
     for order, n in [*((k, m) for k in (1, 2, 6, 10, 19) for m in (k + 2, k + 9, 300)), (6, 3000)]
 ]
+LOG_PLANS = [
+    pytest.param(name, order, start, theta, n, id=f"{name}-k{order}-s{start}-t{theta}-n{n}")
+    for name, order, start, theta, n in [
+        *(
+            (name, k, start, theta, n)
+            for name in ("9", "20")
+            for k in (1, 6)
+            for n in (k + 2, 60)
+            for start in (0, 0.5)
+            for theta in (0.0, 0.5)
+        ),
+        *((name, 6, start, theta, 300) for name in ("9", "20") for start, theta in ((0, 0.0), (0.5, 0.5))),
+        *(
+            (name, 1, start, theta, 3)
+            for name in LOGS
+            if name not in {"9", "20"}
+            for start, theta in ((0, 0.0), (0.5, 0.5))
+        ),
+        ("two-below", 6, 0.5, 0.5, 60),
+    ]
+]
+SLOW_LOGS = [
+    pytest.param(name, order, start, theta, n, id=f"{name}-k{order}-s{start}-t{theta}-n{n}", marks=pytest.mark.slow)
+    for name, order, start, theta, n in [
+        *(
+            (name, k, start, theta, n)
+            for name in ("9", "20")
+            for k, n in [*((k, m) for k in (1, 2, 6, 10, 19) for m in (k + 2, k + 9, 300)), (6, 3000)]
+            for start in (0, 0.5)
+            for theta in (0.0, 0.5)
+        ),
+        *(
+            (name, k, start, theta, n)
+            for name in LOGS
+            if name not in {"9", "20"}
+            for k, n in ((2, 60), (6, 60), (6, 300))
+            for start, theta in ((0, 0.0), (0.5, 0.5))
+        ),
+    ]
+]
 EXPECTED_FALLBACKS: dict[str, str] = {
     **{
         f"18-2-k{k}-s0-t{theta}-n{n}": "a range end that carries"
@@ -485,12 +550,22 @@ def agree(core_rule, python):
 
 
 @pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+@pytest.mark.filterwarnings("ignore:the accuracy tests of")
 @pytest.mark.parametrize(
     ("name", "order", "start", "theta", "n"),
-    FAST + FAST_MULTI + LATER_PLANS + FAST_SINGULAR + SLOW + SLOW_MULTI + SLOW_LATER + SLOW_SINGULAR,
+    FAST
+    + FAST_MULTI
+    + LATER_PLANS
+    + FAST_SINGULAR
+    + LOG_PLANS
+    + SLOW
+    + SLOW_MULTI
+    + SLOW_LATER
+    + SLOW_SINGULAR
+    + SLOW_LOGS,
 )
 def test_the_core_plans_agree_with_the_python_plans(name, order, start, theta, n):
-    args = ({**PLANS, **MULTI, **LATER, **SINGULAR}[name](), U(h=1 / 64, n=n, start=start / 64))
+    args = ({**PLANS, **MULTI, **LATER, **SINGULAR, **LOGS}[name](), U(h=1 / 64, n=n, start=start / 64))
     options = {"order": order, "theta": theta}
     python = python_rule(*args, **options)
     if isinstance(python, ValueError):
