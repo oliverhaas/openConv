@@ -160,8 +160,15 @@ cdef int run(work_t *W) noexcept nogil:
 cdef int fetch(Store store, group_t *g, record_t *out) except -1:
     """The record of a group from the store, whose origin code it returns; Fallback on a miss or a record of another
     size."""
-    cdef int origin = store.fetch(g.key, g.key_length, out)
+    cdef int origin
     cdef uint32_t doubles = ROWS * g.k if g.rows else g.k
+    cdef int j
+    for j in range(g.loose):
+        if g.loose_logs[j]:
+            raise Fallback("log factors")
+    if g.nsets > 1:
+        raise Fallback("log factors")
+    origin = store.fetch(g.key, g.key_length, out)
     if origin == 0 or out.ints < 1 or out.doubles != doubles:
         raise Fallback("a record the store lacks")
     return origin

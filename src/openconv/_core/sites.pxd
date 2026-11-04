@@ -3,10 +3,15 @@ from libc.stdint cimport int64_t, uint8_t
 from openconv._core.ratio cimport q_t
 
 
+cdef enum:
+    LOGGED = 8  # the logged factors of a site at most: MAX_LOG_SETS lets it hold 6
+
+
 ctypedef struct far_t:
     q_t alpha
     q_t at  # over the gap
     bint odd
+    int logs
 
 
 ctypedef struct group_t:
@@ -28,6 +33,17 @@ ctypedef struct group_t:
     int loose
     double *loose_alpha
     uint8_t *loose_odd
+    uint8_t *loose_logs
+    int nlogged  # the factors of Problem.logged, their logs, and |at| over the gap of a group with rows
+    int top[LOGGED]
+    double shift[LOGGED]
+    int nsets  # the tuples of tables.powers
+    int nrecords  # one per tuple for a group with rows, else one
+    uint8_t **records  # the record keys, as Sites.records lists them
+    size_t *record_length
+    uint8_t *record_rows
+    double *record_ratio  # gap(q) over the gap of the group's problem, for a rows record
+    int *record_sets  # the sets of a weight record
     int width  # per site: number, output, base, gap, the held points in t, then the loose points in r
     double *values
     size_t count

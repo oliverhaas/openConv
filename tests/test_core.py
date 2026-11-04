@@ -20,7 +20,7 @@ from openconv.backends import fmm
 from openconv.backends.dense import Dense
 from openconv.kernels.terms import inside
 from openconv.trapezoid import Sites
-from openconv.weights import stored
+from openconv.weights import stored, tables
 
 K, U = oc.kernels, oc.grids.Uniform
 GRID = U(h=1 / 64, n=60, start=0.5 / 64)
@@ -159,6 +159,36 @@ SINGULAR = {
         oc.Term(lambda _y, r: np.cos(r)),
     ),
 }
+
+
+def below(d):
+    return lambda y: y - d
+
+
+LOGS = {
+    "9": K.logarithmic,
+    "20": K.thin_disc,
+    "logged": logged,
+    "log2": lambda: oc.Kernel(oc.Term(1.0, oc.power(0.5, at=lambda y: y, logs=2))),
+    "log-pv": lambda: oc.Kernel(oc.Term(1.0, oc.power(-1, at=lambda y: y, odd=True, logs=1))),
+    "log-out": lambda: oc.Kernel(oc.Term(1.0, oc.power(-0.5, at=lambda y: y), oc.log(at=1 / 32))),
+    "two-far": lambda: oc.Kernel(oc.Term(1.0, oc.log(at=lambda y: y), oc.log(at=1 / 32))),
+    "pole-log-out": lambda: oc.Kernel(
+        oc.Term(1.0, oc.power(-0.5, at=lambda y: y), oc.power(-0.5, at=1 / 32, logs=1)),
+    ),
+    "log-below": lambda: oc.Kernel(
+        oc.Term(1.0, oc.power(-0.5, at=lambda y: y), oc.log(at=below(80 / 64))),
+        support="r > y",
+    ),
+    "two-below": lambda: oc.Kernel(
+        oc.Term(1.0, oc.power(-0.5, at=lambda y: y), oc.log(at=below(80 / 64)), oc.power(-0.5, at=below(96 / 64))),
+        support="r > y",
+    ),
+    "own-log-below": lambda: oc.Kernel(
+        oc.Term(1.0, oc.power(-0.5, at=lambda y: y, logs=1), oc.log(at=below(80 / 64))),
+        support="r > y",
+    ),
+}
 THETA = dict.fromkeys((*SINGULAR, *LATER), 0.5)
 FAST_DIFFERENCE = {
     "1": (1, 6, 19),
@@ -200,11 +230,19 @@ FAST_SINGULAR = [
     for theta in (0.0, 0.5)
     for n in (order + 2, 60)
 ]
+FAST_LOGS = [
+    pytest.param(name, order, start, theta, n, id=f"{name}-k{order}-s{start}-t{theta}-n{n}")
+    for name in LOGS
+    for order in (1, 6, 19)
+    for start in (0, 0.5)
+    for theta in (0.0, 0.5)
+    for n in (order + 2, 60)
+]
 
 
 def python_sites(name, order, start, theta, n):
     try:
-        kernel = {**PLANS, **MULTI, **LATER, **SINGULAR}[name]()
+        kernel = {**PLANS, **MULTI, **LATER, **SINGULAR, **LOGS}[name]()
         return Sites(kernel, U(h=1 / 64, n=n, start=start / 64), order=order, theta=theta)
     except ValueError:
         return None
@@ -218,7 +256,11 @@ def groups_of(sites):
 
 
 @pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
-@pytest.mark.parametrize(("name", "order", "start", "theta", "n"), FAST + FAST_MULTI + FAST_LATER + FAST_SINGULAR)
+@pytest.mark.filterwarnings("ignore:the accuracy tests of")
+@pytest.mark.parametrize(
+    ("name", "order", "start", "theta", "n"),
+    FAST + FAST_MULTI + FAST_LATER + FAST_SINGULAR + FAST_LOGS,
+)
 def test_the_core_finds_the_sites_of_the_python_planner(name, order, start, theta, n):
     sites = python_sites(name, order, start, theta, n)
     if sites is None:
@@ -230,12 +272,24 @@ def test_the_core_finds_the_sites_of_the_python_planner(name, order, start, thet
     same_sites(sites)
 
 
+def records_of(group):
+    s = (group.offsets, len(group.offsets))
+    if not group.rows:
+        return [tables.weights_key(group.problem, *s)]
+    return [
+        tables.rows_key(q, *s) if tables.far_points(q) else tables.weights_key(q, *s)
+        for q in map(group.problem.reduced, tables.powers(group.problem))
+    ]
+
+
 def same_sites(sites):
     found = analyse(sites)
     assert len(found) == len(sites.groups)
     for g, (term, canon, offsets, rows, members) in enumerate(groups_of(sites)):
         assert (found.term(g), found.canon(g), found.offsets(g), found.rows(g)) == (term, canon, offsets, rows)
         np.testing.assert_array_equal(np.column_stack(found.members(g)), members)
+    for g, group in enumerate(sites.groups.values()):
+        assert found.records(g) == records_of(group)
     pairs = [(i, j) for i, left in enumerate(sites.left) for j in sorted(left)]
     assert list(zip(*found.left(), strict=True)) == pairs
     np.testing.assert_array_equal(found.plain(), np.array(sites.nodes, float).reshape(-1, 4))
@@ -296,6 +350,34 @@ def test_a_store_miss_of_a_later_problem_hands_the_next_plan_to_the_core(tmp_pat
     second = oc.Conv(kernel(), grid, order=1, output_shift=0.5)
     assert (planner(first), planner(second)) == ("planner: Python (a record the store lacks)", "planner: core")
     same_matrix(second._corrections, first._corrections)  # noqa: SLF001
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+def test_a_family_whose_nearest_point_is_a_pure_log_reads_wider_rows():
+    sites = python_sites("two-below", 6, 0.5, 0.5, 60)
+    reduced = [(q, g) for g in sites.groups.values() if g.rows for q in tables.far_reduced(g.problem)]
+    assert any(tables.gap(q) != tables.gap(g.problem) for q, g in reduced)
+    same_sites(sites)
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+@pytest.mark.parametrize(
+    ("factors", "why"),
+    [
+        ((oc.power(0.5, at=lambda y: y, logs=6), oc.power(0.5, at=lambda y: y, logs=5)), "MAX_LOGS"),
+        (
+            (
+                oc.power(0.5, at=lambda y: y, logs=10),
+                oc.power(0.5, at=lambda y: y - 80 / 64, logs=10),
+                oc.log(at=lambda y: y - 96 / 64),
+            ),
+            "MAX_LOG_SETS",
+        ),
+    ],
+)
+def test_the_log_bounds_leave_the_core(factors, why):
+    with pytest.raises(Fallback, match=why):
+        core.CoreSites(oc.Kernel(oc.Term(1.0, *factors), support="r > y"), GRID, order=6)
 
 
 @pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")

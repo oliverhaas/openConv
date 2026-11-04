@@ -33,7 +33,7 @@ from openconv._core.store cimport Store, record_free, record_t
 
 from openconv.trapezoid import CARRY, DENOMINATOR, LEAVE
 from openconv.weights import stored
-from openconv.weights.problem import FORMAT, RULE
+from openconv.weights.problem import FORMAT, MAX_LOG_SETS, MAX_LOGS, RULE
 from openconv.weights.tables import FIRST_ROW_GAP
 
 MAX_CORE_SITES = 2**26  # sites of a plan: their numbers, outputs, nodes and points take 8 bytes each
@@ -45,6 +45,8 @@ cdef size_t C_MAX_GROUPS = MAX_CORE_GROUPS
 cdef int C_CARRY = CARRY
 cdef int64_t C_DENOMINATOR = DENOMINATOR
 cdef int64_t C_FIRST_ROW_GAP = FIRST_ROW_GAP
+cdef int C_MAX_LOGS = MAX_LOGS
+cdef int64_t C_MAX_LOG_SETS = MAX_LOG_SETS
 cdef double C_LEAVE[32]
 cdef int C_ORDERS = len(LEAVE)
 for _j, _c in enumerate(LEAVE[:32]):
@@ -73,16 +75,18 @@ cdef enum:
     LATER = 3
 
 
-ctypedef struct fac_t:  # |xi - at|^alpha sign(xi - at)^odd, without logs and lifts
+ctypedef struct fac_t:  # |xi - at|^alpha (log|xi - at|)^logs sign(xi - at)^odd, without lifts
     q_t alpha
     q_t at
     bint odd
+    int logs
 
 
 ctypedef struct place_t:  # trapezoid.Place on the axis: loc is the located power of its first factor, -1 at a range end
     q_t x
     q_t alpha
     bint odd
+    int logs
     int rank
     int loc
 
@@ -109,12 +113,14 @@ ctypedef struct held_t:
     double tau
     q_t x  # the held place
     bint plain  # its factor is trivial
+    int logs
 
 
 ctypedef struct loose_t:
     double alpha
     bint odd
     double sigma
+    int logs
 
 
 ctypedef struct site_t:  # a site of the output in planning, with its problem
@@ -182,6 +188,7 @@ ctypedef struct plan_t:
     int *decl_loc
     q_t *decl_alpha
     uint8_t *decl_odd
+    int *decl_logs
     q_t *pos  # per located power at the output in planning
     q_t *known
     int nknown
@@ -249,6 +256,7 @@ ctypedef struct plan_t:
     site_t *mfound
     size_t cmfound
     buf_t far  # the far points of the site in keep(), which its spacing and rows keys share
+    buf_t record  # a record key of a group in records()
 
 
 cdef int no_memory() except -1 with gil:
@@ -304,23 +312,31 @@ cdef inline int first_side(int on) noexcept nogil:
 
 
 cdef inline bint ftrivial(fac_t f) noexcept nogil:
-    return f.alpha.n == 0 and not f.odd
+    return f.alpha.n == 0 and not f.odd and f.logs == 0
 
 
 cdef inline bint trivial(place_t q) noexcept nogil:
-    return q.alpha.n == 0 and not q.odd
+    return q.alpha.n == 0 and not q.odd and q.logs == 0
 
 
 cdef inline bint linear(place_t q) noexcept nogil:
-    return q.alpha.n == 1 and q.alpha.d == 1
+    return q.alpha.n == 1 and q.alpha.d == 1 and q.logs == 0
 
 
 cdef inline bint bends(place_t q) noexcept nogil:
-    return q.alpha.d == 1 and q.alpha.n > 0
+    return q.alpha.d == 1 and q.alpha.n > 0 and q.logs == 0
 
 
 cdef inline bint singular(place_t q) noexcept nogil:
-    return q.alpha.n < 0 or (q.alpha.n == 0 and q.odd)
+    return q.alpha.n < 0 or (q.alpha.n == 0 and (q.odd or q.logs > 0))
+
+
+cdef inline int add_logs(int *logs, int more) except -1 nogil:
+    """Logs that add at one point, at most MAX_LOGS as Factor takes them."""
+    logs[0] += more
+    if logs[0] > C_MAX_LOGS:
+        fail(b"logs past MAX_LOGS")
+    return 0
 
 
 cdef inline bint converges(q_t alpha, bint odd, int on) noexcept nogil:
@@ -547,11 +563,12 @@ cdef int grouped(plan_t *P, int t) except -1 nogil:
             if g == P.ngroups or qeq(P.pl[g].x, x):
                 break
         if g == P.ngroups:
-            P.pl[g] = place_t(x, q_of(0, 1), False, KERNEL, P.decl_loc[d])
+            P.pl[g] = place_t(x, q_of(0, 1), False, 0, KERNEL, P.decl_loc[d])
             P.ngroups += 1
         P.pl[g].alpha = q_add(P.pl[g].alpha, P.decl_alpha[d])
         good(P.pl[g].alpha)
         P.pl[g].odd = P.pl[g].odd != P.decl_odd[d]
+        add_logs(&P.pl[g].logs, P.decl_logs[d])
     for g in range(P.ngroups):
         P.pl[g].alpha = q_tied(P.pl[g].alpha)
         P.pl[g].rank = END if trivial(P.pl[g]) else KINK if bends(P.pl[g]) else KERNEL
@@ -661,7 +678,7 @@ cdef int correct(plan_t *P, Py_ssize_t i) except -1 nogil:
             if qeq(P.pl[g].x, ends[e]):
                 seen = True
         if not seen:
-            P.pl[P.npl] = place_t(ends[e], q_of(0, 1), False, END, -1)
+            P.pl[P.npl] = place_t(ends[e], q_of(0, 1), False, 0, END, -1)
             P.inner[P.ninner] = P.npl
             P.ninner += 1
             P.npl += 1
@@ -709,6 +726,7 @@ cdef bint left_by_end(plan_t *P, place_t end, place_t q) noexcept nogil:
         (q.rank == KERNEL or q.rank == DATA)
         and q_cmp(q.alpha, q_of(-1, 1)) >= 0
         and q_cmp(q.alpha, q_of(1, 2)) <= 0
+        and q.logs <= 2
     )
     return leavable and P.reach.d != 0 and q_cmp(qabs(q_sub(q.x, end.x)), P.reach) >= 0
 
@@ -903,6 +921,7 @@ cdef int merge(plan_t *P, size_t count, size_t *start) except -1 nogil:
             P.fgrp[g].alpha = q_tied(q_add(P.fgrp[g].alpha, f.alpha))
             good(P.fgrp[g].alpha)
             P.fgrp[g].odd = P.fgrp[g].odd != f.odd
+            add_logs(&P.fgrp[g].logs, f.logs)
     for j in range(1, ngrp):
         f = P.fgrp[j]
         g = j
@@ -918,12 +937,38 @@ cdef int merge(plan_t *P, size_t count, size_t *start) except -1 nogil:
     return kept
 
 
+cdef int64_t logged(plan_t *P, site_t *s, fac_t *out, int *count) except -1 nogil:
+    """Problem.logged of the site into out, and check_sets: the product of their logs + 1, at most MAX_LOG_SETS."""
+    cdef int64_t sets = 1
+    cdef size_t j, n
+    cdef fac_t f
+    count[0] = 0
+    n = s.nproduct if s.kind == BOUNDARY else 1 + s.nearlier + s.noutside
+    for j in range(n):
+        if s.kind == BOUNDARY:
+            f = P.facs[s.product + j]
+        elif j == 0:
+            f = s.own
+        elif j <= s.nearlier:
+            f = P.earls[s.earlier + j - 1].factor
+        else:
+            f = P.facs[s.outside + j - 1 - s.nearlier]
+        if f.logs == 0:
+            continue
+        sets *= f.logs + 1
+        if sets > C_MAX_LOG_SETS or count[0] == LOGGED:
+            fail(b"sets past MAX_LOG_SETS")
+        out[count[0]] = f
+        count[0] += 1
+    return sets
+
+
 cdef inline fac_t moved(place_t q, q_t x, bint cut) noexcept nogil:
     """The factor of q in steps from x; a cut kink keeps only its data factors, none in the slice."""
     cdef q_t at = q_sub(q.x, x)
     if cut:
-        return fac_t(q_of(0, 1), at, False)
-    return fac_t(q.alpha, at, q.odd)
+        return fac_t(q_of(0, 1), at, False, 0)
+    return fac_t(q.alpha, at, q.odd, q.logs)
 
 
 cdef int build(plan_t *P, Py_ssize_t i, int p, int on, int nearl, int nheld, int nloose, int64_t base) except -1 nogil:
@@ -936,6 +981,8 @@ cdef int build(plan_t *P, Py_ssize_t i, int p, int on, int nearl, int nheld, int
     cdef earl_t *a
     cdef span_t r
     cdef q_t minus
+    cdef fac_t lg[LOGGED]
+    cdef int nlg
     memset(&s, 0, sizeof(site_t))
     s.term, s.place, s.base, s.on = P.t, p, base, on
     reserve(<void **>&P.offs, &P.coffs, P.noffs + P.k, sizeof(int64_t))
@@ -967,7 +1014,7 @@ cdef int build(plan_t *P, Py_ssize_t i, int p, int on, int nearl, int nheld, int
         P.fsrc[m] = moved(P.pl[P.held[m]], place.x, False)
         good(P.fsrc[m].at)
     count = merge(P, nheld, &start)
-    own = fac_t(place.alpha, q_of(0, 1), place.odd)
+    own = fac_t(place.alpha, q_of(0, 1), place.odd, place.logs)
     c = 0
     for j in range(count):  # a factor at the site goes into its own
         f = P.facs[start + j]
@@ -975,6 +1022,7 @@ cdef int build(plan_t *P, Py_ssize_t i, int p, int on, int nearl, int nheld, int
             own.alpha = q_tied(q_add(own.alpha, f.alpha))
             good(own.alpha)
             own.odd = own.odd != f.odd
+            add_logs(&own.logs, f.logs)
         else:
             P.facs[start + c] = f
             c += 1
@@ -987,6 +1035,7 @@ cdef int build(plan_t *P, Py_ssize_t i, int p, int on, int nearl, int nheld, int
             f.alpha = q_tied(q_add(f.alpha, a.factor.alpha))
             good(f.alpha)
             f.odd = f.odd != a.factor.odd
+            add_logs(&f.logs, a.factor.logs)
     if not converges(f.alpha, f.odd, on):
         fail(b"a plan the Python planner rejects")
     r = summed(on)  # check_positions
@@ -1020,6 +1069,7 @@ cdef int build(plan_t *P, Py_ssize_t i, int p, int on, int nearl, int nheld, int
     for j in range(s.noutside):
         P.fsrc[nearl + j] = P.facs[s.outside + j]
     s.nproduct = merge(P, nearl + s.noutside, &s.product)
+    logged(P, &s, lg, &nlg)  # check_sets
     reserve(<void **>&P.helds, &P.chelds, P.nhelds + 1 + nearl + nheld, sizeof(held_t))
     s.held = P.nhelds
     for m in range(1 + nearl + nheld):  # the held places: the site, the earlier ones and the outside ones
@@ -1027,7 +1077,7 @@ cdef int build(plan_t *P, Py_ssize_t i, int p, int on, int nearl, int nheld, int
         q = P.pl[c]
         f = moved(q, place.x, m and m <= nearl and P.cut[c])
         P.helds[P.nhelds] = held_t(
-            f.alpha, P.tau[q.loc * P.n + i] if q.loc >= 0 else P.t0 + q_to_double(q.x) * P.h, q.x, trivial(q)
+            f.alpha, P.tau[q.loc * P.n + i] if q.loc >= 0 else P.t0 + q_to_double(q.x) * P.h, q.x, trivial(q), f.logs
         )
         P.nhelds += 1
     s.nheld = 1 + nearl + nheld
@@ -1037,7 +1087,9 @@ cdef int build(plan_t *P, Py_ssize_t i, int p, int on, int nearl, int nheld, int
         q = P.pl[P.loose[m]]
         if trivial(q):
             continue
-        P.looses[P.nlooses] = loose_t(q_to_double(q.alpha), q.odd, P.sigma[q.loc * P.n + i] if q.loc >= 0 else 0.0)
+        P.looses[P.nlooses] = loose_t(
+            q_to_double(q.alpha), q.odd, P.sigma[q.loc * P.n + i] if q.loc >= 0 else 0.0, q.logs
+        )
         P.nlooses += 1
     s.nloose = P.nlooses - s.loose
     reserve(<void **>&P.found, &P.cfound, P.nfound + 1, sizeof(site_t))
@@ -1191,7 +1243,7 @@ cdef bint holds_all(plan_t *P, earl_t *e, site_t *s) noexcept nogil:
             if m == s.noutside:
                 return False
             g = P.facs[s.outside + m]
-            if qeq(f.alpha, g.alpha) and qeq(f.at, g.at) and f.odd == g.odd:
+            if qeq(f.alpha, g.alpha) and qeq(f.at, g.at) and f.odd == g.odd and f.logs == g.logs:
                 break
     return True
 
@@ -1260,7 +1312,7 @@ cdef bint agrees(plan_t *P, site_t *a, site_t *b) except -1 nogil:
             return False
     for j in range(a.nheld):
         x, y = &P.helds[a.held + j], &P.helds[b.held + j]
-        if not qeq(x.x, y.x) or x.plain != y.plain or not qeq(x.alpha, y.alpha):
+        if not qeq(x.x, y.x) or x.plain != y.plain or not qeq(x.alpha, y.alpha) or x.logs != y.logs:
             return False
     write_canon(P, a, &P.canon)
     write_canon(P, b, &P.other)
@@ -1335,7 +1387,7 @@ cdef int write_factor(buf_t *b, fac_t f) except -1 nogil:
     buf_tuple(b, 4)
     buf_ratio(b, f.alpha)
     buf_ratio(b, f.at)
-    buf_int(b, 0)
+    buf_int(b, f.logs)
     buf_bool(b, f.odd)
     return 0
 
@@ -1375,13 +1427,13 @@ cdef int write_offsets(plan_t *P, buf_t *b, site_t *s) except -1 nogil:
     return 0
 
 
-cdef int write_far(plan_t *P, buf_t *b, size_t start, size_t count, q_t shape) except -1 nogil:
+cdef int write_far(buf_t *b, const fac_t *far, size_t count, q_t shape) except -1 nogil:
     """The far points over the gap, as spacing_key and rows_key write them."""
     cdef size_t j
     cdef fac_t f
     buf_tuple(b, count)
     for j in range(count):
-        f = P.facs[start + j]
+        f = far[j]
         f.at = q_mul(f.at, q_of(shape.d, shape.n))
         good(f.at)
         write_factor(b, f)
@@ -1427,11 +1479,93 @@ cdef uint8_t *copied(const uint8_t *data, size_t length) except NULL nogil:
     return out
 
 
+cdef int list_records(plan_t *P, site_t *s, group_t *g, size_t far, size_t nfar, q_t shape) except -1 nogil:
+    """Sites.records of a group: per tuple of tables.powers, the rows_key of its reduced problem, else its weights_key."""
+    cdef int p[LOGGED]
+    cdef int c, m, r
+    cdef size_t j, kept
+    cdef fac_t own, f
+    cdef q_t near
+    g.nrecords = g.nsets if g.rows else 1
+    g.records = <uint8_t **>calloc(g.nrecords, sizeof(uint8_t *))
+    g.record_length = <size_t *>malloc(g.nrecords * sizeof(size_t))
+    g.record_rows = <uint8_t *>malloc(g.nrecords)
+    g.record_ratio = <double *>malloc(g.nrecords * sizeof(double))
+    g.record_sets = <int *>malloc(g.nrecords * sizeof(int))
+    if g.records == NULL or g.record_length == NULL or g.record_rows == NULL:
+        no_memory()
+    if g.record_ratio == NULL or g.record_sets == NULL:
+        no_memory()
+    if not g.rows:
+        g.records[0], g.record_length[0] = copied(P.key.data, P.key.used), P.key.used
+        g.record_rows[0], g.record_ratio[0], g.record_sets[0] = 0, 0.0, g.nsets
+        return 0
+    reserve(<void **>&P.fsrc, &P.cfsrc, nfar + 1, sizeof(fac_t))
+    memset(p, 0, sizeof(p))
+    for r in range(g.nrecords):
+        own, c, kept = s.own, 0, 0  # put_logs of the tuple p, in the order of Problem.logged
+        if own.logs:
+            own.logs = p[c]
+            c += 1
+        for j in range(nfar):
+            f = P.facs[far + j]
+            if f.logs:
+                f.logs = p[c]
+                c += 1
+            if not ftrivial(f):
+                P.fsrc[kept] = f
+                kept += 1
+        P.record.used = 0
+        if kept:
+            near = qabs(P.fsrc[0].at)
+            for j in range(1, kept):
+                if q_cmp(qabs(P.fsrc[j].at), near) < 0:
+                    near = qabs(P.fsrc[j].at)
+            write_head(&P.record, b"rows", 10)
+            write_str(&P.record, KINDS[s.kind])
+            write_factor(&P.record, own)
+            buf_ratio(&P.record, s.theta)
+            write_sides(&P.record, s.on)
+            write_far(&P.record, P.fsrc, kept, near)
+            near = q_mul(near, q_of(shape.d, shape.n))
+            good(near)
+            g.record_ratio[r], g.record_sets[r] = q_to_double(near), 1
+        else:  # a near reduced problem: a grid end with an empty product, or a universal one
+            write_head(&P.record, b"weights", 6)
+            if s.kind == BOUNDARY:
+                buf_tuple(&P.record, 4)
+                write_str(&P.record, KINDS[BOUNDARY])
+            else:
+                buf_tuple(&P.record, 6)
+                write_str(&P.record, KINDS[UNIVERSAL])
+                write_factor(&P.record, own)
+            buf_ratio(&P.record, s.theta)
+            write_sides(&P.record, s.on)
+            buf_tuple(&P.record, 0)
+            if s.kind != BOUNDARY:
+                buf_tuple(&P.record, 0)
+            g.record_ratio[r], g.record_sets[r] = 0.0, own.logs + 1
+        write_offsets(P, &P.record, s)
+        buf_int(&P.record, P.k)
+        g.record_rows[r] = kept != 0
+        g.records[r], g.record_length[r] = copied(P.record.data, P.record.used), P.record.used
+        m = g.nlogged - 1  # the next tuple, the last index fastest
+        while m >= 0:
+            p[m] += 1
+            if p[m] <= g.top[m]:
+                break
+            p[m] = 0
+            m -= 1
+    return 0
+
+
 cdef int new_group(plan_t *P, site_t *s, bint rows, size_t far, size_t nfar, q_t shape) except -1 nogil:
     """A group whose first site is s, as Group.__init__ makes it."""
     cdef group_t *g
     cdef size_t j
     cdef int m, held = 0
+    cdef fac_t lg[LOGGED]
+    cdef q_t at
     reserve(<void **>&P.r.groups, &P.r.cgroups, P.r.ngroups + 1, sizeof(group_t))
     g = &P.r.groups[P.r.ngroups]
     memset(g, 0, sizeof(group_t))
@@ -1456,7 +1590,10 @@ cdef int new_group(plan_t *P, site_t *s, bint rows, size_t far, size_t nfar, q_t
             no_memory()
         for j in range(nfar):
             g.far_factors[j] = far_t(
-                P.facs[far + j].alpha, q_mul(P.facs[far + j].at, q_of(shape.d, shape.n)), P.facs[far + j].odd
+                P.facs[far + j].alpha,
+                q_mul(P.facs[far + j].at, q_of(shape.d, shape.n)),
+                P.facs[far + j].odd,
+                P.facs[far + j].logs,
             )
     g.p = 0.0
     for j in range(s.nheld):
@@ -1467,7 +1604,8 @@ cdef int new_group(plan_t *P, site_t *s, bint rows, size_t far, size_t nfar, q_t
     g.loose = s.nloose
     g.loose_alpha = <double *>malloc(s.nloose * sizeof(double) + 1)
     g.loose_odd = <uint8_t *>malloc(s.nloose + 1)
-    if g.held_alpha == NULL or g.loose_alpha == NULL or g.loose_odd == NULL:
+    g.loose_logs = <uint8_t *>malloc(s.nloose + 1)
+    if g.held_alpha == NULL or g.loose_alpha == NULL or g.loose_odd == NULL or g.loose_logs == NULL:
         no_memory()
     m = 0
     for j in range(s.nheld):
@@ -1477,7 +1615,16 @@ cdef int new_group(plan_t *P, site_t *s, bint rows, size_t far, size_t nfar, q_t
     for j in range(s.nloose):
         g.loose_alpha[j] = P.looses[s.loose + j].alpha
         g.loose_odd[j] = P.looses[s.loose + j].odd
+        g.loose_logs[j] = P.looses[s.loose + j].logs
     g.width = 4 + held + s.nloose
+    g.nsets = logged(P, s, lg, &g.nlogged)
+    for m in range(g.nlogged):
+        g.top[m] = lg[m].logs
+        if rows and lg[m].at.n != 0:
+            at = qabs(q_mul(lg[m].at, q_of(shape.d, shape.n)))
+            good(at)
+            g.shift[m] = q_to_double(at)
+    list_records(P, s, g, far, nfar, shape)
     return 0
 
 
@@ -1559,7 +1706,7 @@ cdef int keep(plan_t *P, Py_ssize_t i) except -1 nogil:
                     shape = qabs(P.facs[far + j].at)
             if q_cmp(shape, q_of(C_FIRST_ROW_GAP, 1)) >= 0:  # c >= 1: a nearer gap has no rows whatever c is
                 P.far.used = 0
-                write_far(P, &P.far, far, nfar, shape)
+                write_far(&P.far, &P.facs[far], nfar, shape)
                 c = spacing(P)
                 rows = q_cmp(shape, q_of(C_FIRST_ROW_GAP * c, 1)) >= 0
         P.key.used = 0
@@ -1594,6 +1741,7 @@ cdef int keep(plan_t *P, Py_ssize_t i) except -1 nogil:
             memcpy(&bits, &P.looses[s.loose + j].alpha, 8)
             buf_int(&P.ident, <int64_t>bits)
             buf_bool(&P.ident, P.looses[s.loose + j].odd)
+            buf_int(&P.ident, P.looses[s.loose + j].logs)
         e = table_get(&P.groups, P.ident.data, P.ident.used, &hash, &slot)
         if e < 0:
             if P.r.ngroups >= C_MAX_GROUPS:
@@ -1622,6 +1770,7 @@ cdef int keep(plan_t *P, Py_ssize_t i) except -1 nogil:
 
 cdef void free_result(result_t *r) noexcept nogil:
     cdef size_t g
+    cdef int j
     for g in range(r.ngroups):
         free(r.groups[g].offsets)
         free(r.groups[g].canon)
@@ -1630,6 +1779,15 @@ cdef void free_result(result_t *r) noexcept nogil:
         free(r.groups[g].held_alpha)
         free(r.groups[g].loose_alpha)
         free(r.groups[g].loose_odd)
+        free(r.groups[g].loose_logs)
+        if r.groups[g].records != NULL:
+            for j in range(r.groups[g].nrecords):
+                free(r.groups[g].records[j])
+        free(r.groups[g].records)
+        free(r.groups[g].record_length)
+        free(r.groups[g].record_rows)
+        free(r.groups[g].record_ratio)
+        free(r.groups[g].record_sets)
         free(r.groups[g].values)
     free(r.groups)
     free(r.left)
@@ -1648,6 +1806,7 @@ cdef void free_plan(plan_t *P) noexcept nogil:
     free(P.decl_loc)
     free(P.decl_alpha)
     free(P.decl_odd)
+    free(P.decl_logs)
     free(P.pos)
     free(P.known)
     free(P.pl)
@@ -1688,6 +1847,7 @@ cdef void free_plan(plan_t *P) noexcept nogil:
     buf_free(&P.ident)
     buf_free(&P.spacing)
     buf_free(&P.far)
+    buf_free(&P.record)
 
 
 cdef int run(plan_t *P) except -1 nogil:
@@ -1732,6 +1892,15 @@ cdef class Analysis:
 
     def rows(self, Py_ssize_t g):
         return bool(group_at(self, g).rows)
+
+    def records(self, Py_ssize_t g):
+        """The keys of the records that the group's weights take, as Sites.records lists them."""
+        cdef group_t *group = group_at(self, g)
+        cdef int r
+        out = []
+        for r in range(group.nrecords):
+            out.append(PyBytes_FromStringAndSize(<char *>group.records[r], group.record_length[r]))
+        return out
 
     def weight_class(self, Py_ssize_t g):
         return CLASSES[group_at(self, g).weight_class]
@@ -1791,8 +1960,6 @@ def analyse(sites):
         raise Fallback(why)
     declared = [f for term in sites.declared for f in term]
     located = list(sites.located)
-    if any(p.logs for p, _ in declared):
-        raise Fallback("log factors")
     if len(located) > MAX_CORE_POINTS or len(declared) > MAX_CORE_POINTS:
         raise Fallback("a kernel past MAX_CORE_POINTS points")
     arrays = [sites.located[p] for p in located]
@@ -1839,6 +2006,7 @@ def analyse(sites):
         P.decl_loc = <int *>malloc(P.ndecl * sizeof(int) + 1)
         P.decl_alpha = <q_t *>malloc(P.ndecl * sizeof(q_t) + 1)
         P.decl_odd = <uint8_t *>malloc(P.ndecl + 1)
+        P.decl_logs = <int *>malloc(P.ndecl * sizeof(int) + 1)
         P.pos = <q_t *>malloc(P.nloc * sizeof(q_t) + 1)
         P.known = <q_t *>malloc((P.nloc + 1) * sizeof(q_t))
         P.pl = <place_t *>malloc(size * sizeof(place_t))
@@ -1858,7 +2026,9 @@ def analyse(sites):
         P.bad = <int64_t *>malloc(3 * size * sizeof(int64_t))
         P.nodes, P.snap = <int64_t *>malloc(P.k * sizeof(int64_t)), <int64_t *>malloc(P.k * sizeof(int64_t))
         P.done = <done_t *>malloc(size * sizeof(done_t))
-        if P.decl_loc == NULL or P.decl_alpha == NULL or P.decl_odd == NULL or P.pos == NULL or P.known == NULL:
+        if P.decl_loc == NULL or P.decl_alpha == NULL or P.decl_odd == NULL or P.decl_logs == NULL:
+            raise MemoryError
+        if P.pos == NULL or P.known == NULL:
             raise MemoryError
         if P.pl == NULL or P.left == NULL or P.inner == NULL or P.outer == NULL or P.ordered == NULL:
             raise MemoryError
@@ -1875,6 +2045,7 @@ def analyse(sites):
             if alpha.d == 0:
                 raise Fallback("a number past int64")
             P.decl_loc[d], P.decl_alpha[d], P.decl_odd[d] = index[power], alpha, bool(power.odd)
+            P.decl_logs[d] = power.logs
         with nogil:
             run(&P)
     finally:
