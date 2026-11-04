@@ -1,7 +1,7 @@
 # cython: boundscheck=False, wraparound=False, initializedcheck=False, cdivision=True
 """The kernel of a plan of the slice in C (core design of 2026-11-01, Section 6.4): its terms on blocks of pairs."""
 
-from libc.math cimport fabs, frexp, ldexp, pow, sqrt
+from libc.math cimport fabs, frexp, ldexp, log, pow, sqrt
 from libc.stdlib cimport calloc, free
 from libc.string cimport memcpy, memset
 
@@ -47,9 +47,14 @@ cdef inline double magnitude(const factor_t *f, double size) noexcept nogil:
 
 cdef inline double factor(const factor_t *f, double d) noexcept nogil:
     """Power.of at r - sigma = d."""
+    cdef double out = magnitude(f, fabs(d))
     if f.odd:
-        return magnitude(f, fabs(d)) * sign(d)
-    return magnitude(f, fabs(d))
+        out = out * sign(d)
+    if f.logs:
+        out = out * npow(log(fabs(d)), f.logs)
+        if f.alpha > 0 and fabs(d) == 0:
+            out = 0.0
+    return out
 
 
 cdef inline double cormack(int m, double s, double t) noexcept nogil:
@@ -87,7 +92,7 @@ cdef void multiply(const factor_t *f, double point, Py_ssize_t n, const double *
     low takes a select, not a branch, so that GCC vectorizes the loops of sqrt and 1 / sqrt."""
     cdef Py_ssize_t j
     cdef double x
-    if f.odd or f.kind == POW:
+    if f.odd or f.logs or f.kind == POW:
         for j in range(n):
             x = row[j] * factor(f, t[j] - point)
             row[j] = x
@@ -309,6 +314,7 @@ def describe(sites):
             alpha = float(power.alpha)
             K.factors[f].alpha, K.factors[f].a, K.factors[f].b = alpha, a, b
             K.factors[f].kind, K.factors[f].odd = KINDS.get(alpha, POW), bool(power.odd)
+            K.factors[f].logs = power.logs
             if not polynomial(power):
                 curves.setdefault((a, b))
     found = list(curves) + [(1.0, 0.0)] * any(out.K[k].support != ALL for k in range(out.nterms))

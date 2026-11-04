@@ -1,3 +1,6 @@
+from libc.math cimport pow
+
+
 cdef enum:
     MAX_TERM_FACTORS = 16  # kernels.terms.MAX_FACTORS
     MAX_CURVES = 64  # the curves of every term, and the diagonal where a support ends at y
@@ -27,6 +30,7 @@ ctypedef struct factor_t:
     double b
     int kind
     bint odd
+    int logs
 
 
 ctypedef struct kern_t:  # one term
@@ -42,6 +46,17 @@ ctypedef struct curves_t:  # the points where the kernel is not smooth in t, as 
     int count
     double a[MAX_CURVES]
     double b[MAX_CURVES]
+
+
+cdef inline double npow(double x, int k) noexcept nogil:
+    """x^k as NumPy takes an array to an integer power: 1, x, x * x, else pow."""
+    if k == 0:
+        return 1.0
+    if k == 1:
+        return x
+    if k == 2:
+        return x * x
+    return pow(x, k)
 
 
 cdef void kern_outer(

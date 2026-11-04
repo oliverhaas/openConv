@@ -189,7 +189,8 @@ LOGS = {
         support="r > y",
     ),
 }
-THETA = dict.fromkeys((*SINGULAR, *LATER), 0.5)
+THETA = {**dict.fromkeys((*SINGULAR, *LATER, *LOGS), 0.5), "pole-log-out": 0.0}
+LOG_POINTS = ("9", "20", "logged", "two-below", "log-out")
 FAST_DIFFERENCE = {
     "1": (1, 6, 19),
     "5": (1, 6, 19),
@@ -697,7 +698,7 @@ def core_points(name, n=60, start=0.5):
 
 def python_points(name, n=60, start=0.5):
     try:
-        kernel = {**MULTI, **SINGULAR, **LATER}[name]()
+        kernel = {**MULTI, **SINGULAR, **LATER, **LOGS}[name]()
         sites = Sites(kernel, U(h=1 / 64, n=n, start=start / 64), order=6, theta=THETA.get(name, 0.0))
         return sites, sites.rule()
     except ValueError:
@@ -823,10 +824,10 @@ def test_the_core_fmm_meets_criterion_4(name, n, start):
 
 
 @pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
-@pytest.mark.parametrize("name", {**MULTI, **SINGULAR, **LATER})
+@pytest.mark.parametrize("name", {**MULTI, **SINGULAR, **LATER, **LOGS})
 def test_the_core_kernel_of_several_terms_agrees_with_numpy(name):
     grid = U(h=1 / 64, n=60) if name == "pv+jump" else GRID
-    sites = Sites({**MULTI, **SINGULAR, **LATER}[name](), grid, order=6, theta=THETA.get(name, 0.0))
+    sites = Sites({**MULTI, **SINGULAR, **LATER, **LOGS}[name](), grid, order=6, theta=THETA.get(name, 0.0))
     rng = np.random.default_rng(1)
     s, t = rng.uniform(0.01, 1.5, (40, 7)), rng.uniform(0.01, 1.5, (40, 9))
     s = np.concatenate([s, np.tile(GRID.t[:7], (5, 1))])
@@ -849,7 +850,7 @@ def test_the_core_kernel_of_several_terms_agrees_with_numpy(name):
 
 
 @pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
-@pytest.mark.parametrize("name", {**MULTI, **SINGULAR})
+@pytest.mark.parametrize("name", [*MULTI, *SINGULAR, *LOG_POINTS])
 def test_the_core_dense_matrix_of_several_terms_agrees_with_the_python_one(name):
     sites, rule = python_points(name)
     got, want = core.CoreDense(describe(sites), rule.points).matrix, Dense(rule.points).matrix
@@ -858,7 +859,7 @@ def test_the_core_dense_matrix_of_several_terms_agrees_with_the_python_one(name)
 
 
 @pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
-@pytest.mark.parametrize("name", {**MULTI, **SINGULAR})
+@pytest.mark.parametrize("name", [*MULTI, *SINGULAR, *LOG_POINTS])
 @pytest.mark.parametrize(("n", "start"), [(8, 0.5), (300, 0), (300, 0.5)])
 def test_the_core_fmm_takes_the_pairs_of_a_kernel_of_several_terms(name, n, start):
     sites, rule = python_points(name, n, start)
@@ -870,7 +871,7 @@ def test_the_core_fmm_takes_the_pairs_of_a_kernel_of_several_terms(name, n, star
 
 
 @pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
-@pytest.mark.parametrize("name", {**MULTI, **SINGULAR})
+@pytest.mark.parametrize("name", [*MULTI, *SINGULAR, *LOG_POINTS])
 @pytest.mark.parametrize(("n", "start"), [(8, 0.5), (21, 0), (300, 0), (300, 0.5)])
 def test_the_core_fmm_meets_criterion_4_on_a_kernel_of_several_terms(name, n, start):
     sites, rule = python_points(name, n, start)
