@@ -52,8 +52,8 @@ for _j, _c in enumerate(LEAVE[:32]):
 cdef bytes RULE_BYTES = RULE.encode()
 cdef const char *C_RULE = RULE_BYTES
 cdef int64_t C_FORMAT = FORMAT
-cdef const char *KINDS[3]
-KINDS[:] = [b"universal", b"outside", b"boundary"]
+cdef const char *KINDS[4]
+KINDS[:] = [b"universal", b"outside", b"boundary", b"later"]
 CLASSES = ("table in n", "universal", "per site")
 
 cdef enum:
@@ -70,6 +70,7 @@ cdef enum:
     UNIVERSAL = 0  # the kinds of Problem
     OUTSIDE = 1
     BOUNDARY = 2
+    LATER = 3
 
 
 ctypedef struct fac_t:  # |xi - at|^alpha sign(xi - at)^odd, without logs and lifts
@@ -94,12 +95,13 @@ ctypedef struct done_t:  # a site that layout() found: its place, sides, site in
     size_t nheld
 
 
-ctypedef struct earl_t:  # an Earlier of a site: its place, factor in steps from the site, sides and merged outside
+ctypedef struct earl_t:  # an Earlier of a site: its place, factor in steps from the site, sides, stencil and outside
     int place
     fac_t factor
     int on
     size_t outside
     size_t noutside
+    size_t offsets
 
 
 ctypedef struct held_t:
@@ -956,7 +958,9 @@ cdef int build(plan_t *P, Py_ssize_t i, int p, int on, int nearl, int nheld, int
         for j in range(count):
             P.fsrc[j] = moved(P.pl[P.idx[P.done[P.earl[e]].held + j]], place.x, False)
         count = merge(P, count, &start)
-        P.earls[P.nearls] = earl_t(P.done[P.earl[e]].place, f, P.done[P.earl[e]].on, start, count)
+        P.earls[P.nearls] = earl_t(
+            P.done[P.earl[e]].place, f, P.done[P.earl[e]].on, start, count, P.found[P.done[P.earl[e]].site].offsets,
+        )
         P.nearls += 1
     reserve(<void **>&P.fsrc, &P.cfsrc, nheld + 1, sizeof(fac_t))
     for m in range(nheld):
@@ -1003,15 +1007,13 @@ cdef int build(plan_t *P, Py_ssize_t i, int p, int on, int nearl, int nheld, int
         if inside(r, P.facs[s.outside + j].at):
             fail(b"a plan the Python planner rejects")
     s.kind = -1  # Problem.kind
-    if ftrivial(own) and on != BOTH:
+    if ftrivial(own) and on != BOTH and nearl:
         s.kind = BOUNDARY
         for j in range(s.noutside):
             if first_side(on) * qsign(P.facs[s.outside + j].at) < 0:
                 s.kind = -1
-    if s.kind != BOUNDARY or not nearl:
-        if nearl:
-            fail(b"a problem the core does not build")
-        s.kind = OUTSIDE if s.noutside else UNIVERSAL
+    if s.kind != BOUNDARY:
+        s.kind = LATER if nearl else OUTSIDE if s.noutside else UNIVERSAL
     reserve(<void **>&P.fsrc, &P.cfsrc, nearl + s.noutside + 1, sizeof(fac_t))
     for e in range(nearl):
         P.fsrc[e] = P.earls[s.earlier + e].factor
@@ -1241,7 +1243,7 @@ cdef int carry(plan_t *P, size_t first) except -1 nogil:
             if not mine and not holds_all(P, a, s):
                 skip = True
         if not skip:
-            fail(b"a problem the core does not build")
+            fail(b"a range end that carries")
     return 0
 
 
@@ -1479,6 +1481,26 @@ cdef int new_group(plan_t *P, site_t *s, bint rows, size_t far, size_t nfar, q_t
     return 0
 
 
+cdef int write_earlier(plan_t *P, buf_t *b, earl_t *a) except -1 nogil:
+    """Earlier.canon without lifted points, families, extra rows and problems."""
+    cdef int m
+    cdef size_t j
+    buf_tuple(b, 5 if a.noutside else 4)
+    write_factor(b, a.factor)
+    write_sides(b, a.on)
+    buf_tuple(b, P.k)
+    for m in range(P.k):
+        buf_int(b, P.offs[a.offsets + m])
+    buf_int(b, P.k)
+    if a.noutside:
+        buf_tuple(b, 2)
+        write_str(b, b"outside")
+        buf_tuple(b, a.noutside)
+        for j in range(a.noutside):
+            write_factor(b, P.facs[a.outside + j])
+    return 0
+
+
 cdef int write_canon(plan_t *P, site_t *s, buf_t *out) except -1 nogil:
     """Problem.canon of the site into out."""
     cdef size_t j
@@ -1497,7 +1519,9 @@ cdef int write_canon(plan_t *P, site_t *s, buf_t *out) except -1 nogil:
         write_factor(out, s.own)
         buf_ratio(out, s.theta)
         write_sides(out, s.on)
-        buf_tuple(out, 0)
+        buf_tuple(out, s.nearlier)
+        for j in range(s.nearlier):
+            write_earlier(P, out, &P.earls[s.earlier + j])
         buf_tuple(out, s.noutside)
         for j in range(s.noutside):
             write_factor(out, P.facs[s.outside + j])

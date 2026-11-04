@@ -130,6 +130,24 @@ MULTI = {
         oc.Term(2.0, oc.power(0.5, at=0)),
     ),
 }
+LATER = {
+    "17": K.kramers_kronig,
+    "pv+jump": lambda: oc.Kernel(
+        oc.Term(1.0, oc.power(-1, at=lambda y: y, odd=True), oc.power(0, at=1 / 32, odd=True)),
+    ),
+    "kink": lambda: oc.Kernel(oc.Term(lambda _y, r: np.cos(r), oc.power(2, at=lambda y: y))),
+    "jump+pole": lambda: oc.Kernel(
+        oc.Term(
+            1.0,
+            oc.power(0, at=lambda y: y, odd=True),
+            oc.power(0, at=1 / 32, odd=True),
+            oc.power(-0.5, at=5 / 64),
+        ),
+    ),
+    "kink+jump": lambda: oc.Kernel(
+        oc.Term(lambda _y, r: np.cos(r), oc.power(2, at=lambda y: y), oc.power(0, at=1 / 32, odd=True)),
+    ),
+}
 FAST_DIFFERENCE = {
     "1": (1, 6, 19),
     "5": (1, 6, 19),
@@ -154,11 +172,20 @@ FAST_MULTI = [
     for theta in (0.0, 0.5)
     for n in (order + 2, 60)
 ]
+FAST_LATER = [
+    pytest.param(name, order, start, theta, n, id=f"{name}-k{order}-s{start}-t{theta}-n{n}")
+    for name in LATER
+    for order in (1, 2, 6, 10, 19)
+    for start in (0, 0.5)
+    for theta in (0.0, 0.5)
+    for n in (order + 2, 60)
+]
 
 
 def python_sites(name, order, start, theta, n):
     try:
-        return Sites({**PLANS, **MULTI}[name](), U(h=1 / 64, n=n, start=start / 64), order=order, theta=theta)
+        kernel = {**PLANS, **MULTI, **LATER}[name]()
+        return Sites(kernel, U(h=1 / 64, n=n, start=start / 64), order=order, theta=theta)
     except ValueError:
         return None
 
@@ -171,7 +198,7 @@ def groups_of(sites):
 
 
 @pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
-@pytest.mark.parametrize(("name", "order", "start", "theta", "n"), FAST + FAST_MULTI)
+@pytest.mark.parametrize(("name", "order", "start", "theta", "n"), FAST + FAST_MULTI + FAST_LATER)
 def test_the_core_finds_the_sites_of_the_python_planner(name, order, start, theta, n):
     sites = python_sites(name, order, start, theta, n)
     if sites is None:
@@ -206,6 +233,36 @@ def test_the_core_joins_the_sites_of_kernel_4_at_the_range_ends():
 
 
 @pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+def test_the_core_writes_the_outside_points_of_an_earlier_site():
+    sites = python_sites("17", 6, 0, 0.5, 60)
+    assert any(e.outside for g in sites.groups.values() for e in g.problem.earlier)
+    same_sites(sites)
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+def test_the_core_writes_later_problems_of_two_earlier_sites():
+    sites = python_sites("jump+pole", 6, 0.5, 0.5, 60)
+    assert any(len(g.problem.earlier) == 2 for g in sites.groups.values() if g.problem.kind == "later")
+    same_sites(sites)
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+@pytest.mark.filterwarnings("ignore:the accuracy tests of")
+def test_a_store_miss_of_a_later_problem_hands_the_next_plan_to_the_core(tmp_path, monkeypatch):
+    monkeypatch.setenv("OPENCONV_CACHE_DIR", str(tmp_path))
+    monkeypatch.setattr(stored, "shipped", lambda: None)
+    grid = U(h=1 / 64, n=3)
+    kernel = lambda: oc.Kernel(  # noqa: E731
+        oc.Term(lambda _y, r: np.cos(r), oc.power(2, at=lambda y: y), oc.power(-0.5, at=1 / 32)),
+    )
+    assert any(g.problem.kind == "later" for g in Sites(kernel(), grid, order=1, theta=0.5).groups.values())
+    first = oc.Conv(kernel(), grid, order=1, output_shift=0.5)
+    second = oc.Conv(kernel(), grid, order=1, output_shift=0.5)
+    assert (planner(first), planner(second)) == ("planner: Python (a record the store lacks)", "planner: core")
+    same_matrix(second._corrections, first._corrections)  # noqa: SLF001
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
 def test_the_core_leaves_an_exponent_past_int64_to_python():
     kernel = oc.Kernel(oc.Term(1.0, oc.power(-0.5, at=lambda y: y), oc.power(1e-5, at=0)), support="r > y")
     with pytest.raises(Fallback, match="int64"):
@@ -232,11 +289,40 @@ SLOW_MULTI = [
     for theta in (0.0, 0.5)
     for order, n in [*((k, m) for k in (1, 2, 6, 10, 19) for m in (k + 2, k + 9, 300)), (6, 3000)]
 ]
+LATER_PLANS = [
+    pytest.param(name, order, start, theta, n, id=f"{name}-k{order}-s{start}-t{theta}-n{n}")
+    for name, order, start, theta, n in [("17", 6, 0, 0.5, 80), *((name, 1, 0, 0.5, 3) for name in LATER)]
+]
+SLOW_LATER = [
+    pytest.param(name, order, start, theta, n, id=f"{name}-k{order}-s{start}-t{theta}-n{n}", marks=pytest.mark.slow)
+    for name, order, start, theta, n in [
+        *(
+            (name, k, start, theta, k + 2)
+            for name in LATER
+            for k in (1, 2, 6, 10, 19)
+            for start in (0, 0.5)
+            for theta in (0.0, 0.5)
+        ),
+        ("17", 6, 0, 0.5, 201),
+        ("17", 6, 0, 0.5, 300),
+    ]
+]
 EXPECTED_FALLBACKS: dict[str, str] = {
-    f"18-2-k{k}-s0-t{theta}-n{n}": "a problem the core does not build"
-    for k in (6, 10, 19)
-    for n in (k + 2, k + 9, 60, 300, 3000)
-    for theta in (0.0, 0.5)
+    **{
+        f"18-2-k{k}-s0-t{theta}-n{n}": "a range end that carries"
+        for k in (6, 10, 19)
+        for n in (k + 2, k + 9, 60, 300, 3000)
+        for theta in (0.0, 0.5)
+    },
+    **{
+        f"{name}-k{k}-s{start}-t{theta}-n{n}": "a range end that carries"
+        for name in ("kink", "kink+jump")
+        for k in (1, 2, 6, 10, 19)
+        for start in (0, 0.5)
+        for theta in (0.0, 0.5)
+        for n in (k + 2, 60)
+        if k > 1 or (theta and (name == "kink" or start or n == 60))
+    },
 }
 
 
@@ -273,9 +359,12 @@ def agree(core_rule, python):
 
 
 @pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
-@pytest.mark.parametrize(("name", "order", "start", "theta", "n"), FAST + FAST_MULTI + SLOW + SLOW_MULTI)
+@pytest.mark.parametrize(
+    ("name", "order", "start", "theta", "n"),
+    FAST + FAST_MULTI + LATER_PLANS + SLOW + SLOW_MULTI + SLOW_LATER,
+)
 def test_the_core_plans_agree_with_the_python_plans(name, order, start, theta, n):
-    args = ({**PLANS, **MULTI}[name](), U(h=1 / 64, n=n, start=start / 64))
+    args = ({**PLANS, **MULTI, **LATER}[name](), U(h=1 / 64, n=n, start=start / 64))
     options = {"order": order, "theta": theta}
     python = python_rule(*args, **options)
     if isinstance(python, ValueError):
