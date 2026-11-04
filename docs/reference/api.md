@@ -129,8 +129,8 @@ estimate_error: plans on every second and every fourth node, 254 kB
 `summary()` returns a text report of the plan: the kernel, the grid and the options, the backend, the memory of $T$ and
 $C$, the sites of the corrections and where their weights came from, the time of each part of the plan, the meeting
 points of the result, and the plans of `estimate_error` with their memory where they exist. The line `planner:` names
-what planned the sites and C: `core`, the compiled core, for a plan of its slice (kernels without logs, principal
-values or jumps on Uniform grids, difference kernels, kernels of several terms and kernels with a value among them),
+what planned the sites and C: `core`, the compiled core, for a plan of its slice (kernels without logs on Uniform
+grids, difference kernels, kernels of several terms, kernels with a value, principal values and jumps among them),
 else `Python` and why the core left the plan, here the Log grid.
 
 ## Declarations

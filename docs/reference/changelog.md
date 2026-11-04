@@ -29,6 +29,9 @@
   multipole kernels and the screened ones) now run in the compiled core: a later plan at n = 2000 takes 13 to 42 ms
   instead of 0.63 to 1.5 s, and 0.24 s instead of 2.0 s for the screened multipole kernel. `summary()` names the planner
   as before. No action is needed.
+- Plans of principal values and jumps (the Hilbert transforms, the Kramers-Kronig kernel, and user kernels with odd
+  powers of exponent -1 or 0) now run in the compiled core: a later plan at n = 2000 takes 9 to 20 ms instead of 0.48
+  to 1.0 s. `summary()` names the planner as before. No action is needed.
 
 ### Kernels
 
