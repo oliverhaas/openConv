@@ -213,6 +213,11 @@ def far_reduced(problem: Problem) -> list[Problem]:
     return [q for q in map(problem.reduced, powers(problem)) if far_points(q)]
 
 
+def near_reduced(problem: Problem) -> list[Problem]:
+    """The reduced problems of powers() without far points, whose weights batch() reads from their weight records."""
+    return [q for q in map(problem.reduced, powers(problem)) if not far_points(q)]
+
+
 def normal(x: np.ndarray) -> np.ndarray:
     """Where x is a normal float."""
     return (np.abs(x) >= TINY) & (np.abs(x) <= BIG)
@@ -251,8 +256,9 @@ def batch(
         q = problem.reduced(p)
         far = far_points(q)
         if not far:  # the far factors lost their logs and are gone: the same weights at every gap
-            sets[p] = np.tile([float(w) for w in solve(moments(q), stencil, problem.theta, k)], (len(gaps), 1))
-            twos[p] = np.zeros(len(gaps), int)
+            found, scale = scaled(q, stencil, k)
+            sets[p] = np.tile(found[powers(q)[0]], (len(gaps), 1))
+            twos[p] = np.full(len(gaps), scale)
             continue
         x = 1 / (float(gap(q) / shape) * gaps)  # the rows of q, in its own gap: wider where a far log alone is gone
         c = spacing(q)

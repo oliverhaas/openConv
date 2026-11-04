@@ -1250,9 +1250,9 @@ class Sites:
             else:
                 single[g.problem.key, g.offsets] = g
         keys = {
-            tables.rows_key(q, g.offsets, len(g.offsets)): None
+            (tables.rows_key if tables.far_points(q) else tables.weights_key)(q, g.offsets, len(g.offsets)): None
             for g in rows.values()
-            for q in tables.far_reduced(g.problem)
+            for q in map(g.problem.reduced, tables.powers(g.problem))
         }
         keys |= {tables.weights_key(g.problem, g.offsets, len(g.offsets)): None for g in single.values()}
         return [*keys, *absorbers.values()]

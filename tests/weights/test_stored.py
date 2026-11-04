@@ -368,6 +368,21 @@ def test_a_python_plan_puts_its_records_into_the_store_of_each_folder(tmp_path, 
     assert all(found is not None and found[1].size == 0 for found in map(into.get, spacings))
 
 
+@pytest.mark.skipif(stored.PURE, reason="the Python reference solves every weight")
+def test_a_family_stores_the_weights_of_its_near_reduced_problems(tmp_path, monkeypatch):
+    monkeypatch.setenv("OPENCONV_CACHE_DIR", str(tmp_path))
+    monkeypatch.setattr(stored, "shipped", lambda: None)
+    sites = Sites(oc.kernels.logarithmic(), oc.grids.Uniform(h=1 / 64, n=300), order=6)
+    sites.rule()
+    near = [(q, g.offsets) for g in sites.groups.values() if g.rows for q in tables.near_reduced(g.problem)]
+    keys = {tables.weights_key(q, offsets, len(offsets)) for q, offsets in near}
+    into = stored.store()
+    assert any(q.kind == "boundary" and not q.product for q, _ in near)
+    assert into is not None
+    assert keys <= set(sites.records())
+    assert {into.origin(key) for key in keys} == {"computed"}
+
+
 def test_a_python_plan_reads_each_spacing_record_once(tmp_path, monkeypatch):
     monkeypatch.setenv("OPENCONV_CACHE_DIR", str(tmp_path))
     keys, solved = [], stored.solved

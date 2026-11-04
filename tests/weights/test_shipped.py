@@ -126,8 +126,20 @@ def test_the_package_ships_the_solved_weights_of_the_builtins():
 
 @pytest.mark.parametrize(
     ("kernel", "start"),
-    [(oc.kernels.abel(), 0), (oc.kernels.abel(), 1 / 128), (oc.kernels.abel_inverse_kernel(), 1 / 128)],
-    ids=["abel", "abel from half a step", "abel inverse from half a step"],
+    [
+        (oc.kernels.abel(), 0),
+        (oc.kernels.abel(), 1 / 128),
+        (oc.kernels.abel_inverse_kernel(), 1 / 128),
+        (oc.kernels.logarithmic(), 0),
+        (oc.kernels.logarithmic(), 1 / 128),
+    ],
+    ids=[
+        "abel",
+        "abel from half a step",
+        "abel inverse from half a step",
+        "logarithmic",
+        "logarithmic from half a step",
+    ],
 )
 def test_plans_of_the_slice_need_only_shipped_weights(kernel, start):
     sites = Sites(kernel, oc.grids.Uniform(h=1 / 64, n=2000, start=start), order=6)
