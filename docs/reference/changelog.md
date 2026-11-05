@@ -35,6 +35,9 @@
 - Plans of kernels with log factors (the logarithmic kernel, the thin disc on uniform grids, and user kernels with
   `logs`) now run in the compiled core: a later plan at n = 2000 takes 11 to 21 ms instead of 0.49 to 0.76 s.
   `summary()` names the planner as before. No action is needed.
+- Plans with data and result forms (data factors such as `data=Form(power(1, at=0))`, result forms and their limit
+  rows) now run in the compiled core: a later plan at n = 2000 takes 12 to 14 ms instead of 0.70 to 1.5 s. Data forms
+  with extra families still plan in Python. `summary()` names the planner as before. No action is needed.
 
 ### Kernels
 
