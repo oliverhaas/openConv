@@ -24,7 +24,7 @@ ctypedef struct group_t:
     uint8_t *key  # the rows key of a group with rows, else the weights key
     size_t key_length
     int kind  # 0 universal, 1 outside, 2 boundary, 3 later
-    int weight_class  # 0 table in n, 1 universal, 2 per site
+    int weight_class  # 0 table in n, 1 universal, 2 per site, 3 mixed
     int far
     far_t *far_factors  # the far points over the gap, for tables.sizes
     double p  # the sum of the held exponents, as Group.p
@@ -61,6 +61,8 @@ ctypedef struct result_t:
     size_t nplain
     size_t cplain
     size_t count  # the sites
+    uint8_t *voids  # per node: 1 where the plan zeroes the sample, as Sites.void
+    Py_ssize_t n
 
 
 cdef class Analysis:

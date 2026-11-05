@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 
 import openconv as oc
-from openconv._core.keys import MAX_KEY, encode, hash128
+from openconv._core.keys import MAX_KEY, decode, encode, hash128
 from openconv._core.store import FILE, FORMAT, MAX_CORE_CACHE, MAX_DOUBLES, MAX_INTS, Store, write
 from openconv.trapezoid import Sites
 from openconv.weights import shipped, stored, tables
@@ -45,6 +45,17 @@ def test_encode_refuses_what_a_key_cannot_hold(value):
 def test_encode_refuses_integers_past_int64_and_keys_past_max_key(value):
     with pytest.raises(ValueError, match=r"int64|MAX_KEY"):
         encode(value)
+
+
+def test_decode_reads_back_what_encode_writes():
+    value = ("later", ("-1/2", "0", 1, False), ((("3", (1, -1), (-1, 0, 2), 3, ("problem", "ab")),),), (), True)
+    assert repr(decode(encode(value))) == repr(value)
+
+
+@pytest.mark.parametrize("data", [b"\x09", b"\x01\x02\x00\x00\x00\x03", encode(("a",)) + b"\x04"])
+def test_decode_refuses_bytes_that_encode_cannot_write(data):
+    with pytest.raises(ValueError, match="not the bytes of a key"):
+        decode(data)
 
 
 def test_hash128_of_no_bytes_is_zero():

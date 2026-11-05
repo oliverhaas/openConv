@@ -20,7 +20,7 @@ from openconv.backends import fmm
 from openconv.backends.dense import Dense
 from openconv.kernels.terms import inside
 from openconv.trapezoid import Sites
-from openconv.weights import stored, tables
+from openconv.weights import mixed, stored, tables
 
 K, U = oc.kernels, oc.grids.Uniform
 GRID = U(h=1 / 64, n=60, start=0.5 / 64)
@@ -232,6 +232,15 @@ RESULT = {
     ),
     "6/r": (K.running_integral, {"result": oc.Form(oc.power(1, at=0))}),
 }
+FAMILIES = {
+    "6+fam": (K.running_integral, {"data": oc.Form(extra=[oc.power(0.5, at=20 / 64)])}),
+    "6+void": (K.running_integral, {"data": oc.Form(extra=[oc.power(-0.5, at=20 / 64)])}),
+    "6+inf": (K.running_integral, {"data": oc.Form(extra=[oc.power(-0.5, at=4.5 / 64)])}),
+    "6+r+fam": (K.running_integral, {"data": oc.Form(oc.power(1, at=0), extra=[oc.power(0.5, at=20 / 64)])}),
+    "6+log": (K.running_integral, {"data": oc.Form(extra=[oc.power(0.5, at=20 / 64, logs=1)])}),
+    "9+fam": (K.logarithmic, {"data": oc.Form(extra=[oc.power(0.5, at=20.25 / 64)])}),
+    "12+fam": (K.abel, {"data": oc.Form(extra=[oc.power(-0.5, at=20.25 / 64)])}),
+}
 LOG_POINTS = ("9", "20", "logged", "two-below", "log-out")
 FAST_DIFFERENCE = {
     "1": (1, 6, 19),
@@ -307,10 +316,19 @@ FAST_RESULT = [
     for n in (order + 2, 60)
 ]
 
+FAST_FAMILIES = [
+    pytest.param(name, order, start, theta, n, id=f"{name}-k{order}-s{start}-t{theta}-n{n}")
+    for name in FAMILIES
+    for order in (1, 2, 6)
+    for start in (0, 0.5)
+    for theta in (0.0, 0.5)
+    for n in (order + 2, 60)
+]
+
 
 def case(name):
-    if name in DATA or name in MULTI_DATA or name in RESULT:
-        kernel, options = {**DATA, **MULTI_DATA, **RESULT}[name]
+    if name in DATA or name in MULTI_DATA or name in RESULT or name in FAMILIES:
+        kernel, options = {**DATA, **MULTI_DATA, **RESULT, **FAMILIES}[name]
         return kernel(), options
     return {**PLANS, **MULTI, **LATER, **SINGULAR, **LOGS}[name](), {}
 
@@ -334,7 +352,15 @@ def groups_of(sites):
 @pytest.mark.filterwarnings("ignore:the accuracy tests of")
 @pytest.mark.parametrize(
     ("name", "order", "start", "theta", "n"),
-    FAST + FAST_MULTI + FAST_LATER + FAST_SINGULAR + FAST_LOGS + FAST_DATA + FAST_MULTI_DATA + FAST_RESULT,
+    FAST
+    + FAST_MULTI
+    + FAST_LATER
+    + FAST_SINGULAR
+    + FAST_LOGS
+    + FAST_DATA
+    + FAST_MULTI_DATA
+    + FAST_RESULT
+    + FAST_FAMILIES,
 )
 def test_the_core_finds_the_sites_of_the_python_planner(name, order, start, theta, n):
     sites = python_sites(name, order, start, theta, n)
@@ -347,7 +373,9 @@ def test_the_core_finds_the_sites_of_the_python_planner(name, order, start, thet
     same_sites(sites)
 
 
-def records_of(group):
+def records_of(group, order):
+    if group.families:
+        return [mixed.key(group.problem, group.families, group.offsets, order, group.settled, extra=group.extra)]
     s = (group.offsets, len(group.offsets))
     if not group.rows:
         return [tables.weights_key(group.problem, *s)]
@@ -364,10 +392,11 @@ def same_sites(sites):
         assert (found.term(g), found.canon(g), found.offsets(g), found.rows(g)) == (term, canon, offsets, rows)
         np.testing.assert_array_equal(np.column_stack(found.members(g)), members)
     for g, group in enumerate(sites.groups.values()):
-        assert found.records(g) == records_of(group)
+        assert found.records(g) == records_of(group, sites.order)
     pairs = [(i, j) for i, left in enumerate(sites.left) for j in sorted(left)]
     assert list(zip(*found.left(), strict=True)) == pairs
     np.testing.assert_array_equal(found.plain(), np.array(sites.nodes, float).reshape(-1, 4))
+    np.testing.assert_array_equal(np.flatnonzero(found.void()), sorted(sites.void))
     assert found.count == sites.count
 
 

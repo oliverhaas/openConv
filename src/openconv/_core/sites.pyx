@@ -3,16 +3,18 @@
 
 from cpython.bytes cimport PyBytes_FromStringAndSize
 from cpython.ref cimport PyObject
-from libc.math cimport INFINITY, M_E, M_PI, fabs, isfinite, nearbyint, pow
+from libc.math cimport INFINITY, M_E, M_PI, ceil, fabs, isfinite, nearbyint, pow
 from libc.stdint cimport int64_t, uint8_t, uint64_t
 from libc.stdlib cimport calloc, free, malloc, realloc
 from libc.string cimport memcmp, memcpy, memset
 
+import hashlib
 from fractions import Fraction
 
 import numpy as np
 
 from openconv._core import Fallback
+from openconv._core.keys import decode
 from openconv._core.keys cimport buf_bool, buf_free, buf_int, buf_raw, buf_ratio, buf_str, buf_t, buf_tuple
 from openconv._core.murmur cimport murmur3_128
 from openconv._core.ratio cimport (
@@ -31,8 +33,8 @@ from openconv._core.ratio cimport (
 )
 from openconv._core.store cimport Store, record_free, record_t
 
-from openconv.trapezoid import CARRY, DENOMINATOR, LEAVE
-from openconv.weights import stored
+from openconv.trapezoid import CARRY, DENOMINATOR, LEAVE, family
+from openconv.weights import mixed, stored
 from openconv.weights.problem import FORMAT, MAX_LOG_SETS, MAX_LOGS, RULE
 from openconv.weights.routes import COUNT
 from openconv.weights.tables import FIRST_ROW_GAP
@@ -45,6 +47,15 @@ cdef size_t C_MAX_SITES = MAX_CORE_SITES
 cdef size_t C_MAX_GROUPS = MAX_CORE_GROUPS
 cdef int C_CARRY = CARRY
 cdef int C_COUNT = COUNT
+cdef int C_EXTRA = mixed.EXTRA
+cdef double C_WIDTHS[8]
+cdef int C_NWIDTHS = len(mixed.WIDTHS)
+for _j, _c in enumerate(mixed.WIDTHS[:8]):
+    C_WIDTHS[_j] = _c
+cdef double C_END[32]
+cdef double C_LINE[32]
+for _j in range(32):  # the widths of check U by order
+    C_END[_j], C_LINE[_j] = mixed.END.get(_j, 0), mixed.LINE.get(_j, 0)
 cdef int64_t C_DENOMINATOR = DENOMINATOR
 cdef int64_t C_FIRST_ROW_GAP = FIRST_ROW_GAP
 cdef int C_MAX_LOGS = MAX_LOGS
@@ -58,7 +69,7 @@ cdef const char *C_RULE = RULE_BYTES
 cdef int64_t C_FORMAT = FORMAT
 cdef const char *KINDS[4]
 KINDS[:] = [b"universal", b"outside", b"boundary", b"later"]
-CLASSES = ("table in n", "universal", "per site")
+CLASSES = ("table in n", "universal", "per site", "mixed")
 
 cdef enum:
     KERNEL = 0  # the ranks of trapezoid
@@ -115,6 +126,7 @@ ctypedef struct earl_t:  # an Earlier of a site: its place, factor in steps from
     size_t offsets
     int noffsets
     int k  # Earlier.k: the rows of its weights
+    Py_ssize_t key  # into P.pkey: the key of its own problem, -1 where the engine rebuilds it
 
 
 ctypedef struct held_t:  # a held place as shape() reads it: the factor that build() moves, its data part and rank
@@ -153,6 +165,9 @@ ctypedef struct site_t:  # a site of the output in planning, with its problem
     size_t held, nheld  # into helds: the place, the earlier places and the held places
     size_t loose, nloose  # into looses: the powers in u that are not trivial
     size_t data, ndata  # into looses: the data parts that the site leaves in u, which a joined site takes
+    size_t fams, nfams  # into facs: the families of an absorber in steps from it, none for a usual site
+    size_t settled, nsettled  # into facs: the families whose moments vanish
+    int extra  # its rows of xi^m past k
 
 
 ctypedef struct keep_t:  # Sites.keeps: whether the site at s keeps the data point at q
@@ -288,6 +303,24 @@ ctypedef struct plan_t:
     size_t cmfound
     buf_t far  # the far points of the site in keep(), which its spacing and rows keys share
     buf_t record  # a record key of a group in records()
+    int nmix  # Sites.mixing: the located power of each family, its exponent and logs, and whether its node is void
+    int *mix_loc
+    q_t *mix_alpha
+    int *mix_logs
+    uint8_t *mix_unread  # alpha <= 0 or a log: the sample at its node is no smooth value
+    const double *sampled
+    fac_t *fam  # Sites.families at the output in planning, by position and then in the order of mixing
+    int nfam
+    bint avoiding  # far_sides of correct(): the nodes from avoid_a on and those below avoid_b are bad
+    int64_t avoid_a, avoid_b
+    table_t singulars  # the stencil checks of absorbers by key, and their records
+    int64_t *sing
+    size_t csing
+    table_t pkeys  # the keys of problems by canon, 64 hex digits each
+    uint8_t *pkey
+    size_t cpkey
+    buf_t pcanon  # the canon of an earlier site's problem
+    buf_t single  # the key of a stencil check
 
 
 cdef int no_memory() except -1 with gil:
@@ -420,6 +453,14 @@ cdef inline bint isguard(plan_t *P, q_t x) noexcept nogil:
     return (P.guard_lo and qeq(x, P.lo)) or (P.guard_hi and qeq(x, P.hi))
 
 
+cdef inline void far_side(plan_t *P, q_t x, int64_t *a, int64_t *b) noexcept nogil:
+    """trapezoid.far_sides of a point x outside the range, as thresholds: the nodes from a[0] on and those below b[0]."""
+    if q_cmp(x, P.hi) >= 0:
+        a[0] = min(a[0], q_ceil(x) if q_cmp(x, P.hi) > 0 else q_floor(x) + 1)
+    else:
+        b[0] = max(b[0], q_floor(x) + 1 if q_cmp(x, P.lo) < 0 else q_ceil(x))
+
+
 cdef inline bint has(const int *items, int count, int item) noexcept nogil:
     cdef int j
     for j in range(count):
@@ -429,7 +470,12 @@ cdef inline bint has(const int *items, int count, int item) noexcept nogil:
 
 
 cdef inline bint bad_node(plan_t *P, int nbad, int64_t j) noexcept nogil:
+    """Whether a stencil keeps off node j: a void node, one of avoid while it holds, or one of P.bad[:nbad]."""
     cdef int m
+    if 0 <= j < P.n and P.r.voids[j]:
+        return True
+    if P.avoiding and (j >= P.avoid_a or j < P.avoid_b):
+        return True
     for m in range(nbad):
         if P.bad[m] == j:
             return True
@@ -560,8 +606,10 @@ cdef int positions(plan_t *P, Py_ssize_t i) except -1 nogil:
                 if fabs(x - q_to_double(P.known[m])) <= tol:
                     at, seen = P.known[m], True
                     break
-            if not seen:
-                fail(b"a point off the lattice")
+            if not seen:  # Fraction(x), which the core holds where its denominator is small
+                at = q_of_double(x)
+                if at.d == 0 or at.d > C_DENOMINATOR:
+                    fail(b"a point off the lattice")
         seen = False
         for m in range(P.nknown):
             if qeq(P.known[m], at):
@@ -686,12 +734,25 @@ cdef int find_kinks(plan_t *P) except -1 nogil:
 
 cdef int output(plan_t *P, Py_ssize_t i) except -1 nogil:
     """Sites.output: the sites of output i, kept in their groups, and the nodes that T leaves out for it."""
-    cdef int loc, m, conflicts
+    cdef int loc, m, conflicts, c
     cdef q_t x, x_y
     cdef size_t mark, s
     cdef bint data
+    cdef fac_t f
     positions(P, i)
     x_y = P.known[0]
+    for m in range(P.nmix):  # Sites.unread and Sites.families: own is empty, so blocked is void
+        loc = P.mix_loc[m]
+        x = P.pos[loc]
+        if x.d == 1 and 0 <= x.n < P.n and (P.mix_unread[m] or P.sigma[loc * P.n + i] != P.sampled[x.n]):
+            P.r.voids[x.n] = 1
+        f = fac_t(P.mix_alpha[m], x, False, P.mix_logs[m])
+        c = m
+        while c > 0 and q_cmp(P.fam[c - 1].at, x) > 0:
+            P.fam[c] = P.fam[c - 1]
+            c -= 1
+        P.fam[c] = f
+    P.nfam = P.nmix
     P.nleft = 0
     add_left(P, 0)
     add_left(P, P.n - 1)
@@ -749,25 +810,37 @@ cdef bint vanishes(plan_t *P, Py_ssize_t i, q_t lo, q_t hi) except -1 with gil:
 
 cdef int term(plan_t *P, Py_ssize_t i) except -1 nogil:
     """Sites.term: the plain rule on the left-out nodes, and the sites of the term at output i."""
-    cdef q_t zero = q_of(0, 1), last = q_of(P.n - 1, 1), x_y = P.known[0], lo = zero, hi = last, j
+    cdef q_t zero = q_of(0, 1), last = q_of(P.n - 1, 1), x_y = P.known[0], lo = zero, hi = last, j, x, alpha
     cdef int g, m
-    cdef bint place
+    cdef bint place, odd
     if P.support == ABOVE and q_cmp(x_y, zero) > 0:
         lo = x_y
     elif P.support == BELOW and q_cmp(x_y, last) < 0:
         hi = x_y
     if q_cmp(lo, hi) >= 0:
         return 0
-    for g in range(P.ngroups):  # skips()
-        if within(P.pl[g].x, lo, hi) and not converges(P.pl[g].alpha, P.pl[g].odd, sides(P.pl[g].x, lo, hi)):
+    for g in range(P.ngroups + P.nfam):  # skips(): each place, and each family merged into the factor at its point
+        if g < P.ngroups:
+            x, alpha, odd = P.pl[g].x, P.pl[g].alpha, P.pl[g].odd
+        else:
+            x, alpha, odd = P.fam[g - P.ngroups].at, zero, False
+            for m in range(P.ngroups):
+                if qeq(P.pl[m].x, x):
+                    alpha, odd = P.pl[m].alpha, P.pl[m].odd
+            alpha = q_tied(q_add(alpha, P.fam[g - P.ngroups].alpha))
+            good(alpha)
+        if within(x, lo, hi) and not converges(alpha, odd, sides(x, lo, hi)):
             if vanishes(P, i, lo, hi):
                 return 0
             fail(b"a plan the Python planner rejects")
     for m in range(P.nleft):
         j = q_of(P.left[m], 1)
-        place = False
+        place = P.r.voids[P.left[m]] != 0  # a blocked node, or the node of a family, whose absorber takes its weight
         for g in range(P.ngroups):
             if qeq(P.pl[g].x, j):
+                place = True
+        for g in range(P.nfam):
+            if qeq(P.fam[g].at, j):
                 place = True
         if place or q_cmp(j, lo) <= 0 or q_cmp(j, hi) >= 0:
             continue
@@ -815,6 +888,10 @@ cdef int correct(plan_t *P, Py_ssize_t i) except -1 nogil:
                 P.guard_lo = True
             else:
                 P.guard_hi = True
+    P.avoid_a, P.avoid_b = P.n, 0
+    for m in range(P.nfam):
+        if not (q_cmp(P.lo, P.fam[m].at) < 0 and q_cmp(P.fam[m].at, P.hi) < 0):
+            far_side(P, P.fam[m].at, &P.avoid_a, &P.avoid_b)
     if P.dry:  # only the points that each site keeps
         return kept(P)
     found, facs, earls, helds, looses, offs, idx = P.nfound, P.nfacs, P.nearls, P.nhelds, P.nlooses, P.noffs, P.nidx
@@ -827,6 +904,9 @@ cdef int correct(plan_t *P, Py_ssize_t i) except -1 nogil:
             P.guard_lo = True
         else:
             P.guard_hi = True
+    P.avoid_a, P.avoid_b = P.n, 0
+    if P.nfam:  # no carry: the absorbers of the extra families come after the usual sites (spec 9.4)
+        return absorber(P, i, found)
     return carry(P, found)
 
 
@@ -981,9 +1061,19 @@ cdef int around(plan_t *P, place_t place, int nbad, int64_t *base, int size) exc
 
 
 cdef int stencil(plan_t *P, place_t place, int nbad, int64_t *base) except -1 nogil:
-    """Sites.stencil: the k nodes of around()."""
-    if around(P, place, nbad, base, P.k) < 0:
+    """Sites.stencil: off the nodes of avoid where it can, and k + EXTRA nodes on a blocked node where they fit."""
+    cdef int64_t node = q_ceil(place.x)
+    cdef bint blocked = place.x.d == 1 and 0 <= node < P.n and P.r.voids[node]
+    cdef int t
+    for t in range(0 if P.avoid_a < P.n or P.avoid_b > 0 else 1, 2):
+        P.avoiding = t == 0
+        if blocked and around(P, place, nbad, base, min(P.k + C_EXTRA, C_COUNT - 1)) == 0:
+            break
+        if around(P, place, nbad, base, P.k) == 0:
+            break
+    else:
         fail(b"a plan the Python planner rejects")
+    P.avoiding = False
     return 0
 
 
@@ -1161,6 +1251,7 @@ cdef int build(plan_t *P, Py_ssize_t i, int p, int on, int nearl, int nheld, int
             P.found[P.done[P.earl[e]].site].offsets,
             P.found[P.done[P.earl[e]].site].noffsets,
             P.found[P.done[P.earl[e]].site].noffsets,
+            -1,
         )
         P.nearls += 1
     reserve(<void **>&P.fsrc, &P.cfsrc, nheld + 1, sizeof(fac_t))
@@ -1485,6 +1576,352 @@ cdef int carry(plan_t *P, size_t first) except -1 nogil:
     return 0
 
 
+cdef int pick(plan_t *P, q_t theta, int64_t base, int size) noexcept nogil:
+    """The first size offsets of trapezoid.preferred whose nodes are free, into P.nodes: returns how many there are."""
+    cdef int64_t r = 0, l = -1
+    cdef int count = 0
+    cdef bint right
+    while count < size and (r <= P.n - 1 - base or l >= -base):
+        if r > P.n - 1 - base or l < -base:
+            right = r <= P.n - 1 - base
+        else:
+            right = q_cmp(q_add(q_of(r, 1), theta), q_sub(q_of(-l, 1), theta)) <= 0
+        if not bad_node(P, 0, base + (r if right else l)):
+            P.nodes[count] = r if right else l
+            count += 1
+        if right:
+            r += 1
+        else:
+            l -= 1
+    return count
+
+
+cdef inline bint polynomial(q_t d, q_t at, q_t low, q_t high) noexcept nogil:
+    """solve.polynomial on the nodes from low to high."""
+    if d.n < 0 or d.d != 1:
+        return False
+    return d.n % 2 == 0 or q_cmp(low, at) >= 0 or q_cmp(high, at) <= 0
+
+
+cdef int conditions(plan_t *P, q_t x, q_t theta, int count, int extra) except -1 nogil:
+    """len(solve.rows) of the families of the absorber at x on the offsets P.nodes[:count]."""
+    cdef int m, c, e, nsingle = 0, out = P.k + extra
+    cdef q_t low = q_of(0, 1), high = q_of(0, 1), node
+    cdef fac_t f, g
+    cdef bint cancel
+    for m in range(count):
+        node = q_add(q_of(P.nodes[m], 1), theta)
+        if m == 0 or q_cmp(node, low) < 0:
+            low = node
+        if m == 0 or q_cmp(node, high) > 0:
+            high = node
+    reserve(<void **>&P.fgrp, &P.cfgrp, <size_t>P.nfam * (C_MAX_LOGS + 1) + 1, sizeof(fac_t))
+    for m in range(P.nfam):  # each family with every log power up to its own, once
+        f = P.fam[m]
+        f.at = q_sub(f.at, x)
+        for c in range(f.logs + 1):
+            g = f
+            g.logs = c
+            for e in range(nsingle):
+                if qeq(P.fgrp[e].alpha, g.alpha) and qeq(P.fgrp[e].at, g.at) and P.fgrp[e].logs == c:
+                    break
+            else:
+                P.fgrp[nsingle] = g
+                nsingle += 1
+    for m in range(nsingle):  # none that is a polynomial times 1 or times a lower family at its point
+        g = P.fgrp[m]
+        cancel = g.logs == 0 and polynomial(g.alpha, g.at, low, high)
+        for e in range(nsingle):
+            f = P.fgrp[e]
+            if qeq(f.at, g.at) and f.logs == g.logs and q_cmp(f.alpha, g.alpha) < 0:
+                cancel = cancel or polynomial(q_sub(g.alpha, f.alpha), g.at, low, high)
+        if not cancel:
+            out += max(0, q_ceil(q_sub(q_of(P.k, 1), g.alpha)))
+    return out
+
+
+cdef int singular_check(plan_t *P, q_t x, q_t theta, int count, int extra) except -1 nogil:
+    """mixed.stored_singular on the sorted offsets P.nodes[:count]: 1 where singular, from the store by singular_key."""
+    cdef uint64_t hash
+    cdef size_t slot
+    cdef Py_ssize_t e
+    cdef int m
+    cdef fac_t f
+    P.single.used = 0
+    write_head(&P.single, b"singular", 7)
+    buf_tuple(&P.single, P.nfam)
+    for m in range(P.nfam):
+        f = P.fam[m]
+        f.at = q_sub(f.at, x)
+        write_factor(&P.single, f)
+    buf_int(&P.single, P.k)
+    buf_tuple(&P.single, count)
+    for m in range(count):
+        buf_ratio(&P.single, q_add(q_of(P.nodes[m], 1), theta))
+    buf_int(&P.single, extra)
+    e = table_get(&P.singulars, P.single.data, P.single.used, &hash, &slot)
+    if e < 0:  # the core leaves a check that the store lacks to Python, which computes it
+        e = table_put(&P.singulars, P.single.data, P.single.used, hash, slot)
+        reserve(<void **>&P.sing, &P.csing, e + 1, sizeof(int64_t))
+        P.sing[e] = fetch(P, P.single.data, P.single.used)
+    return P.sing[e] != 0
+
+
+cdef int nearest(plan_t *P, q_t x, q_t theta, int64_t base, int extra, bint full, double first) except -1 nogil:
+    """Sites.nearest over the widths from first up where full, else those below it, widest first: 1 where it finds a
+    stencil into P.nodes, 2 where a width finds no room, 0 where every system is singular."""
+    cdef int c, m, s, size, count
+    cdef int64_t t
+    cdef double width
+    cdef bint short = False
+    for c in range(C_NWIDTHS):
+        width = C_WIDTHS[c if full else C_NWIDTHS - 1 - c]
+        if (width >= first) != full:
+            continue
+        size, count = P.k + extra, 0
+        while count < size:
+            count = pick(P, theta, base, size)
+            if count < size:
+                break
+            size = <int>ceil(width * conditions(P, x, theta, count, extra))
+        if count < size:
+            short = True
+            continue
+        for m in range(1, count):
+            t = P.nodes[m]
+            s = m
+            while s > 0 and P.nodes[s - 1] > t:
+                P.nodes[s] = P.nodes[s - 1]
+                s -= 1
+            P.nodes[s] = t
+        if width > 1 or not singular_check(P, x, theta, count, extra):
+            P.nnodes = count
+            return 1
+    return 2 if short else 0
+
+
+cdef int wide(plan_t *P, q_t x, q_t theta, int64_t base, int on, int more) except -1 nogil:
+    """Sites.wide of one station, whose avoid is empty: the stencil in P.nodes, with the extra rows of more where they
+    fit, then without, then at the widths below the first; returns its extra rows."""
+    cdef double first = C_LINE[P.k] if on == BOTH else C_END[P.k]
+    if more and nearest(P, x, theta, base, more, True, first) == 1:
+        return more
+    if nearest(P, x, theta, base, 0, True, first) == 1 or nearest(P, x, theta, base, 0, False, first) == 1:
+        return 0
+    return fail(b"a plan the Python planner rejects")
+
+
+cdef int hexkey(const uint8_t *canon, size_t length, uint8_t *out) except -1 with gil:
+    """Problem.key of the canon that encode() wrote: the sha256 of its repr."""
+    digest = hashlib.sha256(repr((RULE, FORMAT, *decode(canon[:length]))).encode()).hexdigest().encode()
+    memcpy(out, <const char *>digest, 64)
+    return 0
+
+
+cdef Py_ssize_t problem_key(plan_t *P, size_t n) except -1 nogil:
+    """The key of the problem of the site found[n] in P.pkey, 64 hex digits from there on, once for each canon."""
+    cdef uint64_t hash
+    cdef size_t slot
+    cdef Py_ssize_t e
+    write_canon(P, &P.found[n], &P.pcanon)
+    e = table_get(&P.pkeys, P.pcanon.data, P.pcanon.used, &hash, &slot)
+    if e < 0:
+        e = table_put(&P.pkeys, P.pcanon.data, P.pcanon.used, hash, slot)
+        reserve(<void **>&P.pkey, &P.cpkey, 64 * (e + 1), 1)
+        hexkey(P.pcanon.data, P.pcanon.used, P.pkey + 64 * e)
+    return e
+
+
+cdef fac_t factor_at(plan_t *P, size_t start, size_t count, q_t at) noexcept nogil:
+    """The factor of P.facs[start:start + count] at a point, trivial where none lies there."""
+    cdef size_t j
+    for j in range(count):
+        if qeq(P.facs[start + j].at, at):
+            return P.facs[start + j]
+    return fac_t(q_of(0, 1), at, False, 0)
+
+
+cdef int check_nodes(plan_t *P, site_t *s, q_t x, size_t first) except -1 nogil:
+    """Problem.check_nodes of the absorber s, whose earlier sites are found[first:]: no node of theirs on a point where
+    the quotient of the absorber's factors over theirs has no finite value."""
+    cdef size_t e, j, start, count, mark = P.nfacs
+    cdef int c
+    cdef site_t *u
+    cdef q_t at, alpha
+    cdef fac_t f, g
+    for e in range(s.nearlier):
+        u = &P.found[first + e]
+        at = P.earls[s.earlier + e].factor.at
+        reserve(<void **>&P.fsrc, &P.cfsrc, u.nproduct + 2, sizeof(fac_t))
+        P.fsrc[0] = u.own
+        for j in range(u.nproduct):
+            P.fsrc[1 + j] = P.facs[u.product + j]
+        for j in range(u.nproduct + 1):  # its whole, moved to the absorber
+            P.fsrc[j].at = q_add(P.fsrc[j].at, at)
+            good(P.fsrc[j].at)
+        count = merge(P, u.nproduct + 1, &start)
+        for j in range(count):
+            if factor_at(P, s.product, s.nproduct, P.facs[start + j].at).logs < P.facs[start + j].logs:
+                fail(b"a plan the Python planner rejects")
+        for c in range(u.noffsets):
+            f = factor_at(P, s.product, s.nproduct, q_sub(q_of(u.base + P.offs[u.offsets + c], 1), x))
+            g = factor_at(P, start, count, f.at)
+            alpha = q_tied(q_sub(f.alpha, g.alpha))
+            good(alpha)
+            if alpha.n < 0 or (alpha.n == 0 and (f.odd != g.odd or f.logs > g.logs)):
+                fail(b"a plan the Python planner rejects")
+        P.nfacs = mark
+    return 0
+
+
+cdef int absorber(plan_t *P, Py_ssize_t i, size_t first) except -1 nogil:
+    """Sites.absorber_sites of one station: after the usual sites of the term from found[first], a site at its families
+    that holds every point they hold, exact for its families (spec 9.4)."""
+    cdef int m, e, on, more = C_EXTRA, extra, inner = 0, nlg
+    cdef bint behind = False, past = False
+    cdef q_t x = P.lo, theta, at, d
+    cdef int64_t base
+    cdef size_t n, j, start, count, usual = P.nfound - first
+    cdef site_t s
+    cdef site_t *u
+    cdef earl_t *a
+    cdef earl_t *b
+    cdef fac_t f
+    cdef span_t r
+    cdef place_t q
+    cdef fac_t lg[LOGGED]
+    for m in range(P.nfam):  # trapezoid.stations: each family in the range by position, and the range ends beyond
+        at = P.fam[m].at
+        if q_cmp(P.lo, at) < 0 and q_cmp(at, P.hi) < 0 and (inner == 0 or not qeq(at, x)):
+            inner += 1
+            x = at
+        behind = behind or q_cmp(at, P.lo) <= 0
+        past = past or q_cmp(at, P.hi) >= 0
+    if inner + behind + past > 1:
+        fail(b"several absorbers")
+    x = P.lo if behind else P.hi if past else x
+    on = sides(x, P.lo, P.hi)
+    d = q_neg(x)
+    theta, base = q_sub(d, q_of(q_floor(d), 1)), q_ceil(x)
+    for m in range(P.nfam):  # rows past k for families within a step
+        if q_cmp(qabs(q_sub(P.fam[m].at, x)), q_of(1, 1)) >= 0:
+            more = 0
+    extra = wide(P, x, theta, base, on, more)
+    for m in range(P.nfam if extra else 0):  # and on the stencil
+        at = P.fam[m].at
+        if q_cmp(q_of(base + P.nodes[0], 1), at) > 0 or q_cmp(at, q_of(base + P.nodes[P.nnodes - 1], 1)) > 0:
+            extra = wide(P, x, theta, base, on, 0)
+            break
+    memset(&s, 0, sizeof(site_t))
+    s.term, s.place, s.base, s.on, s.theta, s.extra = P.t, -1, base, on, theta, extra
+    s.own = fac_t(q_of(0, 1), q_of(0, 1), False, 0)
+    reserve(<void **>&P.offs, &P.coffs, P.noffs + P.nnodes, sizeof(int64_t))
+    s.offsets, s.noffsets = P.noffs, P.nnodes
+    for m in range(P.nnodes):
+        P.offs[P.noffs] = P.nodes[m]
+        P.noffs += 1
+    reserve(<void **>&P.earls, &P.cearls, P.nearls + usual + 1, sizeof(earl_t))
+    s.earlier, s.nearlier = P.nearls, usual
+    for n in range(first, first + usual):  # Earlier.of each usual site, with its own problem
+        u = &P.found[n]
+        at = q_sub(P.pl[u.place].x, x)
+        good(at)
+        if not converges(u.own.alpha, u.own.odd, u.on):
+            fail(b"a plan the Python planner rejects")
+        reserve(<void **>&P.fsrc, &P.cfsrc, u.noutside + 1, sizeof(fac_t))
+        for j in range(u.noutside):
+            P.fsrc[j] = P.facs[u.outside + j]
+            P.fsrc[j].at = q_add(P.fsrc[j].at, at)
+            good(P.fsrc[j].at)
+        count = merge(P, u.noutside, &start)
+        f = fac_t(u.own.alpha, at, u.own.odd, u.own.logs)
+        P.earls[P.nearls] = earl_t(u.place, f, u.on, start, count, u.offsets, u.noffsets, u.noffsets, problem_key(P, n))
+        P.nearls += 1
+    reserve(<void **>&P.fsrc, &P.cfsrc, P.nouter + 1, sizeof(fac_t))
+    for m in range(P.nouter):
+        P.fsrc[m] = moved(P.pl[P.outer[m]], x, False)
+        good(P.fsrc[m].at)
+    s.noutside = merge(P, P.nouter, &s.outside)
+    f = s.own  # Problem.__init__: the convergence at the site, check_positions and the theta of each earlier site
+    for e in range(usual):
+        a = &P.earls[s.earlier + e]
+        if a.factor.at.n == 0:
+            f.alpha = q_tied(q_add(f.alpha, a.factor.alpha))
+            good(f.alpha)
+            f.odd = f.odd != a.factor.odd
+            add_logs(&f.logs, a.factor.logs)
+    if not converges(f.alpha, f.odd, on):
+        fail(b"a plan the Python planner rejects")
+    r = summed(on)
+    for e in range(usual):
+        a = &P.earls[s.earlier + e]
+        if a.factor.at.n == 0 and a.on != on:
+            fail(b"a plan the Python planner rejects")
+        for m in range(e + 1, usual):
+            b = &P.earls[s.earlier + m]
+            if qeq(b.factor.at, a.factor.at) and (b.on != a.on or not (ftrivial(a.factor) or ftrivial(b.factor))):
+                fail(b"a plan the Python planner rejects")
+        if (a.on == UP and a.factor.at.n > 0) or (a.on == DOWN and a.factor.at.n < 0):
+            fail(b"a plan the Python planner rejects")
+        cut_at(&r, a.factor.at, a.on)
+        d = q_sub(theta, a.factor.at)
+        if not qeq(q_sub(d, q_of(q_floor(d), 1)), P.found[first + e].theta):
+            fail(b"a plan the Python planner rejects")
+    for e in range(usual):
+        if not inside(r, P.earls[s.earlier + e].factor.at):
+            fail(b"a plan the Python planner rejects")
+    for j in range(s.noutside):
+        if inside(r, P.facs[s.outside + j].at):
+            fail(b"a plan the Python planner rejects")
+    s.kind = LATER if usual else OUTSIDE if s.noutside else UNIVERSAL
+    reserve(<void **>&P.fsrc, &P.cfsrc, usual + s.noutside + 1, sizeof(fac_t))
+    for e in range(usual):
+        P.fsrc[e] = P.earls[s.earlier + e].factor
+    for j in range(s.noutside):
+        P.fsrc[usual + j] = P.facs[s.outside + j]
+    s.nproduct = merge(P, usual + s.noutside, &s.product)
+    check_nodes(P, &s, x, first)
+    logged(P, &s, lg, &nlg)  # check_sets
+    reserve(<void **>&P.helds, &P.chelds, P.nhelds + 1 + usual + P.nouter, sizeof(held_t))
+    s.held = P.nhelds  # its place, the places of the usual sites, and the outside places
+    P.helds[P.nhelds] = held_t(
+        q_of(0, 1), P.t0 + q_to_double(x) * P.h, x, False, 0, q_of(0, 1), False, 0, DATA, True
+    )
+    P.nhelds += 1
+    for n in range(first, first + usual):
+        P.helds[P.nhelds] = P.helds[P.found[n].held]
+        P.nhelds += 1
+    for m in range(P.nouter):
+        q = P.pl[P.outer[m]]
+        P.helds[P.nhelds] = held_t(
+            q.alpha,
+            P.tau[q.loc * P.n + i] if q.loc >= 0 else P.t0 + q_to_double(q.x) * P.h,
+            q.x,
+            q.odd,
+            q.logs,
+            q.dalpha,
+            q.dodd,
+            q.dlogs,
+            q.rank,
+            qeq(q.alpha, q.dalpha) and q.odd == q.dodd and q.logs == q.dlogs,
+        )
+        P.nhelds += 1
+    s.nheld = P.nhelds - s.held
+    s.loose = s.data = P.nlooses
+    reserve(<void **>&P.facs, &P.cfacs, P.nfacs + P.nfam + 1, sizeof(fac_t))
+    s.fams, s.nfams = P.nfacs, P.nfam
+    for m in range(P.nfam):
+        P.facs[P.nfacs] = P.fam[m]
+        P.facs[P.nfacs].at = q_sub(P.fam[m].at, x)
+        good(P.facs[P.nfacs].at)
+        P.nfacs += 1
+    s.settled = P.nfacs
+    reserve(<void **>&P.found, &P.cfound, P.nfound + 1, sizeof(site_t))
+    P.found[P.nfound] = s
+    P.nfound += 1
+    return 0
+
+
 cdef bint agrees(plan_t *P, site_t *a, site_t *b) except -1 nogil:
     """shape(a) == shape(b) of trapezoid: problem, stencil and the held points."""
     cdef int m
@@ -1762,7 +2199,9 @@ cdef int new_group(plan_t *P, site_t *s, bint rows, size_t far, size_t nfar, q_t
     g.offsets = <int64_t *>copied(<uint8_t *>&P.offs[s.offsets], s.noffsets * sizeof(int64_t))
     g.canon, g.canon_length = copied(P.canon.data, P.canon.used), P.canon.used
     g.key, g.key_length = copied(P.key.data, P.key.used), P.key.used
-    if rows:
+    if s.nfams:
+        g.weight_class = 3
+    elif rows:
         g.weight_class = 0
     elif s.kind == UNIVERSAL:
         g.weight_class = 1
@@ -1817,10 +2256,10 @@ cdef int new_group(plan_t *P, site_t *s, bint rows, size_t far, size_t nfar, q_t
 
 
 cdef int write_earlier(plan_t *P, buf_t *b, earl_t *a) except -1 nogil:
-    """Earlier.canon without lifted points, families, extra rows and problems."""
+    """Earlier.canon without lifted points, families and extra rows: the key of its own problem where it has one."""
     cdef int m
     cdef size_t j
-    buf_tuple(b, 5 if a.noutside else 4)
+    buf_tuple(b, 4 + (a.noutside != 0) + (a.key >= 0))
     write_factor(b, a.factor)
     write_sides(b, a.on)
     buf_tuple(b, a.noffsets)
@@ -1833,6 +2272,10 @@ cdef int write_earlier(plan_t *P, buf_t *b, earl_t *a) except -1 nogil:
         buf_tuple(b, a.noutside)
         for j in range(a.noutside):
             write_factor(b, P.facs[a.outside + j])
+    if a.key >= 0:
+        buf_tuple(b, 2)
+        write_str(b, b"problem")
+        buf_str(b, <const char *>(P.pkey + 64 * a.key), 64)
     return 0
 
 
@@ -1880,8 +2323,10 @@ cdef int keep(plan_t *P, Py_ssize_t i) except -1 nogil:
     cdef int64_t count
     for n in range(P.nfound):
         s = &P.found[n]
-        far, nfar = 0, 0  # tables.far_points
-        if s.kind == OUTSIDE:
+        far, nfar = 0, 0  # tables.far_points, which an absorber does without
+        if s.nfams:
+            pass
+        elif s.kind == OUTSIDE:
             far, nfar = s.outside, s.noutside
         elif s.kind == BOUNDARY and s.nproduct == 1:
             far, nfar = s.product, 1
@@ -1898,7 +2343,20 @@ cdef int keep(plan_t *P, Py_ssize_t i) except -1 nogil:
                 c = spacing(P)
                 rows = q_cmp(shape, q_of(C_FIRST_ROW_GAP * c, 1)) >= 0
         P.key.used = 0
-        if rows:  # tables.rows_key, which the members of a family share; their canon waits for a new group
+        if s.nfams:  # mixed.key
+            write_canon(P, s, &P.canon)
+            write_head(&P.key, b"mixed", 9)
+            buf_raw(&P.key, P.canon.data, P.canon.used)
+            write_offsets(P, &P.key, s)
+            buf_int(&P.key, P.k)
+            buf_tuple(&P.key, s.nfams)
+            for j in range(s.nfams):
+                write_factor(&P.key, P.facs[s.fams + j])
+            buf_tuple(&P.key, s.nsettled)
+            for j in range(s.nsettled):
+                write_factor(&P.key, P.facs[s.settled + j])
+            buf_int(&P.key, s.extra)
+        elif rows:  # tables.rows_key, which the members of a family share; their canon waits for a new group
             write_head(&P.key, b"rows", 10)
             write_str(&P.key, KINDS[s.kind])
             write_factor(&P.key, s.own)
@@ -1909,8 +2367,9 @@ cdef int keep(plan_t *P, Py_ssize_t i) except -1 nogil:
             write_canon(P, s, &P.canon)
             write_head(&P.key, b"weights", 6)
             buf_raw(&P.key, P.canon.data, P.canon.used)
-        write_offsets(P, &P.key, s)
-        buf_int(&P.key, s.noffsets)
+        if not s.nfams:
+            write_offsets(P, &P.key, s)
+            buf_int(&P.key, s.noffsets)
         P.ident.used = 0  # the group key: the term, rows or not, the record key, and the exponents of the points
         buf_int(&P.ident, s.term)
         flag = rows
@@ -1980,6 +2439,7 @@ cdef void free_result(result_t *r) noexcept nogil:
     free(r.groups)
     free(r.left)
     free(r.plain)
+    free(r.voids)
     memset(r, 0, sizeof(result_t))
 
 
@@ -2039,6 +2499,17 @@ cdef void free_plan(plan_t *P) noexcept nogil:
     buf_free(&P.spacing)
     buf_free(&P.far)
     buf_free(&P.record)
+    free(P.mix_loc)
+    free(P.mix_alpha)
+    free(P.mix_logs)
+    free(P.mix_unread)
+    free(P.fam)
+    free(P.sing)
+    free(P.pkey)
+    table_free(&P.singulars)
+    table_free(&P.pkeys)
+    buf_free(&P.pcanon)
+    buf_free(&P.single)
 
 
 cdef int run(plan_t *P) except -1 nogil:
@@ -2115,6 +2586,12 @@ cdef class Analysis:
             return np.zeros((0, 4))
         return np.array(<double[:4 * self.r.nplain]>self.r.plain).reshape(-1, 4)
 
+    def void(self):
+        """Per node: 1 where the plan zeroes the sample, as Sites.void."""
+        if self.r.voids == NULL:
+            return np.zeros(self.r.n, np.uint8)
+        return np.array(<uint8_t[:self.r.n]>self.r.voids)
+
 
 cdef int ratio(object x, q_t *out) except -1:
     """A Fraction as q_t; Fallback past int64."""
@@ -2132,6 +2609,7 @@ def analyse(sites):
     cdef double[::1] y
     cdef const double[::1] gr
     cdef const uint8_t[::1] limit
+    cdef const double[::1] sampled
     cdef int d, m, size
     cdef q_t alpha
     store = stored.store()
@@ -2139,7 +2617,8 @@ def analyse(sites):
         raise Fallback("pure mode")
     kernel = sites.kernel
     rows = (
-        (bool(sites.mixing), "extra families"),
+        (bool(sites.own), "the kernel's families"),
+        (bool(sites.mixing) and (len(kernel.terms) > 1 or kernel.value is not None), "a whole kernel with families"),
         (bool(sites.first) or bool(sites.ends[0]) or sites.images is not None, "parity"),
         (sites.split_reach is not None, "a split kernel"),
         (not sites.order, "order 0"),
@@ -2167,6 +2646,9 @@ def analyse(sites):
     y = np.ascontiguousarray(sites.y, float)
     limit = np.isin(np.arange(n), list(sites.limits)).astype(np.uint8)
     gr = np.ascontiguousarray(sites.grid.r, float)
+    if np.iscomplexobj(sites.sampled) and np.any(np.imag(sites.sampled) != 0):
+        raise Fallback("a complex point")
+    sampled = np.ascontiguousarray(np.real(sites.sampled), float)
     supports = [kernel.support_of(term) for term in kernel.terms]
     memset(&P, 0, sizeof(plan_t))
     try:
@@ -2178,7 +2660,18 @@ def analyse(sites):
         P.partial = any(support != "all" for support in supports)
         P.need_above = "r > y" in {kernel.support, *supports}
         P.need_below = "r < y" in {kernel.support, *supports}
-        P.gr = &gr[0]
+        P.gr, P.sampled = &gr[0], &sampled[0]
+        out.r.voids, out.r.n = <uint8_t *>calloc(n + 1, 1), n
+        P.nmix = len(sites.mixing)
+        P.mix_loc = <int *>malloc(P.nmix * sizeof(int) + 1)
+        P.mix_alpha = <q_t *>malloc(P.nmix * sizeof(q_t) + 1)
+        P.mix_logs = <int *>malloc(P.nmix * sizeof(int) + 1)
+        P.mix_unread = <uint8_t *>malloc(P.nmix + 1)
+        P.fam = <fac_t *>malloc((P.nmix + 1) * sizeof(fac_t))
+        if out.r.voids == NULL or P.mix_loc == NULL or P.mix_alpha == NULL or P.mix_logs == NULL:
+            raise MemoryError
+        if P.mix_unread == NULL or P.fam == NULL:
+            raise MemoryError
         P.term_decl = <int *>malloc((P.nterms + 1) * sizeof(int))
         P.term_support = <int *>malloc(P.nterms * sizeof(int) + 1)
         if P.term_decl == NULL or P.term_support == NULL:
@@ -2219,7 +2712,8 @@ def analyse(sites):
         P.plain = <int *>malloc(size * sizeof(int))
         P.loose = <int *>malloc(3 * size * sizeof(int))
         P.bad = <int64_t *>malloc(3 * size * sizeof(int64_t))
-        P.nodes, P.snap = <int64_t *>malloc(C_COUNT * sizeof(int64_t)), <int64_t *>malloc(C_COUNT * sizeof(int64_t))
+        P.nodes = <int64_t *>malloc((max(C_COUNT, n) + 1) * sizeof(int64_t))
+        P.snap = <int64_t *>malloc(C_COUNT * sizeof(int64_t))
         P.done = <done_t *>malloc(size * sizeof(done_t))
         if P.decl_loc == NULL or P.decl_alpha == NULL or P.decl_odd == NULL or P.decl_logs == NULL:
             raise MemoryError
@@ -2243,6 +2737,10 @@ def analyse(sites):
                 raise Fallback("a number past int64")
             P.decl_loc[d], P.decl_alpha[d], P.decl_odd[d] = index[power], alpha, bool(power.odd)
             P.decl_logs[d], P.decl_kern[d] = power.logs, declared[d][1]
+        for m, power in enumerate(sites.mixing):  # Sites.mixing, of the data alone
+            ratio(family(power, Fraction(0)).alpha, &P.mix_alpha[m])
+            P.mix_loc[m], P.mix_logs[m] = index[power], power.logs
+            P.mix_unread[m] = power.alpha <= 0 or bool(power.logs)
         with nogil:
             run(&P)
     finally:

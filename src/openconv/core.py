@@ -64,6 +64,7 @@ class CoreSites(Sites):
 
     def analyse(self) -> None:
         analysis = analyse(self)
+        self.void = set(np.flatnonzero(analysis.void()).tolist())
         self.limited = limits.rows(self)  # after the errors of the other outputs, as Sites.analyse
         self.assembly = assemble(self, analysis)
         self.analysis, self.count = analysis, analysis.count
