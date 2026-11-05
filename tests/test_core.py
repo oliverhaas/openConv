@@ -241,6 +241,14 @@ MULTI_FAMILIES = {
         {"data": oc.Form(extra=[oc.power(0.5, at=10 / 64), oc.power(-0.5, at=33.5 / 64)])},
     ),
     "4+fam": (MULTI["4"], {"data": oc.Form(extra=[oc.power(0.5, at=20.25 / 64)])}),
+    "cos+sin+fam": (
+        lambda: oc.Kernel(oc.Term(lambda _y, r: np.cos(r)), oc.Term(lambda _y, r: np.sin(r))),
+        {"data": oc.Form(extra=[oc.power(0.5, at=10 / 64)])},
+    ),
+    "cos+sin+data+fam": (
+        lambda: oc.Kernel(oc.Term(lambda _y, r: np.cos(r)), oc.Term(lambda _y, r: np.sin(r))),
+        {"data": oc.Form(oc.power(0.5, at=4 / 64), extra=[oc.power(0.5, at=10.5 / 64)])},
+    ),
 }
 LOG_POINTS = ("9", "20", "logged", "two-below", "log-out")
 FAST_DIFFERENCE = {
@@ -409,6 +417,14 @@ def test_the_core_joins_the_sites_of_kernel_4_at_the_range_ends():
     joined = [g for g in range(len(found)) if found.term(g) is None]
     assert sum(len(found.members(g)[0]) for g in joined) == sum(len(g) for g in sites.groups.values() if g.term is None)
     assert joined
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+@pytest.mark.parametrize("name", ["cos+sin+fam", "cos+sin+data+fam"])
+def test_the_core_joins_the_absorbers_of_the_terms_of_a_kernel(name):
+    sites = python_sites(name, 6, 0, 0.5, 24)
+    assert any(g.term is None and g.families for g in sites.groups.values())
+    same_sites(sites)
 
 
 @pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
@@ -768,7 +784,7 @@ SLOW_RESULT = [
 ]
 FAMILY_PLANS = [
     pytest.param(name, order, start, theta, n, id=f"{name}-k{order}-s{start}-t{theta}-n{n}")
-    for name in ("6+fam", "6+void", "6+inf", "6+r+fam", "6+log", "6+two", "4+fam")
+    for name in ("6+fam", "6+void", "6+inf", "6+r+fam", "6+log", "6+two", "4+fam", "cos+sin+fam", "cos+sin+data+fam")
     for order, n in ((1, 24), (2, 24), (6, 24), (2, 4), (6, 8))
     for start, theta in ((0, 0.0), (0.5, 0.5))
 ]
