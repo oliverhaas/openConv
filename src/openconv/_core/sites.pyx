@@ -34,6 +34,7 @@ from openconv._core.store cimport Store, record_free, record_t
 from openconv.trapezoid import CARRY, DENOMINATOR, LEAVE
 from openconv.weights import stored
 from openconv.weights.problem import FORMAT, MAX_LOG_SETS, MAX_LOGS, RULE
+from openconv.weights.routes import COUNT
 from openconv.weights.tables import FIRST_ROW_GAP
 
 MAX_CORE_SITES = 2**26  # sites of a plan: their numbers, outputs, nodes and points take 8 bytes each
@@ -43,6 +44,7 @@ MAX_CORE_POINTS = 2**12  # located powers and declared factors: kernels declare 
 cdef size_t C_MAX_SITES = MAX_CORE_SITES
 cdef size_t C_MAX_GROUPS = MAX_CORE_GROUPS
 cdef int C_CARRY = CARRY
+cdef int C_COUNT = COUNT
 cdef int64_t C_DENOMINATOR = DENOMINATOR
 cdef int64_t C_FIRST_ROW_GAP = FIRST_ROW_GAP
 cdef int C_MAX_LOGS = MAX_LOGS
@@ -111,6 +113,8 @@ ctypedef struct earl_t:  # an Earlier of a site: its place, factor in steps from
     size_t outside
     size_t noutside
     size_t offsets
+    int noffsets
+    int k  # Earlier.k: the rows of its weights
 
 
 ctypedef struct held_t:  # a held place as shape() reads it: the factor that build() moves, its data part and rank
@@ -137,7 +141,8 @@ ctypedef struct site_t:  # a site of the output in planning, with its problem
     int term  # -1 where Sites.merge joined the sites of every term
     int place
     int64_t base
-    size_t offsets  # into offs, k of them
+    size_t offsets  # into offs, noffsets of them
+    int noffsets
     int kind
     fac_t own
     q_t theta
@@ -244,7 +249,8 @@ ctypedef struct plan_t:
     int *loose
     int *plain
     int64_t *bad
-    int64_t *nodes
+    int64_t *nodes  # the stencil of around(), nnodes of them
+    int nnodes
     int64_t *snap
     done_t *done
     int ndone
@@ -915,9 +921,10 @@ cdef int kept(plan_t *P) except -1 nogil:
     return 0
 
 
-cdef int around(plan_t *P, place_t place, int nbad, int64_t *base) except -1 nogil:
-    """Sites.around: the node at or right of the site, and k free nodes around it as sorted offsets in P.nodes."""
-    cdef int k = P.k, m, s, nsnap = 0, count = k
+cdef int around(plan_t *P, place_t place, int nbad, int64_t *base, int size) except -2 nogil:
+    """Sites.around: the node at or right of the site, and size free nodes around it as sorted offsets in P.nodes;
+    -1 where no free node is left."""
+    cdef int k = size, m, s, nsnap = 0, count = k
     cdef int64_t first, j, c, low, high, spare, t
     cdef bint right
     base[0] = q_ceil(place.x)
@@ -957,7 +964,7 @@ cdef int around(plan_t *P, place_t place, int nbad, int64_t *base) except -1 nog
                         spare = c
                     c += 1
         if spare < 0:
-            fail(b"a plan the Python planner rejects")
+            return -1
         P.nodes[count] = spare
         count += 1
     for m in range(1, k):
@@ -969,6 +976,14 @@ cdef int around(plan_t *P, place_t place, int nbad, int64_t *base) except -1 nog
         P.nodes[s] = t
     for m in range(k):
         P.nodes[m] -= base[0]
+    P.nnodes = k
+    return 0
+
+
+cdef int stencil(plan_t *P, place_t place, int nbad, int64_t *base) except -1 nogil:
+    """Sites.stencil: the k nodes of around()."""
+    if around(P, place, nbad, base, P.k) < 0:
+        fail(b"a plan the Python planner rejects")
     return 0
 
 
@@ -1004,7 +1019,7 @@ cdef int end_held(plan_t *P, int p, int on, int nearl, int nbeyond, int nlater) 
             P.bad[nbad] = q.x.n
             nbad += 1
     nbad = singular_nodes(P, P.later, nlater, nbad)
-    around(P, place, nbad, &base)
+    stencil(P, place, nbad, &base)
     for m in range(nplain):
         P.held[nheld] = P.plain[m]
         nheld += 1
@@ -1012,7 +1027,7 @@ cdef int end_held(plan_t *P, int p, int on, int nearl, int nbeyond, int nlater) 
         q = P.pl[P.beyond[m]]
         if has(P.plain, nplain, P.beyond[m]):
             continue
-        if spoils(q, base + P.nodes[0], base + P.nodes[P.k - 1]) or steep(P, q, place):
+        if spoils(q, base + P.nodes[0], base + P.nodes[P.nnodes - 1]) or steep(P, q, place):
             P.held[nheld] = P.beyond[m]
             nheld += 1
     for m in range(nheld):  # a later problem holds what its earlier sites hold
@@ -1117,9 +1132,9 @@ cdef int build(plan_t *P, Py_ssize_t i, int p, int on, int nearl, int nheld, int
     cdef int nlg
     memset(&s, 0, sizeof(site_t))
     s.term, s.place, s.base, s.on = P.t, p, base, on
-    reserve(<void **>&P.offs, &P.coffs, P.noffs + P.k, sizeof(int64_t))
-    s.offsets = P.noffs
-    for m in range(P.k):
+    reserve(<void **>&P.offs, &P.coffs, P.noffs + P.nnodes, sizeof(int64_t))
+    s.offsets, s.noffsets = P.noffs, P.nnodes
+    for m in range(P.nnodes):
         P.offs[P.noffs] = P.nodes[m]
         P.noffs += 1
     minus = q_neg(place.x)
@@ -1138,7 +1153,14 @@ cdef int build(plan_t *P, Py_ssize_t i, int p, int on, int nearl, int nheld, int
             P.fsrc[j] = moved(P.pl[P.idx[P.done[P.earl[e]].held + j]], place.x, False)
         count = merge(P, count, &start)
         P.earls[P.nearls] = earl_t(
-            P.done[P.earl[e]].place, f, P.done[P.earl[e]].on, start, count, P.found[P.done[P.earl[e]].site].offsets,
+            P.done[P.earl[e]].place,
+            f,
+            P.done[P.earl[e]].on,
+            start,
+            count,
+            P.found[P.done[P.earl[e]].site].offsets,
+            P.found[P.done[P.earl[e]].site].noffsets,
+            P.found[P.done[P.earl[e]].site].noffsets,
         )
         P.nearls += 1
     reserve(<void **>&P.fsrc, &P.cfsrc, nheld + 1, sizeof(fac_t))
@@ -1309,10 +1331,10 @@ cdef int layout(plan_t *P, Py_ssize_t i) except -1 nogil:
         memcpy(P.loose + nloose, P.leftl, nleftl * sizeof(int))
         nloose += nleftl
         nbad = singular_nodes(P, P.loose, nloose, 0)
-        around(P, place, nbad, &base)
+        stencil(P, place, nbad, &base)
         for m in range(P.nouter):
             q = P.pl[P.outer[m]]
-            if has(P.held, nheld, P.outer[m]) or not spoils(q, base + P.nodes[0], base + P.nodes[P.k - 1]):
+            if has(P.held, nheld, P.outer[m]) or not spoils(q, base + P.nodes[0], base + P.nodes[P.nnodes - 1]):
                 continue
             d = 1 if q_cmp(q.x, P.lo) < 0 else 2
             if bends(q) and not (P.guard_lo if d == 1 else P.guard_hi):
@@ -1320,7 +1342,7 @@ cdef int layout(plan_t *P, Py_ssize_t i) except -1 nogil:
             fail(b"a plan the Python planner rejects")
         for m in range(nleftl):
             q = P.pl[P.leftl[m]]
-            if not spoils(q, base + P.nodes[0], base + P.nodes[P.k - 1]):
+            if not spoils(q, base + P.nodes[0], base + P.nodes[P.nnodes - 1]):
                 continue
             for s in range(P.spoil_mark, P.nspoiled):
                 if qeq(P.spoiled[2 * s], place.x) and qeq(P.spoiled[2 * s + 1], q.x):
@@ -1340,7 +1362,7 @@ cdef int layout(plan_t *P, Py_ssize_t i) except -1 nogil:
                 d = P.done[P.earl[m]].place if m < nearl else P.held[m - nearl]
                 q = P.pl[d]
                 if linear(kernel_part(q)) and not (
-                    base + P.nodes[0] <= q_floor(q.x) and q_ceil(q.x) <= base + P.nodes[P.k - 1]
+                    base + P.nodes[0] <= q_floor(q.x) and q_ceil(q.x) <= base + P.nodes[P.nnodes - 1]
                 ):
                     P.cut[d] = 1
                     P.loose[nloose] = d
@@ -1389,7 +1411,9 @@ cdef bint taken_elsewhere(plan_t *P, size_t first, size_t n, q_t x) noexcept nog
 
 cdef bint same_nodes(plan_t *P, site_t *a, site_t *b) noexcept nogil:
     cdef int m
-    for m in range(P.k):
+    if a.noffsets != b.noffsets:
+        return False
+    for m in range(a.noffsets):
         if a.base + P.offs[a.offsets + m] != b.base + P.offs[b.offsets + m]:
             return False
     return True
@@ -1467,9 +1491,9 @@ cdef bint agrees(plan_t *P, site_t *a, site_t *b) except -1 nogil:
     cdef size_t j
     cdef held_t *x
     cdef held_t *y
-    if a.base != b.base or a.nheld != b.nheld:
+    if a.base != b.base or a.nheld != b.nheld or a.noffsets != b.noffsets:
         return False
-    for m in range(P.k):
+    for m in range(a.noffsets):
         if P.offs[a.offsets + m] != P.offs[b.offsets + m]:
             return False
     for j in range(a.nheld):
@@ -1491,7 +1515,7 @@ cdef bint joins(plan_t *P, Py_ssize_t i, site_t *s) noexcept nogil:
     for j in range(s.nheld):
         if not P.helds[s.held + j].pure:
             return False
-    for m in range(P.k):
+    for m in range(s.noffsets):
         r = P.gr[s.base + P.offs[s.offsets + m]]
         if (P.need_above and not r > P.y[i]) or (P.need_below and not r < P.y[i]):
             return False
@@ -1585,8 +1609,8 @@ cdef int write_head(buf_t *b, const char *name, int count) except -1 nogil:
 
 cdef int write_offsets(plan_t *P, buf_t *b, site_t *s) except -1 nogil:
     cdef int m
-    buf_tuple(b, P.k)
-    for m in range(P.k):
+    buf_tuple(b, s.noffsets)
+    for m in range(s.noffsets):
         buf_int(b, P.offs[s.offsets + m])
     return 0
 
@@ -1710,7 +1734,7 @@ cdef int list_records(plan_t *P, site_t *s, group_t *g, size_t far, size_t nfar,
                 buf_tuple(&P.record, 0)
             g.record_ratio[r], g.record_sets[r] = 0.0, own.logs + 1
         write_offsets(P, &P.record, s)
-        buf_int(&P.record, P.k)
+        buf_int(&P.record, s.noffsets)
         g.record_rows[r] = kept != 0
         g.records[r], g.record_length[r] = copied(P.record.data, P.record.used), P.record.used
         m = g.nlogged - 1  # the next tuple, the last index fastest
@@ -1734,8 +1758,8 @@ cdef int new_group(plan_t *P, site_t *s, bint rows, size_t far, size_t nfar, q_t
     g = &P.r.groups[P.r.ngroups]
     memset(g, 0, sizeof(group_t))
     P.r.ngroups += 1
-    g.term, g.k, g.rows, g.kind = s.term, P.k, rows, s.kind
-    g.offsets = <int64_t *>copied(<uint8_t *>&P.offs[s.offsets], P.k * sizeof(int64_t))
+    g.term, g.k, g.rows, g.kind = s.term, s.noffsets, rows, s.kind
+    g.offsets = <int64_t *>copied(<uint8_t *>&P.offs[s.offsets], s.noffsets * sizeof(int64_t))
     g.canon, g.canon_length = copied(P.canon.data, P.canon.used), P.canon.used
     g.key, g.key_length = copied(P.key.data, P.key.used), P.key.used
     if rows:
@@ -1799,10 +1823,10 @@ cdef int write_earlier(plan_t *P, buf_t *b, earl_t *a) except -1 nogil:
     buf_tuple(b, 5 if a.noutside else 4)
     write_factor(b, a.factor)
     write_sides(b, a.on)
-    buf_tuple(b, P.k)
-    for m in range(P.k):
+    buf_tuple(b, a.noffsets)
+    for m in range(a.noffsets):
         buf_int(b, P.offs[a.offsets + m])
-    buf_int(b, P.k)
+    buf_int(b, a.k)
     if a.noutside:
         buf_tuple(b, 2)
         write_str(b, b"outside")
@@ -1886,7 +1910,7 @@ cdef int keep(plan_t *P, Py_ssize_t i) except -1 nogil:
             write_head(&P.key, b"weights", 6)
             buf_raw(&P.key, P.canon.data, P.canon.used)
         write_offsets(P, &P.key, s)
-        buf_int(&P.key, P.k)
+        buf_int(&P.key, s.noffsets)
         P.ident.used = 0  # the group key: the term, rows or not, the record key, and the exponents of the points
         buf_int(&P.ident, s.term)
         flag = rows
@@ -2195,7 +2219,7 @@ def analyse(sites):
         P.plain = <int *>malloc(size * sizeof(int))
         P.loose = <int *>malloc(3 * size * sizeof(int))
         P.bad = <int64_t *>malloc(3 * size * sizeof(int64_t))
-        P.nodes, P.snap = <int64_t *>malloc(P.k * sizeof(int64_t)), <int64_t *>malloc(P.k * sizeof(int64_t))
+        P.nodes, P.snap = <int64_t *>malloc(C_COUNT * sizeof(int64_t)), <int64_t *>malloc(C_COUNT * sizeof(int64_t))
         P.done = <done_t *>malloc(size * sizeof(done_t))
         if P.decl_loc == NULL or P.decl_alpha == NULL or P.decl_odd == NULL or P.decl_logs == NULL:
             raise MemoryError
