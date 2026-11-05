@@ -163,8 +163,8 @@ offsets from the nodes. So one set serves every grid with the same local problem
 `weights: 4 shipped, 0 cached, 33 computed` for the first run of the declared plan above. A later run reads them from
 the cache in milliseconds: `weights: 4 shipped, 33 cached, 0 computed`. The next line names the planner: `planner: core`
 where the compiled core found the sites and built $C$, which it does for kernels on Uniform grids, difference kernels,
-kernels of several terms, kernels with a value, principal values, jumps, log factors and data and result forms among
-them, else `planner: Python` and the reason the core left the plan.
+kernels of several terms, kernels with a value, principal values, jumps, log factors, data and result forms and extra
+families of a data form among them, else `planner: Python` and the reason the core left the plan.
 
 ## Memory and threads
 
