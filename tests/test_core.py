@@ -208,6 +208,30 @@ MULTI_KERNELS = {
 MULTI_DATA = {
     f"{name}+{form}": (MULTI_KERNELS[name], {"data": FORMS[form]}) for name in MULTI_KERNELS for form in FORMS
 }
+C = 30 / 64
+RESULT = {
+    "mode-2": (
+        lambda: oc.Kernel(
+            oc.Term(lambda _y, _r: 2.0, oc.power(-0.5, at=lambda y: y), oc.power(-0.5, at=lambda y: -y)),
+            support="r > y",
+        ),
+        {"data": oc.Form(oc.power(-2, at=0)), "result": oc.Form(oc.power(-2, at=0))},
+    ),
+    "12/r": (K.abel, {"result": oc.Form(oc.power(-1, at=0))}),
+    "meet/c": (
+        lambda: oc.Kernel(oc.Term(1.0, oc.power(-0.75, at=lambda y: y))),
+        {"data": oc.Form(oc.power(-0.75, at=C)), "result": oc.Form(oc.power(-0.5, at=C))},
+    ),
+    "8-0.3/r": (
+        lambda: K.riemann_liouville(0.3),
+        {"data": oc.Form(oc.power(-0.5, at=0)), "result": oc.Form(oc.power(-0.2, at=0))},
+    ),
+    "7-0.7/c": (
+        lambda: K.riesz(0.7),
+        {"data": oc.Form(oc.power(-0.7, at=C)), "result": oc.Form(oc.power(-0.4, at=C))},
+    ),
+    "6/r": (K.running_integral, {"result": oc.Form(oc.power(1, at=0))}),
+}
 LOG_POINTS = ("9", "20", "logged", "two-below", "log-out")
 FAST_DIFFERENCE = {
     "1": (1, 6, 19),
@@ -274,11 +298,19 @@ FAST_MULTI_DATA = [
     for theta in (0.0, 0.5)
     for n in (order + 2, 60)
 ]
+FAST_RESULT = [
+    pytest.param(name, order, start, theta, n, id=f"{name}-k{order}-s{start}-t{theta}-n{n}")
+    for name in RESULT
+    for order in (1, 6, 19)
+    for start in (0, 0.5)
+    for theta in (0.0, 0.5)
+    for n in (order + 2, 60)
+]
 
 
 def case(name):
-    if name in DATA or name in MULTI_DATA:
-        kernel, options = {**DATA, **MULTI_DATA}[name]
+    if name in DATA or name in MULTI_DATA or name in RESULT:
+        kernel, options = {**DATA, **MULTI_DATA, **RESULT}[name]
         return kernel(), options
     return {**PLANS, **MULTI, **LATER, **SINGULAR, **LOGS}[name](), {}
 
@@ -302,7 +334,7 @@ def groups_of(sites):
 @pytest.mark.filterwarnings("ignore:the accuracy tests of")
 @pytest.mark.parametrize(
     ("name", "order", "start", "theta", "n"),
-    FAST + FAST_MULTI + FAST_LATER + FAST_SINGULAR + FAST_LOGS + FAST_DATA + FAST_MULTI_DATA,
+    FAST + FAST_MULTI + FAST_LATER + FAST_SINGULAR + FAST_LOGS + FAST_DATA + FAST_MULTI_DATA + FAST_RESULT,
 )
 def test_the_core_finds_the_sites_of_the_python_planner(name, order, start, theta, n):
     sites = python_sites(name, order, start, theta, n)
@@ -411,6 +443,18 @@ def test_a_joined_site_takes_the_data_points_it_leaves_in_u(name):
     assert any(g.term is None and g.loose for g in python.groups.values())
     rule = python.rule()
     agree(core.CoreSites(*args, order=6, theta=0.5, **options).rule(), rule)
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+@pytest.mark.parametrize(("name", "start", "theta"), [("mode-2", 0, 0.0), ("meet/c", 0.5, 0.5), ("7-0.7/c", 0, 0.0)])
+def test_a_limit_row_plans_in_the_core(name, start, theta):
+    kernel, options = case(name)
+    args = (kernel, U(h=1 / 64, n=60, start=start / 64))
+    python = Sites(*args, order=6, theta=theta, **options)
+    assert python.limits
+    assert len(python.limited[0])
+    rule = python.rule()
+    agree(core.CoreSites(*args, order=6, theta=theta, **options).rule(), rule)
 
 
 @pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
@@ -626,6 +670,30 @@ SLOW_MULTI_DATA = [
     for order, n in ((2, 4), (2, 60), (6, 300), (10, 12), (10, 60), (19, 21), (19, 60))
     for start, theta in ((0, 0.0), (0.5, 0.5))
 ]
+LONG_RESULTS = ("meet/c", "8-0.3/r", "7-0.7/c")
+RESULT_PLANS = [
+    pytest.param(
+        name,
+        order,
+        start,
+        theta,
+        n,
+        id=f"{name}-k{order}-s{start}-t{theta}-n{n}",
+        marks=pytest.mark.slow if n == 60 and name in LONG_RESULTS else (),
+    )
+    for name in RESULT
+    for order in (1, 6)
+    for n in (order + 2, 60)
+    for start in (0, 0.5)
+    for theta in (0.0, 0.5)
+]
+SLOW_RESULT = [
+    pytest.param(name, order, start, theta, n, id=f"{name}-k{order}-s{start}-t{theta}-n{n}", marks=pytest.mark.slow)
+    for name in RESULT
+    for order, n in (*((k, n) for k in (2, 10, 19) for n in (k + 2, 60)), (6, 300))
+    for start in (0, 0.5)
+    for theta in (0.0, 0.5)
+]
 EXPECTED_FALLBACKS: dict[str, str] = {
     **{
         f"18-2-k{k}-s0-t{theta}-n{n}": "a range end that carries"
@@ -715,7 +783,9 @@ def agree(core_rule, python):
     + DATA_PLANS
     + SLOW_DATA
     + MULTI_DATA_PLANS
-    + SLOW_MULTI_DATA,
+    + SLOW_MULTI_DATA
+    + RESULT_PLANS
+    + SLOW_RESULT,
 )
 def test_the_core_plans_agree_with_the_python_plans(name, order, start, theta, n):
     kernel, forms = case(name)

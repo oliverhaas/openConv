@@ -188,6 +188,7 @@ ctypedef struct plan_t:
     q_t shift
     q_t reach  # real reach exactly, d == 0 where no distance passes it
     const double *y
+    const uint8_t *limit  # by output: 1 where T's row is 0 and C holds the limit row
     int nloc
     const double *sigma  # (located, output)
     const double *tau
@@ -694,25 +695,26 @@ cdef int output(plan_t *P, Py_ssize_t i) except -1 nogil:
             add_left(P, x.n)
     if x_y.d == 1 and x_y.n < P.n and P.partial:
         add_left(P, x_y.n)
-    P.npinned = P.nkinks = 0
-    mark = P.r.nplain
-    data = P.has_data and P.nterms > 1
-    if data:  # the data points that a range end keeps in one term
-        find_kinks(P)
-        P.dry = True
-        terms(P, i, mark)
-        P.dry = False
-        pin_conflicts(P)
-    while True:  # a site keeps the points within its stencil, and a data point it keeps in one term in all
-        terms(P, i, mark)
-        conflicts = pin_conflicts(P) if data else 0
-        if P.nspoiled == 0 and conflicts == 0:
-            break
-        for s in range(P.nspoiled):
-            pin(P, P.spoiled[2 * s], P.spoiled[2 * s + 1])
-    if P.whole:
-        merge_sites(P, i)
-    keep(P, i)
+    if not P.limit[i]:  # T's row is 0 at a limit output, and C's the limit row
+        P.npinned = P.nkinks = 0
+        mark = P.r.nplain
+        data = P.has_data and P.nterms > 1
+        if data:  # the data points that a range end keeps in one term
+            find_kinks(P)
+            P.dry = True
+            terms(P, i, mark)
+            P.dry = False
+            pin_conflicts(P)
+        while True:  # a site keeps the points within its stencil, and a data point it keeps in one term in all
+            terms(P, i, mark)
+            conflicts = pin_conflicts(P) if data else 0
+            if P.nspoiled == 0 and conflicts == 0:
+                break
+            for s in range(P.nspoiled):
+                pin(P, P.spoiled[2 * s], P.spoiled[2 * s + 1])
+        if P.whole:
+            merge_sites(P, i)
+        keep(P, i)
     reserve(<void **>&P.r.left, &P.r.cleft, 2 * (P.r.nleft + P.nleft), sizeof(int64_t))
     for m in range(P.nleft):
         P.r.left[2 * P.r.nleft] = i
@@ -2105,6 +2107,7 @@ def analyse(sites):
     cdef double[:, ::1] sigma, tau, window
     cdef double[::1] y
     cdef const double[::1] gr
+    cdef const uint8_t[::1] limit
     cdef int d, m, size
     cdef q_t alpha
     store = stored.store()
@@ -2113,7 +2116,6 @@ def analyse(sites):
     kernel = sites.kernel
     rows = (
         (bool(sites.mixing), "extra families"),
-        (bool(sites.limits), "limit rows"),
         (bool(sites.first) or bool(sites.ends[0]) or sites.images is not None, "parity"),
         (sites.split_reach is not None, "a split kernel"),
         (not sites.order, "order 0"),
@@ -2139,6 +2141,7 @@ def analyse(sites):
     tau = np.ascontiguousarray(np.real([a[1] for a in arrays]), float).reshape(shape)
     window = np.ascontiguousarray([a[3] for a in arrays], float).reshape(shape)
     y = np.ascontiguousarray(sites.y, float)
+    limit = np.isin(np.arange(n), list(sites.limits)).astype(np.uint8)
     gr = np.ascontiguousarray(sites.grid.r, float)
     supports = [kernel.support_of(term) for term in kernel.terms]
     memset(&P, 0, sizeof(plan_t))
@@ -2163,7 +2166,7 @@ def analyse(sites):
         P.h, P.t0, P.eps = sites.grid.h, sites.grid.t0, sites.eps
         ratio(sites.shift, &P.shift)
         P.reach = q_of_double(sites.real_reach)
-        P.y = &y[0]
+        P.y, P.limit = &y[0], &limit[0]
         P.nloc, P.ndecl = len(located), len(declared)
         P.sigma = &sigma[0, 0] if P.nloc else NULL
         P.tau = &tau[0, 0] if P.nloc else NULL

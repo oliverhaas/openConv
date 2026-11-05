@@ -5,7 +5,8 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from openconv._core import Fallback, dense, fmm
+from openconv import limits
+from openconv._core import dense, fmm
 from openconv._core.assemble import assemble
 from openconv._core.kernel import describe
 from openconv._core.sites import analyse
@@ -66,9 +67,8 @@ class CoreSites(Sites):
     planner = "core"
 
     def analyse(self) -> None:
-        if self.limits:
-            raise Fallback("limit rows")
         analysis = analyse(self)
+        self.limited = limits.rows(self)  # after the errors of the other outputs, as Sites.analyse
         self.assembly = assemble(self, analysis)
         self.analysis, self.count = analysis, analysis.count
         self.nodes = [(int(i), int(j), int(term), share) for i, j, term, share in analysis.plain()]
@@ -88,7 +88,8 @@ class CoreSites(Sites):
             one = found.terms >= 0
             first = np.argsort(found.numbers[one], kind="stable")
             self.check_terms(found.rows[one][first], found.cols[one][first], plain)
-        return self.with_plain(plain, [found.rows], [found.cols], [found.values])
+        rows, cols, vals = self.limited  # first, as in Sites.corrections
+        return self.with_plain(plain, [rows, found.rows], [cols, found.cols], [vals, found.values])
 
     def kept_pair(self, lags: np.ndarray, weights: np.ndarray) -> tuple[int, int] | None:
         """Sites.kept_pair from the left-out pairs of the core, by NumPy on outputs in chunks of CANDIDATES pairs."""
