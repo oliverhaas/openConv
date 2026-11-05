@@ -41,7 +41,6 @@ def reason(  # noqa: PLR0913
     images: int | None,
 ) -> str | None:
     """Why the core leaves a plan to the Python planner, the text that summary() shows, or None where it takes it."""
-    result = options["result"]
     rows = (
         (lambda: stored.PURE, "OPENCONV_PURE=1"),
         (lambda: options["backend"] == "fft", "backend fft"),
@@ -50,10 +49,7 @@ def reason(  # noqa: PLR0913
             lambda: line.mirror is not None or line.sign is not None or images is not None or line.first or line.start,
             "parity",
         ),
-        (
-            lambda: data is not None or (result is not None and (result.factors or result.extra)),
-            "a data or result form",
-        ),
+        (lambda: data is not None and bool(data.extra), "extra families"),
         (lambda: isinstance(kernel, Fitted | Sampled | Bound), "a fitted or sampled kernel"),
         (lambda: options["order"] == 0, "order 0"),
         (lambda: exact_shift(theta)[0].denominator > DENOMINATOR, "an output shift that does not snap"),

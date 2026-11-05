@@ -27,6 +27,7 @@ CORE = {
     "abel": lambda: core.CoreSites(K.abel(), U(h=1 / 48, n=48, start=0.5 / 48), order=6),
     "abel-10-theta": lambda: core.CoreSites(K.abel(), U(h=1 / 40, n=40), order=10, theta=0.5),
     "riemann-liouville": lambda: core.CoreSites(K.riemann_liouville(0.5), U(h=0.05, n=40), order=6),
+    "abel-data": lambda: core.CoreSites(K.abel(), U(h=1 / 16, n=16, start=0.5 / 16), order=4, data=F(P(1, at=0))),
 }
 SLOW = {"riemann-liouville", "abel-data"}
 EXACT = {"indices", "indptr", "shape", "void", "zeros", "rows", "cols"}

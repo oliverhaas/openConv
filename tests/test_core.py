@@ -61,8 +61,8 @@ def OWN():  # noqa: N802
         (
             K.running_integral,
             U(h=0.05, n=21),
-            {"data": oc.Form(oc.power(1, at=0))},
-            "planner: Python (a data or result form)",
+            {"data": oc.Form(oc.power(1, at=0), extra=[oc.power(-0.5, at=0.33)])},
+            "planner: Python (extra families)",
         ),
     ],
 )
@@ -455,6 +455,31 @@ def test_a_limit_row_plans_in_the_core(name, start, theta):
     assert len(python.limited[0])
     rule = python.rule()
     agree(core.CoreSites(*args, order=6, theta=theta, **options).rule(), rule)
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+@pytest.mark.filterwarnings("ignore:the accuracy tests of")
+@pytest.mark.parametrize(
+    ("name", "theta", "n", "h"),
+    [
+        *[(name, theta, n, 1 / 64) for name, theta in (("12+r", 0.5), ("mode-2", 0.0)) for n in (60, 500)],
+        ("4+r", 0.5, 60, 1 / 64),
+        ("4+r", 0.5, 500, 1 / 512),
+    ],
+)
+def test_a_data_or_result_form_plans_in_the_core(name, theta, n, h):
+    kernel, options = case(name)
+    grid = U(h=h, n=n, start=theta * h)
+    rule = Sites(kernel, grid, order=6, theta=theta, **options).rule()
+    conv = oc.Conv(kernel, grid, order=6, output_shift=theta, **options)
+    assert planner(conv) == "planner: core"
+    same_matrix(conv._corrections, rule.corrections)  # noqa: SLF001
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+def test_a_result_form_with_extra_families_plans_in_the_core():
+    result = oc.Form(oc.power(-0.5, at=0), extra=[oc.power(0.5, at=0.33)])
+    assert planner(oc.Conv(K.abel(), GRID, order=6, output_shift=0.5, result=result)) == "planner: core"
 
 
 @pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")

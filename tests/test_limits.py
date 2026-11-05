@@ -7,6 +7,7 @@ import pytest
 
 import openconv as oc
 from openconv.backends.fmm import FMM
+from openconv.core import CoreFMM
 from openconv.trapezoid import Sites
 from openconv.weights import prefetch
 
@@ -74,8 +75,11 @@ def test_mode_minus_2_returns_twice_the_data_at_zero(backend):
     conv = oc.Conv(MODE_2, FAR, data=SQUARE, result=SQUARE, backend=backend)
     if backend == "fmm":
         fmm = conv._backend  # noqa: SLF001
-        assert isinstance(fmm, FMM)
-        assert sum(len(far.a) for far in fmm.far) > 0
+        if isinstance(fmm, FMM):
+            assert sum(len(far.a) for far in fmm.far) > 0
+        else:
+            assert isinstance(fmm, CoreFMM)
+            assert sum(len(group["b"]) for level in fmm.far for group in level) > 0
     assert conv.execute(f)[0] == 2 * f[0]
 
 
