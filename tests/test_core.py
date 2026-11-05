@@ -201,6 +201,13 @@ DATA = {
         {"data": oc.Form(oc.power(0.5, at=20 / 64))},
     ),
 }
+MULTI_KERNELS = {
+    **{name: MULTI[name] for name in ("4", "14-2", "18-1", "19-1", "value", "three", "mixed")},
+    "pinned": lambda: oc.Kernel(oc.Term(1.0, oc.power(1, at=294 / 64)), oc.Term(lambda _y, r: np.cos(r))),
+}
+MULTI_DATA = {
+    f"{name}+{form}": (MULTI_KERNELS[name], {"data": FORMS[form]}) for name in MULTI_KERNELS for form in FORMS
+}
 LOG_POINTS = ("9", "20", "logged", "two-below", "log-out")
 FAST_DIFFERENCE = {
     "1": (1, 6, 19),
@@ -259,11 +266,19 @@ FAST_DATA = [
     for theta in (0.0, 0.5)
     for n in (order + 2, 60)
 ]
+FAST_MULTI_DATA = [
+    pytest.param(name, order, start, theta, n, id=f"{name}-k{order}-s{start}-t{theta}-n{n}")
+    for name in MULTI_DATA
+    for order in (1, 6, 19)
+    for start in (0, 0.5)
+    for theta in (0.0, 0.5)
+    for n in (order + 2, 60)
+]
 
 
 def case(name):
-    if name in DATA:
-        kernel, options = DATA[name]
+    if name in DATA or name in MULTI_DATA:
+        kernel, options = {**DATA, **MULTI_DATA}[name]
         return kernel(), options
     return {**PLANS, **MULTI, **LATER, **SINGULAR, **LOGS}[name](), {}
 
@@ -287,7 +302,7 @@ def groups_of(sites):
 @pytest.mark.filterwarnings("ignore:the accuracy tests of")
 @pytest.mark.parametrize(
     ("name", "order", "start", "theta", "n"),
-    FAST + FAST_MULTI + FAST_LATER + FAST_SINGULAR + FAST_LOGS + FAST_DATA,
+    FAST + FAST_MULTI + FAST_LATER + FAST_SINGULAR + FAST_LOGS + FAST_DATA + FAST_MULTI_DATA,
 )
 def test_the_core_finds_the_sites_of_the_python_planner(name, order, start, theta, n):
     sites = python_sites(name, order, start, theta, n)
@@ -370,6 +385,32 @@ def test_a_range_end_cuts_the_kernel_part_of_a_kink_with_data(theta):
     sites = python_sites("kink+data", 6, 0, theta, 60)
     assert any(alpha == 0.5 for g in sites.groups.values() for alpha, _ in g.held)
     same_sites(sites)
+
+
+class Pinning(Sites):
+    def split(self):
+        found = super().split()
+        self.pinning = getattr(self, "pinning", False) or bool(found - {p for s in self.spoiled.values() for p in s})
+        return found
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+def test_a_data_point_that_one_term_keeps_is_kept_in_every_term():
+    kernel, options = case("4+inner")
+    sites = Pinning(kernel, U(h=1 / 64, n=300), order=6, **options)
+    assert sites.pinning
+    same_sites(sites)
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+@pytest.mark.parametrize("name", ["4+r", "pinned+r"])
+def test_a_joined_site_takes_the_data_points_it_leaves_in_u(name):
+    kernel, options = case(name)
+    args = (kernel, U(h=1 / 64, n=8, start=0.5 / 64))
+    python = Sites(*args, order=6, theta=0.5, **options)
+    assert any(g.term is None and g.loose for g in python.groups.values())
+    rule = python.rule()
+    agree(core.CoreSites(*args, order=6, theta=0.5, **options).rule(), rule)
 
 
 @pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
@@ -565,6 +606,26 @@ SLOW_DATA = [
     for start in (0, 0.5)
     for theta in (0.0, 0.5)
 ]
+MULTI_DATA_PLANS = [
+    pytest.param(
+        name,
+        order,
+        start,
+        theta,
+        n,
+        id=f"{name}-k{order}-s{start}-t{theta}-n{n}",
+        marks=pytest.mark.slow if n == 60 and not name.endswith("+r") else (),
+    )
+    for name in MULTI_DATA
+    for order, n in ((1, 3), (6, 60))
+    for start, theta in ((0, 0.0), (0.5, 0.5))
+]
+SLOW_MULTI_DATA = [
+    pytest.param(name, order, start, theta, n, id=f"{name}-k{order}-s{start}-t{theta}-n{n}", marks=pytest.mark.slow)
+    for name in MULTI_DATA
+    for order, n in ((2, 4), (2, 60), (6, 300), (10, 12), (10, 60), (19, 21), (19, 60))
+    for start, theta in ((0, 0.0), (0.5, 0.5))
+]
 EXPECTED_FALLBACKS: dict[str, str] = {
     **{
         f"18-2-k{k}-s0-t{theta}-n{n}": "a range end that carries"
@@ -587,6 +648,20 @@ EXPECTED_FALLBACKS: dict[str, str] = {
         for theta in (0.0, 0.5)
         for n in (21, 28)
         if start or n == 28
+    },
+    **{
+        f"{name}-k{k}-s0-t{theta}-n{n}": "a range end that carries"
+        for name in ("18-1+r", "19-1+r")
+        for k in (6, 10, 19)
+        for n in (k + 2, 60, 300)
+        for theta in (0.0, 0.5)
+    },
+    **{
+        f"{name}-k{k}-s{start}-t{theta}-n{n}": "a range end that carries"
+        for name in ("4+sqrt", "three+sqrt")
+        for k, n in ((2, 4), *((k, n) for k in (6, 10, 19) for n in (k + 2, 60, 300)))
+        for start, theta in ((0, 0.0), (0.5, 0.5))
+        if k > 2 or not start
     },
 }
 
@@ -638,7 +713,9 @@ def agree(core_rule, python):
     + SLOW_SINGULAR
     + SLOW_LOGS
     + DATA_PLANS
-    + SLOW_DATA,
+    + SLOW_DATA
+    + MULTI_DATA_PLANS
+    + SLOW_MULTI_DATA,
 )
 def test_the_core_plans_agree_with_the_python_plans(name, order, start, theta, n):
     kernel, forms = case(name)

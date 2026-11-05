@@ -93,6 +93,7 @@ ctypedef struct place_t:  # trapezoid.Place on the axis: loc is the located powe
     bint dodd
     int dlogs
     bint kern  # a kernel factor is there
+    q_t kalpha  # the exponents of the kernel factors there added, as kernel_power
 
 
 ctypedef struct done_t:  # a site that layout() found: its place, sides, site in found and held places in idx
@@ -112,12 +113,17 @@ ctypedef struct earl_t:  # an Earlier of a site: its place, factor in steps from
     size_t offsets
 
 
-ctypedef struct held_t:
+ctypedef struct held_t:  # a held place as shape() reads it: the factor that build() moves, its data part and rank
     q_t alpha
     double tau
     q_t x  # the held place
-    bint plain  # its factor is trivial
+    bint odd
     int logs
+    q_t dalpha
+    bint dodd
+    int dlogs
+    int rank
+    bint pure  # its factor is its data part
 
 
 ctypedef struct loose_t:
@@ -141,6 +147,13 @@ ctypedef struct site_t:  # a site of the output in planning, with its problem
     size_t earlier, nearlier  # into earls
     size_t held, nheld  # into helds: the place, the earlier places and the held places
     size_t loose, nloose  # into looses: the powers in u that are not trivial
+    size_t data, ndata  # into looses: the data parts that the site leaves in u, which a joined site takes
+
+
+ctypedef struct keep_t:  # Sites.keeps: whether the site at s keeps the data point at q
+    q_t s
+    q_t q
+    bint kept
 
 
 ctypedef struct span_t:  # a summed range: bounded below at a where low, above at b where high
@@ -185,6 +198,12 @@ ctypedef struct plan_t:
     int *term_decl  # nterms + 1 offsets into the declared factors of every term
     int *term_support
     size_t spoil_mark  # the spoiled pairs of the earlier terms
+    q_t *kinks  # where a term's kernel factors are kinked, at the output in planning
+    int nkinks
+    bint dry  # the dry pass of Sites.output, where correct() only runs kept()
+    bint has_data
+    keep_t *keeps
+    size_t nkeeps, ckeeps, keep_mark  # keep_mark: the keeps of the earlier terms
     bint whole  # several terms or a value, so Sites.merge joins sites
     bint partial  # a term's support ends at y
     bint need_above, need_below  # where a joined stencil lies, by the supports of the kernel and its terms
@@ -570,6 +589,31 @@ cdef bint pinned(plan_t *P, q_t s, q_t q) noexcept nogil:
     return False
 
 
+cdef int pin(plan_t *P, q_t s, q_t q) except -1 nogil:
+    """Adds the pair (s, q) to the pinned ones; returns 1 where it was not pinned yet."""
+    if pinned(P, s, q):
+        return 0
+    reserve(<void **>&P.pinned, &P.cpinned, 2 * P.npinned + 2, sizeof(q_t))
+    P.pinned[2 * P.npinned] = s
+    P.pinned[2 * P.npinned + 1] = q
+    P.npinned += 1
+    return 1
+
+
+cdef int pin_conflicts(plan_t *P) except -1 nogil:
+    """Sites.split without the spoiled pairs: pins the pairs that one term keeps and another leaves, and counts them."""
+    cdef size_t a, b
+    cdef int count = 0
+    for a in range(P.nkeeps):
+        if not P.keeps[a].kept:
+            continue
+        for b in range(P.nkeeps):
+            if not P.keeps[b].kept and qeq(P.keeps[a].s, P.keeps[b].s) and qeq(P.keeps[a].q, P.keeps[b].q):
+                count += pin(P, P.keeps[a].s, P.keeps[a].q)
+                break
+    return count
+
+
 cdef int grouped(plan_t *P, int t) except -1 nogil:
     """grouped(): the declared factors of term t by position, in order, as the places of the term."""
     cdef int d, g
@@ -581,7 +625,7 @@ cdef int grouped(plan_t *P, int t) except -1 nogil:
             if g == P.ngroups or qeq(P.pl[g].x, x):
                 break
         if g == P.ngroups:
-            P.pl[g] = place_t(x, q_of(0, 1), False, 0, KERNEL, P.decl_loc[d], q_of(0, 1), False, 0, False)
+            P.pl[g] = place_t(x, q_of(0, 1), False, 0, KERNEL, P.decl_loc[d], q_of(0, 1), False, 0, False, q_of(0, 1))
             P.ngroups += 1
         P.pl[g].alpha = q_add(P.pl[g].alpha, P.decl_alpha[d])
         good(P.pl[g].alpha)
@@ -589,6 +633,8 @@ cdef int grouped(plan_t *P, int t) except -1 nogil:
         add_logs(&P.pl[g].logs, P.decl_logs[d])
         if P.decl_kern[d]:
             P.pl[g].kern = True
+            P.pl[g].kalpha = q_add(P.pl[g].kalpha, P.decl_alpha[d])
+            good(P.pl[g].kalpha)
         else:
             P.pl[g].dalpha = q_add(P.pl[g].dalpha, P.decl_alpha[d])
             good(P.pl[g].dalpha)
@@ -596,21 +642,47 @@ cdef int grouped(plan_t *P, int t) except -1 nogil:
             P.pl[g].dlogs += P.decl_logs[d]
     for g in range(P.ngroups):
         P.pl[g].alpha, P.pl[g].dalpha = q_tied(P.pl[g].alpha), q_tied(P.pl[g].dalpha)
+        P.pl[g].kalpha = q_tied(P.pl[g].kalpha)
         good(kernel_part(P.pl[g]).alpha)
         if trivial(P.pl[g]):
             P.pl[g].rank = END
         elif P.pl[g].kern:
             P.pl[g].rank = KINK if bends(kernel_part(P.pl[g])) else KERNEL
         else:
-            P.pl[g].rank = DATA
+            P.pl[g].rank = KINK if is_kink(P, P.pl[g].x) else DATA
+    return 0
+
+
+cdef bint is_kink(plan_t *P, q_t x) noexcept nogil:
+    cdef int m
+    for m in range(P.nkinks):
+        if qeq(P.kinks[m], x):
+            return True
+    return False
+
+
+cdef int find_kinks(plan_t *P) except -1 nogil:
+    """The kinks of Sites.output: where the kernel factors of a term are kinked, as kinked(*kernel_power(group))."""
+    cdef int t, g
+    cdef place_t q
+    P.nkinks = 0
+    for t in range(P.nterms):
+        grouped(P, t)
+        for g in range(P.ngroups):
+            q = P.pl[g]
+            q.alpha, q.logs = q.kalpha, q.logs - q.dlogs
+            if P.pl[g].kern and bends(q) and not is_kink(P, q.x):
+                P.kinks[P.nkinks] = q.x
+                P.nkinks += 1
     return 0
 
 
 cdef int output(plan_t *P, Py_ssize_t i) except -1 nogil:
     """Sites.output: the sites of output i, kept in their groups, and the nodes that T leaves out for it."""
-    cdef int loc, m, t
+    cdef int loc, m, conflicts
     cdef q_t x, x_y
     cdef size_t mark, s
+    cdef bint data
     positions(P, i)
     x_y = P.known[0]
     P.nleft = 0
@@ -622,24 +694,22 @@ cdef int output(plan_t *P, Py_ssize_t i) except -1 nogil:
             add_left(P, x.n)
     if x_y.d == 1 and x_y.n < P.n and P.partial:
         add_left(P, x_y.n)
-    P.npinned = 0
+    P.npinned = P.nkinks = 0
     mark = P.r.nplain
-    while True:  # a site keeps the points within its stencil
-        P.nfound = P.nfacs = P.nearls = P.nhelds = P.nlooses = P.noffs = P.nidx = 0
-        P.r.nplain = mark
-        P.nspoiled = 0
-        for t in range(P.nterms):
-            grouped(P, t)
-            P.t, P.support, P.spoil_mark = t, P.term_support[t], P.nspoiled
-            term(P, i)
-        if P.nspoiled == 0:
+    data = P.has_data and P.nterms > 1
+    if data:  # the data points that a range end keeps in one term
+        find_kinks(P)
+        P.dry = True
+        terms(P, i, mark)
+        P.dry = False
+        pin_conflicts(P)
+    while True:  # a site keeps the points within its stencil, and a data point it keeps in one term in all
+        terms(P, i, mark)
+        conflicts = pin_conflicts(P) if data else 0
+        if P.nspoiled == 0 and conflicts == 0:
             break
         for s in range(P.nspoiled):
-            if not pinned(P, P.spoiled[2 * s], P.spoiled[2 * s + 1]):
-                reserve(<void **>&P.pinned, &P.cpinned, 2 * P.npinned + 2, sizeof(q_t))
-                P.pinned[2 * P.npinned] = P.spoiled[2 * s]
-                P.pinned[2 * P.npinned + 1] = P.spoiled[2 * s + 1]
-                P.npinned += 1
+            pin(P, P.spoiled[2 * s], P.spoiled[2 * s + 1])
     if P.whole:
         merge_sites(P, i)
     keep(P, i)
@@ -648,6 +718,19 @@ cdef int output(plan_t *P, Py_ssize_t i) except -1 nogil:
         P.r.left[2 * P.r.nleft] = i
         P.r.left[2 * P.r.nleft + 1] = P.left[m]
         P.r.nleft += 1
+    return 0
+
+
+cdef int terms(plan_t *P, Py_ssize_t i, size_t mark) except -1 nogil:
+    """One pass of Sites.output over the terms: their sites, plain nodes, spoiled pairs and keeps."""
+    cdef int t
+    P.nfound = P.nfacs = P.nearls = P.nhelds = P.nlooses = P.noffs = P.nidx = 0
+    P.r.nplain = mark
+    P.nspoiled = P.nkeeps = 0
+    for t in range(P.nterms):
+        grouped(P, t)
+        P.t, P.support, P.spoil_mark, P.keep_mark = t, P.term_support[t], P.nspoiled, P.nkeeps
+        term(P, i)
     return 0
 
 
@@ -709,7 +792,7 @@ cdef int correct(plan_t *P, Py_ssize_t i) except -1 nogil:
             if qeq(P.pl[g].x, ends[e]):
                 seen = True
         if not seen:
-            P.pl[P.npl] = place_t(ends[e], q_of(0, 1), False, 0, END, -1, q_of(0, 1), False, 0, False)
+            P.pl[P.npl] = place_t(ends[e], q_of(0, 1), False, 0, END, -1, q_of(0, 1), False, 0, False, q_of(0, 1))
             P.inner[P.ninner] = P.npl
             P.ninner += 1
             P.npl += 1
@@ -724,6 +807,8 @@ cdef int correct(plan_t *P, Py_ssize_t i) except -1 nogil:
                 P.guard_lo = True
             else:
                 P.guard_hi = True
+    if P.dry:  # only the points that each site keeps
+        return kept(P)
     found, facs, earls, helds, looses, offs, idx = P.nfound, P.nfacs, P.nearls, P.nhelds, P.nlooses, P.noffs, P.nidx
     while True:  # a kink within a stencil makes the range end beyond it a guard, and the sites start over
         side = layout(P, i)
@@ -762,8 +847,9 @@ cdef bint left_by_end(plan_t *P, place_t end, place_t q) noexcept nogil:
     return leavable and P.reach.d != 0 and q_cmp(qabs(q_sub(q.x, end.x)), P.reach) >= 0
 
 
-cdef int kept(plan_t *P) noexcept nogil:
-    """Sites.kept and out_of_reach: the places in the order of their sites, and the earlier ones each leaves in u."""
+cdef int kept(plan_t *P) except -1 nogil:
+    """Sites.kept and out_of_reach: the places in the order of their sites, the earlier ones each leaves in u, and the
+    keeps of the term where data points meet several terms."""
     cdef int n, m, c, j, t, size = P.size, ni = P.ninner
     cdef bint changed, hit, undo, keep, back
     cdef place_t s, q
@@ -811,6 +897,19 @@ cdef int kept(plan_t *P) noexcept nogil:
                     if back:
                         P.gone[m * size + c] = 0
                 changed = True
+    if not (P.has_data and P.nterms > 1):
+        return 0
+    P.nkeeps = P.keep_mark
+    for n in range(ni):  # the data points that the data points and range ends keep, by position
+        s = P.pl[P.ordered[n]]
+        if s.rank != DATA and s.rank != END:
+            continue
+        for m in range(n):
+            q = P.pl[P.ordered[m]]
+            if q.rank == DATA:
+                reserve(<void **>&P.keeps, &P.ckeeps, P.nkeeps + 1, sizeof(keep_t))
+                P.keeps[P.nkeeps] = keep_t(s.x, q.x, not P.gone[n * size + m])
+                P.nkeeps += 1
     return 0
 
 
@@ -1108,7 +1207,16 @@ cdef int build(plan_t *P, Py_ssize_t i, int p, int on, int nearl, int nheld, int
         q = P.pl[c]
         f = moved(q, place.x, m and P.cut[c])
         P.helds[P.nhelds] = held_t(
-            f.alpha, P.tau[q.loc * P.n + i] if q.loc >= 0 else P.t0 + q_to_double(q.x) * P.h, q.x, trivial(q), f.logs
+            f.alpha,
+            P.tau[q.loc * P.n + i] if q.loc >= 0 else P.t0 + q_to_double(q.x) * P.h,
+            q.x,
+            f.odd,
+            f.logs,
+            q.dalpha,
+            q.dodd,
+            q.dlogs,
+            q.rank,
+            qeq(f.alpha, q.dalpha) and f.odd == q.dodd and f.logs == q.dlogs,
         )
         P.nhelds += 1
     s.nheld = 1 + nearl + nheld
@@ -1123,6 +1231,20 @@ cdef int build(plan_t *P, Py_ssize_t i, int p, int on, int nearl, int nheld, int
         )
         P.nlooses += 1
     s.nloose = P.nlooses - s.loose
+    s.data = P.nlooses
+    if P.whole and P.has_data:
+        reserve(<void **>&P.looses, &P.clooses, P.nlooses + P.ngroups + 1, sizeof(loose_t))
+        for c in range(P.ngroups):  # Site.data: the data parts of the places it neither owns, takes nor cuts
+            q = data_part(P.pl[c])
+            if c == p or P.cut[c] or trivial(q) or has(P.held, nheld, c):
+                continue
+            for e in range(nearl):
+                if P.done[P.earl[e]].place == c:
+                    break
+            else:
+                P.looses[P.nlooses] = loose_t(q_to_double(q.alpha), q.odd, P.sigma[q.loc * P.n + i], q.logs)
+                P.nlooses += 1
+    s.ndata = P.nlooses - s.data
     reserve(<void **>&P.found, &P.cfound, P.nfound + 1, sizeof(site_t))
     P.found[P.nfound] = s
     P.nfound += 1
@@ -1350,7 +1472,9 @@ cdef bint agrees(plan_t *P, site_t *a, site_t *b) except -1 nogil:
             return False
     for j in range(a.nheld):
         x, y = &P.helds[a.held + j], &P.helds[b.held + j]
-        if not qeq(x.x, y.x) or x.plain != y.plain or not qeq(x.alpha, y.alpha) or x.logs != y.logs:
+        if not qeq(x.x, y.x) or not qeq(x.alpha, y.alpha) or x.odd != y.odd or x.logs != y.logs:
+            return False
+        if not qeq(x.dalpha, y.dalpha) or x.dodd != y.dodd or x.dlogs != y.dlogs or x.rank != y.rank:
             return False
     write_canon(P, a, &P.canon)
     write_canon(P, b, &P.other)
@@ -1358,12 +1482,12 @@ cdef bint agrees(plan_t *P, site_t *a, site_t *b) except -1 nogil:
 
 
 cdef bint joins(plan_t *P, Py_ssize_t i, site_t *s) noexcept nogil:
-    """Sites.merge on the first site of a group: every held point plain, and the stencil inside every support."""
+    """Sites.merge on the first site of a group: every held point pure, and the stencil inside every support."""
     cdef size_t j
     cdef int m
     cdef double r
     for j in range(s.nheld):
-        if not P.helds[s.held + j].plain:
+        if not P.helds[s.held + j].pure:
             return False
     for m in range(P.k):
         r = P.gr[s.base + P.offs[s.offsets + m]]
@@ -1373,7 +1497,7 @@ cdef bint joins(plan_t *P, Py_ssize_t i, site_t *s) noexcept nogil:
 
 
 cdef int merge_sites(plan_t *P, Py_ssize_t i) except -1 nogil:
-    """Sites.merge: the sites of every term at one range end as one site of the kernel, where they agree.
+    """Sites.merge: the sites of every term at one data point or range end as one site of the kernel, where they agree.
 
     The sites that do not join keep their order, and the joined ones follow in the order of their groups."""
     cdef size_t n, g, ngrp = 0, out = 0
@@ -1384,7 +1508,7 @@ cdef int merge_sites(plan_t *P, Py_ssize_t i) except -1 nogil:
     reserve(<void **>&P.mfound, &P.cmfound, P.nfound + 1, sizeof(site_t))
     for n in range(P.nfound):  # absorbers merge with absorbers only
         P.mgroup[n] = -1
-        if not P.helds[P.found[n].held].plain:
+        if P.helds[P.found[n].held].rank != DATA and P.helds[P.found[n].held].rank != END:
             continue
         for g in range(ngrp + 1):
             if g == ngrp or qeq(P.helds[P.found[P.mfirst[g]].held].x, P.helds[P.found[n].held].x):
@@ -1412,7 +1536,7 @@ cdef int merge_sites(plan_t *P, Py_ssize_t i) except -1 nogil:
     for g in range(ngrp):
         if P.msize[g]:
             s = P.found[P.mfirst[g]]
-            s.term, s.nloose = -1, 0
+            s.term, s.loose, s.nloose = -1, s.data, s.ndata
             P.mfound[out] = s
             out += 1
     memcpy(P.found, P.mfound, out * sizeof(site_t))
@@ -1851,6 +1975,8 @@ cdef void free_plan(plan_t *P) noexcept nogil:
     free(P.pl)
     free(P.left)
     free(P.pinned)
+    free(P.kinks)
+    free(P.keeps)
     free(P.spoiled)
     free(P.inner)
     free(P.outer)
@@ -1987,10 +2113,6 @@ def analyse(sites):
     kernel = sites.kernel
     rows = (
         (bool(sites.mixing), "extra families"),
-        (
-            bool(sites.data.factors) and (len(kernel.terms) > 1 or kernel.value is not None),
-            "a data form of several terms or a value",
-        ),
         (bool(sites.limits), "limit rows"),
         (bool(sites.first) or bool(sites.ends[0]) or sites.images is not None, "parity"),
         (sites.split_reach is not None, "a split kernel"),
@@ -2025,6 +2147,7 @@ def analyse(sites):
         P.n, P.k, P.lattice = n, sites.order, sites.lattice
         P.nterms = len(kernel.terms)
         P.whole = P.nterms > 1 or kernel.value is not None
+        P.has_data = bool(sites.data.factors)
         P.partial = any(support != "all" for support in supports)
         P.need_above = "r > y" in {kernel.support, *supports}
         P.need_below = "r < y" in {kernel.support, *supports}
@@ -2053,6 +2176,7 @@ def analyse(sites):
         P.decl_kern = <uint8_t *>malloc(P.ndecl + 1)
         P.pos = <q_t *>malloc(P.nloc * sizeof(q_t) + 1)
         P.known = <q_t *>malloc((P.nloc + 1) * sizeof(q_t))
+        P.kinks = <q_t *>malloc((P.nloc + 1) * sizeof(q_t))
         P.pl = <place_t *>malloc(size * sizeof(place_t))
         P.left = <int64_t *>malloc((P.nloc + 3) * sizeof(int64_t))
         P.inner = <int *>malloc(size * sizeof(int))
@@ -2074,7 +2198,7 @@ def analyse(sites):
             raise MemoryError
         if P.decl_kern == NULL:
             raise MemoryError
-        if P.pos == NULL or P.known == NULL:
+        if P.pos == NULL or P.known == NULL or P.kinks == NULL:
             raise MemoryError
         if P.pl == NULL or P.left == NULL or P.inner == NULL or P.outer == NULL or P.ordered == NULL:
             raise MemoryError
