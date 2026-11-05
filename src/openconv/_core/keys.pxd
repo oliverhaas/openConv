@@ -2,7 +2,7 @@ from libc.stdint cimport int64_t, uint8_t, uint32_t, uint64_t
 from libc.stdlib cimport free, realloc
 from libc.string cimport memcpy
 
-from openconv._core.ratio cimport q_t
+from openconv._core.ratio cimport q_mark, q_t
 
 
 ctypedef struct buf_t:
@@ -93,8 +93,8 @@ cdef inline int buf_ratio(buf_t *b, q_t value) except -1 nogil:
     cdef char text[48]
     cdef char *start = text + 48
     if value.d == 0:
-        with gil:
-            raise ValueError("a key holds ratios of int64 only")
+        q_mark()
+        return 0
     if value.d != 1:
         start = digits(start, <uint64_t>value.d)
         start -= 1

@@ -183,6 +183,7 @@ FORMS = {
 }
 DATA = {
     "12+r": (K.abel, {"data": FORMS["r"]}),
+    "12+off": (K.abel, {"data": oc.Form(oc.power(1, at=0.3))}),
     "12+sqrt": (K.abel, {"data": oc.Form(oc.power(0.5, at=0))}),
     "6+r": (K.running_integral, {"data": FORMS["r"]}),
     "13+inner": (K.abel_inverse_kernel, {"data": oc.Form(oc.power(-0.25, at=17 / 64))}),
@@ -511,6 +512,7 @@ def test_a_limit_row_plans_in_the_core(name, start, theta):
         *[(name, theta, n, 1 / 64) for name, theta in (("12+r", 0.5), ("mode-2", 0.0)) for n in (60, 500)],
         ("4+r", 0.5, 60, 1 / 64),
         ("4+r", 0.5, 500, 1 / 512),
+        pytest.param("12+off", 0.5, 60, 1 / 64, marks=pytest.mark.slow),
     ],
 )
 def test_a_data_or_result_form_plans_in_the_core(name, theta, n, h):
@@ -632,7 +634,25 @@ def test_the_core_leaves_an_exponent_past_int64_to_python():
 @pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
 def test_the_core_leaves_a_point_off_the_lattice_to_python():
     with pytest.raises(Fallback, match="off the lattice"):
-        analyse(Sites(K.abel(), U(h=1 / 64, n=60, start=0.3 / 64), order=6))
+        analyse(Sites(K.abel(), U(h=1 / 64, n=60, start=1e-4 / 64), order=6))
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+@pytest.mark.parametrize(
+    ("data", "order"),
+    [(oc.Form(oc.power(0.5, at=0.0123 / 64)), 2), (oc.Form(extra=[oc.power(0.5, at=0.001 / 64)]), 6)],
+)
+def test_a_ratio_past_int64_within_an_output_stops_the_core(data, order):
+    with pytest.raises(Fallback, match="a number past int64"):
+        analyse(Sites(K.running_integral(), U(h=1 / 64, n=60), order=order, theta=0.5, data=data))
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+def test_a_plan_after_a_ratio_past_int64_plans_in_the_core():
+    data = oc.Form(oc.power(0.5, at=0.0123 / 64))
+    with pytest.raises(Fallback):
+        analyse(Sites(K.running_integral(), U(h=1 / 64, n=60), order=2, theta=0.5, data=data))
+    same_sites(Sites(K.abel(), GRID, order=6))
 
 
 SLOW = [
@@ -714,7 +734,7 @@ SLOW_LOGS = [
         ),
     ]
 ]
-LONG_SOLVES = ("9+log", "12+meet", "12+jump", "13+inner")
+LONG_SOLVES = ("9+log", "12+meet", "12+jump", "13+inner", "12+off")
 DATA_PLANS = [
     pytest.param(
         name,
@@ -1011,7 +1031,7 @@ def test_a_user_kernel_in_the_slice_plans_in_the_core():
             GRID,
             "a number past int64",
         ),
-        (K.abel, U(h=1 / 64, n=60, start=0.3 / 64), "a point off the lattice"),
+        (K.abel, U(h=1 / 64, n=60, start=1e-4 / 64), "a point off the lattice"),
     ],
 )
 def test_the_python_planner_takes_what_the_core_cannot_hold(kernel, grid, reason):

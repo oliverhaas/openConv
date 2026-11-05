@@ -20,12 +20,14 @@ from openconv._core.murmur cimport murmur3_128
 from openconv._core.ratio cimport (
     q_add,
     q_ceil,
+    q_clear,
     q_cmp,
     q_floor,
     q_mul,
     q_neg,
     q_of,
     q_of_double,
+    q_overflowed,
     q_sub,
     q_t,
     q_tied,
@@ -337,6 +339,8 @@ cdef int no_memory() except -1 with gil:
 
 
 cdef int fail(const char *why) except -1 with gil:
+    if q_overflowed():  # a ratio past int64 is the cause: a check failed on its garbage
+        raise Fallback("a number past int64")
     raise Fallback(why.decode())
 
 
@@ -615,9 +619,9 @@ cdef int positions(plan_t *P, Py_ssize_t i) except -1 nogil:
                 if fabs(x - q_to_double(P.known[m])) <= tol:
                     at, seen = P.known[m], True
                     break
-            if not seen:  # Fraction(x), which the core holds where its denominator is small
+            if not seen:  # Fraction(x), which the core holds where it fits int64
                 at = q_of_double(x)
-                if at.d == 0 or at.d > C_DENOMINATOR:
+                if at.d == 0:
                     fail(b"a point off the lattice")
         seen = False
         for m in range(P.nknown):
@@ -2178,10 +2182,10 @@ cdef int64_t fetch(plan_t *P, const uint8_t *key, size_t length) except -1 with 
     cdef record_t found
     cdef int64_t c = 0
     if (<Store><object>P.store).fetch(key, length, &found) == 0:
-        raise Fallback("a record the store lacks")
+        fail(b"a record the store lacks")
     try:
         if found.ints < 1:
-            raise Fallback("a record the store lacks")
+            fail(b"a record the store lacks")
         c = found.i[0]
     finally:
         record_free(&found)
@@ -2643,8 +2647,11 @@ cdef void free_plan(plan_t *P) noexcept nogil:
 
 cdef int run(plan_t *P) except -1 nogil:
     cdef Py_ssize_t i
+    q_clear()
     for i in range(P.n):
         output(P, i)
+        if q_overflowed():
+            fail(b"a number past int64")
     return 0
 
 
