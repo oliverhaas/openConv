@@ -24,20 +24,18 @@ if TYPE_CHECKING:
     from openconv._core.kernel import Kern
     from openconv.backends import Points
     from openconv.backends.fmm import Own
-    from openconv.forms import Form
     from openconv.kernels.terms import Kernel
 
 CANDIDATES = 2**20  # pairs of output and node at a time in CoreSites.kept_pair
 CORE_DENSE_LIMIT = 400  # "auto" takes the core's dense backend up to 400 sources, where it builds and runs faster
 
 
-def reason(  # noqa: PLR0913
+def reason(
     kernel: Kernel,
     line: mirrors.Parity,
     theta: float,
     options: dict[str, Any],
     *,
-    data: Form | None,
     images: int | None,
 ) -> str | None:
     """Why the core leaves a plan to the Python planner, the text that summary() shows, or None where it takes it."""
@@ -49,7 +47,6 @@ def reason(  # noqa: PLR0913
             lambda: line.mirror is not None or line.sign is not None or images is not None or line.first or line.start,
             "parity",
         ),
-        (lambda: data is not None and bool(data.extra), "extra families"),
         (lambda: isinstance(kernel, Fitted | Sampled | Bound), "a fitted or sampled kernel"),
         (lambda: options["order"] == 0, "order 0"),
         (lambda: exact_shift(theta)[0].denominator > DENOMINATOR, "an output shift that does not snap"),

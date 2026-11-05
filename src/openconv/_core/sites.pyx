@@ -127,6 +127,9 @@ ctypedef struct earl_t:  # an Earlier of a site: its place, factor in steps from
     int noffsets
     int k  # Earlier.k: the rows of its weights
     Py_ssize_t key  # into P.pkey: the key of its own problem, -1 where the engine rebuilds it
+    size_t fams, nfams  # into facs: the families and settled families of an earlier absorber, in steps from the site
+    size_t settled, nsettled
+    int extra
 
 
 ctypedef struct held_t:  # a held place as shape() reads it: the factor that build() moves, its data part and rank
@@ -311,6 +314,12 @@ ctypedef struct plan_t:
     const double *sampled
     fac_t *fam  # Sites.families at the output in planning, by position and then in the order of mixing
     int nfam
+    q_t *sx  # trapezoid.stations: the absorbers of a term, each with the families sord[sa:sa + sb] into fam
+    int *sa
+    int *sb
+    int *sord
+    fac_t *wfam  # the families of the absorber in planning, in steps from it: its own, then the settled ones
+    int nwfam
     bint avoiding  # far_sides of correct(): the nodes from avoid_a on and those below avoid_b are bad
     int64_t avoid_a, avoid_b
     table_t singulars  # the stencil checks of absorbers by key, and their records
@@ -906,7 +915,7 @@ cdef int correct(plan_t *P, Py_ssize_t i) except -1 nogil:
             P.guard_hi = True
     P.avoid_a, P.avoid_b = P.n, 0
     if P.nfam:  # no carry: the absorbers of the extra families come after the usual sites (spec 9.4)
-        return absorber(P, i, found)
+        return absorbers(P, i, found)
     return carry(P, found)
 
 
@@ -1252,6 +1261,11 @@ cdef int build(plan_t *P, Py_ssize_t i, int p, int on, int nearl, int nheld, int
             P.found[P.done[P.earl[e]].site].noffsets,
             P.found[P.done[P.earl[e]].site].noffsets,
             -1,
+            0,
+            0,
+            0,
+            0,
+            0,
         )
         P.nearls += 1
     reserve(<void **>&P.fsrc, &P.cfsrc, nheld + 1, sizeof(fac_t))
@@ -1603,8 +1617,8 @@ cdef inline bint polynomial(q_t d, q_t at, q_t low, q_t high) noexcept nogil:
     return d.n % 2 == 0 or q_cmp(low, at) >= 0 or q_cmp(high, at) <= 0
 
 
-cdef int conditions(plan_t *P, q_t x, q_t theta, int count, int extra) except -1 nogil:
-    """len(solve.rows) of the families of the absorber at x on the offsets P.nodes[:count]."""
+cdef int conditions(plan_t *P, q_t theta, int count, int extra) except -1 nogil:
+    """len(solve.rows) of the families P.wfam of the absorber on the offsets P.nodes[:count]."""
     cdef int m, c, e, nsingle = 0, out = P.k + extra
     cdef q_t low = q_of(0, 1), high = q_of(0, 1), node
     cdef fac_t f, g
@@ -1615,10 +1629,9 @@ cdef int conditions(plan_t *P, q_t x, q_t theta, int count, int extra) except -1
             low = node
         if m == 0 or q_cmp(node, high) > 0:
             high = node
-    reserve(<void **>&P.fgrp, &P.cfgrp, <size_t>P.nfam * (C_MAX_LOGS + 1) + 1, sizeof(fac_t))
-    for m in range(P.nfam):  # each family with every log power up to its own, once
-        f = P.fam[m]
-        f.at = q_sub(f.at, x)
+    reserve(<void **>&P.fgrp, &P.cfgrp, <size_t>P.nwfam * (C_MAX_LOGS + 1) + 1, sizeof(fac_t))
+    for m in range(P.nwfam):  # each family with every log power up to its own, once
+        f = P.wfam[m]
         for c in range(f.logs + 1):
             g = f
             g.logs = c
@@ -1640,20 +1653,17 @@ cdef int conditions(plan_t *P, q_t x, q_t theta, int count, int extra) except -1
     return out
 
 
-cdef int singular_check(plan_t *P, q_t x, q_t theta, int count, int extra) except -1 nogil:
+cdef int singular_check(plan_t *P, q_t theta, int count, int extra) except -1 nogil:
     """mixed.stored_singular on the sorted offsets P.nodes[:count]: 1 where singular, from the store by singular_key."""
     cdef uint64_t hash
     cdef size_t slot
     cdef Py_ssize_t e
     cdef int m
-    cdef fac_t f
     P.single.used = 0
     write_head(&P.single, b"singular", 7)
-    buf_tuple(&P.single, P.nfam)
-    for m in range(P.nfam):
-        f = P.fam[m]
-        f.at = q_sub(f.at, x)
-        write_factor(&P.single, f)
+    buf_tuple(&P.single, P.nwfam)
+    for m in range(P.nwfam):
+        write_factor(&P.single, P.wfam[m])
     buf_int(&P.single, P.k)
     buf_tuple(&P.single, count)
     for m in range(count):
@@ -1667,7 +1677,7 @@ cdef int singular_check(plan_t *P, q_t x, q_t theta, int count, int extra) excep
     return P.sing[e] != 0
 
 
-cdef int nearest(plan_t *P, q_t x, q_t theta, int64_t base, int extra, bint full, double first) except -1 nogil:
+cdef int nearest(plan_t *P, q_t theta, int64_t base, int extra, bint full, double first) except -1 nogil:
     """Sites.nearest over the widths from first up where full, else those below it, widest first: 1 where it finds a
     stencil into P.nodes, 2 where a width finds no room, 0 where every system is singular."""
     cdef int c, m, s, size, count
@@ -1683,7 +1693,7 @@ cdef int nearest(plan_t *P, q_t x, q_t theta, int64_t base, int extra, bint full
             count = pick(P, theta, base, size)
             if count < size:
                 break
-            size = <int>ceil(width * conditions(P, x, theta, count, extra))
+            size = <int>ceil(width * conditions(P, theta, count, extra))
         if count < size:
             short = True
             continue
@@ -1694,21 +1704,31 @@ cdef int nearest(plan_t *P, q_t x, q_t theta, int64_t base, int extra, bint full
                 P.nodes[s] = P.nodes[s - 1]
                 s -= 1
             P.nodes[s] = t
-        if width > 1 or not singular_check(P, x, theta, count, extra):
+        if width > 1 or not singular_check(P, theta, count, extra):
             P.nnodes = count
             return 1
     return 2 if short else 0
 
 
-cdef int wide(plan_t *P, q_t x, q_t theta, int64_t base, int on, int more) except -1 nogil:
-    """Sites.wide of one station, whose avoid is empty: the stencil in P.nodes, with the extra rows of more where they
-    fit, then without, then at the widths below the first; returns its extra rows."""
+cdef int wide(plan_t *P, q_t theta, int64_t base, int on, int more) except -1 nogil:
+    """Sites.wide of one station: the stencil in P.nodes, with the extra rows of more and off the nodes of avoid_a and
+    avoid_b where they fit, giving up the rows, avoid and the width from the first in turn; returns its extra rows."""
     cdef double first = C_LINE[P.k] if on == BOTH else C_END[P.k]
-    if more and nearest(P, x, theta, base, more, True, first) == 1:
-        return more
-    if nearest(P, x, theta, base, 0, True, first) == 1 or nearest(P, x, theta, base, 0, False, first) == 1:
-        return 0
-    return fail(b"a plan the Python planner rejects")
+    cdef bint avoid = P.avoid_a < P.n or P.avoid_b > 0
+    cdef int out = -1
+    P.avoiding = avoid
+    if more and nearest(P, theta, base, more, True, first) == 1:
+        out = more
+    elif nearest(P, theta, base, 0, True, first) == 1:
+        out = 0
+    else:
+        P.avoiding = False
+        if (avoid and nearest(P, theta, base, 0, True, first) == 1) or nearest(P, theta, base, 0, False, first) == 1:
+            out = 0
+    P.avoiding = False
+    if out < 0:
+        return fail(b"a plan the Python planner rejects")
+    return out
 
 
 cdef int hexkey(const uint8_t *canon, size_t length, uint8_t *out) except -1 with gil:
@@ -1774,14 +1794,44 @@ cdef int check_nodes(plan_t *P, site_t *s, q_t x, size_t first) except -1 nogil:
     return 0
 
 
-cdef int absorber(plan_t *P, Py_ssize_t i, size_t first) except -1 nogil:
-    """Sites.absorber_sites of one station: after the usual sites of the term from found[first], a site at its families
-    that holds every point they hold, exact for its families (spec 9.4)."""
-    cdef int m, e, on, more = C_EXTRA, extra, inner = 0, nlg
-    cdef bint behind = False, past = False
-    cdef q_t x = P.lo, theta, at, d
+cdef int stations(plan_t *P) except -1 nogil:
+    """trapezoid.stations: one at each position of a family in the range, then each range end for those beyond it, as
+    P.sx with the families P.fam[P.sord[P.sa[j]:P.sa[j] + P.sb[j]]] of each; returns how many there are."""
+    cdef int m, behind = 0, past = 0, count = 0, at = 0
+    for m in range(P.nfam):
+        if q_cmp(P.fam[m].at, P.lo) <= 0:
+            behind += 1
+        elif q_cmp(P.fam[m].at, P.hi) >= 0:
+            past += 1
+    for m in range(behind, P.nfam - past):
+        if m == behind or not qeq(P.fam[m].at, P.fam[m - 1].at):
+            P.sx[count], P.sa[count], P.sb[count] = P.fam[m].at, at, 0
+            count += 1
+        P.sord[at] = m
+        P.sb[count - 1] += 1
+        at += 1
+    if behind:
+        P.sx[count], P.sa[count], P.sb[count] = P.lo, at, behind
+        count += 1
+    for m in range(behind):
+        P.sord[at] = m
+        at += 1
+    if past:
+        P.sx[count], P.sa[count], P.sb[count] = P.hi, at, past
+        count += 1
+    for m in range(P.nfam - past, P.nfam):
+        P.sord[at] = m
+        at += 1
+    return count
+
+
+cdef int absorber(plan_t *P, Py_ssize_t i, size_t first, size_t usual, int j) except -1 nogil:
+    """The absorber of station j: after the usual sites from found[first] and the absorbers of the stations before it,
+    a site at its families that holds every point the usual sites hold."""
+    cdef int m, c, e, on, more = C_EXTRA, extra, nmine = P.sb[j], nlg, upto = P.sa[j] + P.sb[j]
+    cdef q_t x = P.sx[j], theta, at, d
     cdef int64_t base
-    cdef size_t n, j, start, count, usual = P.nfound - first
+    cdef size_t n, k, start, count, nearlier = usual + <size_t>j
     cdef site_t s
     cdef site_t *u
     cdef earl_t *a
@@ -1790,28 +1840,37 @@ cdef int absorber(plan_t *P, Py_ssize_t i, size_t first) except -1 nogil:
     cdef span_t r
     cdef place_t q
     cdef fac_t lg[LOGGED]
-    for m in range(P.nfam):  # trapezoid.stations: each family in the range by position, and the range ends beyond
-        at = P.fam[m].at
-        if q_cmp(P.lo, at) < 0 and q_cmp(at, P.hi) < 0 and (inner == 0 or not qeq(at, x)):
-            inner += 1
-            x = at
-        behind = behind or q_cmp(at, P.lo) <= 0
-        past = past or q_cmp(at, P.hi) >= 0
-    if inner + behind + past > 1:
-        fail(b"several absorbers")
-    x = P.lo if behind else P.hi if past else x
+    if x.d == 1 and q_cmp(P.lo, x) < 0 and q_cmp(x, P.hi) < 0:  # its node holds samples of the earlier families too
+        nmine = upto
+    for m in range(upto):  # its families in steps from x: its own, then the settled ones of the earlier stations
+        c = m if nmine == upto else P.sa[j] + m if m < P.sb[j] else m - P.sb[j]
+        P.wfam[m] = P.fam[P.sord[c]]
+        P.wfam[m].at = q_sub(P.wfam[m].at, x)
+        good(P.wfam[m].at)
+    P.nwfam = upto
+    P.avoid_a, P.avoid_b = P.n, 0
+    for m in range(upto, P.nfam):  # the far sides of the families outside the range that it does not cover
+        at = P.fam[P.sord[m]].at
+        if q_cmp(P.lo, at) < 0 and q_cmp(at, P.hi) < 0:
+            continue
+        for c in range(upto):
+            if qeq(P.fam[P.sord[c]].at, at):
+                break
+        else:
+            far_side(P, at, &P.avoid_a, &P.avoid_b)
     on = sides(x, P.lo, P.hi)
     d = q_neg(x)
     theta, base = q_sub(d, q_of(q_floor(d), 1)), q_ceil(x)
-    for m in range(P.nfam):  # rows past k for families within a step
-        if q_cmp(qabs(q_sub(P.fam[m].at, x)), q_of(1, 1)) >= 0:
+    for m in range(P.sb[j]):  # rows past k for its own families within a step
+        if q_cmp(qabs(q_sub(P.fam[P.sord[P.sa[j] + m]].at, x)), q_of(1, 1)) >= 0:
             more = 0
-    extra = wide(P, x, theta, base, on, more)
-    for m in range(P.nfam if extra else 0):  # and on the stencil
-        at = P.fam[m].at
+    extra = wide(P, theta, base, on, more)
+    for m in range(P.sb[j] if extra else 0):  # and on the stencil
+        at = P.fam[P.sord[P.sa[j] + m]].at
         if q_cmp(q_of(base + P.nodes[0], 1), at) > 0 or q_cmp(at, q_of(base + P.nodes[P.nnodes - 1], 1)) > 0:
-            extra = wide(P, x, theta, base, on, 0)
+            extra = wide(P, theta, base, on, 0)
             break
+    P.avoid_a, P.avoid_b = P.n, 0
     memset(&s, 0, sizeof(site_t))
     s.term, s.place, s.base, s.on, s.theta, s.extra = P.t, -1, base, on, theta, extra
     s.own = fac_t(q_of(0, 1), q_of(0, 1), False, 0)
@@ -1820,22 +1879,34 @@ cdef int absorber(plan_t *P, Py_ssize_t i, size_t first) except -1 nogil:
     for m in range(P.nnodes):
         P.offs[P.noffs] = P.nodes[m]
         P.noffs += 1
-    reserve(<void **>&P.earls, &P.cearls, P.nearls + usual + 1, sizeof(earl_t))
-    s.earlier, s.nearlier = P.nearls, usual
-    for n in range(first, first + usual):  # Earlier.of each usual site, with its own problem
+    reserve(<void **>&P.earls, &P.cearls, P.nearls + nearlier + 1, sizeof(earl_t))
+    s.earlier, s.nearlier = P.nearls, nearlier
+    for n in range(first, first + nearlier):  # Earlier.of each usual site and each earlier absorber, with its problem
         u = &P.found[n]
-        at = q_sub(P.pl[u.place].x, x)
+        at = q_sub(P.helds[u.held].x, x)
         good(at)
         if not converges(u.own.alpha, u.own.odd, u.on):
             fail(b"a plan the Python planner rejects")
         reserve(<void **>&P.fsrc, &P.cfsrc, u.noutside + 1, sizeof(fac_t))
-        for j in range(u.noutside):
-            P.fsrc[j] = P.facs[u.outside + j]
-            P.fsrc[j].at = q_add(P.fsrc[j].at, at)
-            good(P.fsrc[j].at)
+        for k in range(u.noutside):
+            P.fsrc[k] = P.facs[u.outside + k]
+            P.fsrc[k].at = q_add(P.fsrc[k].at, at)
+            good(P.fsrc[k].at)
         count = merge(P, u.noutside, &start)
         f = fac_t(u.own.alpha, at, u.own.odd, u.own.logs)
-        P.earls[P.nearls] = earl_t(u.place, f, u.on, start, count, u.offsets, u.noffsets, u.noffsets, problem_key(P, n))
+        e = u.noffsets if n < first + usual else P.k
+        P.earls[P.nearls] = earl_t(
+            u.place, f, u.on, start, count, u.offsets, u.noffsets, e, problem_key(P, n), 0, 0, 0, 0, u.extra
+        )
+        a = &P.earls[P.nearls]
+        reserve(<void **>&P.facs, &P.cfacs, P.nfacs + u.nfams + u.nsettled + 1, sizeof(fac_t))
+        a.fams, a.nfams = P.nfacs, u.nfams
+        for k in range(u.nfams + u.nsettled):  # its families and settled ones, in steps from x
+            P.facs[P.nfacs] = P.facs[(u.fams + k) if k < u.nfams else (u.settled + k - u.nfams)]
+            P.facs[P.nfacs].at = q_add(P.facs[P.nfacs].at, at)
+            good(P.facs[P.nfacs].at)
+            P.nfacs += 1
+        a.settled, a.nsettled = a.fams + u.nfams, u.nsettled
         P.nearls += 1
     reserve(<void **>&P.fsrc, &P.cfsrc, P.nouter + 1, sizeof(fac_t))
     for m in range(P.nouter):
@@ -1843,8 +1914,8 @@ cdef int absorber(plan_t *P, Py_ssize_t i, size_t first) except -1 nogil:
         good(P.fsrc[m].at)
     s.noutside = merge(P, P.nouter, &s.outside)
     f = s.own  # Problem.__init__: the convergence at the site, check_positions and the theta of each earlier site
-    for e in range(usual):
-        a = &P.earls[s.earlier + e]
+    for n in range(nearlier):
+        a = &P.earls[s.earlier + n]
         if a.factor.at.n == 0:
             f.alpha = q_tied(q_add(f.alpha, a.factor.alpha))
             good(f.alpha)
@@ -1853,33 +1924,33 @@ cdef int absorber(plan_t *P, Py_ssize_t i, size_t first) except -1 nogil:
     if not converges(f.alpha, f.odd, on):
         fail(b"a plan the Python planner rejects")
     r = summed(on)
-    for e in range(usual):
-        a = &P.earls[s.earlier + e]
+    for n in range(nearlier):
+        a = &P.earls[s.earlier + n]
         if a.factor.at.n == 0 and a.on != on:
             fail(b"a plan the Python planner rejects")
-        for m in range(e + 1, usual):
-            b = &P.earls[s.earlier + m]
+        for k in range(n + 1, nearlier):
+            b = &P.earls[s.earlier + k]
             if qeq(b.factor.at, a.factor.at) and (b.on != a.on or not (ftrivial(a.factor) or ftrivial(b.factor))):
                 fail(b"a plan the Python planner rejects")
         if (a.on == UP and a.factor.at.n > 0) or (a.on == DOWN and a.factor.at.n < 0):
             fail(b"a plan the Python planner rejects")
         cut_at(&r, a.factor.at, a.on)
         d = q_sub(theta, a.factor.at)
-        if not qeq(q_sub(d, q_of(q_floor(d), 1)), P.found[first + e].theta):
+        if not qeq(q_sub(d, q_of(q_floor(d), 1)), P.found[first + n].theta):
             fail(b"a plan the Python planner rejects")
-    for e in range(usual):
-        if not inside(r, P.earls[s.earlier + e].factor.at):
+    for n in range(nearlier):
+        if not inside(r, P.earls[s.earlier + n].factor.at):
             fail(b"a plan the Python planner rejects")
-    for j in range(s.noutside):
-        if inside(r, P.facs[s.outside + j].at):
+    for k in range(s.noutside):
+        if inside(r, P.facs[s.outside + k].at):
             fail(b"a plan the Python planner rejects")
-    s.kind = LATER if usual else OUTSIDE if s.noutside else UNIVERSAL
-    reserve(<void **>&P.fsrc, &P.cfsrc, usual + s.noutside + 1, sizeof(fac_t))
-    for e in range(usual):
-        P.fsrc[e] = P.earls[s.earlier + e].factor
-    for j in range(s.noutside):
-        P.fsrc[usual + j] = P.facs[s.outside + j]
-    s.nproduct = merge(P, usual + s.noutside, &s.product)
+    s.kind = LATER if nearlier else OUTSIDE if s.noutside else UNIVERSAL
+    reserve(<void **>&P.fsrc, &P.cfsrc, nearlier + s.noutside + 1, sizeof(fac_t))
+    for n in range(nearlier):
+        P.fsrc[n] = P.earls[s.earlier + n].factor
+    for k in range(s.noutside):
+        P.fsrc[nearlier + k] = P.facs[s.outside + k]
+    s.nproduct = merge(P, nearlier + s.noutside, &s.product)
     check_nodes(P, &s, x, first)
     logged(P, &s, lg, &nlg)  # check_sets
     reserve(<void **>&P.helds, &P.chelds, P.nhelds + 1 + usual + P.nouter, sizeof(held_t))
@@ -1908,18 +1979,55 @@ cdef int absorber(plan_t *P, Py_ssize_t i, size_t first) except -1 nogil:
         P.nhelds += 1
     s.nheld = P.nhelds - s.held
     s.loose = s.data = P.nlooses
-    reserve(<void **>&P.facs, &P.cfacs, P.nfacs + P.nfam + 1, sizeof(fac_t))
-    s.fams, s.nfams = P.nfacs, P.nfam
-    for m in range(P.nfam):
-        P.facs[P.nfacs] = P.fam[m]
-        P.facs[P.nfacs].at = q_sub(P.fam[m].at, x)
-        good(P.facs[P.nfacs].at)
+    if P.whole and P.has_data:
+        reserve(<void **>&P.looses, &P.clooses, P.nlooses + P.ngroups + 1, sizeof(loose_t))
+        for c in range(P.ngroups):  # Site.data: the data parts of the places that neither a usual site nor it holds
+            q = data_part(P.pl[c])
+            if trivial(q) or has(P.outer, P.nouter, c):
+                continue
+            for n in range(first, first + usual):
+                if P.found[n].place == c:
+                    break
+            else:
+                P.looses[P.nlooses] = loose_t(q_to_double(q.alpha), q.odd, P.sigma[q.loc * P.n + i], q.logs)
+                P.nlooses += 1
+    s.ndata = P.nlooses - s.data
+    reserve(<void **>&P.facs, &P.cfacs, P.nfacs + upto + 1, sizeof(fac_t))
+    s.fams, s.nfams = P.nfacs, nmine
+    for m in range(upto):
+        P.facs[P.nfacs] = P.wfam[m]
         P.nfacs += 1
-    s.settled = P.nfacs
+    s.settled, s.nsettled = s.fams + nmine, upto - nmine
     reserve(<void **>&P.found, &P.cfound, P.nfound + 1, sizeof(site_t))
     P.found[P.nfound] = s
     P.nfound += 1
     return 0
+
+
+cdef int absorbers(plan_t *P, Py_ssize_t i, size_t first) except -1 nogil:
+    """Sites.absorber_sites: after the usual sites of the term from found[first], the absorber of each station in
+    order, which makes the rule exact for its families and keeps it exact for the earlier ones (spec 9.4)."""
+    cdef int j, count = stations(P)
+    cdef size_t usual = P.nfound - first
+    for j in range(count):
+        absorber(P, i, first, usual, j)
+    return 0
+
+
+cdef bint same_station(plan_t *P, site_t *a, site_t *b) noexcept nogil:
+    """The key of Sites.merge: the same place, families, settled families and extra rows."""
+    cdef size_t j
+    cdef fac_t f, g
+    if not qeq(P.helds[a.held].x, P.helds[b.held].x):
+        return False
+    if a.nfams != b.nfams or a.nsettled != b.nsettled or a.extra != b.extra:
+        return False
+    for j in range(a.nfams + a.nsettled):
+        f = P.facs[(a.fams + j) if j < a.nfams else (a.settled + j - a.nfams)]
+        g = P.facs[(b.fams + j) if j < b.nfams else (b.settled + j - b.nfams)]
+        if not qeq(f.alpha, g.alpha) or not qeq(f.at, g.at) or f.odd != g.odd or f.logs != g.logs:
+            return False
+    return True
 
 
 cdef bint agrees(plan_t *P, site_t *a, site_t *b) except -1 nogil:
@@ -1974,7 +2082,7 @@ cdef int merge_sites(plan_t *P, Py_ssize_t i) except -1 nogil:
         if P.helds[P.found[n].held].rank != DATA and P.helds[P.found[n].held].rank != END:
             continue
         for g in range(ngrp + 1):
-            if g == ngrp or qeq(P.helds[P.found[P.mfirst[g]].held].x, P.helds[P.found[n].held].x):
+            if g == ngrp or same_station(P, &P.found[P.mfirst[g]], &P.found[n]):
                 break
         if g == ngrp:
             P.mfirst[g], P.msize[g] = n, 0
@@ -2256,10 +2364,10 @@ cdef int new_group(plan_t *P, site_t *s, bint rows, size_t far, size_t nfar, q_t
 
 
 cdef int write_earlier(plan_t *P, buf_t *b, earl_t *a) except -1 nogil:
-    """Earlier.canon without lifted points, families and extra rows: the key of its own problem where it has one."""
+    """Earlier.canon without lifted points: the key of its own problem where it has one."""
     cdef int m
     cdef size_t j
-    buf_tuple(b, 4 + (a.noutside != 0) + (a.key >= 0))
+    buf_tuple(b, 4 + (a.noutside != 0) + (a.nfams != 0) + (a.nsettled != 0) + (a.extra != 0) + (a.key >= 0))
     write_factor(b, a.factor)
     write_sides(b, a.on)
     buf_tuple(b, a.noffsets)
@@ -2272,6 +2380,22 @@ cdef int write_earlier(plan_t *P, buf_t *b, earl_t *a) except -1 nogil:
         buf_tuple(b, a.noutside)
         for j in range(a.noutside):
             write_factor(b, P.facs[a.outside + j])
+    if a.nfams:
+        buf_tuple(b, 2)
+        write_str(b, b"families")
+        buf_tuple(b, a.nfams)
+        for j in range(a.nfams):
+            write_factor(b, P.facs[a.fams + j])
+    if a.nsettled:
+        buf_tuple(b, 2)
+        write_str(b, b"settled")
+        buf_tuple(b, a.nsettled)
+        for j in range(a.nsettled):
+            write_factor(b, P.facs[a.settled + j])
+    if a.extra:
+        buf_tuple(b, 2)
+        write_str(b, b"extra")
+        buf_int(b, a.extra)
     if a.key >= 0:
         buf_tuple(b, 2)
         write_str(b, b"problem")
@@ -2504,6 +2628,11 @@ cdef void free_plan(plan_t *P) noexcept nogil:
     free(P.mix_logs)
     free(P.mix_unread)
     free(P.fam)
+    free(P.sx)
+    free(P.sa)
+    free(P.sb)
+    free(P.sord)
+    free(P.wfam)
     free(P.sing)
     free(P.pkey)
     table_free(&P.singulars)
@@ -2618,7 +2747,6 @@ def analyse(sites):
     kernel = sites.kernel
     rows = (
         (bool(sites.own), "the kernel's families"),
-        (bool(sites.mixing) and (len(kernel.terms) > 1 or kernel.value is not None), "a whole kernel with families"),
         (bool(sites.first) or bool(sites.ends[0]) or sites.images is not None, "parity"),
         (sites.split_reach is not None, "a split kernel"),
         (not sites.order, "order 0"),
@@ -2668,9 +2796,16 @@ def analyse(sites):
         P.mix_logs = <int *>malloc(P.nmix * sizeof(int) + 1)
         P.mix_unread = <uint8_t *>malloc(P.nmix + 1)
         P.fam = <fac_t *>malloc((P.nmix + 1) * sizeof(fac_t))
+        P.sx = <q_t *>malloc((P.nmix + 2) * sizeof(q_t))
+        P.sa = <int *>malloc((P.nmix + 2) * sizeof(int))
+        P.sb = <int *>malloc((P.nmix + 2) * sizeof(int))
+        P.sord = <int *>malloc((P.nmix + 2) * sizeof(int))
+        P.wfam = <fac_t *>malloc((P.nmix + 2) * sizeof(fac_t))
         if out.r.voids == NULL or P.mix_loc == NULL or P.mix_alpha == NULL or P.mix_logs == NULL:
             raise MemoryError
-        if P.mix_unread == NULL or P.fam == NULL:
+        if P.mix_unread == NULL or P.fam == NULL or P.sx == NULL or P.sa == NULL or P.sb == NULL:
+            raise MemoryError
+        if P.sord == NULL or P.wfam == NULL:
             raise MemoryError
         P.term_decl = <int *>malloc((P.nterms + 1) * sizeof(int))
         P.term_support = <int *>malloc(P.nterms * sizeof(int) + 1)

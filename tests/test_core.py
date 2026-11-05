@@ -58,12 +58,6 @@ def OWN():  # noqa: N802
     [
         (K.abel, oc.grids.Log(r0=1e-3, h=0.05, n=40), {}, "planner: Python (a mapped grid)"),
         (K.abel, GRID, {"order": 0}, "planner: Python (order 0)"),
-        (
-            K.running_integral,
-            U(h=0.05, n=21),
-            {"data": oc.Form(oc.power(1, at=0), extra=[oc.power(-0.5, at=0.33)])},
-            "planner: Python (extra families)",
-        ),
     ],
 )
 def test_summary_says_why_the_python_planner_took_a_plan(kernel, grid, options, expected):
@@ -241,6 +235,13 @@ FAMILIES = {
     "9+fam": (K.logarithmic, {"data": oc.Form(extra=[oc.power(0.5, at=20.25 / 64)])}),
     "12+fam": (K.abel, {"data": oc.Form(extra=[oc.power(-0.5, at=20.25 / 64)])}),
 }
+MULTI_FAMILIES = {
+    "6+two": (
+        K.running_integral,
+        {"data": oc.Form(extra=[oc.power(0.5, at=10 / 64), oc.power(-0.5, at=33.5 / 64)])},
+    ),
+    "4+fam": (MULTI["4"], {"data": oc.Form(extra=[oc.power(0.5, at=20.25 / 64)])}),
+}
 LOG_POINTS = ("9", "20", "logged", "two-below", "log-out")
 FAST_DIFFERENCE = {
     "1": (1, 6, 19),
@@ -318,7 +319,7 @@ FAST_RESULT = [
 
 FAST_FAMILIES = [
     pytest.param(name, order, start, theta, n, id=f"{name}-k{order}-s{start}-t{theta}-n{n}")
-    for name in FAMILIES
+    for name in (*FAMILIES, *MULTI_FAMILIES)
     for order in (1, 2, 6)
     for start in (0, 0.5)
     for theta in (0.0, 0.5)
@@ -327,8 +328,8 @@ FAST_FAMILIES = [
 
 
 def case(name):
-    if name in DATA or name in MULTI_DATA or name in RESULT or name in FAMILIES:
-        kernel, options = {**DATA, **MULTI_DATA, **RESULT, **FAMILIES}[name]
+    if name in DATA or name in MULTI_DATA or name in RESULT or name in FAMILIES or name in MULTI_FAMILIES:
+        kernel, options = {**DATA, **MULTI_DATA, **RESULT, **FAMILIES, **MULTI_FAMILIES}[name]
         return kernel(), options
     return {**PLANS, **MULTI, **LATER, **SINGULAR, **LOGS}[name](), {}
 
@@ -503,6 +504,23 @@ def test_a_data_or_result_form_plans_in_the_core(name, theta, n, h):
     conv = oc.Conv(kernel, grid, order=6, output_shift=theta, **options)
     assert planner(conv) == "planner: core"
     same_matrix(conv._corrections, rule.corrections)  # noqa: SLF001
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+def test_a_data_form_with_extra_families_plans_in_the_core():
+    kernel, options = case("6+r+fam")
+    oc.Conv(kernel, U(h=1 / 64, n=24), order=2, **options)
+    assert planner(oc.Conv(kernel, U(h=1 / 64, n=24), order=2, **options)) == "planner: core"
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+def test_a_loud_absorber_falls_back_to_the_python_planner(monkeypatch):
+    kernel, options = case("6+fam")
+    oc.Conv(kernel, U(h=1 / 64, n=24), order=2, **options)
+    monkeypatch.setattr(mixed, "GUARD", 0.0)
+    with pytest.warns(UserWarning, match="amplify the rounding of the samples"):
+        conv = oc.Conv(kernel, U(h=1 / 64, n=24), order=2, **options)
+    assert planner(conv) == "planner: Python (mixed weights past the guard)"
 
 
 @pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
@@ -748,6 +766,19 @@ SLOW_RESULT = [
     for start in (0, 0.5)
     for theta in (0.0, 0.5)
 ]
+FAMILY_PLANS = [
+    pytest.param(name, order, start, theta, n, id=f"{name}-k{order}-s{start}-t{theta}-n{n}")
+    for name in ("6+fam", "6+void", "6+inf", "6+r+fam", "6+log", "6+two", "4+fam")
+    for order, n in ((1, 24), (2, 24), (6, 24), (2, 4), (6, 8))
+    for start, theta in ((0, 0.0), (0.5, 0.5))
+]
+SLOW_FAMILIES = [
+    pytest.param(name, order, start, theta, n, id=f"{name}-k{order}-s{start}-t{theta}-n{n}", marks=pytest.mark.slow)
+    for name in (*FAMILIES, *MULTI_FAMILIES)
+    for order, n in ((1, 60), (6, 60), (10, 24))
+    for start in (0, 0.5)
+    for theta in (0.0, 0.5)
+]
 EXPECTED_FALLBACKS: dict[str, str] = {
     **{
         f"18-2-k{k}-s0-t{theta}-n{n}": "a range end that carries"
@@ -785,6 +816,7 @@ EXPECTED_FALLBACKS: dict[str, str] = {
         for start, theta in ((0, 0.0), (0.5, 0.5))
         if k > 2 or not start
     },
+    **{f"6+log-k6-s{start}-t{theta}-n24": "mixed weights past the guard" for start, theta in ((0, 0.0), (0.5, 0.5))},
 }
 
 
@@ -839,7 +871,9 @@ def agree(core_rule, python):
     + MULTI_DATA_PLANS
     + SLOW_MULTI_DATA
     + RESULT_PLANS
-    + SLOW_RESULT,
+    + SLOW_RESULT
+    + FAMILY_PLANS
+    + SLOW_FAMILIES,
 )
 def test_the_core_plans_agree_with_the_python_plans(name, order, start, theta, n):
     kernel, forms = case(name)
@@ -917,6 +951,17 @@ def test_a_store_miss_hands_the_plan_to_python_and_the_next_one_to_the_core(tmp_
     monkeypatch.setattr(stored, "shipped", lambda: None)
     first = oc.Conv(K.abel(), GRID, order=7)
     second = oc.Conv(K.abel(), GRID, order=7)
+    assert (planner(first), planner(second)) == ("planner: Python (a record the store lacks)", "planner: core")
+    same_matrix(second._corrections, first._corrections)  # noqa: SLF001
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+def test_a_plan_whose_stencil_checks_the_store_lacks_falls_back_and_stores_them(tmp_path, monkeypatch):
+    monkeypatch.setenv("OPENCONV_CACHE_DIR", str(tmp_path))
+    monkeypatch.setattr(stored, "shipped", lambda: None)
+    kernel, options = case("6+fam")
+    first = oc.Conv(kernel, U(h=1 / 64, n=24), order=2, **options)
+    second = oc.Conv(kernel, U(h=1 / 64, n=24), order=2, **options)
     assert (planner(first), planner(second)) == ("planner: Python (a record the store lacks)", "planner: core")
     same_matrix(second._corrections, first._corrections)  # noqa: SLF001
 

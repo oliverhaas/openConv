@@ -17,7 +17,7 @@ from openconv._core.store cimport Store, record_free, record_t
 
 from openconv._core.sites import CLASSES
 from openconv._core.store import ORIGINS
-from openconv.weights import stored
+from openconv.weights import mixed, stored
 from openconv.weights.tables import BIG, DEGREE, REFERENCE, ROWS, TINY
 
 cdef double C_TINY = TINY
@@ -280,13 +280,15 @@ cdef int run(work_t *W) noexcept nogil:
 
 
 cdef int fetch(Store store, group_t *g, int j, record_t *out) except -1:
-    """Record j of a group from the store, whose origin code it returns; Fallback on a miss or a record of another
-    size."""
+    """Record j of a group from the store, whose origin code it returns; Fallback on a miss, a record of another size or
+    mixed weights whose amplification, their last double, passes mixed.GUARD."""
     cdef int origin
-    cdef uint32_t doubles = ROWS * g.k if g.record_rows[j] else g.record_sets[j] * g.k
+    cdef uint32_t doubles = ROWS * g.k if g.record_rows[j] else g.record_sets[j] * g.k + (g.weight_class == 3)
     origin = store.fetch(g.records[j], g.record_length[j], out)
     if origin == 0 or out.ints < 1 or out.doubles != doubles:
         raise Fallback("a record the store lacks")
+    if g.weight_class == 3 and out.d[doubles - 1] > mixed.GUARD:
+        raise Fallback("mixed weights past the guard")
     return origin
 
 

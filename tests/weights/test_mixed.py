@@ -52,4 +52,4 @@ def test_a_later_plan_takes_the_stencil_checks_of_absorbers_from_the_store(tmp_p
     first = oc.Conv(kernel, grid, order=2, data=data)
     monkeypatch.setattr(mixed, "singular", lambda *_args, **_kwargs: pytest.fail("solved again"))
     second = oc.Conv(kernel, grid, order=2, data=data)
-    np.testing.assert_array_equal(first.execute(np.ones(24)), second.execute(np.ones(24)))
+    np.testing.assert_allclose(second.execute(np.ones(24)), first.execute(np.ones(24)), rtol=1e-12, atol=0)

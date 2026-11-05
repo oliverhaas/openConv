@@ -313,7 +313,7 @@ def _sites(  # noqa: PLR0913
     }
     sites: Sites | None = None
     if why is None:
-        why = core.reason(kernel, line, theta, options, data=data, images=images)
+        why = core.reason(kernel, line, theta, options, images=images)
     if why is None:
         try:
             sites = core.CoreSites(kernel, line.grid, **arguments)
