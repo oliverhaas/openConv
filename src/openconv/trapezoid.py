@@ -955,7 +955,7 @@ class Sites:
                 size = mixed.size(moved_families, k, [j + theta for j in offsets], width, extra)
             if len(offsets) < size:
                 short = min(short or (size, len(offsets)), (size, len(offsets)))
-            elif width > 1 or not mixed.singular(moved_families, k, [j + theta for j in sorted(offsets)], extra):
+            elif width > 1 or not mixed.stored_singular(moved_families, k, [j + theta for j in sorted(offsets)], extra):
                 return base, tuple(sorted(offsets))
         if short is None:
             return None
@@ -1238,13 +1238,13 @@ class Sites:
         """The number of records of solved weights that rule() reads from each origin: shipped, cached or computed."""
         return dict(Counter(stored.origin(key) for key in self.records()))
 
-    def records(self) -> list[bytes | None]:
-        """The keys of the records of solved weights that rule() reads, each once, and None once per group with
-        families, whose mixed weights are not stored (core design 6.5)."""
+    def records(self) -> list[bytes]:
+        """The keys of the records of solved weights that rule() reads, each once: those of the absorbers' mixed
+        weights last (core design 6.5)."""
         rows, single, absorbers = {}, {}, {}
         for g in self.groups.values():
             if g.families:
-                absorbers[g.problem.key, g.offsets, g.families, g.settled, g.extra] = None
+                absorbers[mixed.key(g.problem, g.families, g.offsets, self.order, g.settled, extra=g.extra)] = None
             elif g.rows:
                 rows[tables.family(g.problem), g.offsets] = g
             else:
@@ -1255,7 +1255,7 @@ class Sites:
             for q in map(g.problem.reduced, tables.powers(g.problem))
         }
         keys |= {tables.weights_key(g.problem, g.offsets, len(g.offsets)): None for g in single.values()}
-        return [*keys, *absorbers.values()]
+        return [*keys, *absorbers]
 
     def smooth(self, group: Group, chunk: Chunk) -> np.ndarray:
         """u without the data at the stencil nodes of a chunk of sites: coefficient, distortion, loose factors, phi' and
@@ -1586,7 +1586,7 @@ class Sites:
         if key not in solved:
             if group.families:
                 try:
-                    solved[key] = mixed.weights(
+                    solved[key] = mixed.stored_weights(
                         group.problem,
                         group.families,
                         group.offsets,

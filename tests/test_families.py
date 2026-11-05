@@ -207,7 +207,7 @@ def test_the_site_on_a_family_it_cannot_read_keeps_the_error_of_the_plain_rule()
 def test_an_absorber_without_room_names_the_nodes_of_the_narrowest_width_short_of_them(monkeypatch):
     """At order 6 the absorber at the grid start takes 12 conditions: 18 nodes at the measured width, 12 at the one
     below. 12 fit, but there the system is singular (patched to be), so the message names the 18 (M5b)."""
-    monkeypatch.setattr(mixed, "singular", lambda *_args, **_kwargs: True)
+    monkeypatch.setattr(mixed, "stored_singular", lambda *_args, **_kwargs: True)
     with pytest.raises(ValueError, match=r"whose weights need 18 nodes, but the grid has 12 free ones: a lower order"):
         oc.Conv(RUNNING, oc.grids.Uniform(h=0.05, n=12), order=6, data=oc.Form(extra=[power(0.5, at=0.0)]))
 

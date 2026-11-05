@@ -4,7 +4,12 @@ on a stencil wider than their conditions, from moments of 40 digits solved at 80
 import math
 from typing import TYPE_CHECKING
 
+import numpy as np
+
+from openconv._core.keys import encode
+from openconv.weights import stored
 from openconv.weights.cache import moments
+from openconv.weights.problem import FORMAT, RULE
 from openconv.weights.routes import CTX, DPS, LOCK, Mp
 from openconv.weights.solve import mixed, quiet, rows, solver, targets
 from openconv.weights.tables import powers, rounded
@@ -12,8 +17,6 @@ from openconv.weights.tables import powers, rounded
 if TYPE_CHECKING:
     from collections.abc import Sequence
     from fractions import Fraction
-
-    import numpy as np
 
     from openconv.weights.problem import Factor, Problem
 
@@ -35,6 +38,21 @@ def singular(families: Sequence[Factor], k: int, nodes: Sequence[Fraction], extr
     """Whether the system of mixed weights on the nodes is singular, at the precision of the solve."""
     with LOCK, CTX.extradps(DPS):
         return solver(rows(families, k, nodes, extra), tuple(nodes), CTX.prec) is None
+
+
+def singular_key(families: Sequence[Factor], k: int, nodes: Sequence[Fraction], extra: int = 0) -> bytes:
+    """The key of a stencil check in the store of solved weights (core design 6.5)."""
+    canon = tuple(f.canon() for f in families)
+    return encode(("singular", RULE, FORMAT, canon, k, tuple(str(x) for x in nodes), extra))
+
+
+def stored_singular(families: Sequence[Factor], k: int, nodes: Sequence[Fraction], extra: int = 0) -> bool:
+    """singular() from the store, where a record of 1 or 0 keeps it."""
+    found = stored.solved(
+        singular_key(families, k, nodes, extra),
+        lambda: ((int(singular(families, k, nodes, extra)),), np.zeros(0)),
+    )
+    return bool(found[0][0])
 
 
 def by_powers(  # noqa: PLR0913
@@ -78,6 +96,40 @@ def weights(  # noqa: PLR0913
     power of 2 apart, and their largest amplification of the samples."""
     found, amplification = by_powers(problem, families, stencil, k, settled, extra=extra)
     return *rounded(problem, found), amplification
+
+
+def key(  # noqa: PLR0913
+    problem: Problem,
+    families: Sequence[Factor],
+    stencil: Sequence[int],
+    k: int,
+    settled: Sequence[Factor] = (),
+    *,
+    extra: int = 0,
+) -> bytes:
+    """The key of the mixed weights of an absorber in the store of solved weights (core design 6.5)."""
+    canons = tuple(tuple(f.canon() for f in fs) for fs in (families, settled))
+    return encode(("mixed", RULE, FORMAT, problem.canon(), tuple(stencil), k, *canons, extra))
+
+
+def stored_weights(  # noqa: PLR0913
+    problem: Problem,
+    families: Sequence[Factor],
+    stencil: Sequence[int],
+    k: int,
+    settled: Sequence[Factor] = (),
+    *,
+    extra: int = 0,
+) -> tuple[dict[tuple[int, ...], np.ndarray], int, float]:
+    """weights() from the store: a record of twos, then the sets in the order of powers() and the amplification."""
+
+    def compute() -> tuple[tuple[int], np.ndarray]:
+        sets, twos, amplification = weights(problem, families, stencil, k, settled, extra=extra)
+        return (twos,), np.concatenate([*(sets[p] for p in powers(problem)), [amplification]])
+
+    (twos,), doubles = stored.solved(key(problem, families, stencil, k, settled, extra=extra), compute)
+    sets = doubles[:-1].reshape(-1, len(stencil))
+    return dict(zip(powers(problem), sets, strict=True)), twos, float(doubles[-1])
 
 
 def needed(

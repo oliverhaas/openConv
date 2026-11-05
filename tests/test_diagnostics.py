@@ -355,13 +355,13 @@ def test_summary_says_where_the_weights_came_from(tmp_path, monkeypatch, forget_
 
 
 @pytest.mark.skipif(stored.PURE, reason="the Python reference solves every weight")
-def test_summary_counts_the_mixed_weights_of_absorbers_as_computed(tmp_path, monkeypatch, forget_moments):
+def test_summary_counts_the_mixed_weights_of_absorbers_as_cached(tmp_path, monkeypatch, forget_moments):
     monkeypatch.setenv("OPENCONV_CACHE_DIR", str(tmp_path))
     kernel, grid = oc.kernels.running_integral(), oc.grids.Uniform(h=0.025, n=41)
     data = oc.Form(extra=[oc.power(-0.5, at=0.33)])
     oc.Conv(kernel, grid, data=data)
     forget_moments()
-    assert not weights_line(oc.Conv(kernel, grid, data=data)).endswith(" 0 computed")
+    assert weights_line(oc.Conv(kernel, grid, data=data)).endswith(" 0 computed")
 
 
 @pytest.mark.parametrize("name", ESTIMATES)

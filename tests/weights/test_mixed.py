@@ -2,9 +2,11 @@
 
 from fractions import Fraction
 
+import numpy as np
 import pytest
 
-from openconv.weights import Factor, Problem, mixed, moments
+import openconv as oc
+from openconv.weights import Factor, Problem, mixed, moments, stored
 from openconv.weights.routes import CTX, num, value
 
 HALF = Fraction(1, 2)
@@ -40,3 +42,14 @@ def test_mixed_weights_meet_each_row(families, settled, extra):
         target = -family[m] if families else 0
         got = CTX.fsum(w * value([Factor(HALF)], x) * x**m for w, x in zip(d, nodes, strict=True))
         assert abs(got - target) < 1e-30
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode stores nothing")
+def test_a_later_plan_takes_the_stencil_checks_of_absorbers_from_the_store(tmp_path, monkeypatch):
+    monkeypatch.setenv("OPENCONV_CACHE_DIR", str(tmp_path))
+    kernel, grid = oc.kernels.running_integral(), oc.grids.Uniform(h=1 / 64, n=24)
+    data = oc.Form(extra=[oc.power(0.5, at=20 / 64)])
+    first = oc.Conv(kernel, grid, order=2, data=data)
+    monkeypatch.setattr(mixed, "singular", lambda *_args, **_kwargs: pytest.fail("solved again"))
+    second = oc.Conv(kernel, grid, order=2, data=data)
+    np.testing.assert_array_equal(first.execute(np.ones(24)), second.execute(np.ones(24)))
