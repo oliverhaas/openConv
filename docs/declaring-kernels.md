@@ -229,8 +229,9 @@ reference = oc.Conv(declared, grid).execute(f)
 print(f"largest difference {np.abs(g - reference).max():.1e}")
 ```
 
-It prints a largest difference of 0. The Hilbert kernel $1/(\pi x)$ in the same way takes `parity="odd"`, the form
-`oc.Form(oc.power(-1, at=0, odd=True))` and the values $1/\pi$.
+It prints a largest difference of 0 or about $4 \times 10^{-16}$: the two plans hold the same $T$ and $C$, and the
+compiled core, which plans the declaration, sums them in another order than NumPy. The Hilbert kernel $1/(\pi x)$ in
+the same way takes `parity="odd"`, the form `oc.Form(oc.power(-1, at=0, odd=True))` and the values $1/\pi$.
 
 - **Extra families.** The result of another plan can carry terms such as $x^2 \log |x|$ at $x = 0$, which its samples
   cannot show. The form declares them as extra families, `oc.Form(extra=[oc.power(2, at=0, logs=1)])`. For a difference

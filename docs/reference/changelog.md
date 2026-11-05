@@ -32,6 +32,9 @@
 - Plans of principal values and jumps (the Hilbert transforms, the Kramers-Kronig kernel, and user kernels with odd
   powers of exponent -1 or 0) now run in the compiled core: a later plan at n = 2000 takes 9 to 20 ms instead of 0.48
   to 1.0 s. `summary()` names the planner as before. No action is needed.
+- Plans of kernels with log factors (the logarithmic kernel, the thin disc on uniform grids, and user kernels with
+  `logs`) now run in the compiled core: a later plan at n = 2000 takes 11 to 21 ms instead of 0.49 to 0.76 s.
+  `summary()` names the planner as before. No action is needed.
 
 ### Kernels
 

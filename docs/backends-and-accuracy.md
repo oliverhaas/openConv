@@ -162,8 +162,8 @@ offsets from the nodes. So one set serves every grid with the same local problem
 `summary()` counts the weights that the plan reads and where they came from, as in
 `weights: 4 shipped, 0 cached, 33 computed` for the first run of the declared plan above. A later run reads them from
 the cache in milliseconds: `weights: 4 shipped, 33 cached, 0 computed`. The next line names the planner: `planner: core`
-where the compiled core found the sites and built $C$, which it does for kernels without logs on Uniform grids,
-difference kernels, kernels of several terms, kernels with a value, principal values and jumps among them, else
+where the compiled core found the sites and built $C$, which it does for kernels on Uniform grids, difference kernels,
+kernels of several terms, kernels with a value, principal values, jumps and log factors among them, else
 `planner: Python` and the reason the core left the plan.
 
 ## Memory and threads
