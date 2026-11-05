@@ -182,6 +182,25 @@ LOGS = {
     ),
 }
 THETA = {**dict.fromkeys((*SINGULAR, *LATER, *LOGS), 0.5), "pole-log-out": 0.0}
+FORMS = {
+    "r": oc.Form(oc.power(1, at=0)),
+    "sqrt": oc.Form(oc.power(0.5, at=1 / 32)),
+    "inner": oc.Form(oc.power(-0.3, at=40 / 64)),
+}
+DATA = {
+    "12+r": (K.abel, {"data": FORMS["r"]}),
+    "12+sqrt": (K.abel, {"data": oc.Form(oc.power(0.5, at=0))}),
+    "6+r": (K.running_integral, {"data": FORMS["r"]}),
+    "13+inner": (K.abel_inverse_kernel, {"data": oc.Form(oc.power(-0.25, at=17 / 64))}),
+    "1+two": (lambda: K.gaussian(0.5), {"data": oc.Form(oc.power(0.5, at=0), oc.power(-0.3, at=40 / 64))}),
+    "9+log": (K.logarithmic, {"data": oc.Form(oc.log(at=20 / 64))}),
+    "12+meet": (K.abel, {"data": oc.Form(oc.power(-0.3, at=30 / 64))}),
+    "12+jump": (K.abel, {"data": oc.Form(oc.power(0, at=40 / 64, odd=True))}),
+    "kink+data": (
+        lambda: oc.Kernel(oc.Term(lambda _y, r: np.cos(r), oc.power(1, at=20 / 64))),
+        {"data": oc.Form(oc.power(0.5, at=20 / 64))},
+    ),
+}
 LOG_POINTS = ("9", "20", "logged", "two-below", "log-out")
 FAST_DIFFERENCE = {
     "1": (1, 6, 19),
@@ -232,11 +251,27 @@ FAST_LOGS = [
     for n in (order + 2, 60)
 ]
 
+FAST_DATA = [
+    pytest.param(name, order, start, theta, n, id=f"{name}-k{order}-s{start}-t{theta}-n{n}")
+    for name in DATA
+    for order in (1, 6, 19)
+    for start in (0, 0.5)
+    for theta in (0.0, 0.5)
+    for n in (order + 2, 60)
+]
+
+
+def case(name):
+    if name in DATA:
+        kernel, options = DATA[name]
+        return kernel(), options
+    return {**PLANS, **MULTI, **LATER, **SINGULAR, **LOGS}[name](), {}
+
 
 def python_sites(name, order, start, theta, n):
     try:
-        kernel = {**PLANS, **MULTI, **LATER, **SINGULAR, **LOGS}[name]()
-        return Sites(kernel, U(h=1 / 64, n=n, start=start / 64), order=order, theta=theta)
+        kernel, options = case(name)
+        return Sites(kernel, U(h=1 / 64, n=n, start=start / 64), order=order, theta=theta, **options)
     except ValueError:
         return None
 
@@ -252,7 +287,7 @@ def groups_of(sites):
 @pytest.mark.filterwarnings("ignore:the accuracy tests of")
 @pytest.mark.parametrize(
     ("name", "order", "start", "theta", "n"),
-    FAST + FAST_MULTI + FAST_LATER + FAST_SINGULAR + FAST_LOGS,
+    FAST + FAST_MULTI + FAST_LATER + FAST_SINGULAR + FAST_LOGS + FAST_DATA,
 )
 def test_the_core_finds_the_sites_of_the_python_planner(name, order, start, theta, n):
     sites = python_sites(name, order, start, theta, n)
@@ -327,6 +362,14 @@ def test_a_range_end_holds_an_outside_point_of_two_earlier_sites_once(theta):
         support="r > y",
     )
     same_sites(Sites(kernel, U(h=1 / 64, n=20), order=6, theta=theta))
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+@pytest.mark.parametrize("theta", [0.0, 0.5])
+def test_a_range_end_cuts_the_kernel_part_of_a_kink_with_data(theta):
+    sites = python_sites("kink+data", 6, 0, theta, 60)
+    assert any(alpha == 0.5 for g in sites.groups.values() for alpha, _ in g.held)
+    same_sites(sites)
 
 
 @pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
@@ -498,6 +541,30 @@ SLOW_LOGS = [
         ),
     ]
 ]
+LONG_SOLVES = ("9+log", "12+meet", "12+jump", "13+inner")
+DATA_PLANS = [
+    pytest.param(
+        name,
+        order,
+        start,
+        theta,
+        n,
+        id=f"{name}-k{order}-s{start}-t{theta}-n{n}",
+        marks=pytest.mark.slow if n == 60 and name in LONG_SOLVES else (),
+    )
+    for name in DATA
+    for order in (1, 6)
+    for n in (order + 2, 60)
+    for start, theta in ((0, 0.0), (0.5, 0.5))
+]
+SLOW_DATA = [
+    pytest.param(name, order, start, theta, n, id=f"{name}-k{order}-s{start}-t{theta}-n{n}", marks=pytest.mark.slow)
+    for name in DATA
+    for order in (1, 2, 6, 10, 19)
+    for n in (order + 2, order + 9, 300)
+    for start in (0, 0.5)
+    for theta in (0.0, 0.5)
+]
 EXPECTED_FALLBACKS: dict[str, str] = {
     **{
         f"18-2-k{k}-s0-t{theta}-n{n}": "a range end that carries"
@@ -513,6 +580,13 @@ EXPECTED_FALLBACKS: dict[str, str] = {
         for theta in (0.0, 0.5)
         for n in (k + 2, 60)
         if k > 1 or (theta and (name == "kink" or start or n == 60))
+    },
+    **{
+        f"kink+data-k19-s{start}-t{theta}-n{n}": "a range end that carries"
+        for start in (0, 0.5)
+        for theta in (0.0, 0.5)
+        for n in (21, 28)
+        if start or n == 28
     },
 }
 
@@ -562,11 +636,14 @@ def agree(core_rule, python):
     + SLOW_MULTI
     + SLOW_LATER
     + SLOW_SINGULAR
-    + SLOW_LOGS,
+    + SLOW_LOGS
+    + DATA_PLANS
+    + SLOW_DATA,
 )
 def test_the_core_plans_agree_with_the_python_plans(name, order, start, theta, n):
-    args = ({**PLANS, **MULTI, **LATER, **SINGULAR, **LOGS}[name](), U(h=1 / 64, n=n, start=start / 64))
-    options = {"order": order, "theta": theta}
+    kernel, forms = case(name)
+    args = (kernel, U(h=1 / 64, n=n, start=start / 64))
+    options = {"order": order, "theta": theta, **forms}
     python = python_rule(*args, **options)
     if isinstance(python, ValueError):
         with pytest.raises((Fallback, ValueError)) as caught:

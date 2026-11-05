@@ -89,6 +89,10 @@ ctypedef struct place_t:  # trapezoid.Place on the axis: loc is the located powe
     int logs
     int rank
     int loc
+    q_t dalpha  # the data factors there, as Place.data
+    bint dodd
+    int dlogs
+    bint kern  # a kernel factor is there
 
 
 ctypedef struct done_t:  # a site that layout() found: its place, sides, site in found and held places in idx
@@ -189,6 +193,7 @@ ctypedef struct plan_t:
     q_t *decl_alpha
     uint8_t *decl_odd
     int *decl_logs
+    uint8_t *decl_kern  # the factor is the kernel's, not the data's
     q_t *pos  # per located power at the output in planning
     q_t *known
     int nknown
@@ -325,6 +330,19 @@ cdef inline bint linear(place_t q) noexcept nogil:
 
 cdef inline bint bends(place_t q) noexcept nogil:
     return q.alpha.d == 1 and q.alpha.n > 0 and q.logs == 0
+
+
+cdef inline place_t kernel_part(place_t q) noexcept nogil:
+    """Place.kernel: the factors of q without its data factors, which grouped() checks for overflow."""
+    q.alpha, q.odd, q.logs = q_tied(q_sub(q.alpha, q.dalpha)), q.odd != q.dodd, q.logs - q.dlogs
+    q.dalpha, q.dodd, q.dlogs = q_of(0, 1), False, 0
+    return q
+
+
+cdef inline place_t data_part(place_t q) noexcept nogil:
+    """Place.data: the data factors of q alone."""
+    q.alpha, q.odd, q.logs = q.dalpha, q.dodd, q.dlogs
+    return q
 
 
 cdef inline bint singular(place_t q) noexcept nogil:
@@ -563,15 +581,28 @@ cdef int grouped(plan_t *P, int t) except -1 nogil:
             if g == P.ngroups or qeq(P.pl[g].x, x):
                 break
         if g == P.ngroups:
-            P.pl[g] = place_t(x, q_of(0, 1), False, 0, KERNEL, P.decl_loc[d])
+            P.pl[g] = place_t(x, q_of(0, 1), False, 0, KERNEL, P.decl_loc[d], q_of(0, 1), False, 0, False)
             P.ngroups += 1
         P.pl[g].alpha = q_add(P.pl[g].alpha, P.decl_alpha[d])
         good(P.pl[g].alpha)
         P.pl[g].odd = P.pl[g].odd != P.decl_odd[d]
         add_logs(&P.pl[g].logs, P.decl_logs[d])
+        if P.decl_kern[d]:
+            P.pl[g].kern = True
+        else:
+            P.pl[g].dalpha = q_add(P.pl[g].dalpha, P.decl_alpha[d])
+            good(P.pl[g].dalpha)
+            P.pl[g].dodd = P.pl[g].dodd != P.decl_odd[d]
+            P.pl[g].dlogs += P.decl_logs[d]
     for g in range(P.ngroups):
-        P.pl[g].alpha = q_tied(P.pl[g].alpha)
-        P.pl[g].rank = END if trivial(P.pl[g]) else KINK if bends(P.pl[g]) else KERNEL
+        P.pl[g].alpha, P.pl[g].dalpha = q_tied(P.pl[g].alpha), q_tied(P.pl[g].dalpha)
+        good(kernel_part(P.pl[g]).alpha)
+        if trivial(P.pl[g]):
+            P.pl[g].rank = END
+        elif P.pl[g].kern:
+            P.pl[g].rank = KINK if bends(kernel_part(P.pl[g])) else KERNEL
+        else:
+            P.pl[g].rank = DATA
     return 0
 
 
@@ -678,7 +709,7 @@ cdef int correct(plan_t *P, Py_ssize_t i) except -1 nogil:
             if qeq(P.pl[g].x, ends[e]):
                 seen = True
         if not seen:
-            P.pl[P.npl] = place_t(ends[e], q_of(0, 1), False, 0, END, -1)
+            P.pl[P.npl] = place_t(ends[e], q_of(0, 1), False, 0, END, -1, q_of(0, 1), False, 0, False)
             P.inner[P.ninner] = P.npl
             P.ninner += 1
             P.npl += 1
@@ -964,10 +995,10 @@ cdef int64_t logged(plan_t *P, site_t *s, fac_t *out, int *count) except -1 nogi
 
 
 cdef inline fac_t moved(place_t q, q_t x, bint cut) noexcept nogil:
-    """The factor of q in steps from x; a cut kink keeps only its data factors, none in the slice."""
+    """The factor of q in steps from x; a cut kink keeps only its data factors."""
     cdef q_t at = q_sub(q.x, x)
     if cut:
-        return fac_t(q_of(0, 1), at, False, 0)
+        return fac_t(q.dalpha, at, q.dodd, q.dlogs)
     return fac_t(q.alpha, at, q.odd, q.logs)
 
 
@@ -1011,7 +1042,7 @@ cdef int build(plan_t *P, Py_ssize_t i, int p, int on, int nearl, int nheld, int
         P.nearls += 1
     reserve(<void **>&P.fsrc, &P.cfsrc, nheld + 1, sizeof(fac_t))
     for m in range(nheld):
-        P.fsrc[m] = moved(P.pl[P.held[m]], place.x, False)
+        P.fsrc[m] = moved(P.pl[P.held[m]], place.x, P.cut[P.held[m]])
         good(P.fsrc[m].at)
     count = merge(P, nheld, &start)
     own = fac_t(place.alpha, q_of(0, 1), place.odd, place.logs)
@@ -1075,7 +1106,7 @@ cdef int build(plan_t *P, Py_ssize_t i, int p, int on, int nearl, int nheld, int
     for m in range(1 + nearl + nheld):  # the held places: the site, the earlier ones and the outside ones
         c = p if m == 0 else P.done[P.earl[m - 1]].place if m <= nearl else P.held[m - 1 - nearl]
         q = P.pl[c]
-        f = moved(q, place.x, m and m <= nearl and P.cut[c])
+        f = moved(q, place.x, m and P.cut[c])
         P.helds[P.nhelds] = held_t(
             f.alpha, P.tau[q.loc * P.n + i] if q.loc >= 0 else P.t0 + q_to_double(q.x) * P.h, q.x, trivial(q), f.logs
         )
@@ -1083,8 +1114,8 @@ cdef int build(plan_t *P, Py_ssize_t i, int p, int on, int nearl, int nheld, int
     s.nheld = 1 + nearl + nheld
     reserve(<void **>&P.looses, &P.clooses, P.nlooses + nloose + 1, sizeof(loose_t))
     s.loose = P.nlooses
-    for m in range(nloose):
-        q = P.pl[P.loose[m]]
+    for m in range(nloose):  # a cut kink goes into u without its data factors
+        q = kernel_part(P.pl[P.loose[m]]) if P.cut[P.loose[m]] else P.pl[P.loose[m]]
         if trivial(q):
             continue
         P.looses[P.nlooses] = loose_t(
@@ -1096,6 +1127,11 @@ cdef int build(plan_t *P, Py_ssize_t i, int p, int on, int nearl, int nheld, int
     P.found[P.nfound] = s
     P.nfound += 1
     return 0
+
+
+cdef inline bint taken_trivial(plan_t *P, int c) noexcept nogil:
+    """Whether the place c that a site takes holds no factor, after the cut left it its data factors."""
+    return trivial(data_part(P.pl[c]) if P.cut[c] else P.pl[c])
 
 
 cdef int layout(plan_t *P, Py_ssize_t i) except -1 nogil:
@@ -1179,27 +1215,29 @@ cdef int layout(plan_t *P, Py_ssize_t i) except -1 nogil:
             for m in range(nearl + nheld):
                 d = P.done[P.earl[m]].place if m < nearl else P.held[m - nearl]
                 q = P.pl[d]
-                if linear(q) and not (base + P.nodes[0] <= q_floor(q.x) and q_ceil(q.x) <= base + P.nodes[P.k - 1]):
+                if linear(kernel_part(q)) and not (
+                    base + P.nodes[0] <= q_floor(q.x) and q_ceil(q.x) <= base + P.nodes[P.k - 1]
+                ):
                     P.cut[d] = 1
                     P.loose[nloose] = d
                     nloose += 1
             d = 0
             for m in range(nearl):
                 q = P.pl[P.done[P.earl[m]].place]
-                if not (P.cut[P.done[P.earl[m]].place] or trivial(q)) or isguard(P, q.x):
+                if not taken_trivial(P, P.done[P.earl[m]].place) or isguard(P, q.x):
                     P.earl[d] = P.earl[m]
                     d += 1
             nearl = d
             d = 0
             for m in range(nheld):
-                if not (P.cut[P.held[m]] or trivial(P.pl[P.held[m]])):
+                if not taken_trivial(P, P.held[m]):
                     P.held[d] = P.held[m]
                     d += 1
             nheld = d
         if end and not nheld:  # the guards cut nothing that it holds
             d = 0
             for m in range(nearl):
-                if not (P.cut[P.done[P.earl[m]].place] or trivial(P.pl[P.done[P.earl[m]].place])):
+                if not taken_trivial(P, P.done[P.earl[m]].place):
                     P.earl[d] = P.earl[m]
                     d += 1
             nearl = d
@@ -1807,6 +1845,7 @@ cdef void free_plan(plan_t *P) noexcept nogil:
     free(P.decl_alpha)
     free(P.decl_odd)
     free(P.decl_logs)
+    free(P.decl_kern)
     free(P.pos)
     free(P.known)
     free(P.pl)
@@ -1947,7 +1986,11 @@ def analyse(sites):
         raise Fallback("pure mode")
     kernel = sites.kernel
     rows = (
-        (bool(sites.data.factors) or bool(sites.mixing), "a data form"),
+        (bool(sites.mixing), "extra families"),
+        (
+            bool(sites.data.factors) and (len(kernel.terms) > 1 or kernel.value is not None),
+            "a data form of several terms or a value",
+        ),
         (bool(sites.limits), "limit rows"),
         (bool(sites.first) or bool(sites.ends[0]) or sites.images is not None, "parity"),
         (sites.split_reach is not None, "a split kernel"),
@@ -2007,6 +2050,7 @@ def analyse(sites):
         P.decl_alpha = <q_t *>malloc(P.ndecl * sizeof(q_t) + 1)
         P.decl_odd = <uint8_t *>malloc(P.ndecl + 1)
         P.decl_logs = <int *>malloc(P.ndecl * sizeof(int) + 1)
+        P.decl_kern = <uint8_t *>malloc(P.ndecl + 1)
         P.pos = <q_t *>malloc(P.nloc * sizeof(q_t) + 1)
         P.known = <q_t *>malloc((P.nloc + 1) * sizeof(q_t))
         P.pl = <place_t *>malloc(size * sizeof(place_t))
@@ -2028,6 +2072,8 @@ def analyse(sites):
         P.done = <done_t *>malloc(size * sizeof(done_t))
         if P.decl_loc == NULL or P.decl_alpha == NULL or P.decl_odd == NULL or P.decl_logs == NULL:
             raise MemoryError
+        if P.decl_kern == NULL:
+            raise MemoryError
         if P.pos == NULL or P.known == NULL:
             raise MemoryError
         if P.pl == NULL or P.left == NULL or P.inner == NULL or P.outer == NULL or P.ordered == NULL:
@@ -2045,7 +2091,7 @@ def analyse(sites):
             if alpha.d == 0:
                 raise Fallback("a number past int64")
             P.decl_loc[d], P.decl_alpha[d], P.decl_odd[d] = index[power], alpha, bool(power.odd)
-            P.decl_logs[d] = power.logs
+            P.decl_logs[d], P.decl_kern[d] = power.logs, declared[d][1]
         with nogil:
             run(&P)
     finally:
