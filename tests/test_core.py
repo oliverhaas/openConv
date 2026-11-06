@@ -655,6 +655,26 @@ def test_a_plan_after_a_ratio_past_int64_plans_in_the_core():
     same_sites(Sites(K.abel(), GRID, order=6))
 
 
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+@pytest.mark.parametrize(
+    "name",
+    ["6", pytest.param("9", marks=pytest.mark.slow), pytest.param("12", marks=pytest.mark.slow)],
+)
+@pytest.mark.parametrize("theta", [1 / 1024, 1 / 3 + 1e-9])
+def test_an_output_shift_that_does_not_snap_plans_in_the_core(name, theta):
+    kernel, grid = case(name)[0], U(h=1 / 64, n=60)
+    rule = Sites(kernel, grid, order=6, theta=theta).rule()
+    conv = oc.Conv(kernel, grid, order=6, output_shift=theta)
+    assert planner(conv) == "planner: core"
+    same_matrix(conv._corrections, rule.corrections)  # noqa: SLF001
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+def test_an_output_shift_past_int64_at_later_outputs_leaves_the_core():
+    conv = oc.Conv(K.running_integral(), U(h=1 / 64, n=200), order=2, output_shift=0.123456789)
+    assert planner(conv) == "planner: Python (a number past int64)"
+
+
 SLOW = [
     pytest.param(name, order, start, theta, n, id=f"{name}-k{order}-s{start}-t{theta}-n{n}", marks=pytest.mark.slow)
     for name in PLANS

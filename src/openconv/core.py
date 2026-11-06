@@ -14,7 +14,7 @@ from openconv.backends.dense import Dense
 from openconv.grids import Uniform
 from openconv.kernels.fitted import Fitted
 from openconv.kernels.sampled import Bound, Sampled
-from openconv.trapezoid import DENOMINATOR, Sites, exact_shift
+from openconv.trapezoid import Sites
 from openconv.weights import stored
 
 if TYPE_CHECKING:
@@ -33,7 +33,6 @@ CORE_DENSE_LIMIT = 400  # "auto" takes the core's dense backend up to 400 source
 def reason(
     kernel: Kernel,
     line: mirrors.Parity,
-    theta: float,
     options: dict[str, Any],
     *,
     images: int | None,
@@ -49,7 +48,6 @@ def reason(
         ),
         (lambda: isinstance(kernel, Fitted | Sampled | Bound), "a fitted or sampled kernel"),
         (lambda: options["order"] == 0, "order 0"),
-        (lambda: exact_shift(theta)[0].denominator > DENOMINATOR, "an output shift that does not snap"),
     )
     return next((why for applies, why in rows if applies()), None)
 
