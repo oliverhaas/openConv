@@ -19,6 +19,7 @@ cdef double C_BIG = BIG
 cdef double C_RESCALE = RESCALE
 cdef double SERIES = 40.0  # up to this |x|, 0F1 of i_l sums in at most about 60 positive terms
 cdef double LAST = 1.0 / 72057594037927936.0  # 2^-56: the series stops at a term this far below its sum
+cdef double DIRECT = 700.0  # e^-x stays a normal float up to this x
 ROUNDING = 8 * float(np.finfo(float).eps)  # a fitted point lies within this of the point, relative
 PROBES = (-2.0, -1.0, 2.0, 4.0)  # off the outputs, in lengths of the grid from its start: the FMM reads points there
 KINDS = {1.0: ONE, 2.0: TWO, 0.5: SQRT, -0.5: RSQRT, -1.0: INV}
@@ -185,31 +186,38 @@ cdef void kern_outer(
                             row[j] = 0.0
 
 
-cdef double log_k(int m, double x) noexcept nogil:
-    """_log_k of kernels.builtin at one x: the polynomial of k_m, rescaled past RESCALE, as a log."""
-    cdef double before = 1.0, now = 1.0 + x, scale = 0.0, s
+cdef double poly_k(int m, double x, double *scale) noexcept nogil:
+    """The polynomial of _log_k of kernels.builtin at one x, rescaled past RESCALE; scale[0] takes the log of that."""
+    cdef double before = 1.0, now = 1.0 + x, s
     cdef int j
+    scale[0] = 0.0
     for j in range(1, m):
         before, now = now, now + x * x * before / <double> ((2 * j + 1) * (2 * j - 1))
         if now > C_RESCALE:
             s = now
-            before, now, scale = before / s, now / s, scale + log(s)
-    return log(now if m else before) + scale
+            before, now, scale[0] = before / s, now / s, scale[0] + log(s)
+    return now if m else before
 
 
-cdef double log_i(int m, double x, double logdf, bint *rest) noexcept nogil:
+cdef double sum_i(int m, double x, const double *series) noexcept nogil:
+    """0F1(; m + 3/2; x^2 / 4) for |x| <= SERIES, a sum of positive terms."""
+    cdef double term = 1.0, total = 1.0, z = x * x / 4
+    cdef int k = 0
+    while term > LAST * total and k < SERIES_TERMS - 1:
+        k += 1
+        term = term * (z * series[k])
+        total += term
+    return total
+
+
+cdef double log_i(int m, double x, double logdf, const double *series, bint *rest) noexcept nogil:
     """_log_i at one x by the series of 0F1 or the closed form of i_m, else rest[0] = True and 0.
 
     The closed form drops the term of e^-2x, below 1e-34 from x = 40, and its terms fall by half from x = m (m + 1)."""
-    cdef double term = 1.0, total = 1.0, z
-    cdef int k = 0
+    cdef double term = 1.0, total = 1.0
+    cdef int k
     if fabs(x) <= SERIES:
-        z = x * x / 4
-        while term > LAST * total:
-            k += 1
-            term = term * z / ((m + 0.5 + k) * k)
-            total += term
-        return log(total) - x
+        return log(sum_i(m, x, series)) - x
     if x >= SERIES and x >= <double> m * (m + 1):
         for k in range(1, m + 1):
             term = -term * <double> ((m + k) * (m - k + 1)) / (2.0 * k * x)
@@ -219,16 +227,24 @@ cdef double log_i(int m, double x, double logdf, bint *rest) noexcept nogil:
     return 0.0
 
 
-cdef double screened_value(int m, double kappa, double logdf, double y, double r, bint *rest) noexcept nogil:
-    """Screened(m, kappa)(y, r) in the order NumPy computes it, or rest[0] = True where log_i or a position cannot."""
-    cdef double lo = y if y <= r else r, hi = y if y >= r else r, v
+cdef double screened_value(
+    int m, double kappa, double logdf, const double *series, double y, double r, bint *rest,
+) noexcept nogil:
+    """Screened(m, kappa)(y, r), or rest[0] = True where log_i or a position cannot.
+
+    In the series region the bessels are the sum times the polynomial times e^-(kappa hi) where all stay normal."""
+    cdef double lo = y if y <= r else r, hi = y if y >= r else r, a, b, p, scale
     if not (isfinite(kappa * lo) and isfinite(kappa * hi) and isfinite(kappa * (hi - lo))):
         rest[0] = True
         return 0.0
-    v = log_i(m, kappa * lo, logdf, rest) + log_k(m, kappa * hi) - kappa * (hi - lo)
+    a, b = kappa * lo, kappa * hi
+    p = poly_k(m, b, &scale)
+    if fabs(a) <= SERIES and scale == 0 and p > 0 and b <= DIRECT:
+        return npow(lo / hi, m) / hi * (sum_i(m, a, series) * p * exp(-b))
+    a = log_i(m, a, logdf, series, rest) + (log(p) + scale) - kappa * (hi - lo)
     if rest[0]:
         return 0.0
-    return pow(lo / hi, m) / hi * exp(v)
+    return npow(lo / hi, m) / hi * exp(a)
 
 
 cdef class Kern:
@@ -266,7 +282,8 @@ cdef class Kern:
                         for j in range(cols):
                             e, rest = (q * rows + i) * cols + j, False
                             out[e] = screened_value(
-                                self.screened, self.kappa, self.logdf, s[q * rows + i], t[q * cols + j], &rest,
+                                self.screened, self.kappa, self.logdf, self.series,
+                                s[q * rows + i], t[q * cols + j], &rest,
                             )
                             if rest:
                                 where[n] = e
@@ -376,6 +393,8 @@ def describe(sites):
     if isinstance(kernel.value, Screened) and kernel.support == "all":
         out.screened, out.kappa = kernel.value.m, kernel.value.kappa
         out.logdf = math.log(math.prod(range(1, 2 * out.screened + 2, 2)))
+        for f in range(1, SERIES_TERMS):
+            out.series[f] = 1 / ((out.screened + 0.5 + f) * f)
     out.K = <kern_t *> calloc(len(kernel.terms), sizeof(kern_t))
     if out.K == NULL:
         raise MemoryError

@@ -18,6 +18,9 @@ cdef enum:  # the coefficient
     CORMACK = 1
     CALLABLE = 2
 
+cdef enum:
+    SERIES_TERMS = 64  # the series of i_l takes at most 52 terms where |x| <= 40
+
 cdef enum:  # the support
     ALL = 0
     ABOVE = 1
@@ -80,6 +83,7 @@ cdef class Kern:
     cdef int screened  # l where the value is kernel 19's, else -1
     cdef double kappa  # of kernel 19
     cdef double logdf  # the log of (2l + 1)!!
+    cdef double series[SERIES_TERMS]  # 1 / ((l + 1/2 + k) k), the step of the series of i_l
     cdef int values(
         self,
         Py_ssize_t pairs,
