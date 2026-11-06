@@ -1464,6 +1464,27 @@ def test_the_core_fmm_takes_the_pairs_of_points_not_affine_in_y(name):
     meets_criterion_4(sites, rule, data(CURVED_GRID.n))
 
 
+def strict(y):
+    if np.any(np.asarray(y) < 0):
+        raise ValueError("a negative y")
+    return np.sqrt(y)
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+@pytest.mark.parametrize("grid", ["sinh", "atomic", "uniform"])
+def test_a_point_that_raises_off_the_outputs_plans_in_the_core(monkeypatch, grid):
+    at = {**MAPPED_GRIDS, "uniform": CURVED_GRID}[grid]
+    kernel = oc.Kernel(oc.Term(1.0, oc.power(0.5, at=strict)), support="r > y")
+    with monkeypatch.context() as m:
+        m.setattr(core, "reason", lambda *_, **__: "forced")
+        python = oc.Conv(kernel, at, order=0, backend="dense")
+    conv = oc.Conv(kernel, at, order=0, backend="dense")
+    assert planner(conv) == "planner: core"
+    f = np.exp(-(at.r**2))
+    want = python.execute(f)
+    np.testing.assert_allclose(conv.execute(f), want, rtol=0, atol=1e-13 * np.abs(want).max())
+
+
 @pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
 @pytest.mark.filterwarnings("ignore:the accuracy tests of")
 @pytest.mark.parametrize("backend", ["dense", "fmm"])

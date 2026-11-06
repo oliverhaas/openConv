@@ -395,10 +395,13 @@ cdef class Kern:
 
 
 def affine(power, y):
-    """a and b with a y + b the point of the factor at y, None where no such doubles reproduce it, or Fallback where a
-    point is complex."""
-    with np.errstate(all="ignore"):
-        x = power.point(y)
+    """a and b with a y + b the point of the factor at y, None where no such doubles reproduce it or the callable
+    raises at a probe off the outputs, which Python never calls there, or Fallback where a point is complex."""
+    try:
+        with np.errstate(all="ignore"):
+            x = power.point(y)
+    except Exception:  # noqa: BLE001
+        return None
     if np.iscomplexobj(x) and np.any(np.imag(x) != 0):
         raise Fallback("a complex point")
     x = np.asarray(np.real(x), float)
