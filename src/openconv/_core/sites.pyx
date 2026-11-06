@@ -132,6 +132,7 @@ ctypedef struct earl_t:  # an Earlier of a site: its place, factor in steps from
     size_t fams, nfams  # into facs: the families and settled families of an earlier absorber, in steps from the site
     size_t settled, nsettled
     int extra
+    bint carried  # Earlier.carried: its weights are part of the site's, on the site's nodes
 
 
 ctypedef struct held_t:  # a held place as shape() reads it: the factor that build() moves, its data part and rank
@@ -1270,6 +1271,7 @@ cdef int build(plan_t *P, Py_ssize_t i, int p, int on, int nearl, int nheld, int
             0,
             0,
             0,
+            False,
         )
         P.nearls += 1
     reserve(<void **>&P.fsrc, &P.cfsrc, nheld + 1, sizeof(fac_t))
@@ -1544,53 +1546,75 @@ cdef bint holds_all(plan_t *P, earl_t *e, site_t *s) noexcept nogil:
 
 
 cdef int carry(plan_t *P, size_t first) except -1 nogil:
-    """Sites.carry for the sites of the term from found[first]: the core leaves a range end that carries to Python."""
-    cdef size_t n, m, e
+    """Sites.carry for the sites of the term from found[first]: a range end other than a guard takes earlier sites."""
+    cdef size_t n, m, e, count = P.nfound - first, kept
     cdef site_t *s
     cdef earl_t *a
     cdef place_t place
-    cdef bint mine, any_mine, skip
+    cdef bint any_mine, skip
     cdef q_t top
-    cdef uint8_t *marks
-    for n in range(first, P.nfound):
-        s = &P.found[n]
-        place = P.pl[s.place]
-        if place.rank != END or isguard(P, place.x) or not s.nearlier:
-            continue
-        any_mine = False
-        top = q_of(0, 1)
-        for e in range(s.nearlier):
-            a = &P.earls[s.earlier + e]
-            if ftrivial(a.factor):
+    cdef fac_t lg[LOGGED]
+    cdef int nlg
+    cdef uint8_t *gone
+    cdef Py_ssize_t *mine = NULL
+    cdef size_t cmine = 0
+    if count == 0:
+        return 0
+    gone = <uint8_t *>calloc(count, 1)
+    if gone == NULL:
+        no_memory()
+    try:
+        for n in range(first, P.nfound):
+            s = &P.found[n]
+            place = P.pl[s.place]
+            if place.rank != END or isguard(P, place.x) or not s.nearlier:
                 continue
-            for m in range(first, P.nfound):
-                if qeq(P.pl[P.found[m].place].x, P.pl[a.place].x):
-                    break
-            mine = same_nodes(P, &P.found[m], s)
-            if not mine and not taken_elsewhere(P, first, n, place.x):
-                if not taken_elsewhere(P, first, n, P.pl[a.place].x):
-                    mine = cancels(a.factor, P.k) == 1
-            if mine and (not any_mine or q_cmp(a.factor.alpha, top) > 0):
-                top = a.factor.alpha
-            any_mine = any_mine or mine
-        if not any_mine or q_cmp(top, q_of(C_CARRY, 1)) <= 0:
-            continue
-        skip = False
-        for e in range(s.nearlier):
-            a = &P.earls[s.earlier + e]
-            mine = False
-            if not ftrivial(a.factor):
-                for m in range(first, P.nfound):
-                    if qeq(P.pl[P.found[m].place].x, P.pl[a.place].x):
+            reserve(<void **>&mine, &cmine, s.nearlier, sizeof(Py_ssize_t))
+            any_mine = False
+            top = q_of(0, 1)
+            for e in range(s.nearlier):
+                a = &P.earls[s.earlier + e]
+                mine[e] = -1
+                if ftrivial(a.factor) or a.key >= 0:
+                    continue
+                for m in range(first, P.nfound + 1):
+                    if m == P.nfound or qeq(P.pl[P.found[m].place].x, P.pl[a.place].x):
                         break
-                mine = same_nodes(P, &P.found[m], s)
-                if not mine and not taken_elsewhere(P, first, n, place.x):
-                    if not taken_elsewhere(P, first, n, P.pl[a.place].x):
-                        mine = cancels(a.factor, P.k) == 1
-            if not mine and not holds_all(P, a, s):
-                skip = True
-        if not skip:
-            fail(b"a range end that carries")
+                if m == P.nfound or gone[m - first]:
+                    continue
+                if same_nodes(P, &P.found[m], s) or (
+                    not taken_elsewhere(P, first, n, place.x)
+                    and not taken_elsewhere(P, first, n, P.pl[a.place].x)
+                    and cancels(a.factor, s.noffsets) == 1
+                ):
+                    mine[e] = m
+                    if not any_mine or q_cmp(a.factor.alpha, top) > 0:
+                        top = a.factor.alpha
+                    any_mine = True
+            if not any_mine or q_cmp(top, q_of(C_CARRY, 1)) <= 0:
+                continue
+            skip = False
+            for e in range(s.nearlier):
+                if mine[e] < 0 and not holds_all(P, &P.earls[s.earlier + e], s):
+                    skip = True
+            if skip:
+                continue
+            for e in range(s.nearlier):
+                if mine[e] >= 0:
+                    P.earls[s.earlier + e].carried = True
+                    gone[mine[e] - first] = 1
+            s.kind = LATER
+            logged(P, s, lg, &nlg)  # check_sets of the later problem
+        kept = first
+        for n in range(first, P.nfound):
+            if not gone[n - first]:
+                if kept != n:
+                    P.found[kept] = P.found[n]
+                kept += 1
+        P.nfound = kept
+    finally:
+        free(gone)
+        free(mine)
     return 0
 
 
@@ -1902,7 +1926,7 @@ cdef int absorber(plan_t *P, Py_ssize_t i, size_t first, size_t usual, int j) ex
         f = fac_t(u.own.alpha, at, u.own.odd, u.own.logs)
         e = u.noffsets if n < first + usual else P.k
         P.earls[P.nearls] = earl_t(
-            u.place, f, u.on, start, count, u.offsets, u.noffsets, e, problem_key(P, n), 0, 0, 0, 0, u.extra
+            u.place, f, u.on, start, count, u.offsets, u.noffsets, e, problem_key(P, n), 0, 0, 0, 0, u.extra, False
         )
         a = &P.earls[P.nearls]
         reserve(<void **>&P.facs, &P.cfacs, P.nfacs + u.nfams + u.nsettled + 1, sizeof(fac_t))
@@ -2373,7 +2397,7 @@ cdef int write_earlier(plan_t *P, buf_t *b, earl_t *a) except -1 nogil:
     """Earlier.canon without lifted points: the key of its own problem where it has one."""
     cdef int m
     cdef size_t j
-    buf_tuple(b, 4 + (a.noutside != 0) + (a.nfams != 0) + (a.nsettled != 0) + (a.extra != 0) + (a.key >= 0))
+    buf_tuple(b, 4 + (a.noutside != 0) + (a.nfams != 0) + (a.nsettled != 0) + (a.extra != 0) + a.carried + (a.key >= 0))
     write_factor(b, a.factor)
     write_sides(b, a.on)
     buf_tuple(b, a.noffsets)
@@ -2402,6 +2426,9 @@ cdef int write_earlier(plan_t *P, buf_t *b, earl_t *a) except -1 nogil:
         buf_tuple(b, 2)
         write_str(b, b"extra")
         buf_int(b, a.extra)
+    if a.carried:
+        buf_tuple(b, 1)
+        write_str(b, b"carried")
     if a.key >= 0:
         buf_tuple(b, 2)
         write_str(b, b"problem")

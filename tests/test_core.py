@@ -466,6 +466,16 @@ def test_a_range_end_cuts_the_kernel_part_of_a_kink_with_data(theta):
     same_sites(sites)
 
 
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+@pytest.mark.parametrize("theta", [0.0, 0.5])
+def test_a_range_end_that_carries_plans_in_the_core(theta):
+    kernel, grid = case("kink")[0], U(h=1 / 64, n=60)
+    rule = Sites(kernel, grid, order=6, theta=theta).rule()
+    conv = oc.Conv(kernel, grid, order=6, output_shift=theta)
+    assert planner(conv) == "planner: core"
+    same_matrix(conv._corrections, rule.corrections)  # noqa: SLF001
+
+
 class Pinning(Sites):
     def split(self):
         found = super().split()
@@ -857,42 +867,6 @@ SLOW_FAMILIES = [
     for theta in (0.0, 0.5)
 ]
 EXPECTED_FALLBACKS: dict[str, str] = {
-    **{
-        f"18-2-k{k}-s0-t{theta}-n{n}": "a range end that carries"
-        for k in (6, 10, 19)
-        for n in (k + 2, k + 9, 60, 300, 3000)
-        for theta in (0.0, 0.5)
-    },
-    **{
-        f"{name}-k{k}-s{start}-t{theta}-n{n}": "a range end that carries"
-        for name in ("kink", "kink+jump")
-        for k in (1, 2, 6, 10, 19)
-        for start in (0, 0.5)
-        for theta in (0.0, 0.5)
-        for n in (k + 2, 60)
-        if k > 1 or (theta and (name == "kink" or start or n == 60))
-    },
-    **{
-        f"kink+data-k19-s{start}-t{theta}-n{n}": "a range end that carries"
-        for start in (0, 0.5)
-        for theta in (0.0, 0.5)
-        for n in (21, 28)
-        if start or n == 28
-    },
-    **{
-        f"{name}-k{k}-s0-t{theta}-n{n}": "a range end that carries"
-        for name in ("18-1+r", "19-1+r")
-        for k in (6, 10, 19)
-        for n in (k + 2, 60, 300)
-        for theta in (0.0, 0.5)
-    },
-    **{
-        f"{name}-k{k}-s{start}-t{theta}-n{n}": "a range end that carries"
-        for name in ("4+sqrt", "three+sqrt")
-        for k, n in ((2, 4), *((k, n) for k in (6, 10, 19) for n in (k + 2, 60, 300)))
-        for start, theta in ((0, 0.0), (0.5, 0.5))
-        if k > 2 or not start
-    },
     **{f"6+log-k6-s{start}-t{theta}-n24": "mixed weights past the guard" for start, theta in ((0, 0.0), (0.5, 0.5))},
 }
 
