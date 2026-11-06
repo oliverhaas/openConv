@@ -60,6 +60,12 @@
   "parity". They now run in the compiled core: a later plan at n = 2000 takes 10 to 12 ms instead of 0.24 to 0.48 s,
   and at n = 10^4 24 to 40 ms instead of 1.1 to 2.0 s. `execute` takes 5 to 7 times less. `summary()` names the
   planner as before. No action is needed.
+- Plans on Log, Sinh, Atomic and `Mapped` grids took the Python planner, and `summary()` named "a mapped grid";
+  plans with a point that is not affine in y, such as `power(-0.5, at=lambda y: y * y)`, named "a point that is not
+  affine in y". They now run in the compiled core where every point is real and the plan holds no far point: a later
+  plan at n = 2000 takes 17 to 35 ms instead of 0.29 to 0.78 s, and at n = 10^4 79 to 194 ms instead of 1.4 to 3.4 s.
+  Plans on these grids that the core leaves name "a far point" or "a complex point" in `summary()`. No action is
+  needed.
 
 ### Kernels
 

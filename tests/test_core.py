@@ -1027,7 +1027,8 @@ MAPPED_PLANS = [
 @pytest.mark.parametrize(("grid", "name", "theta"), MAPPED_PLANS)
 def test_the_core_plans_agree_with_the_python_plans_on_mapped_grids(grid, name, theta):
     kernel, forms = mapped_case(name)
-    args, options = (kernel, MAPPED_GRIDS[grid]), {"order": 6, "theta": theta, **forms}
+    args = (kernel, MAPPED_GRIDS[grid])
+    options: dict[str, Any] = {"order": 6, "theta": theta, **forms}
     python = python_rule(*args, **options)
     if isinstance(python, ValueError):
         with pytest.raises((Fallback, ValueError)) as caught:
@@ -1044,7 +1045,8 @@ def test_the_core_plans_agree_with_the_python_plans_on_mapped_grids(grid, name, 
 
 @pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
 def test_the_ratios_of_a_mapped_grid_come_in_chunks(monkeypatch):
-    args, options = (mapped_case("9")[0], MAPPED_GRIDS["mapped"]), {"order": 6, "theta": 0.5}
+    args = (mapped_case("9")[0], MAPPED_GRIDS["mapped"])
+    options: dict[str, Any] = {"order": 6, "theta": 0.5}
     python = Sites(*args, **options).rule()
     monkeypatch.setattr(assembly, "RATIOS", 7)
     agree(core.CoreSites(*args, **options).rule(), python)
