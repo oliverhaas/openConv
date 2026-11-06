@@ -77,6 +77,9 @@ cdef class Kern:
     cdef curves_t C  # the curves of every term
     cdef object terms  # whose coefficients a CALLABLE term calls
     cdef object value  # the kernel where it has a value, else None
+    cdef int screened  # l where the value is kernel 19's, else -1
+    cdef double kappa  # of kernel 19
+    cdef double logdf  # the log of (2l + 1)!!
     cdef int values(
         self,
         Py_ssize_t pairs,

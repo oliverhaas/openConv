@@ -1,19 +1,24 @@
 # cython: boundscheck=False, wraparound=False, initializedcheck=False, cdivision=True
 """The kernel of a plan of the slice in C (core design of 2026-11-01, Section 6.4): its terms on blocks of pairs."""
 
-from libc.math cimport fabs, frexp, ldexp, log, pow, sqrt
+from libc.math cimport exp, fabs, frexp, isfinite, ldexp, log, pow, sqrt
 from libc.stdlib cimport calloc, free
 from libc.string cimport memcpy, memset
+
+import math
 
 import numpy as np
 
 from openconv._core import Fallback
-from openconv.kernels.builtin import Cormack
+from openconv.kernels.builtin import RESCALE, Cormack, Screened
 from openconv.kernels.terms import BIG, TINY
 from openconv.trapezoid import polynomial
 
 cdef double C_TINY = TINY
 cdef double C_BIG = BIG
+cdef double C_RESCALE = RESCALE
+cdef double SERIES = 40.0  # up to this |x|, 0F1 of i_l sums in at most about 60 positive terms
+cdef double LAST = 1.0 / 72057594037927936.0  # 2^-56: the series stops at a term this far below its sum
 ROUNDING = 8 * float(np.finfo(float).eps)  # a fitted point lies within this of the point, relative
 PROBES = (-2.0, -1.0, 2.0, 4.0)  # off the outputs, in lengths of the grid from its start: the FMM reads points there
 KINDS = {1.0: ONE, 2.0: TWO, 0.5: SQRT, -0.5: RSQRT, -1.0: INV}
@@ -180,8 +185,57 @@ cdef void kern_outer(
                             row[j] = 0.0
 
 
+cdef double log_k(int m, double x) noexcept nogil:
+    """_log_k of kernels.builtin at one x: the polynomial of k_m, rescaled past RESCALE, as a log."""
+    cdef double before = 1.0, now = 1.0 + x, scale = 0.0, s
+    cdef int j
+    for j in range(1, m):
+        before, now = now, now + x * x * before / <double> ((2 * j + 1) * (2 * j - 1))
+        if now > C_RESCALE:
+            s = now
+            before, now, scale = before / s, now / s, scale + log(s)
+    return log(now if m else before) + scale
+
+
+cdef double log_i(int m, double x, double logdf, bint *rest) noexcept nogil:
+    """_log_i at one x by the series of 0F1 or the closed form of i_m, else rest[0] = True and 0.
+
+    The closed form drops the term of e^-2x, below 1e-34 from x = 40, and its terms fall by half from x = m (m + 1)."""
+    cdef double term = 1.0, total = 1.0, z
+    cdef int k = 0
+    if fabs(x) <= SERIES:
+        z = x * x / 4
+        while term > LAST * total:
+            k += 1
+            term = term * z / ((m + 0.5 + k) * k)
+            total += term
+        return log(total) - x
+    if x >= SERIES and x >= <double> m * (m + 1):
+        for k in range(1, m + 1):
+            term = -term * <double> ((m + k) * (m - k + 1)) / (2.0 * k * x)
+            total += term
+        return logdf - (m + 1) * log(x) - log(2.0) + log(total)
+    rest[0] = True
+    return 0.0
+
+
+cdef double screened_value(int m, double kappa, double logdf, double y, double r, bint *rest) noexcept nogil:
+    """Screened(m, kappa)(y, r) in the order NumPy computes it, or rest[0] = True where log_i or a position cannot."""
+    cdef double lo = y if y <= r else r, hi = y if y >= r else r, v
+    if not (isfinite(kappa * lo) and isfinite(kappa * hi) and isfinite(kappa * (hi - lo))):
+        rest[0] = True
+        return 0.0
+    v = log_i(m, kappa * lo, logdf, rest) + log_k(m, kappa * hi) - kappa * (hi - lo)
+    if rest[0]:
+        return 0.0
+    return pow(lo / hi, m) / hi * exp(v)
+
+
 cdef class Kern:
     """The terms of a slice kernel in C, from describe(), or its value."""
+
+    def __cinit__(self):
+        self.screened = -1
 
     def __dealloc__(self):
         free(self.K)
@@ -196,11 +250,35 @@ cdef class Kern:
         double *out,
     ) except -1:
         """The value on the block where the kernel has one, else the terms added in order as Kernel.by_terms."""
-        cdef Py_ssize_t size = pairs * rows * cols, e
+        cdef Py_ssize_t size = pairs * rows * cols, e, q, i, j, n = 0
         cdef const double[::1] v
         cdef double[::1] scratch
+        cdef Py_ssize_t[::1] where
         cdef int k
+        cdef bint rest
         if size == 0:
+            return 0
+        if self.screened >= 0:
+            where = np.empty(size, np.intp)
+            with nogil:
+                for q in range(pairs):
+                    for i in range(rows):
+                        for j in range(cols):
+                            e, rest = (q * rows + i) * cols + j, False
+                            out[e] = screened_value(
+                                self.screened, self.kappa, self.logdf, s[q * rows + i], t[q * cols + j], &rest,
+                            )
+                            if rest:
+                                where[n] = e
+                                n += 1
+            if n:
+                at = np.asarray(where[:n])
+                y = np.array(<double[:pairs * rows]> <double *> s)[at // cols]
+                r = np.array(<double[:pairs * cols]> <double *> t)[at // (rows * cols) * cols + at % cols]
+                with np.errstate(all="ignore"):
+                    v = np.ascontiguousarray(self.value(y, r), float)
+                for e in range(n):
+                    out[where[e]] = v[e]
             return 0
         if self.value is not None:
             y = np.array(<double[:pairs * rows]> <double *> s).reshape(pairs, rows, 1)
@@ -295,6 +373,9 @@ def describe(sites):
     if not np.isfinite(y).all():
         raise Fallback("a grid near the largest float")
     out.terms, out.value = kernel.terms, kernel if kernel.value is not None else None
+    if isinstance(kernel.value, Screened) and kernel.support == "all":
+        out.screened, out.kappa = kernel.value.m, kernel.value.kappa
+        out.logdf = math.log(math.prod(range(1, 2 * out.screened + 2, 2)))
     out.K = <kern_t *> calloc(len(kernel.terms), sizeof(kern_t))
     if out.K == NULL:
         raise MemoryError

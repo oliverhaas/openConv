@@ -18,6 +18,7 @@ from openconv._core.keys import encode
 from openconv._core.sites import analyse
 from openconv.backends import fmm
 from openconv.backends.dense import Dense
+from openconv.kernels import builtin
 from openconv.kernels.terms import inside
 from openconv.trapezoid import Sites
 from openconv.weights import mixed, stored, tables
@@ -1142,6 +1143,34 @@ def test_the_core_kernel_agrees_with_numpy(name):
     np.testing.assert_allclose(got[ok], want[ok], rtol=1e-12, atol=0)
 
 
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+@pytest.mark.parametrize("l", [0, 1, 3, 8, 30, 1000])
+@pytest.mark.parametrize("kappa", [1.0, 37.0, 2000.0])
+def test_the_core_value_of_kernel_19_agrees_with_numpy(l, kappa):  # noqa: E741
+    sites = Sites(K.screened_multipole(l, kappa), GRID, order=6)
+    rng = np.random.default_rng(1)
+    s = np.concatenate([rng.uniform(-0.5, 1.5, (40, 7)), np.tile(np.r_[GRID.t[:5], 0.0, np.inf], (5, 1))])
+    t = np.concatenate([rng.uniform(-0.5, 1.5, (40, 9)), np.tile(np.r_[GRID.t[:7], 0.0, -GRID.t[3]], (5, 1))])
+    got = describe(sites).outer(s, t)
+    with np.errstate(all="ignore"):
+        want = sites.kernel_in_t(s[:, :, None], t[:, None, :])
+    np.testing.assert_array_equal(np.isnan(got), np.isnan(want))
+    np.testing.assert_array_equal(np.isinf(got), np.isinf(want))
+    ok = np.isfinite(want)
+    np.testing.assert_allclose(got[ok], want[ok], rtol=1e-11, atol=np.finfo(float).tiny)
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+def test_the_core_takes_the_value_of_kernel_19_in_c(monkeypatch):
+    sites = Sites(K.screened_multipole(1, 1.0), GRID, order=6)
+    rng = np.random.default_rng(2)
+    s, t = rng.uniform(0.01, 1.5, (40, 7)), rng.uniform(0.01, 1.5, (40, 9))
+    want = sites.kernel_in_t(s[:, :, None], t[:, None, :])
+    kern = describe(sites)
+    monkeypatch.setattr(builtin.Screened, "__call__", lambda *_: pytest.fail("the Python value"))
+    np.testing.assert_allclose(kern.outer(s, t), want, rtol=1e-13, atol=0)
+
+
 EDGES = {
     "12": (K.abel, -1e-9, 2.0),
     "user": (USER["user"], -1e-9, 2.0),
@@ -1329,6 +1358,9 @@ def test_the_core_kernel_of_several_terms_agrees_with_numpy(name):
             [np.abs(np.where(inside(kernel.support_of(q), y, r), q(y, r), 0.0)) for q in kernel.terms],
             axis=0,
         )
+    if kernel.value is not None and name == "19-1":
+        np.testing.assert_allclose(got, want, rtol=1e-13, atol=0)
+        return
     if kernel.value is not None:
         np.testing.assert_array_equal(got, want)
         return

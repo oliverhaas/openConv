@@ -341,6 +341,24 @@ def _log_k(m: int, x: np.ndarray) -> np.ndarray:
     return np.log(now if m else before) + scale
 
 
+@dataclass(frozen=True)
+class Screened:
+    """The value of kernel 19 at l = m; the compiled core runs it in C."""
+
+    m: int
+    kappa: float
+
+    def bessels(self, lo: np.ndarray, hi: np.ndarray) -> np.ndarray:
+        """(2l + 1) kappa i_l(kappa lo) k_l(kappa hi) without the powers (lo / hi)^l / hi."""
+        k = self.kappa
+        return np.exp(_log_i(self.m, k * lo) + _log_k(self.m, k * hi) - k * (hi - lo))
+
+    def __call__(self, y: np.ndarray, r: np.ndarray) -> np.ndarray:
+        lo, hi = np.minimum(y, r), np.maximum(y, r)
+        with np.errstate(divide="ignore", invalid="ignore"):
+            return (lo / hi) ** self.m / hi * self.bessels(lo, hi)
+
+
 def screened_multipole(l: int, kappa: float) -> Builtin:  # noqa: E741
     """Kernel 19: (2l + 1) kappa i_l(kappa r_<) k_l(kappa r_>), a kink at y, as two pieces with their own support.
 
@@ -349,22 +367,14 @@ def screened_multipole(l: int, kappa: float) -> Builtin:  # noqa: E741
     """
     m, k = count("l", l, 0, MAX_MULTIPOLE), positive("kappa", kappa)
     zero = (power(m, at=0, odd=m % 2 == 1),) if m else ()
-
-    def bessels(lo: np.ndarray, hi: np.ndarray) -> np.ndarray:
-        """(2l + 1) kappa i_l(kappa lo) k_l(kappa hi) without the powers (lo / hi)^l / hi."""
-        return np.exp(_log_i(m, k * lo) + _log_k(m, k * hi) - k * (hi - lo))
-
-    def value(y: np.ndarray, r: np.ndarray) -> np.ndarray:
-        lo, hi = np.minimum(y, r), np.maximum(y, r)
-        with np.errstate(divide="ignore", invalid="ignore"):
-            return (lo / hi) ** m / hi * bessels(lo, hi)
+    value = Screened(m, k)
 
     def inner(y: np.ndarray, r: np.ndarray) -> np.ndarray:
         with np.errstate(divide="ignore", invalid="ignore"):
-            return bessels(r, y) / y ** (m + 1)
+            return value.bessels(r, y) / y ** (m + 1)
 
     def outer(y: np.ndarray, r: np.ndarray) -> np.ndarray:
-        return y**m * bessels(y, r)
+        return y**m * value.bessels(y, r)
 
     steps = (Scale("t", 0.3 / m, "0.3 / l"),) if m else ()
     return Builtin(
