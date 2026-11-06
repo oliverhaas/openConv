@@ -1338,6 +1338,10 @@ USER = {
     ),
     "small": lambda: oc.Kernel(oc.Term(1.0, oc.power(-0.001, at=lambda y: y)), support="r > y"),
 }
+NOT_AFFINE = {
+    "square": lambda: oc.Kernel(oc.Term(1.0, oc.power(-0.5, at=lambda y: y * y))),
+    "root": lambda: oc.Kernel(oc.Term(1.0, oc.power(0.5, at=np.sqrt)), support="r > y"),
+}
 
 
 @pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
@@ -1356,9 +1360,9 @@ def test_the_core_plans_a_kernel_of_19_digit_ratios_as_the_python_planner(theta)
 
 
 @pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
-@pytest.mark.parametrize("name", [*KERNELS, *USER])
+@pytest.mark.parametrize("name", [*KERNELS, *USER, *NOT_AFFINE])
 def test_the_core_kernel_agrees_with_numpy(name):
-    sites = Sites({**KERNELS, **USER}[name](), GRID, order=6)
+    sites = Sites({**KERNELS, **USER, **NOT_AFFINE}[name](), GRID, order=6)
     rng = np.random.default_rng(1)
     s = np.concatenate([rng.uniform(-0.5, 1.5, (40, 7)), np.tile(GRID.t[:7], (5, 1))])
     t = np.concatenate([rng.uniform(-0.5, 1.5, (40, 9)), np.tile(np.r_[GRID.t[:7], 0.0, -GRID.t[3]], (5, 1))])
@@ -1421,11 +1425,61 @@ def test_the_core_kernel_keeps_a_tile_at_the_edge_of_the_support(name):
     np.testing.assert_allclose(got[ok], want[ok], rtol=1e-12, atol=0)
 
 
+CURVED_GRID = U(h=1 / 512, n=300, start=0.5 / 512)
+
+
+def curved_points(name):
+    sites = Sites(NOT_AFFINE[name](), CURVED_GRID, order=0)
+    return sites, sites.rule()
+
+
 @pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
-def test_a_point_that_is_not_affine_in_y_leaves_the_core():
-    kernel = oc.Kernel(oc.Term(1.0, oc.power(-0.5, at=lambda y: y * y)), support="r > y")
-    with pytest.raises(Fallback, match="not affine in y"):
+def test_a_complex_point_leaves_the_core():
+    kernel = oc.Kernel(oc.Term(1.0, oc.power(0.5, at=np.emath.sqrt)), support="r > y")
+    with pytest.raises(Fallback, match="a complex point"):
         describe(Sites(kernel, GRID, order=6))
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+@pytest.mark.parametrize("name", NOT_AFFINE)
+def test_the_core_dense_matrix_of_points_not_affine_in_y_is_the_python_one(name):
+    sites, rule = curved_points(name)
+    got, want = core.CoreDense(describe(sites), rule.points).matrix, Dense(rule.points).matrix
+    np.testing.assert_array_equal(got == 0, want == 0)
+    assert np.all(np.abs(got - want) <= 1e-12 * np.abs(want).max(1, keepdims=True))
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+@pytest.mark.parametrize("name", NOT_AFFINE)
+def test_the_core_fmm_takes_the_pairs_of_points_not_affine_in_y(name):
+    sites, rule = curved_points(name)
+    python, far, near = python_fmm_pairs(rule.points, FMM_EPS)
+    backend = core.CoreFMM(describe(sites), rule.points, FMM_EPS)
+    assert (backend.p, backend.tree.depth) == (python.p, python.tree.depth)
+    np.testing.assert_allclose(backend.rates, python.rates, rtol=1e-12, atol=1e-12 / python.tree.width)
+    assert core_fmm_pairs(backend) == (far, near)
+    meets_criterion_4(sites, rule, data(CURVED_GRID.n))
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+@pytest.mark.filterwarnings("ignore:the accuracy tests of")
+@pytest.mark.parametrize("backend", ["dense", "fmm"])
+@pytest.mark.parametrize(
+    ("name", "order"),
+    [("square", 0), ("root", 0), pytest.param("square", 6, marks=pytest.mark.slow)],
+)
+def test_a_point_that_is_not_affine_in_y_plans_in_the_core(monkeypatch, backend, name, order):
+    grid = CURVED_GRID if order == 0 else GRID
+    options: dict[str, Any] = {"order": order, "backend": backend}
+    with monkeypatch.context() as m:
+        m.setattr(core, "reason", lambda *_, **__: "forced")
+        python = oc.Conv(NOT_AFFINE[name](), grid, **options)
+    conv = oc.Conv(NOT_AFFINE[name](), grid, **options)
+    assert planner(conv) == "planner: core"
+    same_matrix(conv._corrections, python._corrections)  # noqa: SLF001
+    f = np.exp(-(grid.r**2))[:, None] * np.array([1, 1j])
+    want = python.execute(f)
+    np.testing.assert_allclose(conv.execute(f), want, rtol=0, atol=1e-13 * np.abs(want).max())
 
 
 DENSE = {**PLANS, "two-sided": lambda: oc.Kernel(oc.Term(1.0, oc.power(-0.5, at=lambda y: y)))}
@@ -1624,6 +1678,10 @@ def test_the_core_fmm_takes_the_pairs_of_a_kernel_of_several_terms(name, n, star
 def test_the_core_fmm_meets_criterion_4_on_a_kernel_of_several_terms(name, n, start):
     sites, rule = python_points(name, n, start)
     f = data(n)
+    meets_criterion_4(sites, rule, f)
+
+
+def meets_criterion_4(sites, rule, f):
     reference = Reference(rule.points, f)
     got = core.CoreFMM(describe(sites), rule.points, EPS).apply(f)
     python = fmm.FMM(rule.points, EPS).apply(f)

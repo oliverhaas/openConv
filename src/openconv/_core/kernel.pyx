@@ -6,13 +6,14 @@ from libc.stdlib cimport calloc, free
 from libc.string cimport memcpy, memset
 
 import math
+from functools import partial
 
 import numpy as np
 
 from openconv._core import Fallback
 from openconv.kernels.builtin import RESCALE, Cormack, Screened
 from openconv.kernels.terms import BIG, TINY
-from openconv.trapezoid import polynomial
+from openconv.trapezoid import curve, polynomial
 
 cdef double C_TINY = TINY
 cdef double C_BIG = BIG
@@ -144,10 +145,11 @@ cdef void kern_outer(
     const double *s,
     const double *t,
     const double *coef,
+    const double *points,
     double *out,
 ) noexcept nogil:
     """out[q, i, j] = K(s[q, i], t[q, j]) as Kernel.by_terms: the coefficient, the factors in order with the checks of
-    Term.__call__, and 0 outside the support; coef holds the coefficient where it is CALLABLE."""
+    Term.__call__, and 0 outside the support; coef holds the coefficient where it is CALLABLE, points the table."""
     cdef Py_ssize_t q, i, j, j0, n, e
     cdef int f
     cdef double si
@@ -159,7 +161,10 @@ cdef void kern_outer(
         for i in range(rows):
             si = s[q * rows + i]
             for f in range(K.count):
-                point[f] = K.factors[f].a * si + K.factors[f].b
+                if K.factors[f].table < 0:
+                    point[f] = K.factors[f].a * si + K.factors[f].b
+                else:
+                    point[f] = points[(K.factors[f].table * pairs + q) * rows + i]
             for j0 in range(0, cols, 256):  # TILE
                 n = min(<Py_ssize_t>TILE, cols - j0)
                 e = (q * rows + i) * cols + j0
@@ -333,18 +338,34 @@ cdef class Kern:
         const double *t,
         double *out,
     ) except -1:
-        """kern_outer of term k with its coefficient called once on the block where it is a callable."""
+        """kern_outer of term k, with its coefficient called once on the block where it is a callable and the points of
+        its table factors taken once per row."""
         cdef const double[::1] c
-        if self.K[k].coefficient != CALLABLE:
+        cdef const double[:, ::1] table
+        cdef const double *coef = NULL
+        cdef const double *points = NULL
+        if self.K[k].coefficient != CALLABLE and self.K[k].ntable == 0:
             with nogil:
-                kern_outer(&self.K[k], pairs, rows, cols, s, t, NULL, out)
+                kern_outer(&self.K[k], pairs, rows, cols, s, t, NULL, NULL, out)
             return 0
-        y = np.array(<double[:pairs * rows]> <double *> s).reshape(pairs, rows, 1)
-        r = np.array(<double[:pairs * cols]> <double *> t).reshape(pairs, 1, cols)
-        with np.errstate(all="ignore"):
-            c = np.ascontiguousarray(self.terms[k].coefficient_at(y, r), float).ravel()
+        y = np.array(<double[:pairs * rows]> <double *> s)
+        if self.K[k].coefficient == CALLABLE:
+            r = np.array(<double[:pairs * cols]> <double *> t).reshape(pairs, 1, cols)
+            with np.errstate(all="ignore"):
+                c = np.ascontiguousarray(self.terms[k].coefficient_at(y.reshape(pairs, rows, 1), r), float).ravel()
+            coef = &c[0]
+        if self.K[k].ntable:
+            x = np.empty((self.K[k].ntable, pairs * rows))
+            for f, power in enumerate(self.tables[k]):
+                with np.errstate(all="ignore"):
+                    sigma = power.point(y)
+                if np.iscomplexobj(sigma) and np.any(np.imag(sigma) != 0):
+                    raise Fallback("a complex point")
+                x[f] = np.real(sigma)
+            table = x
+            points = &table[0, 0]
         with nogil:
-            kern_outer(&self.K[k], pairs, rows, cols, s, t, &c[0], out)
+            kern_outer(&self.K[k], pairs, rows, cols, s, t, coef, points, out)
         return 0
 
     def outer(self, s, t):
@@ -363,14 +384,15 @@ cdef class Kern:
 
 
 def affine(power, y):
-    """a and b with a y + b the point of the factor at y, or Fallback where no such doubles reproduce it."""
+    """a and b with a y + b the point of the factor at y, None where no such doubles reproduce it, or Fallback where a
+    point is complex."""
     with np.errstate(all="ignore"):
         x = power.point(y)
     if np.iscomplexobj(x) and np.any(np.imag(x) != 0):
-        raise Fallback("a point that is not affine in y")
+        raise Fallback("a complex point")
     x = np.asarray(np.real(x), float)
     if not np.all(np.isfinite(x)):
-        raise Fallback("a point that is not affine in y")
+        return None
     lo, hi = int(np.argmin(y)), int(np.argmax(y))
     a = float((x[hi] - x[lo]) / (y[hi] - y[lo]))
     if abs(a - round(a)) <= ROUNDING * max(abs(a), 1.0):
@@ -382,12 +404,13 @@ def affine(power, y):
         fit = a * y + b
         size = np.maximum(np.maximum(np.abs(x), np.abs(a * y)), abs(b))
     if not np.all(np.abs(x - fit) <= ROUNDING * size):
-        raise Fallback("a point that is not affine in y")
+        return None
     return a, b
 
 
 def describe(sites):
-    """The kernel of a plan of the slice as a Kern: each term's coefficient, factors at affine points and support."""
+    """The kernel of a plan of the slice as a Kern: each term's coefficient, factors and support. A factor at a point
+    that is not affine in y takes its points from a table on each block."""
     cdef Kern out = Kern.__new__(Kern)
     cdef kern_t *K
     cdef int f, k
@@ -407,7 +430,7 @@ def describe(sites):
     if out.K == NULL:
         raise MemoryError
     out.nterms = len(kernel.terms)
-    curves = {}
+    curves, general, out.tables = {}, {}, []
     for k, term in enumerate(kernel.terms):
         K = &out.K[k]
         if isinstance(term.coefficient, Cormack):
@@ -417,17 +440,29 @@ def describe(sites):
         else:
             K.coefficient, K.constant = CONSTANT, float(term.coefficient)
         K.support, K.count = SUPPORTS[kernel.support_of(term)], len(term.factors)
+        tables = []
         for f, power in enumerate(term.factors):
-            a, b = affine(power, y)
+            fit = affine(power, y)
             alpha = float(power.alpha)
-            K.factors[f].alpha, K.factors[f].a, K.factors[f].b = alpha, a, b
+            K.factors[f].alpha, K.factors[f].table = alpha, -1
             K.factors[f].kind, K.factors[f].odd = KINDS.get(alpha, POW), bool(power.odd)
             K.factors[f].logs = power.logs
+            if fit is None:
+                K.factors[f].table = len(tables)
+                tables.append(power)
+            else:
+                K.factors[f].a, K.factors[f].b = fit
             if not polynomial(power):
-                curves.setdefault((a, b))
+                if fit is None:
+                    general.setdefault(power)
+                else:
+                    curves.setdefault(fit)
+        K.ntable = len(tables)
+        out.tables.append(tuple(tables))
     found = list(curves) + [(1.0, 0.0)] * any(out.K[k].support != ALL for k in range(out.nterms))
-    if len(found) > MAX_CURVES:
+    if len(found) + len(general) > MAX_CURVES:
         raise Fallback("a kernel past MAX_CURVES curves")
+    out.general = tuple(partial(curve, grid.map, p) for p in general)
     out.C.count = len(found)
     for k, (a, b) in enumerate(found):
         out.C.a[k], out.C.b[k] = a, b

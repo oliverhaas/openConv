@@ -185,6 +185,7 @@ def admit(Kern kern, tree, chebyshev, rates, sides, size, eps, int level, a, b, 
     owned = [(np.zeros(0, np.int64), np.zeros(0), np.zeros(0), np.zeros((0, p, p)))]
     for lo in range(0, len(todo), CHUNK):
         j = todo[lo : lo + CHUNK]
+        general = python.clear(tree, kern.general, level, a[j], b[j]) if kern.general else np.ones(len(j), bool)
         found, m, (index, lam_a, lam_b, tilted) = batch(
             kern,
             tree.start,
@@ -201,6 +202,7 @@ def admit(Kern kern, tree, chebyshev, rates, sides, size, eps, int level, a, b, 
             b=np.ascontiguousarray(b[j]),
             rate=rate[j],
             usable=usable[j].view(np.uint8),
+            general=general.view(np.uint8),
         )
         code[j] = found
         ops.append(m)
@@ -490,6 +492,7 @@ def batch(
     const int64_t[::1] b,
     const int64_t[::1] rate,
     const uint8_t[::1] usable,
+    const uint8_t[::1] general,
 ):
     """The codes of a batch of pairs as FMM.batch, the operators of the far ones in order, each stored by columns, and
     the places, rates and tilted operators of those at rates of their own, row by row."""
@@ -504,7 +507,7 @@ def batch(
     with nogil:
         for q in range(count):
             ca, cb = start + (<double> a[q] + 0.5) * w, start + (<double> b[q] + 0.5) * w
-            if clear(&kern.C, ca, cb, w):
+            if general[q] and clear(&kern.C, ca, cb, w):  # general: the curves of the table factors
                 cl[nc] = q
                 nc += 1
     picked = picked[:nc]

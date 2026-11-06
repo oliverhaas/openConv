@@ -31,6 +31,7 @@ ctypedef struct factor_t:
     double alpha
     double a  # the point a s + b
     double b
+    int table  # the row of the point in the table of a block, or -1 at a s + b
     int kind
     bint odd
     int logs
@@ -42,6 +43,7 @@ ctypedef struct kern_t:  # one term
     int m  # of a Cormack coefficient
     int support
     int count
+    int ntable  # the factors whose points a table holds
     factor_t factors[MAX_TERM_FACTORS]
 
 
@@ -70,6 +72,7 @@ cdef void kern_outer(
     const double *s,
     const double *t,
     const double *coef,
+    const double *points,
     double *out,
 ) noexcept nogil
 
@@ -79,6 +82,8 @@ cdef class Kern:
     cdef int nterms
     cdef curves_t C  # the curves of every term
     cdef object terms  # whose coefficients a CALLABLE term calls
+    cdef object tables  # per term, the powers of its table factors
+    cdef readonly tuple general  # tau of each table factor that is no polynomial, as Sites.curves
     cdef object value  # the kernel where it has a value, else None
     cdef int screened  # l where the value is kernel 19's, else -1
     cdef double kappa  # of kernel 19

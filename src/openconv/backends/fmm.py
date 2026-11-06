@@ -133,21 +133,26 @@ class General:
 
     def clear(self, level: int, a: np.ndarray, b: np.ndarray) -> np.ndarray:
         """Whether every curve keeps outside the ellipse RHO around box b, for s over box a widened by w / 2."""
-        w = self.tree.w(level)
-        s = self.tree.centre(level, a)[:, None] + np.linspace(-1, 1, SAMPLES) * w
-        cb = self.tree.centre(level, b)[:, None]
-        ok = np.ones(len(a), bool)
-        for tau in self.curves:
-            with np.errstate(all="ignore"):
-                z = (np.asarray(tau(s), complex) - cb) / (w / 2)
-            finite = np.isfinite(z)
-            ok &= np.where(finite, bernstein(np.where(finite, z, 0)), np.inf).min(1) >= RHO
-        return ok
+        return clear(self.tree, self.curves, level, a, b)
 
     def condition(self, level: int, a: np.ndarray, b: np.ndarray) -> np.ndarray:
         """The size of the coordinates, in box widths: the kernel's condition number is this times its log spread."""
         w = self.tree.w(level)
         return (np.maximum(np.abs(self.tree.centre(level, a)), np.abs(self.tree.centre(level, b))) + w) / w
+
+
+def clear(tree: Tree, curves: tuple[Curve, ...], level: int, a: np.ndarray, b: np.ndarray) -> np.ndarray:
+    """Whether every curve keeps outside the ellipse RHO around box b, for s over box a widened by w / 2."""
+    w = tree.w(level)
+    s = tree.centre(level, a)[:, None] + np.linspace(-1, 1, SAMPLES) * w
+    cb = tree.centre(level, b)[:, None]
+    ok = np.ones(len(a), bool)
+    for tau in curves:
+        with np.errstate(all="ignore"):
+            z = (np.asarray(tau(s), complex) - cb) / (w / 2)
+        finite = np.isfinite(z)
+        ok &= np.where(finite, bernstein(np.where(finite, z, 0)), np.inf).min(1) >= RHO
+    return ok
 
 
 class Shared:
