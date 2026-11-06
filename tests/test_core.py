@@ -476,6 +476,30 @@ def test_a_range_end_that_carries_plans_in_the_core(theta):
     same_matrix(conv._corrections, rule.corrections)  # noqa: SLF001
 
 
+CARRIES = {
+    "gone": (K.running_integral, {"data": oc.Form(oc.power(2, at=4 / 128), oc.power(2, at=2 / 128))}, 13, 10, 0.5),
+    "outside": (K.abel, {"data": oc.Form(oc.power(2, at=3 / 128), oc.power(2, at=8 / 128))}, 7, 4, 0.0),
+    "cancels": (
+        lambda: oc.Kernel(
+            oc.Term(lambda _y, r: np.cos(r), oc.power(1.5, at=lambda y: y), oc.power(3, at=lambda y: y - 5 / 128)),
+        ),
+        {},
+        4,
+        2,
+        0.0,
+    ),
+}
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+@pytest.mark.parametrize("name", list(CARRIES))
+def test_a_range_end_carries_as_the_python_planner_decides(name):
+    make, options, n, order, theta = CARRIES[name]
+    sites = Sites(make(), U(h=1 / 64, n=n), order=order, theta=theta, **options)
+    assert any(e.carried for g in sites.groups.values() for e in g.problem.earlier)
+    same_sites(sites)
+
+
 class Pinning(Sites):
     def split(self):
         found = super().split()
