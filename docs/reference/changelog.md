@@ -56,6 +56,10 @@
   kernel in C where kappa r stays at most 40, or passes both 40 and l (l + 1), and there take about 3 times less than
   before: 75 ms at n = 2000 instead of 0.24 s at l = 1 and kappa = 1. Its other values stay in NumPy and take about as
   long as before. `summary()` names the planner as before. No action is needed.
+- Plans with `parity="even"` or `parity="odd"` on Uniform grids took the Python planner, and `summary()` named
+  "parity". They now run in the compiled core: a later plan at n = 2000 takes 10 to 12 ms instead of 0.24 to 0.48 s,
+  and at n = 10^4 24 to 40 ms instead of 1.1 to 2.0 s. `execute` takes 5 to 7 times less. `summary()` names the
+  planner as before. No action is needed.
 
 ### Kernels
 
