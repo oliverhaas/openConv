@@ -853,19 +853,19 @@ cdef int term(plan_t *P, Py_ssize_t i) except -1 nogil:
         for g in range(P.ngroups):
             if qeq(P.pl[g].x, j):
                 place = True
-        for g in range(P.nfam):
+        for g in range(P.nfam if P.k else 0):  # order 0 has no absorbers
             if qeq(P.fam[g].at, j):
                 place = True
-        if place or q_cmp(j, lo) <= 0 or q_cmp(j, hi) >= 0:
+        if place or q_cmp(j, lo) < 0 or q_cmp(j, hi) > 0 or (P.k and (qeq(j, lo) or qeq(j, hi))):
             continue
         reserve(<void **>&P.r.plain, &P.r.cplain, 4 * (P.r.nplain + 1), sizeof(double))
         P.r.plain[4 * P.r.nplain] = i
         P.r.plain[4 * P.r.nplain + 1] = P.left[m]
         P.r.plain[4 * P.r.nplain + 2] = P.t
-        P.r.plain[4 * P.r.nplain + 3] = 1.0
+        P.r.plain[4 * P.r.nplain + 3] = 0.5 if qeq(j, lo) or qeq(j, hi) else 1.0
         P.r.nplain += 1
     P.lo, P.hi = lo, hi
-    return correct(P, i)
+    return correct(P, i) if P.k else 0
 
 
 cdef int correct(plan_t *P, Py_ssize_t i) except -1 nogil:
@@ -2785,7 +2785,6 @@ def analyse(sites):
         (bool(sites.own), "the kernel's families"),
         (bool(sites.first) or bool(sites.ends[0]) or sites.images is not None, "parity"),
         (sites.split_reach is not None, "a split kernel"),
-        (not sites.order, "order 0"),
         (not sites.affine, "a mapped grid"),
         (sites.order > C_ORDERS, "an order past LEAVE"),
     )

@@ -47,7 +47,6 @@ def reason(
             "parity",
         ),
         (lambda: isinstance(kernel, Fitted | Sampled | Bound), "a fitted or sampled kernel"),
-        (lambda: options["order"] == 0, "order 0"),
     )
     return next((why for applies, why in rows if applies()), None)
 

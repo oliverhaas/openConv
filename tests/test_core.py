@@ -57,11 +57,18 @@ def OWN():  # noqa: N802
     ("kernel", "grid", "options", "expected"),
     [
         (K.abel, oc.grids.Log(r0=1e-3, h=0.05, n=40), {}, "planner: Python (a mapped grid)"),
-        (K.abel, GRID, {"order": 0}, "planner: Python (order 0)"),
     ],
 )
 def test_summary_says_why_the_python_planner_took_a_plan(kernel, grid, options, expected):
     assert planner(oc.Conv(kernel(), grid, **options)) == expected
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+def test_a_plan_of_order_0_plans_in_the_core():
+    conv = oc.Conv(K.abel(), GRID, order=0, output_shift=0.5)
+    rule = Sites(K.abel(), GRID, order=0, theta=0.5).rule()
+    assert planner(conv) == "planner: core"
+    same_matrix(conv._corrections, rule.corrections)  # noqa: SLF001
 
 
 def test_summary_names_pure_mode_as_the_reason(monkeypatch):
@@ -883,6 +890,13 @@ FAMILY_PLANS = [
     for order, n in ((1, 24), (2, 24), (6, 24), (2, 4), (6, 8))
     for start, theta in ((0, 0.0), (0.5, 0.5))
 ]
+ORDER_ZERO = [
+    pytest.param(name, 0, start, theta, n, id=f"{name}-k0-s{start}-t{theta}-n{n}")
+    for name in (*PLANS, *MULTI, *LATER, *SINGULAR, *LOGS, *DATA, *RESULT, *FAMILIES, *MULTI_FAMILIES)
+    for start in (0, 0.5)
+    for theta in (0.0, 0.5)
+    for n in (3, 60)
+]
 SLOW_FAMILIES = [
     pytest.param(name, order, start, theta, n, id=f"{name}-k{order}-s{start}-t{theta}-n{n}", marks=pytest.mark.slow)
     for name in (*FAMILIES, *MULTI_FAMILIES)
@@ -948,7 +962,8 @@ def agree(core_rule, python):
     + RESULT_PLANS
     + SLOW_RESULT
     + FAMILY_PLANS
-    + SLOW_FAMILIES,
+    + SLOW_FAMILIES
+    + ORDER_ZERO,
 )
 def test_the_core_plans_agree_with_the_python_plans(name, order, start, theta, n):
     kernel, forms = case(name)
