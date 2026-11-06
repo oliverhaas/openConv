@@ -246,7 +246,7 @@ cdef int assemble_group(work_t *W, group_t *g, const size_t *recs, size_t *entry
             mass = mass * frexp(W.scale[i], &fe)
             e += fe
             for l in range(g.loose):
-                d = W.grid_r[j] - row[4 + g.held + l]
+                d = W.grid_r[j] - row[4 + g.held + g.nlogged + l]
                 value = pow(fabs(d), g.loose_alpha[l])
                 if g.loose_odd[l]:
                     value = value * sign(d)
@@ -336,6 +336,8 @@ def assemble(sites, Analysis analysis not None):
     cdef Store store = stored.store()
     if store is None:
         raise Fallback("pure mode")
+    if not sites.affine:
+        raise Fallback("a mapped grid")
     grid, n = sites.grid, sites.grid.n
     for g in range(r.ngroups):
         total += r.groups[g].count * r.groups[g].k

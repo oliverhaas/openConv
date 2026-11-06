@@ -931,6 +931,72 @@ EXPECTED_FALLBACKS: dict[str, str] = {
 }
 
 
+MAPPED_GRIDS = {
+    "log": oc.grids.Log(r0=1e-3, h=1 / 16, n=60),
+    "sinh": oc.grids.Sinh(r0=0.05, h=1 / 16, n=60, t0=1 / 32),
+    "sinh0": oc.grids.Sinh(r0=1.0, h=1 / 16, n=61, t0=-30 / 16),
+    "atomic": oc.grids.Atomic(r0=0.01, h=1 / 16, n=60, t0=1 / 32),
+    "mapped": oc.grids.Mapped(np.sinh, np.cosh, np.arcsinh, h=1 / 16, n=60, t0=1 / 32),
+}
+LIN = {"lin": lambda: oc.Kernel(oc.Term(1.0, oc.power(1, at=lambda y: y)))}
+MAPPED_NAMES = (*PLANS, *MULTI, *LATER, *SINGULAR, *LOGS, *LIN, *DATA, *MULTI_DATA, *RESULT, *FAMILIES)
+MAPPED_NAMES += tuple(MULTI_FAMILIES)
+FAR = ("12", "14-0", "14-2", "14-3", "14-4", "15-0.3", "15-1.5", "17", "18-0", "18-1", "18-2", "19-1", "mixed")
+FAR_DATA = ("12+r", "12+sqrt", "6+r", "1+two", "12+meet", "12+jump", "4+r", "14-2+r", "14-2+sqrt", "14-2+inner")
+FAR_DATA += ("18-1+r", "18-1+sqrt", "18-1+inner", "19-1+r", "19-1+sqrt", "19-1+inner", "value+r", "three+r")
+FAR_DATA += ("mixed+r", "mixed+sqrt", "mixed+inner", "pinned+r", "12/r", "8-0.3/r", "6+r+fam", "12+fam", "12+off")
+BELOW = ("log-below", "two-below", "own-log-below")
+COMPLEX = ("12", "13", "14-0", "14-1", "14-2", "14-3", "14-4", "15-0.3", "15-1.5", "16", "17", *BELOW)
+COMPLEX_DATA = ("12+r", "12+sqrt", "13+inner", "12+meet", "12+jump", "14-2+r", "14-2+sqrt", "14-2+inner")
+COMPLEX_DATA += ("mode-2", "12/r", "12+fam", "12+off")
+MAPPED_FALLBACKS = {
+    **{("log", name): "a far point" for name in (*FAR, *FAR_DATA)},
+    **{("log", name): "a complex point" for name in ("13", "14-1", "16", *BELOW, "13+inner", "mode-2")},
+    **{("atomic", name): "a complex point" for name in (*COMPLEX, *COMPLEX_DATA)},
+}
+BY_DESIGN = ("a number past int64", "mixed weights past the guard")
+
+
+def mapped_case(name):
+    return (LIN[name](), {}) if name in LIN else case(name)
+
+
+def mapped_sites(grid, name, order, theta):
+    kernel, options = mapped_case(name)
+    try:
+        return Sites(kernel, MAPPED_GRIDS[grid], order=order, theta=theta, **options)
+    except ValueError:
+        return None
+
+
+def same_taus(sites):
+    found = analyse(sites)
+    for g, group in enumerate(sites.groups.values()):
+        taus = np.frombuffer(group.values).reshape(-1, group.width)[:, 4::2]
+        np.testing.assert_array_equal(found.taus(g), taus[:, : len(group.held) + len(group.logged)])
+
+
+MAPPED_SITES = [
+    pytest.param(*params, marks=[pytest.mark.slow] * (params[2] == 2))
+    for params in itertools.product(MAPPED_GRIDS, MAPPED_NAMES, (2, 6), (0.0, 0.5))
+]
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+@pytest.mark.parametrize(("grid", "name", "order", "theta"), MAPPED_SITES)
+def test_the_core_finds_the_sites_on_mapped_grids(grid, name, order, theta):
+    sites = mapped_sites(grid, name, order, theta)
+    if sites is None:
+        pytest.skip("the Python planner rejects this plan")
+    try:
+        analyse(sites)
+    except Fallback as err:
+        assert str(err) in BY_DESIGN or MAPPED_FALLBACKS.get((grid, name)) == str(err)  # noqa: PT017
+        return
+    same_sites(sites)
+    same_taus(sites)
+
+
 def full_line(name, n, start, sign):
     kernel, forms = case(name)
     try:

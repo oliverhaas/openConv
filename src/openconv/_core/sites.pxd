@@ -44,7 +44,7 @@ ctypedef struct group_t:
     uint8_t *record_rows
     double *record_ratio  # gap(q) over the gap of the group's problem, for a rows record
     int *record_sets  # the sets of a weight record
-    int width  # per site: number, output, base, gap, the held points in t, then the loose points in r
+    int width  # per site: number, output, base, gap, the held and the logged points in t, the loose points in r
     double *values
     size_t count
     size_t capacity

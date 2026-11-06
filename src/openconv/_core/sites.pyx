@@ -35,7 +35,7 @@ from openconv._core.ratio cimport (
 )
 from openconv._core.store cimport Store, record_free, record_t
 
-from openconv.trapezoid import CARRY, DENOMINATOR, LEAVE, family
+from openconv.trapezoid import CARRY, DENOMINATOR, KINK_REACH, LEAVE, family
 from openconv.weights import mixed, stored
 from openconv.weights.problem import FORMAT, MAX_LOG_SETS, MAX_LOGS, RULE
 from openconv.weights.routes import COUNT
@@ -59,6 +59,7 @@ cdef double C_LINE[32]
 for _j in range(32):  # the widths of check U by order
     C_END[_j], C_LINE[_j] = mixed.END.get(_j, 0), mixed.LINE.get(_j, 0)
 cdef int64_t C_DENOMINATOR = DENOMINATOR
+cdef double C_KINK_REACH = KINK_REACH
 cdef int64_t C_FIRST_ROW_GAP = FIRST_ROW_GAP
 cdef int C_MAX_LOGS = MAX_LOGS
 cdef int64_t C_MAX_LOG_SETS = MAX_LOG_SETS
@@ -213,6 +214,7 @@ ctypedef struct plan_t:
     int64_t lattice
     int support
     double h, t0, eps
+    bint affine  # r is affine in t: a Uniform grid
     q_t shift
     q_t reach  # real reach exactly, d == 0 where no distance passes it
     const double *y
@@ -898,8 +900,8 @@ cdef int correct(plan_t *P, Py_ssize_t i) except -1 nogil:
             P.outer[P.nouter] = g
             P.nouter += 1
     P.guard_lo = P.guard_hi = False
-    for m in range(P.nouter):  # the affine grid of the slice leaves linear kinks to u
-        if not linear(P.pl[P.outer[m]]):
+    for m in range(P.nouter):  # an affine grid leaves linear kinks to u
+        if not (P.affine and linear(P.pl[P.outer[m]])):
             if q_cmp(P.pl[P.outer[m]].x, P.lo) < 0:
                 P.guard_lo = True
             else:
@@ -1133,7 +1135,11 @@ cdef int end_held(plan_t *P, int p, int on, int nearl, int nbeyond, int nlater) 
         q = P.pl[P.beyond[m]]
         if has(P.plain, nplain, P.beyond[m]):
             continue
-        if spoils(q, base + P.nodes[0], base + P.nodes[P.nnodes - 1]) or steep(P, q, place):
+        if (
+            spoils(q, base + P.nodes[0], base + P.nodes[P.nnodes - 1])
+            or (not P.affine and bends(q) and fabs(q_to_double(q_sub(q.x, place.x))) * P.h < C_KINK_REACH)
+            or steep(P, q, place)
+        ):  # on a mapped grid, a kink within KINK_REACH bends u
             P.held[nheld] = P.beyond[m]
             nheld += 1
     for m in range(nheld):  # a later problem holds what its earlier sites hold
@@ -1474,7 +1480,7 @@ cdef int layout(plan_t *P, Py_ssize_t i) except -1 nogil:
             for m in range(nearl + nheld):
                 d = P.done[P.earl[m]].place if m < nearl else P.held[m - nearl]
                 q = P.pl[d]
-                if linear(kernel_part(q)) and not (
+                if P.affine and linear(kernel_part(q)) and not (
                     base + P.nodes[0] <= q_floor(q.x) and q_ceil(q.x) <= base + P.nodes[P.nnodes - 1]
                 ):
                     P.cut[d] = 1
@@ -2383,8 +2389,8 @@ cdef int new_group(plan_t *P, site_t *s, bint rows, size_t far, size_t nfar, q_t
         g.loose_alpha[j] = P.looses[s.loose + j].alpha
         g.loose_odd[j] = P.looses[s.loose + j].odd
         g.loose_logs[j] = P.looses[s.loose + j].logs
-    g.width = 4 + held + s.nloose
     g.nsets = logged(P, s, lg, &g.nlogged)
+    g.width = 4 + held + g.nlogged + s.nloose
     for m in range(g.nlogged):
         g.top[m] = lg[m].logs
         if rows and lg[m].at.n != 0:
@@ -2463,6 +2469,24 @@ cdef int write_canon(plan_t *P, site_t *s, buf_t *out) except -1 nogil:
         for j in range(s.noutside):
             write_factor(out, P.facs[s.outside + j])
     return 0
+
+
+cdef int logged_taus(plan_t *P, site_t *s, double *out) except -1 nogil:
+    """The taus of the logged points of s into out, from its held places, as split() reads them."""
+    cdef fac_t lg[LOGGED]
+    cdef int count, c
+    cdef size_t j
+    cdef q_t x
+    logged(P, s, lg, &count)
+    for c in range(count):
+        x = q_add(P.helds[s.held].x, lg[c].at)
+        for j in range(s.nheld):
+            if qeq(P.helds[s.held + j].x, x):
+                out[c] = P.helds[s.held + j].tau
+                break
+        else:
+            fail(b"a logged point that is not held")
+    return count
 
 
 cdef int keep(plan_t *P, Py_ssize_t i) except -1 nogil:
@@ -2567,6 +2591,7 @@ cdef int keep(plan_t *P, Py_ssize_t i) except -1 nogil:
             if P.helds[s.held + j].alpha.n != 0:
                 row[m] = P.helds[s.held + j].tau
                 m += 1
+        m += logged_taus(P, s, row + m)
         for j in range(s.nloose):
             row[m + j] = P.looses[s.loose + j].sigma
         g.count += 1
@@ -2740,6 +2765,12 @@ cdef class Analysis:
         values = np.array(<double[:group.count * group.width]>group.values).reshape(-1, group.width)
         return tuple(values[:, m].copy() for m in range(4))
 
+    def taus(self, Py_ssize_t g):
+        """The points in t of the group's held factors with an exponent and of its logged factors, by site."""
+        cdef group_t *group = group_at(self, g)
+        values = np.array(<double[:group.count * group.width]>group.values).reshape(-1, group.width)
+        return values[:, 4 : 4 + group.held + group.nlogged].copy()
+
     def left(self):
         """The outputs and nodes of the pairs that T leaves out, by output and node."""
         if not self.r.nleft:
@@ -2787,7 +2818,6 @@ def analyse(sites):
         (bool(sites.own), "the kernel's families"),
         (bool(sites.ends[0]) or sites.images is not None, "a folded kernel"),
         (sites.split_reach is not None, "a split kernel"),
-        (not sites.affine, "a mapped grid"),
         (sites.order > C_ORDERS, "an order past LEAVE"),
     )
     why = next((why for applies, why in rows if applies), None)
@@ -2854,6 +2884,7 @@ def analyse(sites):
             P.term_decl[t + 1] = P.term_decl[t] + len(sites.declared[t])
             P.term_support[t] = {"all": ALL, "r > y": ABOVE, "r < y": BELOW}[supports[t]]
         P.h, P.t0, P.eps = sites.grid.h, sites.grid.t0, sites.eps
+        P.affine = sites.affine
         ratio(sites.shift, &P.shift)
         P.reach = q_of_double(sites.real_reach)
         P.y, P.limit = &y[0], &limit[0]
