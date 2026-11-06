@@ -930,6 +930,19 @@ SLOW_FAMILIES = [
     for start in (0, 0.5)
     for theta in (0.0, 0.5)
 ]
+OUTER_PLANS = [
+    (name, order, 0.5, theta, n)
+    for name in ("1+below", "1+below-far", "1+below-tiny", "1+below-high", "1+above-log", "user-beyond")
+    for order, theta in ((2, 0.0), (6, 0.5))
+    for n in (24, 60)
+]
+OUTER_PLANS += [("6+beyond", 6, 0.5, 0.0, 24)]
+SLOW_OUTER = [
+    pytest.param(name, 6, 0.5, theta, 24, marks=pytest.mark.slow)
+    for name in ("6+beyond", "12+beyond", "12+pair")
+    for theta in (0.0, 0.5)
+    if (name, theta) != ("6+beyond", 0.0)
+]
 SIGNS = ((0, 0.0, "even"), (0, 0.5, "odd"), (0.5, 0.0, "odd"), (0.5, 0.5, "even"))
 EXPECTED_FALLBACKS: dict[str, str] = {
     **{f"6+log-k6-s{start}-t{theta}-n24": "mixed weights past the guard" for start, theta in ((0, 0.0), (0.5, 0.5))},
@@ -1159,7 +1172,9 @@ def agree(core_rule, python):
     + SLOW_RESULT
     + FAMILY_PLANS
     + SLOW_FAMILIES
-    + ORDER_ZERO,
+    + ORDER_ZERO
+    + OUTER_PLANS
+    + SLOW_OUTER,
 )
 def test_the_core_plans_agree_with_the_python_plans(name, order, start, theta, n):
     kernel, forms = case(name)
@@ -1504,6 +1519,36 @@ def test_a_pair_within_the_range_leaves_the_core(name, order):
     why = "a far point" if order == 0 else "a complex point"
     with pytest.raises(Fallback, match=why):
         core.CoreSites(kernel, U(h=1 / 64, n=24, start=0.5 / 64), order=order).rule()
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+@pytest.mark.parametrize("backend", ["dense", "fmm"])
+@pytest.mark.parametrize("name", ["1+below", "1+above-log", "user-beyond"])
+def test_a_plan_with_a_pair_beyond_the_range_plans_in_the_core(monkeypatch, name, backend):
+    kernel, forms = case(name)
+    grid = U(h=1 / 64, n=60, start=0.5 / 64)
+    options: dict[str, Any] = {"order": 6, "backend": backend, **forms}
+    with monkeypatch.context() as m:
+        m.setattr(core, "reason", lambda *_, **__: "forced")
+        python = oc.Conv(kernel, grid, **options)
+    conv = oc.Conv(kernel, grid, **options)
+    assert planner(conv) == "planner: core"
+    same_matrix(conv._corrections, python._corrections)  # noqa: SLF001
+    f = np.exp(-(grid.r**2))[:, None] * np.array([1, 1j, 2])
+    want = python.execute(f)
+    np.testing.assert_allclose(conv.execute(f), want, rtol=0, atol=1e-13 * np.abs(want).max())
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+@pytest.mark.parametrize("name", ["1+below", "6+beyond"])
+def test_the_core_classes_pairs_beyond_the_range_as_python(name):
+    kernel, forms = case(name)
+    args = (kernel, U(h=1 / 64, n=24, start=0.5 / 64))
+    python = Sites(*args, order=6, **forms)
+    python.rule()
+    sites = core.CoreSites(*args, order=6, **forms)
+    sites.rule()
+    assert sites.classes() == python.classes()
 
 
 @pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")

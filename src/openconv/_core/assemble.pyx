@@ -1,7 +1,7 @@
 # cython: boundscheck=False, wraparound=False, initializedcheck=False, cdivision=True
 """The weights and C of a plan of the slice in C (core design of 2026-11-01, Section 6): rule() of trapezoid, ported."""
 
-from libc.math cimport fabs, floor, frexp, isfinite, ldexp, log, pow
+from libc.math cimport fabs, floor, frexp, hypot, isfinite, ldexp, log, pow
 from libc.stdint cimport int64_t, uint32_t
 from libc.stdlib cimport calloc, free, malloc
 
@@ -228,10 +228,10 @@ cdef int batch(
 
 cdef int assemble_group(work_t *W, group_t *g, const size_t *recs, size_t *entry) noexcept nogil:
     """The entries of a group's sites, as rule() forms them: step times the weight times u, the exponents apart."""
-    cdef double v = pow(W.h, 1.0 + g.p), m0, d, value, u, mass
+    cdef double v = pow(W.h, 1.0 + g.p), m0, d, size, value, u, mass
     cdef double *w = W.scratch + 2 * g.nsets * g.k
     cdef double *ell = W.scratch + 3 * g.nsets * g.k if W.ratios != NULL and g.nlogged > 0 else NULL
-    cdef int e0, twos = 0, e, ue, we, fe, l, m, c, code
+    cdef int e0, twos = 0, e, ue, we, fe, l, m, c, code, pair
     cdef size_t columns = g.held + g.nlogged
     cdef size_t s
     cdef int64_t i, j
@@ -268,14 +268,19 @@ cdef int assemble_group(work_t *W, group_t *g, const size_t *recs, size_t *entry
                     mass = mass * frexp(pow(fabs(W.ratios[W.at + c]), g.held_alpha[c]), &fe)
                     e += fe
                 W.at += columns
+            pair = 0
             for l in range(g.loose):
                 d = W.grid_r[j] - row[4 + g.held + g.nlogged + l]
-                value = pow(fabs(d), g.loose_alpha[l])
+                size = fabs(d)
+                if g.loose_pair[l]:  # |r - sigma| at a complex sigma, whose imaginary part follows the loose columns
+                    size = hypot(d, row[4 + g.held + g.nlogged + g.loose + pair])
+                    pair += 1
+                value = pow(size, g.loose_alpha[l])
                 if g.loose_odd[l]:
                     value = value * sign(d)
                 if g.loose_logs[l]:  # Power.of
-                    value = value * npow(log(fabs(d)), g.loose_logs[l])
-                    if g.loose_alpha[l] > 0 and fabs(d) == 0:
+                    value = value * npow(log(size), g.loose_logs[l])
+                    if g.loose_alpha[l] > 0 and size == 0:
                         value = 0.0
                 mass = mass * frexp(value, &fe)
                 e += fe
@@ -362,8 +367,6 @@ def assemble(sites, Analysis analysis not None):
     grid, n, affine = sites.grid, sites.grid.n, sites.affine
     for g in range(r.ngroups):
         group = &r.groups[g]
-        if group.imag:  # M7d2a Task 4
-            raise Fallback("a complex point")
         total += group.count * group.k
         listed += group.nrecords
         most = max(most, <size_t>(3 * group.nsets * group.k + group.k * group.nlogged))
