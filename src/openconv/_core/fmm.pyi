@@ -72,6 +72,7 @@ def shared_batch(
     d: np.ndarray,
     rate: np.ndarray,
     usable: np.ndarray,
+    cleared: np.ndarray,
 ) -> tuple[np.ndarray, np.ndarray]: ...
 def batch(
     kern: Kern,

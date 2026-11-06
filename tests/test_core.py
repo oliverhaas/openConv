@@ -1733,6 +1733,33 @@ def test_the_core_fmm_shares_the_operators_of_the_python_fmm(name):
     assert got == [len(groups) for level in python.groups for groups in level]
 
 
+COMPLEX_OFFSETS = {
+    "lorentzian-0.3": lambda: K.lorentzian(0.3),
+    "lorentzian-1e-3": lambda: K.lorentzian(1e-3),
+    "soft-coulomb": lambda: K.soft_coulomb(0.5),
+    "mixed-offsets": lambda: oc.Kernel(
+        oc.Term(1.0, oc.power(-0.5, at=lambda y: y + 0.3j)),
+        oc.Term(1.0, oc.power(-0.5, at=lambda y: y)),
+        difference=True,
+    ),
+}
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+@pytest.mark.parametrize("name", COMPLEX_OFFSETS)
+def test_the_core_fmm_shares_complex_offsets_as_the_python_fmm(name):
+    sites = Sites(COMPLEX_OFFSETS[name](), CURVED_GRID, order=0)
+    rule = sites.rule()
+    python, far, near = python_fmm_pairs(rule.points, FMM_EPS)
+    backend = core.CoreFMM(describe(sites), rule.points, FMM_EPS)
+    assert backend.shared
+    assert python.shared
+    got = [len(group["d"]) for level in backend.far for group in level]
+    assert got == [len(groups) for level in python.groups for groups in level]
+    assert core_fmm_pairs(backend) == (far, near)
+    meets_criterion_4(sites, rule, data(CURVED_GRID.n))
+
+
 @pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
 def test_the_core_fmm_takes_far_pairs_at_rates_of_their_own():
     sites = core.CoreSites(OWN(), OWN_GRID, order=6)

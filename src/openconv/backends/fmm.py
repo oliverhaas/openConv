@@ -11,6 +11,8 @@ from openconv.backends.dense import NotFiniteError
 from openconv.kernels.terms import inside
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     from openconv.backends import Curve, Layout, Points, Toeplitz
 
 MACHINE = float(np.finfo(float).eps)
@@ -174,16 +176,20 @@ class Shared:
 
     def clear(self, level: int, a: np.ndarray, b: np.ndarray) -> np.ndarray:
         """Whether every curve t = s + u keeps outside the ellipse RHO around box b, for s over box a widened by w / 2."""
-        w = self.tree.w(level)
-        s = np.linspace(-1, 1, SAMPLES) * w - ((b - a) * w)[:, None]  # s - centre(a) - (centre(b) - centre(a))
-        ok = np.ones(len(a), bool)
-        for u in self.offsets:
-            ok &= bernstein((s + u) / (w / 2)).min(1) >= RHO
-        return ok
+        return shared_clear(self.offsets, self.tree.w(level), b - a)
 
     def condition(self, _level: int, a: np.ndarray, b: np.ndarray) -> np.ndarray:
         """The size of t - s, in box widths: the kernel's condition number is this times its log spread."""
         return (np.abs(b - a) + 1) / 2
+
+
+def shared_clear(offsets: Sequence[complex], w: float, d: np.ndarray) -> np.ndarray:
+    """Shared.clear of the pairs at b - a = d, on boxes of width w."""
+    s = np.linspace(-1, 1, SAMPLES) * w - (d * w)[:, None]  # s - centre(a) - (centre(b) - centre(a))
+    ok = np.ones(len(d), bool)
+    for u in offsets:
+        ok &= bernstein((s + u) / (w / 2)).min(1) >= RHO
+    return ok
 
 
 def bernstein(z: np.ndarray) -> np.ndarray:

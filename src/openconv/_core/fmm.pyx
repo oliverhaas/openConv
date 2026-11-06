@@ -61,8 +61,6 @@ def setup(Kern kern, points, double eps):
         raise Fallback("a tree past the ints of BLAS")
     lay, form = points.layout, points.toeplitz
     shared = form is not None
-    if shared and any(complex(u).imag != 0 for u in form.offsets):
-        raise Fallback("a complex offset of the Toeplitz form")
     targets = np.asarray(points.targets, float)
     left_rate, right_rate = python.rates(python.Shared(form, tree) if shared else Line(kern, targets), tree)
     # a one-sided support leaves the kernel zero on the other side, which takes this side's rate
@@ -229,6 +227,7 @@ def admit_shared(form, chebyshev, size, eps, int level, double w, x, shifts, a, 
     _, first, inverse = np.unique(d[todo] * 2 + rate[todo], return_index=True, return_inverse=True)
     j = todo[first]
     offsets = np.array([complex(u).real for u in form.offsets])
+    pairs = any(complex(u).imag != 0 for u in form.offsets)  # then NumPy's test of Shared.clear takes each chunk
     found, ops = [np.zeros(0, np.int8)], [np.zeros((0, p, p))]
     for lo in range(0, len(j), CHUNK):
         k = j[lo : lo + CHUNK]
@@ -245,6 +244,7 @@ def admit_shared(form, chebyshev, size, eps, int level, double w, x, shifts, a, 
             d=np.ascontiguousarray(d[k]),
             rate=rate[k],
             usable=usable[k].view(np.uint8),
+            cleared=python.shared_clear(form.offsets, w, d[k]).view(np.uint8) if pairs else np.zeros(0, np.uint8),
         )
         found.append(c)
         ops.append(m)
@@ -410,13 +410,15 @@ def shared_batch(
     const int64_t[::1] d,
     const int64_t[::1] rate,
     const uint8_t[::1] usable,
+    const uint8_t[::1] cleared,
 ):
     """The codes of a batch of pairs at b - a = d as FMM.batch on the Shared kernel, and the operators of the far ones
-    in order, each stored by columns: the kernel at the nodes is the core at d w + x_j - x_i."""
+    in order, each stored by columns: the kernel at the nodes is the core at d w + x_j - x_i. cleared, where not
+    empty, holds Shared.clear of each pair, which complex offsets take from NumPy."""
     cdef Py_ssize_t count = d.shape[0], nc = 0, nf = 0, q, e, i, j
     cdef int p = x.shape[0]
     cdef double half = w / 2, floor, least = max(eps, 4 * MACHINE)
-    cdef bint finite, zero
+    cdef bint finite, zero, ok, given = cleared.shape[0] > 0
     cdef const double[::1] lin = np.linspace(-1, 1, SAMPLES)
     code = np.full(count, SPLIT, np.int8)
     cdef signed char[::1] codes = code
@@ -424,7 +426,11 @@ def shared_batch(
     cdef int64_t[::1] cl = picked
     with nogil:
         for q in range(count):
-            if shared_clear(offsets.shape[0], &offsets[0] if offsets.shape[0] else NULL, &lin[0], <double> d[q], w):
+            if given:
+                ok = cleared[q] != 0
+            else:
+                ok = shared_clear(offsets.shape[0], &offsets[0] if offsets.shape[0] else NULL, &lin[0], <double> d[q], w)
+            if ok:
                 cl[nc] = q
                 nc += 1
     picked = picked[:nc]
