@@ -14,7 +14,8 @@
 - The moments of the built-in kernels that depend on no parameter ship with the package for their natural grids, and
   other moments go to a cache on disk, in `$OPENCONV_CACHE_DIR` or the user cache folder. The weights solved from the
   moments are kept as well: the package ships those of the built-ins, and other weights go to one file in the cache
-  folder that parallel processes share, so a plan whose weights an earlier run solved solves none.
+  folder that parallel processes share, so a plan whose weights an earlier run solved solves none. The file stops
+  growing at 64 MiB; past it each process keeps the weights it solves in memory.
 - Plans of one-term kernels on uniform grids (the Abel transform, its inverse kernel, Cormack and Erdélyi-Kober kernels
   without logs, Stieltjes) now find their sites and build C in compiled code, from weights that the package ships or
   that an earlier plan stored. `summary()` names the planner on a new line. No action is needed.

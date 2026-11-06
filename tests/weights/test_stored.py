@@ -220,15 +220,31 @@ def test_threads_share_a_store(tmp_path):
     assert (tmp_path / FILE).stat().st_size == 16 + sum(size(*r) for r in every)
 
 
-def test_the_file_stops_at_its_limit_with_one_warning(tmp_path):
+def test_the_file_stops_at_its_limit_with_one_warning_and_the_store_keeps_the_rest_in_memory(tmp_path):
     records = [record(i) for i in range(4)]
     store = Store(None, tmp_path, limit=16 + 2 * size(*records[0]))
     put(store, records[:2])
     with pytest.warns(UserWarning, match="reached its limit") as caught:
         put(store, records[2:])
     assert len(caught) == 1
-    assert store.get(records[3][0]) is None
+    assert found(store, records[3][0])[0] == records[3][1]
+    assert store.origin(records[3][0]) == "computed"
     assert (tmp_path / FILE).stat().st_size == 16 + 2 * size(*records[0])
+    assert Store(None, tmp_path).get(records[3][0]) is None
+
+
+@pytest.mark.skipif(stored.PURE, reason="the Python reference solves every weight")
+@pytest.mark.usefixtures("forget_moments")
+def test_a_plan_after_the_file_filled_plans_in_the_core(tmp_path, monkeypatch):
+    monkeypatch.setenv("OPENCONV_CACHE_DIR", str(tmp_path))
+    with pytest.warns(UserWarning, match="reached its limit"):
+        put(Store(None, tmp_path, limit=2**20), [record(i, n=1000) for i in range(140)])
+    full = Store(None, tmp_path, limit=2**20)
+    monkeypatch.setattr(stored, "store", lambda: full)
+    grid = oc.grids.Uniform(h=1 / 64, n=257, start=1 / 128)
+    with pytest.warns(UserWarning, match="reached its limit"):
+        oc.Conv(oc.kernels.abel(), grid)
+    assert "planner: core" in oc.Conv(oc.kernels.abel(), grid).summary()
 
 
 def test_a_store_without_a_folder_stops_at_its_limit_with_one_warning():

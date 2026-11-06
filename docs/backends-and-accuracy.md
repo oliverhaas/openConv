@@ -157,7 +157,8 @@ offsets from the nodes. So one set serves every grid with the same local problem
   the cache. Deleting the directory clears it.
 - **Solved weights.** The weights solved from the moments are kept too. The package ships those of the built-ins, and
   other weights go to one file, `core-1.bin`, in the same folder. Parallel processes append to it under a lock, and it
-  stops growing at 64 MiB, with one warning. A plan whose weights an earlier run solved solves none.
+  stops growing at 64 MiB, with one warning. Past it a process keeps the weights it solves in memory, and deleting
+  the file starts it again. A plan whose weights an earlier run solved solves none.
 
 `summary()` counts the weights that the plan reads and where they came from, as in
 `weights: 4 shipped, 0 cached, 33 computed` for the first run of the declared plan above. A later run reads them from

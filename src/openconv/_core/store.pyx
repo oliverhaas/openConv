@@ -285,7 +285,7 @@ cdef class Store:
                     self.warned_file = True
                     messages.append(
                         f"openconv adds no more solved weights to {self.path}, "
-                        f"which reached its limit of {self.limit:,} bytes",
+                        f"which reached its limit of {self.limit:,} bytes; this process keeps new ones in memory",
                     )
                 return
             if os.pwrite(fd, record, self.offset) != len(record):
@@ -336,7 +336,8 @@ cdef class Store:
         return ints, doubles
 
     def put(self, bytes key not None, ints, doubles):
-        """Keep a record under key and append it to the file, unless the key is in memory or in the file."""
+        """Keep a record under key and append it to the file, unless the key is in memory or in the file; a record the
+        file has no room for stays in memory, up to the limit."""
         cdef bytes record = pack(key, ints, doubles)
         cdef list messages = []
         with self.lock:
@@ -350,7 +351,7 @@ cdef class Store:
                     messages.append(
                         f"openconv keeps its solved weights in memory only, since {self.folder} is not writable: {cause}",
                     )
-            if self.memory_only and self.slot(<const uint8_t *><const char *>key, len(key)) < 0:
+            if self.slot(<const uint8_t *><const char *>key, len(key)) < 0:
                 if self.memory + len(record) <= self.limit:
                     self.memory += len(record)
                     self.keep(record)
