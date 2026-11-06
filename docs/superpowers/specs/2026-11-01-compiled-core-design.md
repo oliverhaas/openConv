@@ -287,6 +287,8 @@ A scratch script of the M7c5c plan times warm plans by the core and by the Pytho
 
 The core plan of kernel 19 takes 74.6 ms at $n = 2000$ instead of 244 ms at M7c2 (Section 8.3), and 362 ms instead of 1120 ms at $n = 10^4$: 3.3 and 3.1 times less. Its value costs about 26 ns per entry instead of 170 ns. Where $|\kappa \min(y, r)| \le 40$ the series of $i_l$ steps by stored reciprocals and multiplies the polynomial of $k_l$ and $e^{-\kappa \max(y, r)}$ without logs; where the closed sum of $i_l$ holds the value works in logs. Plans of order 0 take 41 and 23 times less than the Python plans. The `execute` of every core plan takes 2.1 to 2.8 times less. The results of the two planners agree within $1.8 \times 10^{-15}$ of the largest output. Under that load the absolute times are up to about 20 % high; the ratios hold, as the planners interleave.
 
+Entries in neither region go to the NumPy value before the polynomial of $k_l$, which costs $l$ terms. On a block of $250 \times 2000$ entries, 97 % of them in neither region, the C value takes 0.97 to 1.12 times as long as the NumPy value: at $l = 300$, $\kappa = 10^4$ and at $l = 100$, $\kappa = 1000$, where the 3 % in the series region cost their polynomials in C.
+
 ## 9. Stages
 
 - **M7b, the slice.** The core's modules and data, exact numbers, the caches and the shipped core table, the analysis of the sites, the assembly of C, the C FMM and dense backends, the built-ins' C kernels and `execute`, with the gates of Section 8. M7b can take several plans. M7b1 to M7b4 leave goal 1 open at $n = 2000$ and for first plans, and M7b closed with M7b4 (Section 8.1).
