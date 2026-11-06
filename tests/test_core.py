@@ -5,6 +5,7 @@ import pickle
 import warnings
 from concurrent.futures import ThreadPoolExecutor
 from fractions import Fraction
+from typing import Any
 
 import numpy as np
 import pytest
@@ -917,8 +918,14 @@ SIGNS = ((0, 0.0, "even"), (0, 0.5, "odd"), (0.5, 0.0, "odd"), (0.5, 0.5, "even"
 EXPECTED_FALLBACKS: dict[str, str] = {
     **{f"6+log-k6-s{start}-t{theta}-n24": "mixed weights past the guard" for start, theta in ((0, 0.0), (0.5, 0.5))},
     **{
-        f"{name}-k6-s{start}-t{theta}-{sign}-n24": "mixed weights past the guard"
-        for name, starts in (("6+log", (0, 0.5)), ("6+two", (0,)), ("4+fam", (0.5,)))
+        f"{name}-k{order}-s{start}-t{theta}-{sign}-n24": "mixed weights past the guard"
+        for name, order, starts in (
+            ("6+log", 6, (0, 0.5)),
+            ("6+two", 6, (0,)),
+            ("4+fam", 6, (0.5,)),
+            ("6+inf", 10, (0, 0.5)),
+            ("6+void", 10, (0,)),
+        )
         for start, theta, sign in ((s, t, g) for s, t, g in SIGNS if s in starts)
     },
 }
@@ -1043,7 +1050,7 @@ def test_the_core_plans_agree_with_the_python_plans(name, order, start, theta, n
 def test_the_core_plans_parity_as_the_python_planner(name, order, start, theta, sign, n):  # noqa: PLR0913, PLR0917
     kernel, forms = case(name)
     line = full_line(name, n, start, sign)
-    options = {"order": order, "theta": theta, **forms, "data": parity.full(forms.get("data"))}
+    options: dict[str, Any] = {"order": order, "theta": theta, **forms, "data": parity.full(forms.get("data"))}
     args, options = (kernel, line.grid), {**options, "first": line.first, "sampled": line.sampled}
     python = python_rule(*args, **options)
     if isinstance(python, ValueError):
@@ -1066,7 +1073,7 @@ def test_the_core_plans_parity_as_the_python_planner(name, order, start, theta, 
 def test_a_plan_with_parity_plans_in_the_core(monkeypatch, backend, start, sign):
     grid = U(h=1 / 64, n=60, start=start / 64)
     f = np.exp(-(grid.r**2))[:, None] * np.array([1, 1j, 2]) * (grid.r[:, None] if sign == "odd" else 1)
-    options = {"order": 6, "output_shift": 0.5, "parity": sign, "backend": backend}
+    options: dict[str, Any] = {"order": 6, "output_shift": 0.5, "parity": sign, "backend": backend}
     with monkeypatch.context() as m:
         m.setattr(core, "reason", lambda *_, **__: "forced")
         python = oc.Conv(K.hilbert(), grid, **options)

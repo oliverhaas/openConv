@@ -11,6 +11,7 @@ import pytest
 from scipy import integrate, special
 
 import openconv as oc
+from openconv import core
 from openconv.kernels import Sampled, sampled
 from openconv.trapezoid import Sites
 from openconv.weights import prefetch
@@ -239,13 +240,14 @@ def test_homogeneous_sampled_raises_where_parity_folds_it():
 
 
 @pytest.mark.parametrize("parity", [None, "even"])
-def test_sampled_estimates_its_error_on_its_own_samples(parity):
+def test_sampled_estimates_its_error_on_its_own_samples(monkeypatch, parity):
     """The plans on every second and fourth node take every second and fourth sample: the estimate of the built-in."""
     n = UNIFORM.n
     first = 0 if parity is None else n - 1
     x = np.arange(-(n - 1), first + n) * UNIFORM.h
     f = np.exp(-(UNIFORM.r**2))
     conv = oc.Conv(Sampled(np.exp(-2 * x**2)), UNIFORM, order=ORDER, parity=parity)
+    monkeypatch.setattr(core, "reason", lambda *_, **__: "forced")
     expected = oc.Conv(oc.kernels.gaussian(0.5), UNIFORM, order=ORDER, parity=parity).estimate_error(f)
     got = conv.estimate_error(f)
     assert np.array_equal(got.error, expected.error, equal_nan=True)
