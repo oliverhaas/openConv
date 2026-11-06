@@ -51,6 +51,10 @@
   kernel `multipole(2)` and data or result kinks near a range end, took the Python planner, and `summary()` named "a
   range end that carries". They now run in the compiled core: a later plan at n = 2000 takes 17 to 24 ms instead of
   0.56 to 0.83 s. `summary()` names the planner as before. No action is needed.
+- Plans of order 0 took the Python planner, and `summary()` named "order 0". They now run in the compiled core: a
+  later plan of the Abel transform at n = 2000 takes 9 ms instead of 0.38 s. Plans of `screened_multipole` compute the
+  kernel in C and take about 3 times less than before: 75 ms at n = 2000 instead of 0.24 s. `summary()` names the
+  planner as before. No action is needed.
 
 ### Kernels
 
