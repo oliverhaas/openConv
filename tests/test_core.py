@@ -60,7 +60,7 @@ def OWN():  # noqa: N802
 @pytest.mark.parametrize(
     ("kernel", "grid", "options", "expected"),
     [
-        (K.abel, oc.grids.Log(r0=1e-3, h=0.05, n=40), {}, "planner: Python (a mapped grid)"),
+        (K.abel, oc.grids.Log(r0=1e-3, h=0.05, n=40), {}, "planner: Python (a far point)"),
         (lambda: K.Sampled(np.full(2 * GRID.n - 1, 1.0)), GRID, {}, "planner: Python (a sampled kernel)"),
     ],
 )
@@ -1189,8 +1189,9 @@ def test_the_core_plans_parity_as_the_python_planner(name, order, start, theta, 
 @pytest.mark.parametrize("backend", ["dense", "fmm"])
 @pytest.mark.parametrize("start", [0, 0.5])
 @pytest.mark.parametrize("sign", ["even", "odd"])
-def test_a_plan_with_parity_plans_in_the_core(monkeypatch, backend, start, sign):
-    grid = U(h=1 / 64, n=60, start=start / 64)
+@pytest.mark.parametrize("mapped", [False, True])
+def test_a_plan_with_parity_plans_in_the_core(monkeypatch, backend, start, sign, mapped):
+    grid = oc.grids.Sinh(r0=0.05, h=1 / 16, n=60, t0=start / 16) if mapped else U(h=1 / 64, n=60, start=start / 64)
     f = np.exp(-(grid.r**2))[:, None] * np.array([1, 1j, 2]) * (grid.r[:, None] if sign == "odd" else 1)
     options: dict[str, Any] = {"order": 6, "output_shift": 0.5, "parity": sign, "backend": backend}
     with monkeypatch.context() as m:
@@ -1478,6 +1479,101 @@ def test_a_point_that_is_not_affine_in_y_plans_in_the_core(monkeypatch, backend,
     assert planner(conv) == "planner: core"
     same_matrix(conv._corrections, python._corrections)  # noqa: SLF001
     f = np.exp(-(grid.r**2))[:, None] * np.array([1, 1j])
+    want = python.execute(f)
+    np.testing.assert_allclose(conv.execute(f), want, rtol=0, atol=1e-13 * np.abs(want).max())
+
+
+LONG_GRIDS = {
+    "log": oc.grids.Log(r0=1e-3, h=1 / 40, n=300),
+    "sinh": oc.grids.Sinh(r0=0.05, h=1 / 40, n=300, t0=1 / 80),
+    "atomic": oc.grids.Atomic(r0=0.01, h=1 / 40, n=300, t0=1 / 80),
+    "mapped": oc.grids.Mapped(np.sinh, np.cosh, np.arcsinh, h=1 / 40, n=300, t0=1 / 80),
+}
+T_NAMES = [
+    (grid, name)
+    for grid in LONG_GRIDS
+    for name in ("1", "6", "9", "12", "16", "18-1", "19-1", "20")
+    if (grid, name) not in {("log", "12"), ("log", "16")}
+]
+MAPPED_CONVS = [
+    ("sinh", "12", 6, 0.5),
+    ("mapped", "9", 6, 0.5),
+    ("log", "20", 6, 0.5),
+    ("atomic", "6", 6, 0.0),
+    ("sinh", "12", 0, 0.5),
+]
+
+
+def mapped_points(grid, name):
+    try:
+        sites = Sites(mapped_case(name)[0], grid, order=0, theta=THETA.get(name, 0.0))
+        return sites, sites.rule()
+    except ValueError:
+        pytest.skip("the Python planner rejects this plan")
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+@pytest.mark.parametrize("grid", MAPPED_GRIDS)
+@pytest.mark.parametrize("name", [*KERNELS, *NOT_AFFINE])
+def test_the_core_kernel_agrees_with_numpy_on_mapped_grids(grid, name):
+    t = MAPPED_GRIDS[grid].t
+    try:
+        sites = Sites({**KERNELS, **NOT_AFFINE}[name](), MAPPED_GRIDS[grid], order=0)
+    except ValueError:
+        pytest.skip("the Python planner rejects this plan")
+    rng = np.random.default_rng(1)
+    s, u = rng.uniform(t[0], t[-1], (40, 7)), rng.uniform(t[0], t[-1], (40, 9))
+    got = describe(sites).outer(s, u)
+    with np.errstate(all="ignore"):
+        want = sites.kernel_in_t(s[:, :, None], u[:, None, :])
+    np.testing.assert_array_equal(np.isnan(got), np.isnan(want))
+    np.testing.assert_array_equal(np.isinf(got), np.isinf(want))
+    ok = np.isfinite(want)
+    np.testing.assert_allclose(got[ok], want[ok], rtol=1e-12, atol=0)
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+@pytest.mark.parametrize(("grid", "name"), T_NAMES)
+def test_the_core_dense_matrix_agrees_with_the_python_one_on_mapped_grids(grid, name):
+    sites, rule = mapped_points(LONG_GRIDS[grid], name)
+    got, want = core.CoreDense(describe(sites), rule.points).matrix, Dense(rule.points).matrix
+    np.testing.assert_array_equal(got == 0, want == 0)
+    assert np.all(np.abs(got - want) <= 1e-12 * np.abs(want).max(1, keepdims=True))
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+@pytest.mark.parametrize(("grid", "name"), T_NAMES)
+def test_the_core_fmm_takes_the_pairs_of_the_python_fmm_on_mapped_grids(grid, name):
+    sites, rule = mapped_points(LONG_GRIDS[grid], name)
+    python, far, near = python_fmm_pairs(rule.points, FMM_EPS)
+    backend = core.CoreFMM(describe(sites), rule.points, FMM_EPS)
+    assert (backend.p, backend.tree.depth) == (python.p, python.tree.depth)
+    np.testing.assert_allclose(backend.rates, python.rates, rtol=1e-12, atol=1e-12 / python.tree.width)
+    assert core_fmm_pairs(backend) == (far, near)
+    meets_criterion_4(sites, rule, data(LONG_GRIDS[grid].n))
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+def test_the_core_drops_the_probes_that_a_map_takes_past_the_doubles():
+    sites = Sites(K.gaussian(0.5), oc.grids.Log(r0=1e-3, h=1, n=200), order=0)
+    s = np.array([[0.5]])
+    want = sites.kernel_in_t(s[:, :, None], s[:, None, :])
+    np.testing.assert_allclose(describe(sites).outer(s, s), want, rtol=1e-12, atol=0)
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+@pytest.mark.filterwarnings("ignore:the accuracy tests of")
+@pytest.mark.parametrize("backend", ["dense", "fmm"])
+@pytest.mark.parametrize(("grid", "name", "order", "theta"), MAPPED_CONVS)
+def test_a_plan_on_a_mapped_grid_plans_in_the_core(monkeypatch, backend, grid, name, order, theta):  # noqa: PLR0913, PLR0917
+    options: dict[str, Any] = {"order": order, "output_shift": theta, "backend": backend}
+    with monkeypatch.context() as m:
+        m.setattr(core, "reason", lambda *_, **__: "forced")
+        python = oc.Conv(mapped_case(name)[0], MAPPED_GRIDS[grid], **options)
+    conv = oc.Conv(mapped_case(name)[0], MAPPED_GRIDS[grid], **options)
+    assert planner(conv) == "planner: core"
+    same_matrix(conv._corrections, python._corrections)  # noqa: SLF001
+    f = np.exp(-(MAPPED_GRIDS[grid].r ** 2))[:, None] * np.array([1, 1j, 2])
     want = python.execute(f)
     np.testing.assert_allclose(conv.execute(f), want, rtol=0, atol=1e-13 * np.abs(want).max())
 

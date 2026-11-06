@@ -84,6 +84,7 @@ cdef class Kern:
     cdef object terms  # whose coefficients a CALLABLE term calls
     cdef object tables  # per term, the powers of its table factors
     cdef readonly tuple general  # tau of each table factor that is no polynomial, as Sites.curves
+    cdef object phi  # the map of a mapped grid, else None
     cdef object value  # the kernel where it has a value, else None
     cdef int screened  # l where the value is kernel 19's, else -1
     cdef double kappa  # of kernel 19

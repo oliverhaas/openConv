@@ -118,6 +118,7 @@ def matrix(Kern kern, points):
     else:
         scale = np.ones(n) if points.scale is None else np.ascontiguousarray(points.scale, float)
         weights = np.ascontiguousarray(points.weights, float)
+        s, t = kern.mapped(s), kern.mapped(t)  # the terms take r; the lags of a form keep t
     lo_rows, lo_cols = (np.asarray(x, np.int64) for x in points.left_out)
     order = np.lexsort((lo_cols, lo_rows))
     cdef const int64_t[::1] dropped = np.ascontiguousarray(lo_cols[order])

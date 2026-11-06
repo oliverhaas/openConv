@@ -119,7 +119,7 @@ sites by weight class (spec 9.3):
   folded                                 0
   mixed                                  0
 weights: 38 shipped, 0 cached, 0 computed
-planner: Python (a mapped grid)
+planner: Python (a far point)
 meeting points (spec 8), where the result can carry the terms |y - y*|^e:
   y* = 8.10308: kernel point y, grid end 8.10308, support r > y; e = 1/2, 3/2, 5/2, 7/2, 9/2, 11/2; warning: no family declared
 plan time 0.0685 s: sites 0.0511 s, weights and C 0.00556 s, T 0.0119 s
@@ -131,7 +131,7 @@ $C$, the sites of the corrections and where their weights came from, the time of
 points of the result, and the plans of `estimate_error` with their memory where they exist. The line `planner:` names
 what planned the sites and C: `core`, the compiled core, for a plan of its slice (kernels on Uniform grids, difference
 kernels, kernels of several terms, kernels with a value, principal values, jumps, log factors, data and result forms
-and extra families of a data form among them), else `Python` and why the core left the plan, here the Log grid.
+and extra families of a data form among them), else `Python` and why the core left the plan, here a far point.
 
 ## Declarations
 

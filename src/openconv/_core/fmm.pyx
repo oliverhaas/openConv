@@ -575,8 +575,8 @@ def blocks(Kern kern, points, tree, near):
     a, b = (np.ascontiguousarray(x[order], np.int64) for x in near)
     cdef Py_ssize_t size = tree.size, n = len(points.sources), m = len(points.targets), first = points.layout.first
     cdef Py_ssize_t count = len(a), lo, hi, q, i, j, ii, jj
-    s = np.asarray(points.targets, float)
-    t = np.asarray(points.sources, float)
+    s = kern.mapped(np.asarray(points.targets, float))  # in r, once for every block
+    t = kern.mapped(np.asarray(points.sources, float))
     cdef const double[::1] wt = np.ascontiguousarray(points.weights, float)
     cdef const int64_t[::1] av = a, bv = b
     values = np.zeros((count, size, size))
@@ -587,7 +587,7 @@ def blocks(Kern kern, points, tree, near):
         hi = min(count, lo + CHUNK)
         rows = np.clip(a[lo:hi, None] * size + k - first, 0, m - 1)
         cols = np.minimum(b[lo:hi, None] * size + k, n - 1)
-        V = kern.outer(s[rows], t[cols])
+        V = kern.in_r(s[rows], t[cols])
         with nogil:
             for q in range(hi - lo):
                 for i in range(size):

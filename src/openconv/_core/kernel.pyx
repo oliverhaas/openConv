@@ -368,10 +368,21 @@ cdef class Kern:
             kern_outer(&self.K[k], pairs, rows, cols, s, t, coef, points, out)
         return 0
 
+    def mapped(self, x):
+        """phi(x) as contiguous floats on a mapped grid, else x."""
+        if self.phi is None:
+            return x
+        with np.errstate(all="ignore"):
+            return np.ascontiguousarray(self.phi(x), float)
+
     def outer(self, s, t):
-        """The kernel at s[q, i] and t[q, j], of shape (pairs, rows, cols)."""
-        cdef const double[:, ::1] S = np.ascontiguousarray(s, float)
-        cdef const double[:, ::1] T = np.ascontiguousarray(t, float)
+        """The kernel at s[q, i] and t[q, j] in t, of shape (pairs, rows, cols)."""
+        return self.in_r(self.mapped(s), self.mapped(t))
+
+    def in_r(self, y, r):
+        """The kernel at y[q, i] and r[q, j] in r, of shape (pairs, rows, cols)."""
+        cdef const double[:, ::1] S = np.ascontiguousarray(y, float)
+        cdef const double[:, ::1] T = np.ascontiguousarray(r, float)
         out = np.empty((S.shape[0], S.shape[1], T.shape[1]))
         cdef double[:, :, ::1] O = out
         if out.size:
@@ -416,10 +427,13 @@ def describe(sites):
     cdef int f, k
     kernel = sites.kernel
     grid = sites.grid
-    with np.errstate(over="ignore", invalid="ignore"):
-        y = np.concatenate([np.asarray(sites.targets, float), grid.t0 + grid.n * grid.h * np.array(PROBES)])
-    if not np.isfinite(y).all():
+    out.phi = None if sites.affine else grid.map.phi
+    with np.errstate(all="ignore"):
+        targets = np.asarray(out.mapped(np.asarray(sites.targets, float)), float)
+        probes = np.asarray(out.mapped(grid.t0 + grid.n * grid.h * np.array(PROBES)), float)
+    if not np.isfinite(targets).all() or (out.phi is None and not np.isfinite(probes).all()):
         raise Fallback("a grid near the largest float")
+    y = np.concatenate([targets, probes[np.isfinite(probes)]])  # a map can take a probe past the doubles
     out.terms, out.value = kernel.terms, kernel if kernel.value is not None else None
     if isinstance(kernel.value, Screened) and kernel.support == "all":
         out.screened, out.kappa = kernel.value.m, kernel.value.kappa
@@ -453,7 +467,7 @@ def describe(sites):
             else:
                 K.factors[f].a, K.factors[f].b = fit
             if not polynomial(power):
-                if fit is None:
+                if fit is None or out.phi is not None:  # tau is a s + b in t only where r is affine in t
                     general.setdefault(power)
                 else:
                     curves.setdefault(fit)
