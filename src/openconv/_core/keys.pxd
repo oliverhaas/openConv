@@ -1,3 +1,4 @@
+from libc.math cimport frexp, ldexp
 from libc.stdint cimport int64_t, uint8_t, uint32_t, uint64_t
 from libc.stdlib cimport free, realloc
 from libc.string cimport memcpy
@@ -104,6 +105,54 @@ cdef inline int buf_ratio(buf_t *b, q_t value) except -1 nogil:
         start -= 1
         start[0] = c'-'
     return buf_str(b, start, <size_t>(text + 48 - start))
+
+
+cdef inline int doubled(uint8_t *digit, int count, int times) noexcept nogil:
+    """The decimal digits digit[:count], least first, doubled times times in place; returns their new count."""
+    cdef int t, k, v, carry
+    for t in range(times):
+        carry = 0
+        for k in range(count):
+            v = 2 * digit[k] + carry
+            digit[k], carry = v % 10, v // 10
+        if carry:
+            digit[count] = carry
+            count += 1
+    return count
+
+
+cdef inline int buf_dyadic(buf_t *b, double x) except -1 nogil:
+    """The str of Fraction(x) for a finite x >= 0, which is m 2^e with m odd."""
+    cdef uint8_t num[400]
+    cdef uint8_t den[400]
+    cdef char text[808]
+    cdef int e, k, nn = 0, nd = 1, used = 0
+    cdef uint64_t m = <uint64_t>ldexp(frexp(x, &e), 53)
+    e -= 53
+    if m == 0:
+        return buf_str(b, "0", 1)
+    while m % 2 == 0:
+        m //= 2
+        e += 1
+    while m:
+        num[nn] = m % 10
+        m //= 10
+        nn += 1
+    den[0] = 1
+    if e > 0:
+        nn = doubled(num, nn, e)
+    elif e < 0:
+        nd = doubled(den, 1, -e)
+    for k in range(nn - 1, -1, -1):
+        text[used] = <char>(c'0' + num[k])
+        used += 1
+    if e < 0:
+        text[used] = c'/'
+        used += 1
+        for k in range(nd - 1, -1, -1):
+            text[used] = <char>(c'0' + den[k])
+            used += 1
+    return buf_str(b, text, used)
 
 
 cdef inline int buf_raw(buf_t *b, const uint8_t *data, size_t length) except -1 nogil:

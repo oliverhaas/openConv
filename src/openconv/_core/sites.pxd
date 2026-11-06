@@ -24,7 +24,7 @@ ctypedef struct group_t:
     uint8_t *key  # the rows key of a group with rows, else the weights key
     size_t key_length
     int kind  # 0 universal, 1 outside, 2 boundary, 3 later
-    int weight_class  # 0 table in n, 1 universal, 2 per site, 3 mixed
+    int weight_class  # 0 table in n, 1 universal, 2 per site, 3 mixed, 4 per site, Euler-Maclaurin
     int far
     far_t *far_factors  # the far points over the gap, for tables.sizes
     double p  # the sum of the held exponents, as Group.p
@@ -34,6 +34,8 @@ ctypedef struct group_t:
     double *loose_alpha
     uint8_t *loose_odd
     uint8_t *loose_logs
+    uint8_t *loose_pair  # a pair whose point is complex
+    int imag  # the pairs in u
     int nlogged  # the factors of Problem.logged, their logs, and |at| over the gap of a group with rows
     int top[LOGGED]
     double shift[LOGGED]
@@ -44,7 +46,7 @@ ctypedef struct group_t:
     uint8_t *record_rows
     double *record_ratio  # gap(q) over the gap of the group's problem, for a rows record
     int *record_sets  # the sets of a weight record
-    int width  # per site: number, output, base, gap, the held and the logged points in t, the loose points in r
+    int width  # per site: number, output, base, gap, the held and logged points in t, the loose in r, Im of the pairs
     double *values
     size_t count
     size_t capacity

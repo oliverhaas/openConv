@@ -214,6 +214,20 @@ DATA = {
         {"data": oc.Form(oc.power(0.5, at=20 / 64))},
     ),
 }
+OUTER_PAIRS = {
+    "1+below": (lambda: K.gaussian(0.5), {"data": oc.Form(oc.power(-2, at=-3 / 64 + 0.02j))}),
+    "1+below-far": (lambda: K.gaussian(0.5), {"data": oc.Form(oc.power(-2, at=-0.5 + 0.02j))}),
+    "1+below-tiny": (lambda: K.gaussian(0.5), {"data": oc.Form(oc.power(-2, at=-3 / 64 + 1e-9j))}),
+    "1+below-high": (lambda: K.gaussian(0.5), {"data": oc.Form(oc.power(-1, at=-3 / 64 + 1.0j))}),
+    "1+above-log": (lambda: K.gaussian(0.5), {"data": oc.Form(oc.power(-1, at=0.97 + 0.03j, logs=1))}),
+    "6+beyond": (K.running_integral, {"data": oc.Form(oc.power(-1, at=1.0 + 0.01j))}),
+    "12+beyond": (K.abel, {"data": oc.Form(oc.power(-1, at=1.05 + 0.05j))}),
+    "12+pair": (K.abel, {"data": oc.Form(oc.power(-2, at=0.4 + 0.01j))}),
+    "user-beyond": (
+        lambda: oc.Kernel(oc.Term(1.0, oc.power(-1, at=lambda y: y + 1.5 + 0.05j)), support="r > y"),
+        {},
+    ),
+}
 MULTI_KERNELS = {
     **{name: MULTI[name] for name in ("4", "14-2", "18-1", "19-1", "value", "three", "mixed")},
     "pinned": lambda: oc.Kernel(oc.Term(1.0, oc.power(1, at=294 / 64)), oc.Term(lambda _y, r: np.cos(r))),
@@ -355,8 +369,9 @@ FAST_FAMILIES = [
 
 
 def case(name):
-    if name in DATA or name in MULTI_DATA or name in RESULT or name in FAMILIES or name in MULTI_FAMILIES:
-        kernel, options = {**DATA, **MULTI_DATA, **RESULT, **FAMILIES, **MULTI_FAMILIES}[name]
+    with_forms = {**DATA, **MULTI_DATA, **RESULT, **FAMILIES, **MULTI_FAMILIES, **OUTER_PAIRS}
+    if name in with_forms:
+        kernel, options = with_forms[name]
         return kernel(), options
     return {**PLANS, **MULTI, **LATER, **SINGULAR, **LOGS}[name](), {}
 
@@ -951,9 +966,8 @@ COMPLEX = ("12", "13", "14-0", "14-1", "14-2", "14-3", "14-4", "15-0.3", "15-1.5
 COMPLEX_DATA = ("12+r", "12+sqrt", "13+inner", "12+meet", "12+jump", "14-2+r", "14-2+sqrt", "14-2+inner")
 COMPLEX_DATA += ("mode-2", "12/r", "12+fam", "12+off")
 MAPPED_FALLBACKS = {
-    **{("log", name): "a far point" for name in (*FAR, *FAR_DATA)},
-    **{("log", name): "a complex point" for name in ("13", "14-1", "16", *BELOW, "13+inner", "mode-2")},
-    **{("atomic", name): "a complex point" for name in (*COMPLEX, *COMPLEX_DATA)},
+    **{("log", name): "a far point" for name in (*FAR, *FAR_DATA, "13", "14-1", "16", *BELOW, "13+inner", "mode-2")},
+    **{("atomic", name): "a far point" for name in (*COMPLEX, *COMPLEX_DATA)},
 }
 BY_DESIGN = ("a number past int64", "mixed weights past the guard")
 
@@ -1465,6 +1479,31 @@ def test_a_point_complex_off_the_outputs_plans_in_the_core(monkeypatch, grid, ba
     f = np.exp(-(at.r**2))
     want = python.execute(f)
     np.testing.assert_allclose(conv.execute(f), want, rtol=0, atol=1e-13 * np.abs(want).max())
+
+
+OUTER_SITES = [
+    (name, order, theta, n)
+    for name in OUTER_PAIRS
+    for order, theta in ((2, 0.0), (6, 0.0), (6, 0.5))
+    for n in (24, 60)
+    if not (name == "12+pair" and n == 60)
+]
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+@pytest.mark.parametrize(("name", "order", "theta", "n"), OUTER_SITES)
+def test_the_core_finds_the_sites_of_pairs_beyond_the_range(name, order, theta, n):
+    same_sites(python_sites(name, order, 0.5, theta, n))
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+@pytest.mark.parametrize("name", ["2", "pair-log"])
+@pytest.mark.parametrize("order", [0, 6])
+def test_a_pair_within_the_range_leaves_the_core(name, order):
+    kernel = {"2": lambda: K.lorentzian(0.3), "pair-log": COMPLEX_KERNELS["pair-log"]}[name]()
+    why = "a far point" if order == 0 else "a complex point"
+    with pytest.raises(Fallback, match=why):
+        core.CoreSites(kernel, U(h=1 / 64, n=24, start=0.5 / 64), order=order).rule()
 
 
 @pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")

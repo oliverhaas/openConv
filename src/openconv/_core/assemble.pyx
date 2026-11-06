@@ -362,6 +362,8 @@ def assemble(sites, Analysis analysis not None):
     grid, n, affine = sites.grid, sites.grid.n, sites.affine
     for g in range(r.ngroups):
         group = &r.groups[g]
+        if group.imag:  # M7d2a Task 4
+            raise Fallback("a complex point")
         total += group.count * group.k
         listed += group.nrecords
         most = max(most, <size_t>(3 * group.nsets * group.k + group.k * group.nlogged))
