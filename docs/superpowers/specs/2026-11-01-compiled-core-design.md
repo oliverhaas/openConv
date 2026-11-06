@@ -234,6 +234,18 @@ A scratch script of the M7c4a plan times warm plans of order 6 on `Uniform(h = 3
 
 Every core plan takes less time than the Python plan: 52 to 117 times less. Its `execute` takes 2.3 to 4.2 times less. Kernel 4 with data at 0 reads about one weight record per output (2007 at $n = 2000$, 4007 at $n = 4000$), so its first plan at $n = 10^4$ took the Python planner about an hour; the cold path is M7e's.
 
+### 8.7 Extra families at M7c4b (2026-11-06)
+
+A scratch script of the M7c4b plan times warm plans on `Uniform(h = 3 / n, n)` as in Section 8.6, with data `Form(extra=[family])` at output shift 0.5, on `f0573fa`, load average 1.6 to 4.8. The running integral takes the family `power(0.5, at=a)` at a node near $r = 2.5$.
+
+| plan | order | $n$ | Python plan, execute (ms) | core plan, execute (ms) | plan ratio |
+|---|---|---|---|---|---|
+| running integral, $\sqrt{r - a}$ | 6 | 2000 | 1247, 0.48 | 13.7, 0.16 | 91 |
+| running integral, $\sqrt{r - a}$ | 2 | 2000 | 1027, 0.46 | 10.8, 0.13 | 95 |
+| running integral, $\sqrt{r - a}$ | 2 | $10^4$ | 5259, 1.2 | 51.0, 0.32 | 103 |
+
+Every core plan takes 91 to 103 times less than the Python plan, and its `execute` 3.0 to 3.8 times less. At order 2 the results of the two planners agree within $1.9 \times 10^{-15}$ of the largest output. At order 6 they agree within $3.1 \times 10^{-11}$: C holds mixed weights of $1.5 \times 10^5$ there, an amplification near $10^8$ that stays under the warning of $10^9$, and the two executes sum them in another order. At order 6 the running integral at $n = 10^4$ and Abel with the family `power(-0.5, at=a)` a quarter step past a node near $r = 0.5$ at $n = 2000$ warn of amplifications of $3.2 \times 10^{10}$ and $3.1 \times 10^{14}$, so the core falls back with "mixed weights past the guard" and both plans are Python's (5.7 s and 1.7 s). Each output with an absorber solves mixed weights of its own, so a first plan solves about one record per output: at order 6, 457 s for the running integral and 2401 s for Abel at $n = 2000$ and 5525 s for the running integral at $10^4$; at order 2, 547 s and 8506 s for the running integral at $n = 2000$ and $10^4$, under a load of 8 to 29 from other work. The first plan of Abel at $10^4$ ran past 1.8 h and was stopped.
+
 ## 9. Stages
 
 - **M7b, the slice.** The core's modules and data, exact numbers, the caches and the shipped core table, the analysis of the sites, the assembly of C, the C FMM and dense backends, the built-ins' C kernels and `execute`, with the gates of Section 8. M7b can take several plans. M7b1 to M7b4 leave goal 1 open at $n = 2000$ and for first plans, and M7b closed with M7b4 (Section 8.1).

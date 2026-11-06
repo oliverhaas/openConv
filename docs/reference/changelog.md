@@ -36,8 +36,12 @@
   `logs`) now run in the compiled core: a later plan at n = 2000 takes 11 to 21 ms instead of 0.49 to 0.76 s.
   `summary()` names the planner as before. No action is needed.
 - Plans with data and result forms (data factors such as `data=Form(power(1, at=0))`, result forms and their limit
-  rows) now run in the compiled core: a later plan at n = 2000 takes 12 to 14 ms instead of 0.70 to 1.5 s. Data forms
-  with extra families still plan in Python. `summary()` names the planner as before. No action is needed.
+  rows) now run in the compiled core: a later plan at n = 2000 takes 12 to 14 ms instead of 0.70 to 1.5 s.
+  `summary()` names the planner as before. No action is needed.
+- Plans of data forms with extra families, such as `data=Form(extra=[power(0.5, at=a)])`, now run in the compiled
+  core: a later plan at n = 2000 takes 11 to 14 ms instead of 1.0 to 1.2 s. A plan whose mixed weights amplify the
+  rounding of the samples past 1e9 still plans in Python, which warns. `summary()` names the planner as before and
+  counts the mixed weights that a later plan reads as cached. No action is needed.
 
 ### Kernels
 
