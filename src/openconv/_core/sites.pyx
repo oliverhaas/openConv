@@ -1750,6 +1750,8 @@ cdef Py_ssize_t problem_key(plan_t *P, size_t n) except -1 nogil:
     write_canon(P, &P.found[n], &P.pcanon)
     e = table_get(&P.pkeys, P.pcanon.data, P.pcanon.used, &hash, &slot)
     if e < 0:
+        if q_overflowed():  # before hexkey decodes the canon in Python
+            fail(b"a number past int64")
         e = table_put(&P.pkeys, P.pcanon.data, P.pcanon.used, hash, slot)
         reserve(<void **>&P.pkey, &P.cpkey, 64 * (e + 1), 1)
         hexkey(P.pcanon.data, P.pcanon.used, P.pkey + 64 * e)

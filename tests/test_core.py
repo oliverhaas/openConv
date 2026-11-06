@@ -639,12 +639,33 @@ def test_the_core_leaves_a_point_off_the_lattice_to_python():
 
 @pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
 @pytest.mark.parametrize(
-    ("data", "order"),
-    [(oc.Form(oc.power(0.5, at=0.0123 / 64)), 2), (oc.Form(extra=[oc.power(0.5, at=0.001 / 64)]), 6)],
+    ("data", "order", "theta"),
+    [
+        (oc.Form(oc.power(0.5, at=0.0123 / 64)), 2, 0.5),
+        (oc.Form(extra=[oc.power(0.5, at=0.001 / 64)]), 6, 0.5),
+        (
+            oc.Form(
+                oc.power(0.5, at=0.6350872803330351),
+                oc.power(1.0, at=0.00018703124804739013),
+                extra=[oc.power(1.5, at=0.0005556462751553073)],
+            ),
+            6,
+            0.0,
+        ),
+        (
+            oc.Form(
+                oc.power(0.5, at=0.00013381801491716008),
+                oc.power(-0.25, at=0.9074816698385599),
+                extra=[oc.power(-0.3, at=0.08854166666666666)],
+            ),
+            2,
+            0.5,
+        ),
+    ],
 )
-def test_a_ratio_past_int64_within_an_output_stops_the_core(data, order):
+def test_a_ratio_past_int64_within_an_output_stops_the_core(data, order, theta):
     with pytest.raises(Fallback, match="a number past int64"):
-        analyse(Sites(K.running_integral(), U(h=1 / 64, n=60), order=order, theta=0.5, data=data))
+        analyse(Sites(K.running_integral(), U(h=1 / 64, n=60), order=order, theta=theta, data=data))
 
 
 @pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
