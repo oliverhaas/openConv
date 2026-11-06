@@ -15,6 +15,7 @@ from test_fmm import MACHINE, TINY, Reference, data
 import openconv as oc
 from openconv import core, parity
 from openconv._core import Fallback
+from openconv._core import assemble as assembly
 from openconv._core.kernel import describe
 from openconv._core.keys import encode
 from openconv._core.sites import analyse
@@ -995,6 +996,58 @@ def test_the_core_finds_the_sites_on_mapped_grids(grid, name, order, theta):
         return
     same_sites(sites)
     same_taus(sites)
+
+
+FAST_MAPPED = (
+    ("sinh", "12", 0.5),
+    ("sinh", "9", 0.5),
+    ("sinh", "value", 0.0),
+    ("sinh", "12/r", 0.5),
+    ("sinh0", "1", 0.0),
+    ("sinh0", "10", 0.5),
+    ("sinh0", "6/r", 0.5),
+    ("log", "1", 0.0),
+    ("log", "9", 0.5),
+    ("log", "20", 0.5),
+    ("log", "6/r", 0.0),
+    ("atomic", "6", 0.0),
+    ("atomic", "20", 0.5),
+    ("mapped", "12", 0.5),
+    ("mapped", "9", 0.5),
+    ("mapped", "20", 0.5),
+)
+MAPPED_PLANS = [
+    pytest.param(*params, marks=[pytest.mark.slow] * (params not in FAST_MAPPED))
+    for params in itertools.product(MAPPED_GRIDS, MAPPED_NAMES, (0.0, 0.5))
+]
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+@pytest.mark.filterwarnings("ignore:the accuracy tests of")
+@pytest.mark.parametrize(("grid", "name", "theta"), MAPPED_PLANS)
+def test_the_core_plans_agree_with_the_python_plans_on_mapped_grids(grid, name, theta):
+    kernel, forms = mapped_case(name)
+    args, options = (kernel, MAPPED_GRIDS[grid]), {"order": 6, "theta": theta, **forms}
+    python = python_rule(*args, **options)
+    if isinstance(python, ValueError):
+        with pytest.raises((Fallback, ValueError)) as caught:
+            core.CoreSites(*args, **options).rule()
+        assert isinstance(caught.value, Fallback) or str(caught.value) == str(python)
+        return
+    try:
+        found = core.CoreSites(*args, **options)
+    except Fallback as err:
+        assert str(err) in BY_DESIGN or MAPPED_FALLBACKS.get((grid, name)) == str(err)  # noqa: PT017
+        return
+    agree(found.rule(), python)
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+def test_the_ratios_of_a_mapped_grid_come_in_chunks(monkeypatch):
+    args, options = (mapped_case("9")[0], MAPPED_GRIDS["mapped"]), {"order": 6, "theta": 0.5}
+    python = Sites(*args, **options).rule()
+    monkeypatch.setattr(assembly, "RATIOS", 7)
+    agree(core.CoreSites(*args, **options).rule(), python)
 
 
 def full_line(name, n, start, sign):

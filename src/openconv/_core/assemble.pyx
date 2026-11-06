@@ -32,6 +32,7 @@ cdef enum:
     SIZES = 2
     NOT_FINITE = 3
 
+RATIOS = 1 << 18  # the ratios of a mapped grid that one call of Map.ratio takes
 REASONS = (None, "a power of h past the doubles", "sizes past the doubles", "values that are not finite")
 
 
@@ -52,6 +53,8 @@ ctypedef struct work_t:
     const double *grid_r  # by node
     double h
     double ell  # log(h): ell_c of Sites.logs on a uniform grid
+    const double *ratios  # by entry, the held and then the logged columns of Map.ratio; NULL on a uniform grid
+    size_t at  # the ratios of the next entry
     double *scratch  # 3 nsets k doubles of the largest group
     int64_t *rows
     int64_t *cols
@@ -136,9 +139,11 @@ cdef inline bint advance(const int *low, const int *high, int *p, int n) noexcep
     return False
 
 
-cdef void with_logs(work_t *W, group_t *g, const double *sets, bint turned, double *w) noexcept nogil:
-    """Sites.logs on a uniform grid: w = sum over p of set p times prod_c log(h)^p_c, in the order of tables.powers.
-    Where turned, set p is the binomials of p times set top - p, as tables.batch returns it."""
+cdef void with_logs(
+    work_t *W, group_t *g, const double *sets, bint turned, const double *ell, double *w,
+) noexcept nogil:
+    """Sites.logs: w = sum over p of set p times prod_c ell_c^p_c, ell of node m at ell[m nlogged + c], or log(h)
+    where ell is NULL. Where turned, set p is the binomials of p times set top - p, as tables.batch returns it."""
     cdef int p[LOGGED]
     cdef int rest[LOGGED]
     cdef int zero[LOGGED]
@@ -150,20 +155,24 @@ cdef void with_logs(work_t *W, group_t *g, const double *sets, bint turned, doub
     for c in range(g.nlogged):
         p[c], zero[c] = 0, 0
     while True:
-        power, binomial = 1.0, 1.0
+        binomial = 1.0
         for c in range(g.nlogged):
-            power = power * npow(W.ell, p[c])
             rest[c] = g.top[c] - p[c]
             binomial = binomial * <double>comb(g.top[c], p[c])
         own = sets + (index_of(g, rest) if turned else j) * g.k
         for m in range(g.k):
+            power = 1.0
+            for c in range(g.nlogged):
+                power = power * npow(W.ell if ell == NULL else ell[m * g.nlogged + c], p[c])
             w[m] = w[m] + ((binomial * own[m]) if turned else own[m]) * power
         j += 1
         if not advance(zero, g.top, p, g.nlogged):
             return
 
 
-cdef int batch(work_t *W, group_t *g, const size_t *recs, double gap, double *w, int *twos) noexcept nogil:
+cdef int batch(
+    work_t *W, group_t *g, const size_t *recs, double gap, const double *ell, double *w, int *twos,
+) noexcept nogil:
     """tables.batch at one gap and Sites.logs: each reduced problem's rows or first weight set, scaled to the largest
     power of 2, turned to unit 1 by the shifts log(|a_c| gap), then w and that power apart."""
     cdef double *sets = W.scratch
@@ -212,7 +221,7 @@ cdef int batch(work_t *W, group_t *g, const size_t *recs, double gap, double *w,
         j += 1
         if not advance(zero, g.top, p, g.nlogged):
             break
-    with_logs(W, g, out, True, w)
+    with_logs(W, g, out, True, ell, w)
     twos[0] = common
     return DONE
 
@@ -221,7 +230,9 @@ cdef int assemble_group(work_t *W, group_t *g, const size_t *recs, size_t *entry
     """The entries of a group's sites, as rule() forms them: step times the weight times u, the exponents apart."""
     cdef double v = pow(W.h, 1.0 + g.p), m0, d, value, u, mass
     cdef double *w = W.scratch + 2 * g.nsets * g.k
-    cdef int e0, twos = 0, e, ue, we, fe, l, m, code
+    cdef double *ell = W.scratch + 3 * g.nsets * g.k if W.ratios != NULL and g.nlogged > 0 else NULL
+    cdef int e0, twos = 0, e, ue, we, fe, l, m, c, code
+    cdef size_t columns = g.held + g.nlogged
     cdef size_t s
     cdef int64_t i, j
     cdef const double *row
@@ -230,21 +241,33 @@ cdef int assemble_group(work_t *W, group_t *g, const size_t *recs, size_t *entry
     m0 = frexp(v, &e0)
     if not g.rows:  # the same weights at every site
         twos = <int>W.records[recs[0]].i[0]
-        with_logs(W, g, W.records[recs[0]].d, False, w)
+        if ell == NULL:
+            with_logs(W, g, W.records[recs[0]].d, False, NULL, w)
     for s in range(g.count):
         row = g.values + s * g.width
         i = <int64_t>row[1]
+        if ell != NULL:  # Sites.logs: log(h |ratio|) at each node and logged point
+            for m in range(g.k):
+                for c in range(g.nlogged):
+                    ell[m * g.nlogged + c] = log(W.h * fabs(W.ratios[W.at + m * columns + g.held + c]))
         if g.rows:
-            code = batch(W, g, recs, row[3], w, &twos)
+            code = batch(W, g, recs, row[3], ell, w, &twos)
             if code != DONE:
                 return code
+        elif ell != NULL:
+            with_logs(W, g, W.records[recs[0]].d, False, ell, w)
         for m in range(g.k):
             j = <int64_t>row[2] + g.offsets[m]
-            mass = frexp(W.coefficient[entry[0]], &e)  # Sites.smooth: the held factors are 1 on a uniform grid
+            mass = frexp(W.coefficient[entry[0]], &e)
             mass = mass * frexp(W.dphi[j], &fe)
             e += fe
             mass = mass * frexp(W.scale[i], &fe)
             e += fe
+            if W.ratios != NULL:  # Sites.smooth: the held factors, which are 1 on a uniform grid
+                for c in range(g.held):
+                    mass = mass * frexp(pow(fabs(W.ratios[W.at + c]), g.held_alpha[c]), &fe)
+                    e += fe
+                W.at += columns
             for l in range(g.loose):
                 d = W.grid_r[j] - row[4 + g.held + g.nlogged + l]
                 value = pow(fabs(d), g.loose_alpha[l])
@@ -327,24 +350,25 @@ def assemble(sites, Analysis analysis not None):
     cdef size_t *which = NULL
     cdef size_t *first = NULL
     cdef double *scratch = NULL
-    cdef size_t g, total = 0, e = 0, s, nrecords = 0, listed = 0, most = 1
-    cdef int code, m, j
+    cdef size_t g, total = 0, e = 0, s, nrecords = 0, listed = 0, most = 1, nratios = 0, filled = 0, lo, step
+    cdef int code, m, j, c
     cdef int64_t[::1] rows, cols, numbers, terms
-    cdef double[::1] values, weights
-    cdef const double[::1] coefficient, dphi, scale, grid_r
+    cdef double[::1] values, weights, tnode, tau
+    cdef const double[::1] coefficient, dphi, scale, grid_r, grid_t, ratios
     cdef group_t *group
     cdef Store store = stored.store()
     if store is None:
         raise Fallback("pure mode")
-    if not sites.affine:
-        raise Fallback("a mapped grid")
-    grid, n = sites.grid, sites.grid.n
+    grid, n, affine = sites.grid, sites.grid.n, sites.affine
     for g in range(r.ngroups):
-        total += r.groups[g].count * r.groups[g].k
-        listed += r.groups[g].nrecords
-        most = max(most, <size_t>(3 * r.groups[g].nsets * r.groups[g].k))
+        group = &r.groups[g]
+        total += group.count * group.k
+        listed += group.nrecords
+        most = max(most, <size_t>(3 * group.nsets * group.k + group.k * group.nlogged))
+        nratios += 0 if affine else group.count * group.k * (group.held + group.nlogged)
     rows, cols, values = np.empty(total, np.int64), np.empty(total, np.int64), np.empty(total)
     numbers, terms = np.empty(total, np.int64), np.empty(total, np.int64)
+    tnode, tau, grid_t = np.empty(nratios), np.empty(nratios), np.asarray(grid.t, float)
     for g in range(r.ngroups):  # the outputs and nodes of the entries, for one call of the coefficient
         group = &r.groups[g]
         for s in range(group.count):
@@ -353,7 +377,16 @@ def assemble(sites, Analysis analysis not None):
                 cols[e] = <int64_t>group.values[s * group.width + 2] + group.offsets[m]
                 numbers[e] = <int64_t>group.values[s * group.width]
                 terms[e] = group.term
+                if not affine:  # the points of Map.ratio: the node in t and each held and logged point
+                    for c in range(group.held + group.nlogged):
+                        tnode[filled], tau[filled] = grid_t[cols[e]], group.values[s * group.width + 4 + c]
+                        filled += 1
                 e += 1
+    table, step = np.empty(nratios), <size_t>RATIOS
+    with np.errstate(all="ignore"):
+        for lo in range(0, nratios, step):
+            table[lo : lo + step] = grid.map.ratio(tnode.base[lo : lo + step], tau.base[lo : lo + step])
+    ratios = table
     y, r_nodes = np.asarray(sites.y, float), np.asarray(grid.r, float)
     found, kernel = np.empty(total), sites.kernel
     for t in np.unique(terms.base):  # one call per term, and the kernel as a whole where Sites.merge joined them
@@ -397,6 +430,7 @@ def assemble(sites, Analysis analysis not None):
                     which[first[g] + j] = keys[key]
         W.r, W.records, W.which, W.first, W.h = r, records, which, first, grid.h
         W.ell, W.scratch = math.log(grid.h), scratch
+        W.ratios, W.at = &ratios[0] if nratios else NULL, 0
         W.coefficient = &coefficient[0] if total else NULL
         W.dphi, W.scale, W.grid_r = &dphi[0], &scale[0], &grid_r[0]
         W.rows = &rows[0] if total else NULL

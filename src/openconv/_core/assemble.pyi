@@ -3,6 +3,7 @@ import numpy as np
 from openconv._core.sites import Analysis
 from openconv.trapezoid import Sites
 
+RATIOS: int
 REASONS: tuple[str | None, ...]
 
 class Assembly:
