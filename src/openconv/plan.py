@@ -172,7 +172,7 @@ class Conv:
                 f"the sample at r = {self._grid.r[j]:.6g}{where} is {f[tuple(bad[0])]}: the plan reads it, so it must"
                 f" be finite{hint if self._options['data'] is not None else ''}",
             )
-        if isinstance(self._backend, core.CoreDense | core.CoreFMM):  # T f + C f in one call; core plans have no mirror
+        if self._mirror is None and isinstance(self._backend, core.CoreDense | core.CoreFMM):  # T f + C f in one call
             return self._backend.execute(f, self._corrections)
         return self._backend.apply(f if self._mirror is None else self._mirror @ f) + self._corrections @ f
 
@@ -313,7 +313,7 @@ def _sites(  # noqa: PLR0913
     }
     sites: Sites | None = None
     if why is None:
-        why = core.reason(kernel, line, options, images=images)
+        why = core.reason(kernel, line, options)
     if why is None:
         try:
             sites = core.CoreSites(kernel, line.grid, **arguments)

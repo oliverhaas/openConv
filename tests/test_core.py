@@ -4,6 +4,7 @@ import itertools
 import pickle
 import warnings
 from concurrent.futures import ThreadPoolExecutor
+from fractions import Fraction
 
 import numpy as np
 import pytest
@@ -11,7 +12,7 @@ from scipy import sparse
 from test_fmm import MACHINE, TINY, Reference, data
 
 import openconv as oc
-from openconv import core
+from openconv import core, parity
 from openconv._core import Fallback
 from openconv._core.kernel import describe
 from openconv._core.keys import encode
@@ -58,10 +59,17 @@ def OWN():  # noqa: N802
     ("kernel", "grid", "options", "expected"),
     [
         (K.abel, oc.grids.Log(r0=1e-3, h=0.05, n=40), {}, "planner: Python (a mapped grid)"),
+        (lambda: K.Sampled(np.full(2 * GRID.n - 1, 1.0)), GRID, {}, "planner: Python (a sampled kernel)"),
     ],
 )
 def test_summary_says_why_the_python_planner_took_a_plan(kernel, grid, options, expected):
     assert planner(oc.Conv(kernel(), grid, **options)) == expected
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+def test_a_fitted_kernel_plans_in_the_core():
+    conv = oc.Conv(K.Fitted(lambda x: np.exp(-((x / 0.5) ** 2)), difference=True), GRID, order=6)
+    assert planner(conv) == "planner: core"
 
 
 @pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
@@ -905,9 +913,54 @@ SLOW_FAMILIES = [
     for start in (0, 0.5)
     for theta in (0.0, 0.5)
 ]
+SIGNS = ((0, 0.0, "even"), (0, 0.5, "odd"), (0.5, 0.0, "odd"), (0.5, 0.5, "even"))
 EXPECTED_FALLBACKS: dict[str, str] = {
     **{f"6+log-k6-s{start}-t{theta}-n24": "mixed weights past the guard" for start, theta in ((0, 0.0), (0.5, 0.5))},
+    **{
+        f"{name}-k6-s{start}-t{theta}-{sign}-n24": "mixed weights past the guard"
+        for name, starts in (("6+log", (0, 0.5)), ("6+two", (0,)), ("4+fam", (0.5,)))
+        for start, theta, sign in ((s, t, g) for s, t, g in SIGNS if s in starts)
+    },
 }
+
+
+def full_line(name, n, start, sign):
+    kernel, forms = case(name)
+    try:
+        line = parity.resolve(kernel, U(h=1 / 64, n=n, start=start / 64), sign, forms.get("data"))
+    except ValueError:
+        return None
+    return line if line.mirror is not None else None
+
+
+LONG_PARITY = (
+    *("pv+jump", "9+fam", "jump+pole", "6+r+fam", "two-far", "three+r", "log-out", "pole-log-out", "4+fam"),
+    *("kink+jump", "6+two", "4+r", "8-0.3/r", "6+log", "log2", "mixed+r", "18-2", "jump-pow", "18-1+r", "6+r", "18-1"),
+)
+PARITY_PLANS = [
+    pytest.param(name, order, start, theta, sign, n, id=f"{name}-k{order}-s{start}-t{theta}-{sign}-n{n}")
+    for name in (*PLANS, *MULTI, *LATER, *SINGULAR, *LOGS, *DATA, *MULTI_DATA, *RESULT, *FAMILIES, *MULTI_FAMILIES)
+    if name not in LONG_PARITY
+    for start, theta, sign in SIGNS
+    for order, n in ((6, 24),)
+    if full_line(name, n, start, sign)
+]
+SLOW_PARITY = [
+    pytest.param(
+        name,
+        order,
+        start,
+        theta,
+        sign,
+        n,
+        id=f"{name}-k{order}-s{start}-t{theta}-{sign}-n{n}",
+        marks=pytest.mark.slow,
+    )
+    for name in (*PLANS, *MULTI, *LATER, *SINGULAR, *LOGS, *DATA, *MULTI_DATA, *RESULT, *FAMILIES, *MULTI_FAMILIES)
+    for start, theta, sign in SIGNS
+    for order, n in ((1, 3), (1, 24), (6, 8), (6, 24), (10, 24))
+    if ((order, n) != (6, 24) or name in LONG_PARITY) and full_line(name, n, start, sign)
+]
 
 
 def python_rule(*args, **options):
@@ -982,6 +1035,55 @@ def test_the_core_plans_agree_with_the_python_plans(name, order, start, theta, n
         assert EXPECTED_FALLBACKS.get(f"{name}-k{order}-s{start}-t{theta}-n{n}") == str(err)  # noqa: PT017
         return
     agree(found.rule(), python)
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+@pytest.mark.filterwarnings("ignore:the accuracy tests of")
+@pytest.mark.parametrize(("name", "order", "start", "theta", "sign", "n"), PARITY_PLANS + SLOW_PARITY)
+def test_the_core_plans_parity_as_the_python_planner(name, order, start, theta, sign, n):  # noqa: PLR0913, PLR0917
+    kernel, forms = case(name)
+    line = full_line(name, n, start, sign)
+    options = {"order": order, "theta": theta, **forms, "data": parity.full(forms.get("data"))}
+    args, options = (kernel, line.grid), {**options, "first": line.first, "sampled": line.sampled}
+    python = python_rule(*args, **options)
+    if isinstance(python, ValueError):
+        with pytest.raises((Fallback, ValueError)) as caught:
+            core.CoreSites(*args, **options).rule()
+        assert isinstance(caught.value, Fallback) or str(caught.value) == str(python)
+        return
+    try:
+        found = core.CoreSites(*args, **options)
+    except Fallback as err:
+        assert EXPECTED_FALLBACKS.get(f"{name}-k{order}-s{start}-t{theta}-{sign}-n{n}") == str(err)  # noqa: PT017
+        return
+    agree(found.rule(), python)
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+@pytest.mark.parametrize("backend", ["dense", "fmm"])
+@pytest.mark.parametrize("start", [0, 0.5])
+@pytest.mark.parametrize("sign", ["even", "odd"])
+def test_a_plan_with_parity_plans_in_the_core(monkeypatch, backend, start, sign):
+    grid = U(h=1 / 64, n=60, start=start / 64)
+    f = np.exp(-(grid.r**2))[:, None] * np.array([1, 1j, 2]) * (grid.r[:, None] if sign == "odd" else 1)
+    options = {"order": 6, "output_shift": 0.5, "parity": sign, "backend": backend}
+    with monkeypatch.context() as m:
+        m.setattr(core, "reason", lambda *_, **__: "forced")
+        python = oc.Conv(K.hilbert(), grid, **options)
+    conv = oc.Conv(K.hilbert(), grid, **options)
+    assert planner(conv) == "planner: core"
+    same_matrix(conv._corrections, python._corrections)  # noqa: SLF001
+    want = python.execute(f)
+    np.testing.assert_allclose(conv.execute(f), want, rtol=0, atol=1e-13 * np.abs(want).max())
+    np.testing.assert_allclose(conv.execute(f[:, 0].real), want[:, 0].real, rtol=0, atol=1e-13 * np.abs(want).max())
+    with pytest.raises(ValueError, match="f must have shape"):
+        conv.execute(f[:-1])
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+def test_a_folded_kernel_leaves_the_core():
+    with pytest.raises(Fallback, match="a folded kernel"):
+        core.CoreSites(parity.folded(K.hilbert(), 1), GRID, order=6, start=Fraction(-1, 2), images=1)
 
 
 WRONG = {

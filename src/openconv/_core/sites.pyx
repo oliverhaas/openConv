@@ -206,7 +206,9 @@ ctypedef struct plan_t:
     PyObject *sites
     PyObject *store
     result_t *r
-    Py_ssize_t n  # nodes, also the outputs
+    Py_ssize_t n  # nodes
+    Py_ssize_t nout  # outputs, at nodes first to n - 1
+    int64_t first
     int k
     int64_t lattice
     int support
@@ -598,19 +600,19 @@ cdef int positions(plan_t *P, Py_ssize_t i) except -1 nogil:
     cdef double x, v, tol
     cdef q_t on, at
     cdef bint seen
-    P.known[0] = q_add(q_of(i, 1), P.shift)
+    P.known[0] = q_add(q_of(P.first + i, 1), P.shift)
     good(P.known[0])
     P.nknown = 1
     for loc in range(P.nloc):
-        x = (P.tau[loc * P.n + i] - P.t0) / P.h
-        tol = P.window[loc * P.n + i]
+        x = (P.tau[loc * P.nout + i] - P.t0) / P.h
+        tol = P.window[loc * P.nout + i]
         v = x * P.lattice
         if not isfinite(v):
             fail(b"a far point")
         if fabs(v) >= 4611686018427387904.0:
             fail(b"a number past int64")
         on = q_of(<int64_t>nearbyint(v), P.lattice)
-        if P.sigma[loc * P.n + i] == P.y[i]:  # at y: a lattice point would move it off the range ends there
+        if P.sigma[loc * P.nout + i] == P.y[i]:  # at y: a lattice point would move it off the range ends there
             at = P.known[0]
         elif fabs(x - q_to_double(on)) <= tol:
             at = on
@@ -758,7 +760,7 @@ cdef int output(plan_t *P, Py_ssize_t i) except -1 nogil:
     for m in range(P.nmix):  # Sites.unread and Sites.families: own is empty, so blocked is void
         loc = P.mix_loc[m]
         x = P.pos[loc]
-        if x.d == 1 and 0 <= x.n < P.n and (P.mix_unread[m] or P.sigma[loc * P.n + i] != P.sampled[x.n]):
+        if x.d == 1 and 0 <= x.n < P.n and (P.mix_unread[m] or P.sigma[loc * P.nout + i] != P.sampled[x.n]):
             P.r.voids[x.n] = 1
         f = fac_t(P.mix_alpha[m], x, False, P.mix_logs[m])
         c = m
@@ -1343,7 +1345,7 @@ cdef int build(plan_t *P, Py_ssize_t i, int p, int on, int nearl, int nheld, int
         f = moved(q, place.x, m and P.cut[c])
         P.helds[P.nhelds] = held_t(
             f.alpha,
-            P.tau[q.loc * P.n + i] if q.loc >= 0 else P.t0 + q_to_double(q.x) * P.h,
+            P.tau[q.loc * P.nout + i] if q.loc >= 0 else P.t0 + q_to_double(q.x) * P.h,
             q.x,
             f.odd,
             f.logs,
@@ -1362,7 +1364,7 @@ cdef int build(plan_t *P, Py_ssize_t i, int p, int on, int nearl, int nheld, int
         if trivial(q):
             continue
         P.looses[P.nlooses] = loose_t(
-            q_to_double(q.alpha), q.odd, P.sigma[q.loc * P.n + i] if q.loc >= 0 else 0.0, q.logs
+            q_to_double(q.alpha), q.odd, P.sigma[q.loc * P.nout + i] if q.loc >= 0 else 0.0, q.logs
         )
         P.nlooses += 1
     s.nloose = P.nlooses - s.loose
@@ -1377,7 +1379,7 @@ cdef int build(plan_t *P, Py_ssize_t i, int p, int on, int nearl, int nheld, int
                 if P.done[P.earl[e]].place == c:
                     break
             else:
-                P.looses[P.nlooses] = loose_t(q_to_double(q.alpha), q.odd, P.sigma[q.loc * P.n + i], q.logs)
+                P.looses[P.nlooses] = loose_t(q_to_double(q.alpha), q.odd, P.sigma[q.loc * P.nout + i], q.logs)
                 P.nlooses += 1
     s.ndata = P.nlooses - s.data
     reserve(<void **>&P.found, &P.cfound, P.nfound + 1, sizeof(site_t))
@@ -1996,7 +1998,7 @@ cdef int absorber(plan_t *P, Py_ssize_t i, size_t first, size_t usual, int j) ex
         q = P.pl[P.outer[m]]
         P.helds[P.nhelds] = held_t(
             q.alpha,
-            P.tau[q.loc * P.n + i] if q.loc >= 0 else P.t0 + q_to_double(q.x) * P.h,
+            P.tau[q.loc * P.nout + i] if q.loc >= 0 else P.t0 + q_to_double(q.x) * P.h,
             q.x,
             q.odd,
             q.logs,
@@ -2019,7 +2021,7 @@ cdef int absorber(plan_t *P, Py_ssize_t i, size_t first, size_t usual, int j) ex
                 if P.found[n].place == c:
                     break
             else:
-                P.looses[P.nlooses] = loose_t(q_to_double(q.alpha), q.odd, P.sigma[q.loc * P.n + i], q.logs)
+                P.looses[P.nlooses] = loose_t(q_to_double(q.alpha), q.odd, P.sigma[q.loc * P.nout + i], q.logs)
                 P.nlooses += 1
     s.ndata = P.nlooses - s.data
     reserve(<void **>&P.facs, &P.cfacs, P.nfacs + upto + 1, sizeof(fac_t))
@@ -2677,7 +2679,7 @@ cdef void free_plan(plan_t *P) noexcept nogil:
 cdef int run(plan_t *P) except -1 nogil:
     cdef Py_ssize_t i
     q_clear()
-    for i in range(P.n):
+    for i in range(P.nout):
         output(P, i)
         if q_overflowed():
             fail(b"a number past int64")
@@ -2783,7 +2785,7 @@ def analyse(sites):
     kernel = sites.kernel
     rows = (
         (bool(sites.own), "the kernel's families"),
-        (bool(sites.first) or bool(sites.ends[0]) or sites.images is not None, "parity"),
+        (bool(sites.ends[0]) or sites.images is not None, "a folded kernel"),
         (sites.split_reach is not None, "a split kernel"),
         (not sites.affine, "a mapped grid"),
         (sites.order > C_ORDERS, "an order past LEAVE"),
@@ -2801,13 +2803,13 @@ def analyse(sites):
             raise Fallback("a complex point")
         if np.any(far):
             raise Fallback("a far point")
-    n = sites.grid.n
-    shape = (len(located), n)
+    n, nout = sites.grid.n, len(sites.y)
+    shape = (len(located), nout)
     sigma = np.ascontiguousarray(np.real([a[0] for a in arrays]), float).reshape(shape)
     tau = np.ascontiguousarray(np.real([a[1] for a in arrays]), float).reshape(shape)
     window = np.ascontiguousarray([a[3] for a in arrays], float).reshape(shape)
     y = np.ascontiguousarray(sites.y, float)
-    limit = np.isin(np.arange(n), list(sites.limits)).astype(np.uint8)
+    limit = np.isin(np.arange(nout), list(sites.limits)).astype(np.uint8)
     gr = np.ascontiguousarray(sites.grid.r, float)
     if np.iscomplexobj(sites.sampled) and np.any(np.imag(sites.sampled) != 0):
         raise Fallback("a complex point")
@@ -2817,6 +2819,7 @@ def analyse(sites):
     try:
         P.sites, P.store, P.r = <PyObject *>sites, <PyObject *>store, &out.r
         P.n, P.k, P.lattice = n, sites.order, sites.lattice
+        P.nout, P.first = nout, sites.first
         P.nterms = len(kernel.terms)
         P.whole = P.nterms > 1 or kernel.value is not None
         P.has_data = bool(sites.data.factors)
