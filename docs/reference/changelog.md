@@ -43,6 +43,10 @@
   core: a later plan at n = 2000 takes 11 to 14 ms instead of 1.0 to 1.2 s. A plan whose mixed weights amplify the
   rounding of the samples past 1e9 still plans in Python, which warns. `summary()` names the planner as before and
   counts the mixed weights that a later plan reads as cached. No action is needed.
+- Plans with a singular point between nodes, such as `data=Form(power(1, at=1.0))` a third of a step past a node, and
+  plans with an output shift such as 1/1024 now run in the compiled core: a later plan at n = 2000 takes 22 to 25 ms
+  instead of 1.5 to 1.8 s. A shift with a full mantissa, such as 0.7071, plans in Python once its ratios pass int64,
+  at a few hundred outputs or more. `summary()` names the planner as before. No action is needed.
 
 ### Kernels
 
