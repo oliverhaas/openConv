@@ -32,6 +32,7 @@ ctypedef struct factor_t:
     double a  # the point a s + b
     double b
     int table  # the row of the point in the table of a block, or -1 at a s + b
+    int itable  # the row of the imaginary part of a complex point, or -1 at a real one
     int kind
     bint odd
     int logs

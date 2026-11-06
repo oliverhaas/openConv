@@ -1345,6 +1345,12 @@ NOT_AFFINE = {
     "square": lambda: oc.Kernel(oc.Term(1.0, oc.power(-0.5, at=lambda y: y * y))),
     "root": lambda: oc.Kernel(oc.Term(1.0, oc.power(0.5, at=np.sqrt)), support="r > y"),
 }
+COMPLEX_KERNELS = {
+    "pair": lambda: oc.Kernel(oc.Term(lambda _y, r: 1 + r * r, oc.power(-0.5, at=lambda y: y + 0.3j))),
+    "pair-log": lambda: oc.Kernel(oc.Term(1.0, oc.power(-1, at=lambda y: y + 0.2j, logs=1))),
+    "pair-curved": lambda: oc.Kernel(oc.Term(1.0, oc.power(-0.5, at=lambda y: y * y + 0.1j))),
+    "emath": lambda: oc.Kernel(oc.Term(1.0, oc.power(0.5, at=np.emath.sqrt)), support="r > y"),
+}
 
 
 @pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
@@ -1363,9 +1369,10 @@ def test_the_core_plans_a_kernel_of_19_digit_ratios_as_the_python_planner(theta)
 
 
 @pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
-@pytest.mark.parametrize("name", [*KERNELS, *USER, *NOT_AFFINE])
+@pytest.mark.parametrize("name", [*KERNELS, *USER, *NOT_AFFINE, *COMPLEX_KERNELS])
 def test_the_core_kernel_agrees_with_numpy(name):
-    sites = Sites({**KERNELS, **USER, **NOT_AFFINE}[name](), GRID, order=6)
+    kernel = {**KERNELS, **USER, **NOT_AFFINE, **COMPLEX_KERNELS}[name]()
+    sites = Sites(kernel, GRID, order=0 if name in COMPLEX_KERNELS else 6)
     rng = np.random.default_rng(1)
     s = np.concatenate([rng.uniform(-0.5, 1.5, (40, 7)), np.tile(GRID.t[:7], (5, 1))])
     t = np.concatenate([rng.uniform(-0.5, 1.5, (40, 9)), np.tile(np.r_[GRID.t[:7], 0.0, -GRID.t[3]], (5, 1))])
@@ -1432,19 +1439,36 @@ CURVED_GRID = U(h=1 / 512, n=300, start=0.5 / 512)
 
 
 def curved_points(name):
-    sites = Sites(NOT_AFFINE[name](), CURVED_GRID, order=0)
+    sites = Sites({**NOT_AFFINE, **COMPLEX_KERNELS}[name](), CURVED_GRID, order=0)
     return sites, sites.rule()
 
 
 @pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
-def test_a_complex_point_leaves_the_core():
-    kernel = oc.Kernel(oc.Term(1.0, oc.power(0.5, at=np.emath.sqrt)), support="r > y")
-    with pytest.raises(Fallback, match="a complex point"):
-        describe(Sites(kernel, GRID, order=6))
+@pytest.mark.parametrize("name", ["pair", "pair-log", "pair-curved"])
+def test_a_complex_point_takes_a_table_and_a_general_curve(name):
+    kern = describe(Sites(COMPLEX_KERNELS[name](), CURVED_GRID, order=0))
+    assert len(kern.general) == 1
+    assert kern.curves() == []
 
 
 @pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
-@pytest.mark.parametrize("name", NOT_AFFINE)
+@pytest.mark.parametrize("backend", ["dense", "fmm"])
+@pytest.mark.parametrize("grid", ["sinh", "uniform"])
+def test_a_point_complex_off_the_outputs_plans_in_the_core(monkeypatch, grid, backend):
+    at = {**MAPPED_GRIDS, "uniform": CURVED_GRID}[grid]
+    kernel = COMPLEX_KERNELS["emath"]()
+    with monkeypatch.context() as m:
+        m.setattr(core, "reason", lambda *_, **__: "forced")
+        python = oc.Conv(kernel, at, order=0, backend=backend)
+    conv = oc.Conv(kernel, at, order=0, backend=backend)
+    assert planner(conv) == "planner: core"
+    f = np.exp(-(at.r**2))
+    want = python.execute(f)
+    np.testing.assert_allclose(conv.execute(f), want, rtol=0, atol=1e-13 * np.abs(want).max())
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+@pytest.mark.parametrize("name", [*NOT_AFFINE, *COMPLEX_KERNELS])
 def test_the_core_dense_matrix_of_points_not_affine_in_y_is_the_python_one(name):
     sites, rule = curved_points(name)
     got, want = core.CoreDense(describe(sites), rule.points).matrix, Dense(rule.points).matrix
@@ -1453,7 +1477,7 @@ def test_the_core_dense_matrix_of_points_not_affine_in_y_is_the_python_one(name)
 
 
 @pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
-@pytest.mark.parametrize("name", NOT_AFFINE)
+@pytest.mark.parametrize("name", [*NOT_AFFINE, *COMPLEX_KERNELS])
 def test_the_core_fmm_takes_the_pairs_of_points_not_affine_in_y(name):
     sites, rule = curved_points(name)
     python, far, near = python_fmm_pairs(rule.points, FMM_EPS)
