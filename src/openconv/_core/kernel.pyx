@@ -210,6 +210,11 @@ cdef double sum_i(int m, double x, const double *series) noexcept nogil:
     return total
 
 
+cdef inline bint closed(int m, double x) noexcept nogil:
+    """Whether the closed form of i_m holds at x."""
+    return x >= SERIES and x >= <double> m * (m + 1)
+
+
 cdef double log_i(int m, double x, double logdf, const double *series, bint *rest) noexcept nogil:
     """_log_i at one x by the series of 0F1 or the closed form of i_m, else rest[0] = True and 0.
 
@@ -218,7 +223,7 @@ cdef double log_i(int m, double x, double logdf, const double *series, bint *res
     cdef int k
     if fabs(x) <= SERIES:
         return log(sum_i(m, x, series)) - x
-    if x >= SERIES and x >= <double> m * (m + 1):
+    if closed(m, x):
         for k in range(1, m + 1):
             term = -term * <double> ((m + k) * (m - k + 1)) / (2.0 * k * x)
             total += term
@@ -238,6 +243,9 @@ cdef double screened_value(
         rest[0] = True
         return 0.0
     a, b = kappa * lo, kappa * hi
+    if not (fabs(a) <= SERIES or closed(m, a)):  # before the polynomial, which costs m terms
+        rest[0] = True
+        return 0.0
     p = poly_k(m, b, &scale)
     if fabs(a) <= SERIES and scale == 0 and p > 0 and b <= DIRECT:
         return npow(lo / hi, m) / hi * (sum_i(m, a, series) * p * exp(-b))
