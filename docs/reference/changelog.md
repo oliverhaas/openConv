@@ -47,6 +47,10 @@
   plans with an output shift such as 1/1024 now run in the compiled core: a later plan at n = 2000 takes 22 to 25 ms
   instead of 1.5 to 1.8 s. A shift with a full mantissa, such as 0.7071, plans in Python once its ratios pass int64,
   at a few hundred outputs or more. `summary()` names the planner as before. No action is needed.
+- Plans whose range ends carry earlier sites, such as kink kernels at y declared with `power(2, at=y)`, the multipole
+  kernel `multipole(2)` and data or result kinks near a range end, took the Python planner, and `summary()` named "a
+  range end that carries". They now run in the compiled core: a later plan at n = 2000 takes 17 to 24 ms instead of
+  0.56 to 0.83 s. `summary()` names the planner as before. No action is needed.
 
 ### Kernels
 
