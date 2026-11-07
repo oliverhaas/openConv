@@ -260,6 +260,10 @@ INNER_PAIRS = {
 MAPPED_PAIRS = {
     "gauss+pair-conj": (lambda: K.gaussian(0.5), {"data": oc.Form(oc.power(-2, at=0.3 - 0.02j))}),
     "pair+fam": (lambda: K.lorentzian(0.3), {"data": oc.Form(extra=[oc.power(0.5, at=0.02)])}),
+    "pair+3data": (
+        lambda: K.lorentzian(0.3),
+        {"data": oc.Form(oc.power(0.5, at=0.5), oc.power(0.5, at=0.01), oc.power(0.5, at=0.02))},
+    ),
 }
 MULTI_KERNELS = {
     **{name: MULTI[name] for name in ("4", "14-2", "18-1", "19-1", "value", "three", "mixed")},
@@ -1117,16 +1121,26 @@ DISTANT_SITES = [
     *((grid, name) for grid in ("log", "atomic") for name in ("lorentzian", "gauss+end-host", "kink+pair", "pair+fam")),
     *(("sinh", name) for name in ("lorentzian", "kink+pair", "pair-log", "cut-host")),
     ("atomic", "lorentzian-tight"),
+    *(("log", "pair+3data", order, theta) for order in (2, 6) for theta in (0.0, 0.5)),
 ]
 
 
 @pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
-@pytest.mark.parametrize(("grid", "name"), DISTANT_SITES)
-def test_the_core_finds_the_sites_of_distant_points(grid, name):
-    sites = mapped_sites(grid, name, 6, 0.5)
+@pytest.mark.parametrize(("grid", "name", "order", "theta"), [(*row, 6, 0.5)[:4] for row in DISTANT_SITES])
+def test_the_core_finds_the_sites_of_distant_points(grid, name, order, theta):
+    sites = mapped_sites(grid, name, order, theta)
+    assert sites is not None
     assert any(np.any(far & (np.imag(sigma) != 0)) for sigma, _, far, _ in sites.located.values())
     same_sites(sites)
     same_taus(sites)
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+def test_a_complex_far_point_with_no_position_leaves_the_core():
+    grid = oc.grids.Mapped(np.tan, lambda t: 1 / np.cos(t) ** 2, np.arctan, h=1 / 16, n=24, t0=1 / 32)
+    sites = Sites(K.gaussian(0.5), grid, order=6, theta=0.5, data=oc.Form(oc.power(-1, at=1j)))
+    with pytest.raises(Fallback, match="a far point"):
+        analyse(sites)
 
 
 FAST_MAPPED = (

@@ -691,7 +691,7 @@ class Sites:
                 held = self.end_held(i, place, on, earlier, (outer, beyond, later, near), avoid=avoid)
             else:
                 held = [*beyond, *near]
-                held += [q for *_, h in earlier for q in h if q in distant and q not in held]
+                held += [q for q in dict.fromkeys(q for *_, h in earlier for q in h if q in distant) if q not in held]
             loose = [q for q in outer if q not in held] + later + [q for q in distant if q not in held] + left
             base, offsets = self.stencil(i, place, singular(loose) | self.blocked, avoid)
             hull = (base + offsets[0], base + offsets[-1])

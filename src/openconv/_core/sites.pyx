@@ -687,7 +687,7 @@ cdef int positions(plan_t *P, Py_ssize_t i) except -1 nogil:
         v = x * P.lattice
         lift = fabs(P.tau_im[loc * P.nout + i]) / P.h
         if not isfinite(v) or not isfinite(lift):
-            if P.pfar[loc]:  # no position, and none that the others snap to
+            if P.pfar[loc] and P.sigma_im[loc * P.nout + i] == 0:  # no position, and none that the others snap to
                 continue
             fail(b"a far point")
         if fabs(v) >= 4611686018427387904.0:
@@ -718,6 +718,8 @@ cdef int positions(plan_t *P, Py_ssize_t i) except -1 nogil:
         P.pos[loc] = at
         P.plift[loc] = lift
         P.pdist[loc] = P.pfar[loc] != 0 and lift != 0 and P.sigma_im[loc * P.nout + i] != 0
+        if P.pfar[loc] and P.sigma_im[loc * P.nout + i] != 0 and not P.pdist[loc]:
+            fail(b"a far point")  # u takes far points at their real sigma
     return 0
 
 
