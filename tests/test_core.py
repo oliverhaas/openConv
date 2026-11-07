@@ -58,10 +58,16 @@ def OWN():  # noqa: N802
 
 
 @pytest.mark.skipif(stored.PURE, reason="pure mode names itself as the reason")
+@pytest.mark.filterwarnings("ignore:the accuracy tests of")
 @pytest.mark.parametrize(
     ("kernel", "grid", "options", "expected"),
     [
-        (lambda: K.lorentzian(0.3), oc.grids.Log(r0=1e-3, h=0.05, n=40), {}, "planner: Python (a far point)"),
+        (
+            lambda: K.gaussian(0.5),
+            oc.grids.Atomic(r0=0.01, h=0.05, n=40, t0=0.025),
+            {"parity": "even"},
+            "planner: Python (a folded kernel)",
+        ),
         (lambda: K.Sampled(np.full(2 * GRID.n - 1, 1.0)), GRID, {}, "planner: Python (a sampled kernel)"),
     ],
 )
@@ -251,7 +257,10 @@ INNER_PAIRS = {
     ),
     "4+inpair": (lambda: K.exponential(1.0), {"data": oc.Form(oc.power(-2, at=0.3 + 0.02j))}),
 }
-MAPPED_PAIRS = {"gauss+pair-conj": (lambda: K.gaussian(0.5), {"data": oc.Form(oc.power(-2, at=0.3 - 0.02j))})}
+MAPPED_PAIRS = {
+    "gauss+pair-conj": (lambda: K.gaussian(0.5), {"data": oc.Form(oc.power(-2, at=0.3 - 0.02j))}),
+    "pair+fam": (lambda: K.lorentzian(0.3), {"data": oc.Form(extra=[oc.power(0.5, at=0.02)])}),
+}
 MULTI_KERNELS = {
     **{name: MULTI[name] for name in ("4", "14-2", "18-1", "19-1", "value", "three", "mixed")},
     "pinned": lambda: oc.Kernel(oc.Term(1.0, oc.power(1, at=294 / 64)), oc.Term(lambda _y, r: np.cos(r))),
@@ -1045,14 +1054,7 @@ LIN = {"lin": lambda: oc.Kernel(oc.Term(1.0, oc.power(1, at=lambda y: y)))}
 MAPPED_NAMES = (*PLANS, *MULTI, *LATER, *SINGULAR, *LOGS, *LIN, *DATA, *MULTI_DATA, *RESULT, *FAMILIES)
 MAPPED_NAMES += tuple(MULTI_FAMILIES)
 MAPPED_NAMES += (*INNER_PAIRS, "12+pair", *MAPPED_PAIRS)
-MAPPED_FALLBACKS = {
-    **{
-        (grid, name): "a far point"
-        for grid in ("log", "atomic")
-        for name in ("lorentzian", "lorentzian-tight", "gauss+end-host", "kink+pair", "pair-log", "cut-host")
-    },
-    **{("sinh", name): "a far point" for name in ("lorentzian", "kink+pair", "pair-log", "cut-host")},
-}
+MAPPED_FALLBACKS = {(grid, "pair+fam"): "a complex point" for grid in ("sinh", "sinh0", "mapped")}
 BY_DESIGN = ("mixed weights past the guard",)
 
 
@@ -1107,6 +1109,22 @@ FAR_SITES = [
 def test_the_core_finds_the_sites_of_far_points(grid, name):
     sites = mapped_sites(grid, name, 6, 0.5)
     assert any(np.any(far) for *_, far, _ in sites.located.values())
+    same_sites(sites)
+    same_taus(sites)
+
+
+DISTANT_SITES = [
+    *((grid, name) for grid in ("log", "atomic") for name in ("lorentzian", "gauss+end-host", "kink+pair", "pair+fam")),
+    *(("sinh", name) for name in ("lorentzian", "kink+pair", "pair-log", "cut-host")),
+    ("atomic", "lorentzian-tight"),
+]
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+@pytest.mark.parametrize(("grid", "name"), DISTANT_SITES)
+def test_the_core_finds_the_sites_of_distant_points(grid, name):
+    sites = mapped_sites(grid, name, 6, 0.5)
+    assert any(np.any(far & (np.imag(sigma) != 0)) for sigma, _, far, _ in sites.located.values())
     same_sites(sites)
     same_taus(sites)
 
@@ -1181,7 +1199,14 @@ def test_the_ratios_of_a_mapped_grid_come_in_chunks(monkeypatch, grid, name):
 @pytest.mark.parametrize("backend", ["dense", "fmm"])
 @pytest.mark.parametrize(
     ("grid", "name"),
-    [("sinh0", "lorentzian"), ("log", "gauss+pair-log"), ("log", "12"), ("atomic", "12+r")],
+    [
+        ("sinh0", "lorentzian"),
+        ("log", "gauss+pair-log"),
+        ("log", "12"),
+        ("atomic", "12+r"),
+        ("log", "lorentzian"),
+        ("atomic", "pair+fam"),
+    ],
 )
 def test_a_plan_with_a_complex_or_far_point_on_a_mapped_grid_plans_in_the_core(monkeypatch, grid, name, backend):
     kernel, forms = mapped_case(name)
@@ -1634,10 +1659,8 @@ def test_the_core_finds_the_sites_of_pairs_within_the_range(name, order, theta, 
 
 @pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
 @pytest.mark.parametrize("name", ["lorentzian", "pair-log"])
-def test_a_pair_within_the_range_at_order_0_leaves_the_core(name):
-    kernel, _ = case(name)
-    with pytest.raises(Fallback, match="a far point"):
-        core.CoreSites(kernel, U(h=1 / 64, n=24, start=0.5 / 64), order=0).rule()
+def test_a_pair_within_the_range_at_order_0_plans_in_the_core(name):
+    same_sites(python_sites(name, 0, 0.5, 0.0, 24))
 
 
 @pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")

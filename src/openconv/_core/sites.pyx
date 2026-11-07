@@ -263,6 +263,11 @@ ctypedef struct plan_t:
     uint8_t *pfar  # per located power: far at the output in planning
     int *farl  # the declared factors of the term in grouped() that are far, in declared order
     int nfarl
+    uint8_t *pdist  # per located power: a far complex point at a position, distant at the output in planning
+    place_t *dpl  # the distant places of the term in grouped(), which correct() puts after the range ends
+    int *dist  # their places in pl
+    int ndist
+    int *near  # the distant places that a range end holds in layout()
     const double *window
     int ndecl
     int nterms
@@ -676,6 +681,7 @@ cdef int positions(plan_t *P, Py_ssize_t i) except -1 nogil:
     P.nknown = 1
     for loc in range(P.nloc):
         P.pfar[loc] = P.isfar[loc * P.nout + i]
+        P.pdist[loc] = 0
         x = (P.tau[loc * P.nout + i] - P.t0) / P.h
         tol = P.window[loc * P.nout + i]
         v = x * P.lattice
@@ -711,6 +717,7 @@ cdef int positions(plan_t *P, Py_ssize_t i) except -1 nogil:
             P.nknown += 1
         P.pos[loc] = at
         P.plift[loc] = lift
+        P.pdist[loc] = P.pfar[loc] != 0 and lift != 0 and P.sigma_im[loc * P.nout + i] != 0
     return 0
 
 
@@ -762,22 +769,23 @@ cdef int pin_conflicts(plan_t *P) except -1 nogil:
 
 
 cdef int grouped(plan_t *P, int t) except -1 nogil:
-    """grouped(): the declared factors of term t by position and lift as the places of the term, the real ones first."""
-    cdef int d, g, part, start
+    """grouped(): the declared factors of term t by position and lift as the places of the term, the real ones first,
+    and Sites.remote: the distant ones into P.dpl."""
+    cdef int d, g, part, start, groups = 0
     cdef q_t x
     cdef double lift
     P.ngroups = P.nhosts = P.nfarl = 0
     for d in range(P.term_decl[t], P.term_decl[t + 1]):
-        if P.pfar[P.decl_loc[d]]:
+        if P.pfar[P.decl_loc[d]] and not P.pdist[P.decl_loc[d]]:
             P.farl[P.nfarl] = d
             P.nfarl += 1
-    for part in range(2):  # each part in the order of Python's groups
+    for part in range(3):  # each part in the order of Python's groups, then the distant points
         start = P.ngroups
         for d in range(P.term_decl[t], P.term_decl[t + 1]):
-            if P.pfar[P.decl_loc[d]]:
+            if P.pfar[P.decl_loc[d]] != (part == 2) or (part == 2 and not P.pdist[P.decl_loc[d]]):
                 continue
             x, lift = P.pos[P.decl_loc[d]], P.plift[P.decl_loc[d]]
-            if (lift != 0) != (part == 1):
+            if part < 2 and (lift != 0) != (part == 1):
                 continue
             for g in range(start, P.ngroups + 1):
                 if g == P.ngroups or (q_eq(P.pl[g].x, x) and P.pl[g].lift == lift):
@@ -801,6 +809,8 @@ cdef int grouped(plan_t *P, int t) except -1 nogil:
                 P.pl[g].dlogs += P.decl_logs[d]
         if part == 0:
             P.nreal = P.ngroups
+        elif part == 1:
+            groups = P.ngroups
     for g in range(P.ngroups):
         P.pl[g].alpha, P.pl[g].dalpha = q_tied(P.pl[g].alpha), q_tied(P.pl[g].dalpha)
         P.pl[g].kalpha = q_tied(P.pl[g].kalpha)
@@ -815,6 +825,9 @@ cdef int grouped(plan_t *P, int t) except -1 nogil:
             P.pl[g].rank = KINK if bends(kernel_part(P.pl[g])) else KERNEL
         else:
             P.pl[g].rank = KINK if is_kink(P, P.pl[g].x) else DATA
+    P.ndist = P.ngroups - groups
+    memcpy(P.dpl, P.pl + groups, P.ndist * sizeof(place_t))
+    P.ngroups = groups
     return 0
 
 
@@ -1061,6 +1074,10 @@ cdef int correct(plan_t *P, Py_ssize_t i) except -1 nogil:
             P.inner[P.ninner] = P.npl
             P.ninner += 1
             P.npl += 1
+    for m in range(P.ndist):  # the distant places after the range ends
+        P.pl[P.npl] = P.dpl[m]
+        P.dist[m] = P.npl
+        P.npl += 1
     for g in range(P.ngroups):  # the real places beyond the range, then the pairs beyond it
         if (P.pl[g].host < 0 if g >= P.nreal else not within(P.pl[g].x, P.lo, P.hi)) and not trivial(P.pl[g]):
             P.outer[P.nouter] = g
@@ -1274,8 +1291,9 @@ cdef int singular_nodes(plan_t *P, const int *places, int count, int nbad) noexc
     return nbad
 
 
-cdef int end_held(plan_t *P, int p, int on, int nearl, int nbeyond, int nlater) except -1 nogil:
-    """Sites.end_held: the outside points that a range end other than a guard holds, into P.held."""
+cdef int end_held(plan_t *P, int p, int on, int nearl, int nbeyond, int nlater, int nnear) except -1 nogil:
+    """Sites.end_held: the outside points that a range end other than a guard holds and the distant points near it,
+    into P.held."""
     cdef place_t place = P.pl[p], q
     cdef span_t a = summed(on)
     cdef int m, e, h, nplain = 0, nbad = 0, nheld = 0
@@ -1309,6 +1327,8 @@ cdef int end_held(plan_t *P, int p, int on, int nearl, int nbeyond, int nlater) 
         ):  # on a mapped grid, a kink within KINK_REACH bends u
             P.held[nheld] = P.beyond[m]
             nheld += 1
+    memcpy(P.held + nheld, P.near, nnear * sizeof(int))
+    nheld += nnear
     for m in range(nheld):  # a later problem holds what its earlier sites hold
         if nearl and first_side(on) * qsign(q_sub(P.pl[P.held[m]].x, place.x)) < 0:
             for e in range(nearl):
@@ -1645,7 +1665,7 @@ cdef int build(plan_t *P, Py_ssize_t i, int p, int on, int nearl, int nheld, int
     s.nloose = P.nlooses - s.loose
     s.data = P.nlooses
     if P.whole and P.has_data:
-        reserve(<void **>&P.looses, &P.clooses, P.nlooses + P.ngroups + P.nfarl + 1, sizeof(loose_t))
+        reserve(<void **>&P.looses, &P.clooses, P.nlooses + P.ngroups + P.ndist + P.nfarl + 1, sizeof(loose_t))
         for c in range(P.ngroups + P.nhosts):  # Site.data: the real places and new hosts, each with its pairs
             if P.nreal <= c < P.ngroups:
                 continue
@@ -1656,6 +1676,11 @@ cdef int build(plan_t *P, Py_ssize_t i, int p, int on, int nearl, int nheld, int
         for e in range(P.nreal, P.ngroups):  # then the pairs beyond the range
             if P.pl[e].host < 0:
                 add_data(P, i, p, e, nearl, nheld)
+        for m in range(P.ndist):  # then the distant places, trivial ones too
+            c = P.dist[m]
+            if not has(P.held, nheld, c) and not bare(data_part(P.pl[c])):
+                P.looses[P.nlooses] = loose(P, data_part(P.pl[c]), i)
+                P.nlooses += 1
         far_data(P, i)
     s.ndata = P.nlooses - s.data
     reserve(<void **>&P.found, &P.cfound, P.nfound + 1, sizeof(site_t))
@@ -1669,9 +1694,30 @@ cdef inline bint taken_trivial(plan_t *P, int c) noexcept nogil:
     return trivial(data_part(P.pl[c]) if P.cut[c] else P.pl[c])
 
 
+cdef int nearby(plan_t *P, place_t place, int on) except -1 nogil:
+    """Sites.near: the distant places that a one-sided site holds, into P.near: within end reach, in the range or past
+    the end, and steep ones."""
+    cdef int m, count = 0
+    cdef place_t q
+    cdef q_t d, width = q_sub(P.hi, P.lo)
+    if on == BOTH:
+        return 0
+    for m in range(P.ndist):
+        q = P.pl[P.dist[m]]
+        d = q_sub(q.x, place.x)
+        good(d)
+        if (
+            q_cmp(d if first_side(on) == 1 else q_neg(d), width) <= 0
+            and hypot(q_to_double(d), q.lift) < end_reach(P.k, P.eps)
+        ) or steep(P, q, place):
+            P.near[count] = P.dist[m]
+            count += 1
+    return count
+
+
 cdef int layout(plan_t *P, Py_ssize_t i) except -1 nogil:
     """Sites.layout: the sites of the term in order, or 1 or 2 where the range end lo or hi must guard a kink."""
-    cdef int number, m, d, p, ni, nlater, nleftl, nearl, nheld, nbeyond, nloose, nbad, on, size = P.size
+    cdef int number, m, d, p, ni, nlater, nleftl, nearl, nheld, nbeyond, nloose, nbad, nnear, e, h, on, size = P.size
     cdef place_t place, q
     cdef bint end, late
     cdef span_t a
@@ -1706,17 +1752,29 @@ cdef int layout(plan_t *P, Py_ssize_t i) except -1 nogil:
                 P.beyond[nbeyond] = P.outer[m]
                 nbeyond += 1
         end = place.rank == END and not isguard(P, place.x)
+        nnear = nearby(P, place, on)
         if end:
-            nheld = end_held(P, p, on, nearl, nbeyond, nlater)
+            nheld = end_held(P, p, on, nearl, nbeyond, nlater, nnear)
         else:
-            nheld = nbeyond
+            nheld = nbeyond + nnear
             memcpy(P.held, P.beyond, nbeyond * sizeof(int))
+            memcpy(P.held + nbeyond, P.near, nnear * sizeof(int))
+            for e in range(nearl):  # and the distant places that its earlier sites hold
+                for s in range(P.done[P.earl[e]].nheld):
+                    h = P.idx[P.done[P.earl[e]].held + s]
+                    if has(P.dist, P.ndist, h) and not has(P.held, nheld, h):
+                        P.held[nheld] = h
+                        nheld += 1
         for m in range(P.nouter):
             if not has(P.held, nheld, P.outer[m]):
                 P.loose[nloose] = P.outer[m]
                 nloose += 1
         memcpy(P.loose + nloose, P.later, nlater * sizeof(int))
         nloose += nlater
+        for m in range(P.ndist):
+            if not has(P.held, nheld, P.dist[m]):
+                P.loose[nloose] = P.dist[m]
+                nloose += 1
         memcpy(P.loose + nloose, P.leftl, nleftl * sizeof(int))
         nloose += nleftl
         nbad = singular_nodes(P, P.loose, nloose, 0)
@@ -2136,7 +2194,7 @@ cdef int stations(plan_t *P) except -1 nogil:
 cdef int absorber(plan_t *P, Py_ssize_t i, size_t first, size_t usual, int j) except -1 nogil:
     """The absorber of station j: after the usual sites from found[first] and the absorbers of the stations before it,
     a site at its families that holds every point the usual sites hold."""
-    cdef int m, c, e, on, more = C_EXTRA, extra, nmine = P.sb[j], nlg, upto = P.sa[j] + P.sb[j]
+    cdef int m, c, e, on, more = C_EXTRA, extra, nmine = P.sb[j], nlg, upto = P.sa[j] + P.sb[j], nd = 0
     cdef q_t x = P.sx[j], theta, at, d
     cdef int64_t base
     cdef size_t n, k, start, count, nearlier = usual + <size_t>j
@@ -2217,11 +2275,21 @@ cdef int absorber(plan_t *P, Py_ssize_t i, size_t first, size_t usual, int j) ex
             P.nfacs += 1
         a.settled, a.nsettled = a.fams + u.nfams, u.nsettled
         P.nearls += 1
-    reserve(<void **>&P.fsrc, &P.cfsrc, P.nouter + 1, sizeof(fac_t))
-    for m in range(P.nouter):
-        P.fsrc[m] = moved(P.pl[P.outer[m]], x, False)
+    for m in range(P.ndist):  # it holds the outer places and the distant ones that a usual site holds
+        for e in range(P.ndone):
+            for k in range(P.done[e].nheld):
+                if P.idx[P.done[e].held + k] == P.dist[m]:
+                    break
+            else:
+                continue
+            P.near[nd] = P.dist[m]
+            nd += 1
+            break
+    reserve(<void **>&P.fsrc, &P.cfsrc, P.nouter + nd + 1, sizeof(fac_t))
+    for m in range(P.nouter + nd):
+        P.fsrc[m] = moved(P.pl[P.outer[m] if m < P.nouter else P.near[m - P.nouter]], x, False)
         good(P.fsrc[m].at)
-    s.noutside = merge(P, P.nouter, &s.outside)
+    s.noutside = merge(P, P.nouter + nd, &s.outside)
     f = s.own  # Problem.__init__: the convergence at the site, check_positions and the theta of each earlier site
     for n in range(nearlier):
         a = &P.earls[s.earlier + n]
@@ -2251,7 +2319,7 @@ cdef int absorber(plan_t *P, Py_ssize_t i, size_t first, size_t usual, int j) ex
         if not inside(r, P.earls[s.earlier + n].factor.at):
             fail(b"a plan the Python planner rejects")
     for k in range(s.noutside):
-        if inside(r, P.facs[s.outside + k].at):
+        if inside(r, P.facs[s.outside + k].at) and P.facs[s.outside + k].lift == 0:
             fail(b"a plan the Python planner rejects")
     s.kind = LATER if nearlier else OUTSIDE if s.noutside else UNIVERSAL
     reserve(<void **>&P.fsrc, &P.cfsrc, nearlier + s.noutside + 1, sizeof(fac_t))
@@ -2262,7 +2330,7 @@ cdef int absorber(plan_t *P, Py_ssize_t i, size_t first, size_t usual, int j) ex
     s.nproduct = merge(P, nearlier + s.noutside, &s.product)
     check_nodes(P, &s, x, first)
     logged(P, &s, lg, &nlg)  # check_sets
-    reserve(<void **>&P.helds, &P.chelds, P.nhelds + 1 + usual + P.nouter, sizeof(held_t))
+    reserve(<void **>&P.helds, &P.chelds, P.nhelds + 1 + usual + P.nouter + nd, sizeof(held_t))
     s.held = P.nhelds  # its place, the places of the usual sites, and the outside places
     P.helds[P.nhelds] = held_t(
         q_of(0, 1), P.t0 + q_to_double(x) * P.h, x, False, 0, q_of(0, 1), False, 0, DATA, True, 0.0, 0.0
@@ -2271,8 +2339,8 @@ cdef int absorber(plan_t *P, Py_ssize_t i, size_t first, size_t usual, int j) ex
     for n in range(first, first + usual):
         P.helds[P.nhelds] = P.helds[P.found[n].held]
         P.nhelds += 1
-    for m in range(P.nouter):
-        q = P.pl[P.outer[m]]
+    for m in range(P.nouter + nd):
+        q = P.pl[P.outer[m] if m < P.nouter else P.near[m - P.nouter]]
         P.helds[P.nhelds] = held_t(
             q.alpha,
             P.tau[q.loc * P.nout + i] if q.loc >= 0 else P.t0 + q_to_double(q.x) * P.h,
@@ -2289,9 +2357,13 @@ cdef int absorber(plan_t *P, Py_ssize_t i, size_t first, size_t usual, int j) ex
         )
         P.nhelds += 1
     s.nheld = P.nhelds - s.held
-    reserve(<void **>&P.looses, &P.clooses, P.nlooses + P.ngroups + 2 * P.nfarl + 1, sizeof(loose_t))
+    reserve(<void **>&P.looses, &P.clooses, P.nlooses + P.ngroups + 2 * P.ndist + 2 * P.nfarl + 1, sizeof(loose_t))
     s.loose = P.nlooses
-    for m in range(P.nfarl):  # the far points
+    for m in range(P.ndist):  # the distant places that it does not hold, then the far points
+        if not has(P.near, nd, P.dist[m]) and not bare(P.pl[P.dist[m]]):
+            P.looses[P.nlooses] = loose(P, P.pl[P.dist[m]], i)
+            P.nlooses += 1
+    for m in range(P.nfarl):
         P.looses[P.nlooses] = far_loose(P, P.farl[m], i)
         P.nlooses += 1
     s.nloose = P.nlooses - s.loose
@@ -2305,6 +2377,11 @@ cdef int absorber(plan_t *P, Py_ssize_t i, size_t first, size_t usual, int j) ex
                 if P.found[n].place == c:
                     break
             else:
+                P.looses[P.nlooses] = loose(P, q, i)
+                P.nlooses += 1
+        for m in range(P.ndist):
+            q = data_part(P.pl[P.dist[m]])
+            if not has(P.near, nd, P.dist[m]) and not bare(q):
                 P.looses[P.nlooses] = loose(P, q, i)
                 P.nlooses += 1
         far_data(P, i)
@@ -3058,6 +3135,10 @@ cdef void free_plan(plan_t *P) noexcept nogil:
     free(P.plift)
     free(P.pfar)
     free(P.farl)
+    free(P.pdist)
+    free(P.dpl)
+    free(P.dist)
+    free(P.near)
     free(P.known)
     free(P.pl)
     free(P.left)
@@ -3293,8 +3374,6 @@ def analyse(sites):
     if len(located) > MAX_CORE_POINTS or len(declared) > MAX_CORE_POINTS:
         raise Fallback("a kernel past MAX_CORE_POINTS points")
     arrays = [sites.located[p] for p in located]
-    if any(np.any(far & (np.imag(sigma) != 0)) for sigma, _, far, _ in arrays):
-        raise Fallback("a far point")
     n, nout = sites.grid.n, len(sites.y)
     shape = (len(located), nout)
     isfar = np.ascontiguousarray([a[2] for a in arrays], np.uint8).reshape(shape)
@@ -3374,6 +3453,10 @@ def analyse(sites):
         P.plift = <double *>malloc(P.nloc * sizeof(double) + 1)
         P.pfar = <uint8_t *>malloc(P.nloc + 1)
         P.farl = <int *>malloc(P.ndecl * sizeof(int) + 1)
+        P.pdist = <uint8_t *>malloc(P.nloc + 1)
+        P.dpl = <place_t *>malloc(size * sizeof(place_t))
+        P.dist = <int *>malloc(size * sizeof(int))
+        P.near = <int *>malloc(size * sizeof(int))
         P.known = <q_t *>malloc((P.nloc + 1) * sizeof(q_t))
         P.kinks = <q_t *>malloc((P.nloc + 1) * sizeof(q_t))
         P.pl = <place_t *>malloc(size * sizeof(place_t))
@@ -3400,7 +3483,7 @@ def analyse(sites):
             raise MemoryError
         if P.pos == NULL or P.plift == NULL or P.known == NULL or P.kinks == NULL:
             raise MemoryError
-        if P.pfar == NULL or P.farl == NULL:
+        if P.pfar == NULL or P.farl == NULL or P.pdist == NULL or P.dpl == NULL or P.dist == NULL or P.near == NULL:
             raise MemoryError
         if P.pl == NULL or P.left == NULL or P.inner == NULL or P.outer == NULL or P.ordered == NULL:
             raise MemoryError
