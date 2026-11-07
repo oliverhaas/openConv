@@ -172,6 +172,7 @@ ctypedef struct loose_t:
     int logs
     double sigma_im  # of a pair, which takes |r - sigma| at the complex sigma
     bint pair
+    int key  # 1 + the located power of a far point whose point is callable, which Python keys by its Power, else 0
 
 
 ctypedef struct site_t:  # a site of the output in planning, with its problem
@@ -244,6 +245,11 @@ ctypedef struct plan_t:
     const double *sigma_im  # the imaginary parts of sigma and tau
     const double *tau_im
     double *plift  # per located power: its lift at the output in planning
+    const uint8_t *isfar  # (located, output): Sites.locate marks the point far, and u takes it
+    const uint8_t *called  # per located power: its point is callable
+    uint8_t *pfar  # per located power: far at the output in planning
+    int *farl  # the declared factors of the term in grouped() that are far, in declared order
+    int nfarl
     const double *window
     int ndecl
     int nterms
@@ -646,11 +652,14 @@ cdef int positions(plan_t *P, Py_ssize_t i) except -1 nogil:
     good(P.known[0])
     P.nknown = 1
     for loc in range(P.nloc):
+        P.pfar[loc] = P.isfar[loc * P.nout + i]
         x = (P.tau[loc * P.nout + i] - P.t0) / P.h
         tol = P.window[loc * P.nout + i]
         v = x * P.lattice
         lift = fabs(P.tau_im[loc * P.nout + i]) / P.h
         if not isfinite(v) or not isfinite(lift):
+            if P.pfar[loc]:  # no position, and none that the others snap to
+                continue
             fail(b"a far point")
         if fabs(v) >= 4611686018427387904.0:
             fail(b"a number past int64")
@@ -734,10 +743,16 @@ cdef int grouped(plan_t *P, int t) except -1 nogil:
     cdef int d, g, part, start
     cdef q_t x
     cdef double lift
-    P.ngroups = P.nhosts = 0
+    P.ngroups = P.nhosts = P.nfarl = 0
+    for d in range(P.term_decl[t], P.term_decl[t + 1]):
+        if P.pfar[P.decl_loc[d]]:
+            P.farl[P.nfarl] = d
+            P.nfarl += 1
     for part in range(2):  # each part in the order of Python's groups
         start = P.ngroups
         for d in range(P.term_decl[t], P.term_decl[t + 1]):
+            if P.pfar[P.decl_loc[d]]:
+                continue
             x, lift = P.pos[P.decl_loc[d]], P.plift[P.decl_loc[d]]
             if (lift != 0) != (part == 1):
                 continue
@@ -813,30 +828,35 @@ cdef int output(plan_t *P, Py_ssize_t i) except -1 nogil:
     cdef fac_t f
     positions(P, i)
     x_y = P.known[0]
+    P.nfam = 0
     for m in range(P.nmix):  # Sites.unread and Sites.families: own is empty, so blocked is void
         loc = P.mix_loc[m]
+        if P.pfar[loc]:
+            continue
         x = P.pos[loc]
         if P.plift[loc]:
             fail(b"a complex point")
         if x.d == 1 and 0 <= x.n < P.n and (P.mix_unread[m] or P.sigma[loc * P.nout + i] != P.sampled[x.n]):
             P.r.voids[x.n] = 1
         f = fac_t(P.mix_alpha[m], x, False, P.mix_logs[m], 0.0)
-        c = m
+        c = P.nfam
         while c > 0 and q_cmp(P.fam[c - 1].at, x) > 0:
             P.fam[c] = P.fam[c - 1]
             c -= 1
         P.fam[c] = f
-    P.nfam = P.nmix
+        P.nfam += 1
     P.nleft = 0
     add_left(P, 0)
     add_left(P, P.n - 1)
     for loc in range(P.nloc):
         x = P.pos[loc]
-        if x.d == 1 and 0 <= x.n < P.n and P.plift[loc] == 0:
+        if x.d == 1 and 0 <= x.n < P.n and P.plift[loc] == 0 and not P.pfar[loc]:
             add_left(P, x.n)
     for t in range(P.nterms):  # a pair in the range takes the node at its anchor as its site
         term_range(P, t, x_y, &lo, &hi)
         for d in range(P.term_decl[t], P.term_decl[t + 1]):
+            if P.pfar[P.decl_loc[d]]:
+                continue
             if P.plift[P.decl_loc[d]] and q_cmp(lo, hi) < 0 and within(P.pos[P.decl_loc[d]], lo, hi):
                 add_left(P, anchor(P.pos[P.decl_loc[d]], lo, hi))
     if x_y.d == 1 and x_y.n < P.n and P.partial:
@@ -1358,7 +1378,15 @@ cdef inline loose_t loose(plan_t *P, place_t q, Py_ssize_t i) noexcept nogil:
     """The power of q in u: at sigma, which is complex for a pair."""
     cdef double sigma = P.sigma[q.loc * P.nout + i] if q.loc >= 0 else 0.0
     cdef double im = P.sigma_im[q.loc * P.nout + i] if q.loc >= 0 and q.lift else 0.0
-    return loose_t(q_to_double(q.alpha), q.odd, sigma, q.logs, im, q.lift != 0)
+    return loose_t(q_to_double(q.alpha), q.odd, sigma, q.logs, im, q.lift != 0, 0)
+
+
+cdef inline loose_t far_loose(plan_t *P, int d, Py_ssize_t i) noexcept nogil:
+    """The declared factor d in u, far at output i: at its own point, as Site.loose and Site.data take it."""
+    cdef int loc = P.decl_loc[d]
+    cdef int key = loc + 1 if P.called[loc] else 0
+    cdef double alpha = q_to_double(P.decl_alpha[d])
+    return loose_t(alpha, P.decl_odd[d], P.sigma[loc * P.nout + i], P.decl_logs[d], 0.0, False, key)
 
 
 cdef int pairs_of(plan_t *P, int c, q_t x, size_t *start) except -1 nogil:
@@ -1411,6 +1439,15 @@ cdef int add_data(plan_t *P, Py_ssize_t i, int p, int c, int nearl, int nheld) e
     P.looses[P.nlooses] = loose(P, q, i)
     P.nlooses += 1
     return 0
+
+
+cdef void far_data(plan_t *P, Py_ssize_t i) noexcept nogil:
+    """The far data factors of the term after the other data parts of a site, which reserved room for them."""
+    cdef int m
+    for m in range(P.nfarl):
+        if not P.decl_kern[P.farl[m]]:
+            P.looses[P.nlooses] = far_loose(P, P.farl[m], i)
+            P.nlooses += 1
 
 
 cdef int build(plan_t *P, Py_ssize_t i, int p, int on, int nearl, int nheld, int nloose, int64_t base) except -1 nogil:
@@ -1555,7 +1592,7 @@ cdef int build(plan_t *P, Py_ssize_t i, int p, int on, int nearl, int nheld, int
                 P.helds[P.nhelds] = held_of(P, P.pl[e], moved(P.pl[e], place.x, False), i)
                 P.nhelds += 1
     s.nheld = P.nhelds - s.held
-    reserve(<void **>&P.looses, &P.clooses, P.nlooses + nloose + P.ngroups + 1, sizeof(loose_t))
+    reserve(<void **>&P.looses, &P.clooses, P.nlooses + nloose + P.ngroups + P.nfarl + 1, sizeof(loose_t))
     s.loose = P.nlooses
     for m in range(nloose):  # a cut kink goes into u without its data factors and pairs
         c = P.loose[m]
@@ -1567,10 +1604,13 @@ cdef int build(plan_t *P, Py_ssize_t i, int p, int on, int nearl, int nheld, int
             if P.pl[e].host == c:
                 P.looses[P.nlooses] = loose(P, P.pl[e], i)
                 P.nlooses += 1
+    for m in range(P.nfarl):  # then the far points
+        P.looses[P.nlooses] = far_loose(P, P.farl[m], i)
+        P.nlooses += 1
     s.nloose = P.nlooses - s.loose
     s.data = P.nlooses
     if P.whole and P.has_data:
-        reserve(<void **>&P.looses, &P.clooses, P.nlooses + P.ngroups + 1, sizeof(loose_t))
+        reserve(<void **>&P.looses, &P.clooses, P.nlooses + P.ngroups + P.nfarl + 1, sizeof(loose_t))
         for c in range(P.ngroups + P.nhosts):  # Site.data: the real places and new hosts, each with its pairs
             if P.nreal <= c < P.ngroups:
                 continue
@@ -1581,6 +1621,7 @@ cdef int build(plan_t *P, Py_ssize_t i, int p, int on, int nearl, int nheld, int
         for e in range(P.nreal, P.ngroups):  # then the pairs beyond the range
             if P.pl[e].host < 0:
                 add_data(P, i, p, e, nearl, nheld)
+        far_data(P, i)
     s.ndata = P.nlooses - s.data
     reserve(<void **>&P.found, &P.cfound, P.nfound + 1, sizeof(site_t))
     P.found[P.nfound] = s
@@ -2213,9 +2254,14 @@ cdef int absorber(plan_t *P, Py_ssize_t i, size_t first, size_t usual, int j) ex
         )
         P.nhelds += 1
     s.nheld = P.nhelds - s.held
-    s.loose = s.data = P.nlooses
+    reserve(<void **>&P.looses, &P.clooses, P.nlooses + P.ngroups + 2 * P.nfarl + 1, sizeof(loose_t))
+    s.loose = P.nlooses
+    for m in range(P.nfarl):  # the far points
+        P.looses[P.nlooses] = far_loose(P, P.farl[m], i)
+        P.nlooses += 1
+    s.nloose = P.nlooses - s.loose
+    s.data = P.nlooses
     if P.whole and P.has_data:
-        reserve(<void **>&P.looses, &P.clooses, P.nlooses + P.ngroups + 1, sizeof(loose_t))
         for c in range(P.ngroups):  # Site.data: the data parts of the places that neither a usual site nor it holds
             q = data_part(P.pl[c])
             if bare(q) or has(P.outer, P.nouter, c):
@@ -2226,6 +2272,7 @@ cdef int absorber(plan_t *P, Py_ssize_t i, size_t first, size_t usual, int j) ex
             else:
                 P.looses[P.nlooses] = loose(P, q, i)
                 P.nlooses += 1
+        far_data(P, i)
     s.ndata = P.nlooses - s.data
     reserve(<void **>&P.facs, &P.cfacs, P.nfacs + upto + 1, sizeof(fac_t))
     s.fams, s.nfams = P.nfacs, nmine
@@ -2889,6 +2936,7 @@ cdef int keep(plan_t *P, Py_ssize_t i) except -1 nogil:
             buf_bool(&P.ident, P.looses[s.loose + j].odd)
             buf_int(&P.ident, P.looses[s.loose + j].logs)
             buf_bool(&P.ident, P.looses[s.loose + j].pair)
+            buf_int(&P.ident, P.looses[s.loose + j].key)
         e = table_get(&P.groups, P.ident.data, P.ident.used, &hash, &slot)
         if e < 0:
             if P.r.ngroups >= C_MAX_GROUPS:
@@ -2974,6 +3022,8 @@ cdef void free_plan(plan_t *P) noexcept nogil:
     free(P.decl_kern)
     free(P.pos)
     free(P.plift)
+    free(P.pfar)
+    free(P.farl)
     free(P.known)
     free(P.pl)
     free(P.left)
@@ -3151,6 +3201,8 @@ def analyse(sites):
     cdef const double[::1] gr
     cdef const uint8_t[::1] limit
     cdef const double[::1] sampled
+    cdef const uint8_t[:, ::1] isfar
+    cdef const uint8_t[::1] called
     cdef int d, m, size
     cdef q_t alpha
     store = stored.store()
@@ -3171,10 +3223,12 @@ def analyse(sites):
     if len(located) > MAX_CORE_POINTS or len(declared) > MAX_CORE_POINTS:
         raise Fallback("a kernel past MAX_CORE_POINTS points")
     arrays = [sites.located[p] for p in located]
-    if any(np.any(far) for *_, far, _ in arrays):
+    if any(np.any(far & (np.imag(sigma) != 0)) for sigma, _, far, _ in arrays):
         raise Fallback("a far point")
     n, nout = sites.grid.n, len(sites.y)
     shape = (len(located), nout)
+    isfar = np.ascontiguousarray([a[2] for a in arrays], np.uint8).reshape(shape)
+    called = np.array([callable(p.at) for p in located] + [False], np.uint8)
     sigma = np.ascontiguousarray(np.real([a[0] for a in arrays]), float).reshape(shape)
     tau = np.ascontiguousarray(np.real([a[1] for a in arrays]), float).reshape(shape)
     sigma_im = np.ascontiguousarray(np.imag([a[0] for a in arrays]), float).reshape(shape)
@@ -3236,6 +3290,8 @@ def analyse(sites):
         P.sigma_im = &sigma_im[0, 0] if P.nloc else NULL
         P.tau_im = &tau_im[0, 0] if P.nloc else NULL
         P.window = &window[0, 0] if P.nloc else NULL
+        P.isfar = &isfar[0, 0] if P.nloc else NULL
+        P.called = &called[0]
         size = P.size = 2 * max(len(term) for term in sites.declared) + 2  # the groups, the new hosts and the ends
         P.decl_loc = <int *>malloc(P.ndecl * sizeof(int) + 1)
         P.decl_alpha = <q_t *>malloc(P.ndecl * sizeof(q_t) + 1)
@@ -3244,6 +3300,8 @@ def analyse(sites):
         P.decl_kern = <uint8_t *>malloc(P.ndecl + 1)
         P.pos = <q_t *>malloc(P.nloc * sizeof(q_t) + 1)
         P.plift = <double *>malloc(P.nloc * sizeof(double) + 1)
+        P.pfar = <uint8_t *>malloc(P.nloc + 1)
+        P.farl = <int *>malloc(P.ndecl * sizeof(int) + 1)
         P.known = <q_t *>malloc((P.nloc + 1) * sizeof(q_t))
         P.kinks = <q_t *>malloc((P.nloc + 1) * sizeof(q_t))
         P.pl = <place_t *>malloc(size * sizeof(place_t))
@@ -3269,6 +3327,8 @@ def analyse(sites):
         if P.decl_kern == NULL:
             raise MemoryError
         if P.pos == NULL or P.plift == NULL or P.known == NULL or P.kinks == NULL:
+            raise MemoryError
+        if P.pfar == NULL or P.farl == NULL:
             raise MemoryError
         if P.pl == NULL or P.left == NULL or P.inner == NULL or P.outer == NULL or P.ordered == NULL:
             raise MemoryError

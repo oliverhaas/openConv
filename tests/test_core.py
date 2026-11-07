@@ -60,7 +60,7 @@ def OWN():  # noqa: N802
 @pytest.mark.parametrize(
     ("kernel", "grid", "options", "expected"),
     [
-        (K.abel, oc.grids.Log(r0=1e-3, h=0.05, n=40), {}, "planner: Python (a far point)"),
+        (lambda: K.lorentzian(0.3), oc.grids.Log(r0=1e-3, h=0.05, n=40), {}, "planner: Python (a far point)"),
         (lambda: K.Sampled(np.full(2 * GRID.n - 1, 1.0)), GRID, {}, "planner: Python (a sampled kernel)"),
     ],
 )
@@ -1026,21 +1026,11 @@ LIN = {"lin": lambda: oc.Kernel(oc.Term(1.0, oc.power(1, at=lambda y: y)))}
 MAPPED_NAMES = (*PLANS, *MULTI, *LATER, *SINGULAR, *LOGS, *LIN, *DATA, *MULTI_DATA, *RESULT, *FAMILIES)
 MAPPED_NAMES += tuple(MULTI_FAMILIES)
 MAPPED_NAMES += (*INNER_PAIRS, "12+pair", *MAPPED_PAIRS)
-FAR = ("12", "14-0", "14-2", "14-3", "14-4", "15-0.3", "15-1.5", "17", "18-0", "18-1", "18-2", "19-1", "mixed")
-FAR_DATA = ("12+r", "12+sqrt", "6+r", "1+two", "12+meet", "12+jump", "4+r", "14-2+r", "14-2+sqrt", "14-2+inner")
-FAR_DATA += ("18-1+r", "18-1+sqrt", "18-1+inner", "19-1+r", "19-1+sqrt", "19-1+inner", "value+r", "three+r")
-FAR_DATA += ("mixed+r", "mixed+sqrt", "mixed+inner", "pinned+r", "12/r", "8-0.3/r", "6+r+fam", "12+fam", "12+off")
-BELOW = ("log-below", "two-below", "own-log-below")
-COMPLEX = ("12", "13", "14-0", "14-1", "14-2", "14-3", "14-4", "15-0.3", "15-1.5", "16", "17", *BELOW)
-COMPLEX_DATA = ("12+r", "12+sqrt", "13+inner", "12+meet", "12+jump", "14-2+r", "14-2+sqrt", "14-2+inner")
-COMPLEX_DATA += ("mode-2", "12/r", "12+fam", "12+off")
 MAPPED_FALLBACKS = {
-    **{("log", name): "a far point" for name in (*FAR, *FAR_DATA, "13", "14-1", "16", *BELOW, "13+inner", "mode-2")},
-    **{("atomic", name): "a far point" for name in (*COMPLEX, *COMPLEX_DATA)},
     **{
         (grid, name): "a far point"
         for grid in ("log", "atomic")
-        for name in ("lorentzian", "lorentzian-tight", "gauss+end-host", "kink+pair", "pair-log", "12+pair", "cut-host")
+        for name in ("lorentzian", "lorentzian-tight", "gauss+end-host", "kink+pair", "pair-log", "cut-host")
     },
     **{("sinh", name): "a far point" for name in ("lorentzian", "kink+pair", "pair-log", "cut-host")},
 }
@@ -1087,6 +1077,21 @@ def test_the_core_finds_the_sites_on_mapped_grids(grid, name, order, theta):
     same_taus(sites)
 
 
+FAR_SITES = [
+    *(("log", name) for name in ("12", "two-below", "value+r", "4+r", "6+r+fam", "12+fam", "mode-2")),
+    *(("atomic", name) for name in ("12", "12+r", "14-2+inner")),
+]
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+@pytest.mark.parametrize(("grid", "name"), FAR_SITES)
+def test_the_core_finds_the_sites_of_far_points(grid, name):
+    sites = mapped_sites(grid, name, 6, 0.5)
+    assert any(np.any(far) for *_, far, _ in sites.located.values())
+    same_sites(sites)
+    same_taus(sites)
+
+
 FAST_MAPPED = (
     ("sinh", "12", 0.5),
     ("sinh", "9", 0.5),
@@ -1109,6 +1114,7 @@ FAST_MAPPED = (
     ("log", "gauss+pair", 0.5),
     ("atomic", "two-pairs", 0.0),
     ("sinh", "gauss+pair-conj", 0.5),
+    ("log", "value+r", 0.5),
 )
 MAPPED_PLANS = [
     pytest.param(*params, marks=[pytest.mark.slow] * (params not in FAST_MAPPED))
@@ -1151,9 +1157,12 @@ def test_the_ratios_of_a_mapped_grid_come_in_chunks(monkeypatch, grid, name):
 @pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
 @pytest.mark.filterwarnings("ignore:the accuracy tests of")
 @pytest.mark.parametrize("backend", ["dense", "fmm"])
-@pytest.mark.parametrize(("grid", "name"), [("sinh0", "lorentzian"), ("log", "gauss+pair-log")])
-def test_a_plan_with_a_complex_point_on_a_mapped_grid_plans_in_the_core(monkeypatch, grid, name, backend):
-    kernel, forms = case(name)
+@pytest.mark.parametrize(
+    ("grid", "name"),
+    [("sinh0", "lorentzian"), ("log", "gauss+pair-log"), ("log", "12"), ("atomic", "12+r")],
+)
+def test_a_plan_with_a_complex_or_far_point_on_a_mapped_grid_plans_in_the_core(monkeypatch, grid, name, backend):
+    kernel, forms = mapped_case(name)
     options: dict[str, Any] = {"order": 6, "backend": backend, **forms}
     with monkeypatch.context() as m:
         m.setattr(core, "reason", lambda *_, **__: "forced")
