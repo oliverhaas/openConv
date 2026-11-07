@@ -1029,9 +1029,9 @@ MAPPED_FALLBACKS = {
     **{
         (grid, name): "a far point"
         for grid in ("log", "atomic")
-        for name in ("lorentzian", "lorentzian-tight", "gauss+end-host", "kink+pair", "pair-log", "12+pair")
+        for name in ("lorentzian", "lorentzian-tight", "gauss+end-host", "kink+pair", "pair-log", "12+pair", "cut-host")
     },
-    **{("sinh", name): "a far point" for name in ("lorentzian", "kink+pair", "pair-log")},
+    **{("sinh", name): "a far point" for name in ("lorentzian", "kink+pair", "pair-log", "cut-host")},
 }
 BY_DESIGN = ("a number past int64", "mixed weights past the guard")
 
@@ -1127,7 +1127,7 @@ def test_the_core_plans_agree_with_the_python_plans_on_mapped_grids(grid, name, 
 
 
 @pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
-@pytest.mark.parametrize(("grid", "name"), [("mapped", "9"), ("sinh0", "gauss+pair-log")])
+@pytest.mark.parametrize(("grid", "name"), [("mapped", "9"), ("sinh0", "gauss+pair-log"), ("sinh0", "kink+pair")])
 def test_the_ratios_of_a_mapped_grid_come_in_chunks(monkeypatch, grid, name):
     kernel, forms = mapped_case(name)
     args = (kernel, MAPPED_GRIDS[grid])
