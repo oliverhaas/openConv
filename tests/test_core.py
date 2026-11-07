@@ -1438,6 +1438,10 @@ def ABOVE():  # noqa: N802
     return oc.Kernel(oc.Term(lambda y, r: np.exp(y - r)), support="r > y")
 
 
+def TWO_SIDED():  # noqa: N802
+    return oc.Kernel(oc.Term(1.0, oc.power(-0.5, at=lambda y: y), oc.power(-0.5, at=lambda y: -y)), support="r < y")
+
+
 FOLD_GRIDS = {
     "atomic": oc.grids.Atomic(r0=1.0, h=1 / 16, n=33),
     "atomic_half": oc.grids.Atomic(r0=1.0, h=1 / 16, n=33, t0=1 / 32),
@@ -1453,6 +1457,8 @@ FOLD_CASES = {
     "gauss+r": (lambda: K.gaussian(0.5), 0.0, {"data": oc.Form(oc.power(1, at=0))}),
     "below+fam": (BELOW, 0.0, {"data": oc.Form(extra=[oc.power(0.5, at=0.2)])}),
     "above+fam": (ABOVE, 0.5, {"data": oc.Form(extra=[oc.power(-0.5, at=1.3)])}),
+    "two_sided+r": (TWO_SIDED, 0.0, {"data": oc.Form(oc.power(0.5, at=0.2))}),
+    "below+r": (BELOW, 0.0, {"data": oc.Form(oc.power(1, at=-0.05), oc.power(0.5, at=0.2))}),
 }
 FOLD_SITES = [pytest.param(*params) for params in itertools.product(FOLD_GRIDS, FOLD_CASES, (1, -1), (2, 6))]
 
@@ -1496,6 +1502,8 @@ def test_the_core_finds_the_sites_of_a_folded_kernel(grid, name, sign, order):
         ("mapped_half", "lorentzian", "even"),
         ("log", "gaussian", "odd"),
         ("atomic", "gauss+r", "odd"),
+        ("atomic_half", "two_sided+r", "even"),
+        ("atomic_half", "below+r", "odd"),
     ],
 )
 def test_a_folded_plan_plans_in_the_core(monkeypatch, backend, grid, name, sign):
