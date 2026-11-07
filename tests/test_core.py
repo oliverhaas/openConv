@@ -265,6 +265,16 @@ MAPPED_PAIRS = {
         {"data": oc.Form(oc.power(0.5, at=0.5), oc.power(0.5, at=0.01), oc.power(0.5, at=0.02))},
     ),
 }
+PAIR_FAMILIES = {
+    "gauss+pair+fam": (
+        lambda: K.gaussian(0.5),
+        {"data": oc.Form(oc.power(-2, at=0.3 + 0.02j), extra=[oc.power(0.5, at=10 / 64)])},
+    ),
+    "gauss+pair-log+fam": (
+        lambda: K.gaussian(0.5),
+        {"data": oc.Form(oc.power(-1, at=0.2 + 0.03j, logs=1), extra=[oc.power(0.5, at=10.5 / 64)])},
+    ),
+}
 MULTI_KERNELS = {
     **{name: MULTI[name] for name in ("4", "14-2", "18-1", "19-1", "value", "three", "mixed")},
     "pinned": lambda: oc.Kernel(oc.Term(1.0, oc.power(1, at=294 / 64)), oc.Term(lambda _y, r: np.cos(r))),
@@ -426,6 +436,7 @@ def case(name):
         **OUTER_PAIRS,
         **INNER_PAIRS,
         **MAPPED_PAIRS,
+        **PAIR_FAMILIES,
     }
     if name in with_forms:
         kernel, options = with_forms[name]
@@ -1058,7 +1069,6 @@ LIN = {"lin": lambda: oc.Kernel(oc.Term(1.0, oc.power(1, at=lambda y: y)))}
 MAPPED_NAMES = (*PLANS, *MULTI, *LATER, *SINGULAR, *LOGS, *LIN, *DATA, *MULTI_DATA, *RESULT, *FAMILIES)
 MAPPED_NAMES += tuple(MULTI_FAMILIES)
 MAPPED_NAMES += (*INNER_PAIRS, "12+pair", *MAPPED_PAIRS)
-MAPPED_FALLBACKS = {(grid, "pair+fam"): "a complex point" for grid in ("sinh", "sinh0", "mapped")}
 BY_DESIGN = ("mixed weights past the guard",)
 
 
@@ -1096,7 +1106,7 @@ def test_the_core_finds_the_sites_on_mapped_grids(grid, name, order, theta):
     try:
         analyse(sites)
     except Fallback as err:
-        assert str(err) in BY_DESIGN or MAPPED_FALLBACKS.get((grid, name)) == str(err)  # noqa: PT017
+        assert str(err) in BY_DESIGN  # noqa: PT017
         return
     same_sites(sites)
     same_taus(sites)
@@ -1192,7 +1202,7 @@ def test_the_core_plans_agree_with_the_python_plans_on_mapped_grids(grid, name, 
     try:
         found = core.CoreSites(*args, **options)
     except Fallback as err:
-        assert str(err) in BY_DESIGN or MAPPED_FALLBACKS.get((grid, name)) == str(err)  # noqa: PT017
+        assert str(err) in BY_DESIGN  # noqa: PT017
         return
     agree(found.rule(), python)
 
@@ -1220,6 +1230,7 @@ def test_the_ratios_of_a_mapped_grid_come_in_chunks(monkeypatch, grid, name):
         ("atomic", "12+r"),
         ("log", "lorentzian"),
         ("atomic", "pair+fam"),
+        ("sinh", "pair+fam"),
     ],
 )
 def test_a_plan_with_a_complex_or_far_point_on_a_mapped_grid_plans_in_the_core(monkeypatch, grid, name, backend):
@@ -1672,6 +1683,16 @@ def test_the_core_finds_the_sites_of_pairs_within_the_range(name, order, theta, 
 
 
 @pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+@pytest.mark.parametrize("name", ["pair+fam", *PAIR_FAMILIES])
+@pytest.mark.parametrize(("order", "theta"), [(2, 0.0), (6, 0.0), (6, 0.5)])
+def test_the_core_finds_the_sites_of_pairs_next_to_extra_families(name, order, theta):
+    sites = python_sites(name, order, 0.5, theta, 24)
+    assert any(g.families and any(e.lifted for e in g.problem.earlier) for g in sites.groups.values())
+    same_sites(sites)
+    same_taus(sites)
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
 @pytest.mark.parametrize("name", ["lorentzian", "pair-log"])
 def test_a_pair_within_the_range_at_order_0_plans_in_the_core(name):
     same_sites(python_sites(name, 0, 0.5, 0.0, 24))
@@ -1697,7 +1718,7 @@ def test_a_plan_with_a_pair_beyond_the_range_plans_in_the_core(monkeypatch, name
 
 @pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
 @pytest.mark.parametrize("backend", ["dense", "fmm"])
-@pytest.mark.parametrize("name", ["lorentzian", "gauss+pair-log"])
+@pytest.mark.parametrize("name", ["lorentzian", "gauss+pair-log", "gauss+pair+fam"])
 def test_a_plan_with_a_pair_within_the_range_plans_in_the_core(monkeypatch, name, backend):
     kernel, forms = case(name)
     grid = U(h=1 / 64, n=60, start=0.5 / 64)

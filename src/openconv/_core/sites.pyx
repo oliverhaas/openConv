@@ -1011,8 +1011,6 @@ cdef int term(plan_t *P, Py_ssize_t i) except -1 nogil:
     term_range(P, P.t, P.known[0], &lo, &hi)
     if q_cmp(lo, hi) >= 0:
         return 0
-    if P.nfam and P.ngroups > P.nreal:
-        fail(b"a complex point")
     for g in range(P.nreal + P.nfam):  # skips(): each place, and each family merged into the factor at its point
         if g < P.nreal:
             x, alpha, odd = P.pl[g].x, P.pl[g].alpha, P.pl[g].odd
@@ -2120,13 +2118,13 @@ cdef Py_ssize_t problem_key(plan_t *P, size_t n) except -1 nogil:
     return e
 
 
-cdef fac_t factor_at(plan_t *P, size_t start, size_t count, q_t at) noexcept nogil:
-    """The factor of P.facs[start:start + count] at a point, trivial where none lies there."""
+cdef fac_t factor_at(plan_t *P, size_t start, size_t count, q_t at, double lift) noexcept nogil:
+    """The factor of P.facs[start:start + count] at a point and lift, trivial where none lies there."""
     cdef size_t j
     for j in range(count):
-        if q_eq(P.facs[start + j].at, at):
+        if q_eq(P.facs[start + j].at, at) and P.facs[start + j].lift == lift:
             return P.facs[start + j]
-    return fac_t(q_of(0, 1), at, False, 0, 0.0)
+    return fac_t(q_of(0, 1), at, False, 0, lift)
 
 
 cdef int check_nodes(plan_t *P, site_t *s, q_t x, size_t first) except -1 nogil:
@@ -2140,20 +2138,23 @@ cdef int check_nodes(plan_t *P, site_t *s, q_t x, size_t first) except -1 nogil:
     for e in range(s.nearlier):
         u = &P.found[first + e]
         at = P.earls[s.earlier + e].factor.at
-        reserve(<void **>&P.fsrc, &P.cfsrc, u.nproduct + 2, sizeof(fac_t))
+        reserve(<void **>&P.fsrc, &P.cfsrc, u.nlifted + u.nproduct + 2, sizeof(fac_t))
         P.fsrc[0] = u.own
+        for j in range(u.nlifted):
+            P.fsrc[1 + j] = P.facs[u.lifted + j]
         for j in range(u.nproduct):
-            P.fsrc[1 + j] = P.facs[u.product + j]
-        for j in range(u.nproduct + 1):  # its whole, moved to the absorber
+            P.fsrc[1 + u.nlifted + j] = P.facs[u.product + j]
+        for j in range(u.nlifted + u.nproduct + 1):  # its whole, moved to the absorber
             P.fsrc[j].at = q_add(P.fsrc[j].at, at)
             good(P.fsrc[j].at)
-        count = merge(P, u.nproduct + 1, &start)
-        for j in range(count):
-            if factor_at(P, s.product, s.nproduct, P.facs[start + j].at).logs < P.facs[start + j].logs:
+        count = merge(P, u.nlifted + u.nproduct + 1, &start)
+        for j in range(count):  # quotient, point by point
+            f = P.facs[start + j]
+            if factor_at(P, s.product, s.nproduct, f.at, f.lift).logs < f.logs:
                 fail(b"a plan the Python planner rejects")
-        for c in range(u.noffsets):
-            f = factor_at(P, s.product, s.nproduct, q_sub(q_of(u.base + P.offs[u.offsets + c], 1), x))
-            g = factor_at(P, start, count, f.at)
+        for c in range(u.noffsets):  # a node is a real point
+            f = factor_at(P, s.product, s.nproduct, q_sub(q_of(u.base + P.offs[u.offsets + c], 1), x), 0.0)
+            g = factor_at(P, start, count, f.at, 0.0)
             alpha = q_tied(q_sub(f.alpha, g.alpha))
             good(alpha)
             if alpha.n < 0 or (alpha.n == 0 and (f.odd != g.odd or f.logs > g.logs)):
@@ -2268,14 +2269,20 @@ cdef int absorber(plan_t *P, Py_ssize_t i, size_t first, size_t usual, int j) ex
             0,
         )
         a = &P.earls[P.nearls]
-        reserve(<void **>&P.facs, &P.cfacs, P.nfacs + u.nfams + u.nsettled + 1, sizeof(fac_t))
+        reserve(<void **>&P.facs, &P.cfacs, P.nfacs + u.nfams + u.nsettled + u.nlifted + 1, sizeof(fac_t))
         a.fams, a.nfams = P.nfacs, u.nfams
-        for k in range(u.nfams + u.nsettled):  # its families and settled ones, in steps from x
-            P.facs[P.nfacs] = P.facs[(u.fams + k) if k < u.nfams else (u.settled + k - u.nfams)]
+        for k in range(u.nfams + u.nsettled + u.nlifted):  # its families, settled ones and pairs, in steps from x
+            if k < u.nfams:
+                P.facs[P.nfacs] = P.facs[u.fams + k]
+            elif k < u.nfams + u.nsettled:
+                P.facs[P.nfacs] = P.facs[u.settled + k - u.nfams]
+            else:
+                P.facs[P.nfacs] = P.facs[u.lifted + k - u.nfams - u.nsettled]
             P.facs[P.nfacs].at = q_add(P.facs[P.nfacs].at, at)
             good(P.facs[P.nfacs].at)
             P.nfacs += 1
         a.settled, a.nsettled = a.fams + u.nfams, u.nsettled
+        a.lifted, a.nlifted = a.settled + u.nsettled, u.nlifted
         P.nearls += 1
     for m in range(P.ndist):  # it holds the outer places and the distant ones that a usual site holds
         for e in range(P.ndone):
@@ -2324,23 +2331,37 @@ cdef int absorber(plan_t *P, Py_ssize_t i, size_t first, size_t usual, int j) ex
         if inside(r, P.facs[s.outside + k].at) and P.facs[s.outside + k].lift == 0:
             fail(b"a plan the Python planner rejects")
     s.kind = LATER if nearlier else OUTSIDE if s.noutside else UNIVERSAL
-    reserve(<void **>&P.fsrc, &P.cfsrc, nearlier + s.noutside + 1, sizeof(fac_t))
+    count = nearlier + s.noutside
     for n in range(nearlier):
-        P.fsrc[n] = P.earls[s.earlier + n].factor
+        count += P.earls[s.earlier + n].nlifted
+    reserve(<void **>&P.fsrc, &P.cfsrc, count + 1, sizeof(fac_t))
+    count = 0
+    for n in range(nearlier):  # Problem.product: each earlier factor and its pairs, then the outside points
+        a = &P.earls[s.earlier + n]
+        P.fsrc[count] = a.factor
+        count += 1
+        for k in range(a.nlifted):
+            P.fsrc[count] = P.facs[a.lifted + k]
+            count += 1
     for k in range(s.noutside):
-        P.fsrc[nearlier + k] = P.facs[s.outside + k]
-    s.nproduct = merge(P, nearlier + s.noutside, &s.product)
+        P.fsrc[count] = P.facs[s.outside + k]
+        count += 1
+    s.nproduct = merge(P, count, &s.product)
     check_nodes(P, &s, x, first)
     logged(P, &s, lg, &nlg)  # check_sets
-    reserve(<void **>&P.helds, &P.chelds, P.nhelds + 1 + usual + P.nouter + nd, sizeof(held_t))
-    s.held = P.nhelds  # its place, the places of the usual sites, and the outside places
+    reserve(<void **>&P.helds, &P.chelds, P.nhelds + 1 + usual + P.ngroups + P.nouter + nd, sizeof(held_t))
+    s.held = P.nhelds  # its place, the places of the usual sites each with its pairs, and the outside places
     P.helds[P.nhelds] = held_t(
         q_of(0, 1), P.t0 + q_to_double(x) * P.h, x, False, 0, q_of(0, 1), False, 0, DATA, True, 0.0, 0.0
     )
     P.nhelds += 1
     for n in range(first, first + usual):
-        P.helds[P.nhelds] = P.helds[P.found[n].held]
-        P.nhelds += 1
+        count = 1
+        for c in range(P.nreal, P.ngroups):
+            count += P.pl[c].host == P.found[n].place
+        for k in range(count):  # Place.flat, as the usual site holds it first
+            P.helds[P.nhelds] = P.helds[P.found[n].held + k]
+            P.nhelds += 1
     for m in range(P.nouter + nd):
         q = P.pl[P.outer[m] if m < P.nouter else P.near[m - P.nouter]]
         P.helds[P.nhelds] = held_t(
@@ -2376,7 +2397,7 @@ cdef int absorber(plan_t *P, Py_ssize_t i, size_t first, size_t usual, int j) ex
             if bare(q) or has(P.outer, P.nouter, c):
                 continue
             for n in range(first, first + usual):
-                if P.found[n].place == c:
+                if P.found[n].place == c or (c >= P.nreal and P.pl[c].host == P.found[n].place):
                     break
             else:
                 P.looses[P.nlooses] = loose(P, q, i)
