@@ -64,17 +64,22 @@
   plans with a point that is not affine in y, such as `power(-0.5, at=lambda y: y * y)`, named "a point that is not
   affine in y". They now run in the compiled core where every point is real and the plan holds no far point: a later
   plan at n = 2000 takes 17 to 35 ms instead of 0.29 to 0.78 s, and at n = 10^4 79 to 194 ms instead of 1.4 to 3.4 s.
-  Plans on these grids that the core leaves name "a far point" or "a complex point" in `summary()`. No action is
-  needed.
+  Plans on these grids that the core leaves name "a far point" in `summary()`. No action is needed.
 - Plans on Uniform grids with a complex point beyond the range of a term, such as data `power(-1, at=1 + 0.01j)` on a
   grid that ends before r = 1, took the Python planner, and `summary()` named "a complex point". They now run in the
   compiled core: a later plan at n = 2000 takes 8 to 10 ms instead of 0.43 to 0.61 s, and at n = 10^4 26 to 43 ms
-  instead of 1.6 to 2.8 s. `execute` takes 4 to 20 times less. Plans with a complex point on other grids or at order
-  0 still take the Python planner. No action is needed.
+  instead of 1.6 to 2.8 s. `execute` takes 4 to 20 times less. Plans with a complex point at order 0 still take the
+  Python planner. No action is needed.
 - Plans on Uniform grids with a complex point within the range of a term, such as `lorentzian(0.3)` or data
   `power(-2, at=0.3 + 0.02j)`, took the Python planner, and `summary()` named "a complex point". They now run in the
   compiled core: a later plan at n = 2000 takes 16 to 27 ms instead of 1.1 to 2.1 s, and at n = 10^4 63 to 147 ms
   instead of 3.3 to 7.4 s. `execute` takes 3 to 16 times less. No action is needed.
+- Plans on Log, Sinh, Atomic and `Mapped` grids with a complex point within reach of the grid, such as data
+  `power(-2, at=0.3 + 0.003j)` on `Log(r0=1e-4, h=0.006, n=2000)`, took the Python planner, and `summary()` named "a
+  complex point". They now run in the compiled core: a later plan at n = 2000 takes 78 to 81 ms instead of 0.85 to
+  1.2 s, and at n = 10^4 0.50 to 0.62 s instead of 4.7 to 4.9 s. `execute` takes 1.3 to 11 times less. Kernel pairs
+  such as `lorentzian(a)` on these grids still take the Python planner from a few thousand outputs, where `summary()`
+  names "a number past int64". No action is needed.
 
 ### Kernels
 
