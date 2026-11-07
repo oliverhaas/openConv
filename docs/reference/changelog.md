@@ -45,8 +45,8 @@
   counts the mixed weights that a later plan reads as cached. No action is needed.
 - Plans with a singular point between nodes, such as `data=Form(power(1, at=1.0))` a third of a step past a node, and
   plans with an output shift such as 1/1024 now run in the compiled core: a later plan at n = 2000 takes 22 to 25 ms
-  instead of 1.5 to 1.8 s. A shift with a full mantissa, such as 0.7071, plans in Python once its ratios pass int64,
-  at a few hundred outputs or more. `summary()` names the planner as before. No action is needed.
+  instead of 1.5 to 1.8 s. A shift with a full mantissa, such as 0.7071, plans in the core as well. `summary()` names
+  the planner as before. No action is needed.
 - Plans whose range ends carry earlier sites, such as kink kernels at y declared with `power(2, at=y)`, the multipole
   kernel `multipole(2)` and data or result kinks near a range end, took the Python planner, and `summary()` named "a
   range end that carries". They now run in the compiled core: a later plan at n = 2000 takes 17 to 24 ms instead of
@@ -78,15 +78,20 @@
   `power(-2, at=0.3 + 0.003j)` on `Log(r0=1e-4, h=0.006, n=2000)`, took the Python planner, and `summary()` named "a
   complex point". They now run in the compiled core: a later plan at n = 2000 takes 41 to 45 ms instead of 0.54 to 0.61
   s, and at n = 10^4 0.24 to 0.34 s instead of 2.6 to 2.8 s. `execute` takes about as long as before. Kernel pairs such
-  as `lorentzian(a)` on these grids mostly still take the Python planner: on Sinh grids from about 100 outputs, or from
-  a few thousand where the grid starts at t = 0, `summary()` names "a number past int64", and on Log grids or for a pair
-  far from the axis, such as `lorentzian(0.3)`, "a far point". No action is needed.
+  as `lorentzian(a)` on Log grids, or far from the axis such as `lorentzian(0.3)`, still take the Python planner, and
+  `summary()` names "a far point". No action is needed.
 - Plans on Log and Atomic grids with a real point far from the grid, such as `abel()`, whose point r = 0 lies at
   infinite t on a Log grid and whose point r = -y an Atomic grid sends off the axis, took the Python planner, and
   `summary()` named "a far point". They now run in the compiled core: a later plan at n = 2000 takes 14 to 19 ms
   instead of 0.73 to 0.88 s, and on a Log grid at n = 10^4 44 ms instead of 1.7 s. `execute` takes 4 to 15 times less.
-  On Atomic grids from about 5000 nodes these plans still take the Python planner, and `summary()` names "a number past
-  int64". No action is needed.
+  No action is needed.
+- Plans whose exact numbers pass int64 took the Python planner, and `summary()` named "a number past int64" or "a
+  point off the lattice": kernel pairs such as `lorentzian(16 / n)` on Sinh grids from about 100 outputs, `abel()` on
+  Atomic grids from about 5000 nodes, output shifts with a full mantissa such as 0.7071 from a few hundred outputs,
+  points within about 2^-10 steps of node 0, and exponents such as 1e-5. They now run in the compiled core, which holds
+  these numbers exactly with GMP: a later plan at n = 2000 takes 7 to 63 ms instead of 0.48 to 1.7 s, and at n = 10^4
+  28 to 329 ms instead of 1.1 to 6.9 s. `execute` takes 1.3 to 4.3 times less. No action is needed. Building from the
+  sdist now needs the GMP and MPFR headers; the wheels bundle the libraries.
 
 ### Kernels
 
@@ -121,10 +126,11 @@
 
 - New package `openconv` in a `src/` layout. It replaces the 2020 code, which stays in the git history at commit
   0d44c57.
-- Python 3.14 on NumPy, SciPy, mpmath and platformdirs, with the local problems of the planner compiled with Cython.
-  Wheels for Python 3.14 and the free-threaded 3.14t on Linux x86_64 and macOS arm64, and an sdist that builds with
-  GCC or Clang and carries the tests, the examples and the documentation pages. The wheels ship the type hints of the
-  package for type checkers (`py.typed`).
+- Python 3.14 on NumPy, SciPy, mpmath and platformdirs, with the local problems of the planner compiled with Cython,
+  and the exact numbers of the compiled core past int64 in GMP and MPFR. Wheels for Python 3.14 and the free-threaded
+  3.14t on Linux x86_64 and macOS arm64, which bundle GMP and MPFR, and an sdist that builds with GCC or Clang and the
+  GMP and MPFR headers and carries the tests, the examples and the documentation pages. The wheels ship the type hints
+  of the package for type checkers (`py.typed`).
 - pytest with pytest-xdist (tests marked `slow` are skipped by default; `-n 4` runs on 4 cores), ruff, ty and pre-
   commit; GitHub Actions CI on Linux and macOS, with the free-threaded build on Linux, a workflow started by hand for
   the slow tests, and workflows that tag a release, build the wheels with cibuildwheel, publish them to PyPI and deploy
