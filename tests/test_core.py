@@ -1146,11 +1146,26 @@ def test_the_core_finds_the_sites_of_distant_points(grid, name, order, theta):
 
 
 @pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
-def test_a_complex_far_point_with_no_position_leaves_the_core():
+@pytest.mark.filterwarnings("ignore:the accuracy tests of", r"ignore:\S+ needs steps")
+@pytest.mark.parametrize(
+    "kernel",
+    [lambda: K.gaussian(0.5), lambda: oc.Kernel(oc.Term(lambda _y, r: np.exp(-(r**2)), oc.power(-1, at=1j)))],
+)
+@pytest.mark.parametrize("data", [{"data": oc.Form(oc.power(-1, at=1j))}, {}])
+def test_a_complex_far_point_with_no_position_plans_in_the_core(monkeypatch, kernel, data):
     grid = oc.grids.Mapped(np.tan, lambda t: 1 / np.cos(t) ** 2, np.arctan, h=1 / 16, n=24, t0=1 / 32)
-    sites = Sites(K.gaussian(0.5), grid, order=6, theta=0.5, data=oc.Form(oc.power(-1, at=1j)))
-    with pytest.raises(Fallback, match="a far point"):
-        analyse(sites)
+    sites = Sites(kernel(), grid, order=6, theta=0.5, **data)
+    same_sites(sites)
+    same_taus(sites)
+    with monkeypatch.context() as m:
+        m.setattr(core, "reason", lambda *_, **__: "forced")
+        python = oc.Conv(kernel(), grid, order=6, **data)
+    conv = oc.Conv(kernel(), grid, order=6, **data)
+    assert planner(conv) == "planner: core"
+    same_matrix(conv._corrections, python._corrections)  # noqa: SLF001
+    f = np.exp(-(grid.r**2))[:, None] * np.array([1, 1j, 2])
+    want = python.execute(f)
+    np.testing.assert_allclose(conv.execute(f), want, rtol=0, atol=1e-13 * np.abs(want).max())
 
 
 FAST_MAPPED = (
