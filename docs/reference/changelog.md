@@ -93,10 +93,13 @@
 - Plans on Log, Sinh and Atomic grids with a complex point that the grid sends far from the axis, such as
   `lorentzian(0.3)`, and plans with a complex point at order 0 took the Python planner, and `summary()` named "a far
   point". They now run in the compiled core: a later plan at n = 2000 takes 26 to 52 ms instead of 0.76 to 1.2 s, and
-  at n = 10^4 81 to 204 ms instead of 1.7 to 3.5 s. `execute` takes 1.0 to 3.2 times less. Plans that also have a
-  complex point within the range of a term next to an extra family of the data, such as `lorentzian(0.3)` with
-  `data=Form(extra=[power(0.5, at=0.02)])` on Sinh grids, still take the Python planner, and `summary()` names "a
-  complex point". No action is needed.
+  at n = 10^4 81 to 204 ms instead of 1.7 to 3.5 s. `execute` takes 1.0 to 3.2 times less. No action is needed.
+- Plans with a complex point within the range of a term next to an extra family of the data, such as
+  `lorentzian(0.3)` with `data=Form(extra=[power(0.5, at=0.02)])` on any grid, took the Python planner, and
+  `summary()` named "a complex point". Plans with a constant complex point that the grid sends to infinity, such as
+  `power(-1, at=1j)` on a grid that `Mapped` builds of `np.tan`, took it too, and `summary()` named "a far point".
+  They now run in the compiled core: a later plan takes 41 to 86 ms at n = 2000 instead of 2.2 to 2.3 s. A first plan
+  of such data computes weights for every output and takes an hour or more at n = 2000. No action is needed.
 
 ### Kernels
 
