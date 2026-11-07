@@ -3,12 +3,13 @@
 
 from cpython.bytes cimport PyBytes_FromStringAndSize
 from cpython.ref cimport PyObject
-from libc.math cimport INFINITY, M_E, M_PI, ceil, fabs, hypot, isfinite, nearbyint, pow
+from libc.math cimport INFINITY, M_E, M_PI, ceil, fabs, hypot, isfinite, log, log10, nearbyint, pow
 from libc.stdint cimport int64_t, uint8_t, uint64_t
 from libc.stdlib cimport calloc, free, malloc, realloc
 from libc.string cimport memcmp, memcpy, memset
 
 import hashlib
+import math
 from fractions import Fraction
 
 import numpy as np
@@ -39,7 +40,7 @@ from openconv.trapezoid import CARRY, DENOMINATOR, KINK_REACH, LEAVE, family
 from openconv.weights import mixed, stored
 from openconv.weights.problem import FORMAT, MAX_LOG_SETS, MAX_LOGS, RULE
 from openconv.weights.routes import COUNT
-from openconv.weights.tables import FIRST_ROW_GAP
+from openconv.weights.tables import FIRST_ROW_GAP, FOLD_DIGITS, FOLD_GAP, FOLD_TERMS
 
 MAX_CORE_SITES = 2**26  # sites of a plan: their numbers, outputs, nodes and points take 8 bytes each
 MAX_CORE_GROUPS = 2**20
@@ -61,6 +62,13 @@ for _j in range(32):  # the widths of check U by order
 cdef int64_t C_DENOMINATOR = DENOMINATOR
 cdef double C_KINK_REACH = KINK_REACH
 cdef int64_t C_FIRST_ROW_GAP = FIRST_ROW_GAP
+cdef double C_FOLD_GAP = FOLD_GAP
+cdef int C_FOLD_TERMS = FOLD_TERMS
+cdef double C_FOLD_DIGITS = FOLD_DIGITS
+cdef double C_FOLD_LGAMMA = math.lgamma(FOLD_TERMS + 1)  # Python's lgamma, as tables.fall takes it
+cdef double C_LN10 = math.log(10)
+cdef double GAP_SLACK = 1e-12  # C hypot and math.hypot differ by an ulp: a lift this near FOLD_GAP falls back
+cdef double DIGITS_SLACK = 1e-9  # np.convolve sums in another order: a fall this near FOLD_DIGITS falls back
 cdef int C_MAX_LOGS = MAX_LOGS
 cdef int64_t C_MAX_LOG_SETS = MAX_LOG_SETS
 cdef double C_LEAVE[32]
@@ -72,7 +80,7 @@ cdef const char *C_RULE = RULE_BYTES
 cdef int64_t C_FORMAT = FORMAT
 cdef const char *KINDS[4]
 KINDS[:] = [b"universal", b"outside", b"boundary", b"later"]
-CLASSES = ("table in n", "universal", "per site", "mixed", "per site, Euler-Maclaurin")
+CLASSES = ("table in n", "universal", "per site", "mixed", "per site, Euler-Maclaurin", "folded")
 
 cdef enum:
     KERNEL = 0  # the ranks of trapezoid
@@ -88,6 +96,7 @@ cdef enum:
     UNIVERSAL = 0  # the kinds of Problem
     OUTSIDE = 1
     BOUNDARY = 2
+    FOLD_SIZE = 64  # the terms of a folded series and the factors of its problem that the core takes
     LATER = 3
 
 
@@ -2519,6 +2528,76 @@ cdef int list_records(plan_t *P, site_t *s, group_t *g, size_t far, size_t nfar,
     return 0
 
 
+cdef int convolve(double *c, const double *p, int count) noexcept nogil:
+    """np.convolve(c, p)[:count] into c, each sum in the order of the index into c."""
+    cdef double out[FOLD_SIZE]
+    cdef int i, j
+    for i in range(count):
+        out[i] = 0.0
+        for j in range(i + 1):
+            out[i] += c[j] * p[i - j]
+    memcpy(c, out, count * sizeof(double))
+    return 0
+
+
+cdef double fall(const fac_t *f, const double *rho, int count) noexcept nogil:
+    """tables.fall of the count factors at f, rho away from the end, with unit 1 and FOLD_TERMS below FOLD_SIZE."""
+    cdef int terms = C_FOLD_TERMS + 1, i, j, m
+    cdef double c[FOLD_SIZE]
+    cdef double p[FOLD_SIZE]
+    cdef double q[FOLD_SIZE]
+    cdef double near = rho[0], first = 1.0, x, a, lg, tail
+    for j in range(1, count):
+        near = min(near, rho[j])
+    c[0] = 1.0
+    for i in range(1, terms):
+        c[i] = 0.0
+    for j in range(count):
+        x, a = near / rho[j], fabs(q_to_double(f[j].alpha))
+        p[0] = 1.0
+        for i in range(1, terms):
+            p[i] = p[i - 1] * ((a + i - 1) / i * x)
+        lg = fabs(log(rho[j]))
+        for m in range(f[j].logs):
+            q[0] = lg
+            for i in range(1, terms):
+                q[i] = pow(x, i) / i
+            convolve(p, q, terms)
+        convolve(c, p, terms)
+        first = first * pow(lg, f[j].logs)
+    tail = C_FOLD_LGAMMA - C_FOLD_TERMS * log(2 * M_PI * near)
+    return log10(first) - log10(c[terms - 1]) - tail / C_LN10 if first else 0.0
+
+
+cdef bint folds(plan_t *P, site_t *s) except -1 nogil:
+    """tables.folds of the site's problem; a lift or a fall that rounding could put past its bound falls back."""
+    cdef const fac_t *f = &P.facs[s.product]
+    cdef int count = s.nproduct, side = first_side(s.on), j
+    cdef double rho[FOLD_SIZE]
+    cdef double digits
+    cdef bint lifted = False
+    for j in range(count):
+        lifted = lifted or f[j].lift != 0
+    if s.kind != BOUNDARY or not lifted:
+        return False
+    for j in range(count):
+        if (f[j].at.n < 0) if side > 0 else (f[j].at.n > 0):
+            return False
+    if count > FOLD_SIZE or C_FOLD_TERMS >= FOLD_SIZE:
+        fail(b"a folded series past the core")
+    for j in range(count):
+        rho[j] = hypot(side * q_to_double(f[j].at), f[j].lift)
+        if f[j].lift != 0 and fabs(rho[j] - C_FOLD_GAP) <= GAP_SLACK * C_FOLD_GAP:
+            fail(b"a folded series at its bound")
+    for j in range(count):
+        if rho[j] < C_FOLD_GAP:
+            return False
+    digits = fall(f, rho, count)
+    if fabs(digits - C_FOLD_DIGITS) <= DIGITS_SLACK:
+        fail(b"a folded series at its bound")
+    return digits >= C_FOLD_DIGITS
+
+
 cdef int new_group(plan_t *P, site_t *s, bint rows, size_t far, size_t nfar, q_t shape) except -1 nogil:
     """A group whose first site is s, as Group.__init__ makes it."""
     cdef group_t *g
@@ -2543,7 +2622,7 @@ cdef int new_group(plan_t *P, site_t *s, bint rows, size_t far, size_t nfar, q_t
     elif rows:
         g.weight_class = 0
     elif lifted:
-        g.weight_class = 4
+        g.weight_class = 5 if folds(P, s) else 4
     elif s.kind == UNIVERSAL:
         g.weight_class = 1
     else:

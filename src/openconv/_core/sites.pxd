@@ -24,7 +24,7 @@ ctypedef struct group_t:
     uint8_t *key  # the rows key of a group with rows, else the weights key
     size_t key_length
     int kind  # 0 universal, 1 outside, 2 boundary, 3 later
-    int weight_class  # 0 table in n, 1 universal, 2 per site, 3 mixed, 4 per site, Euler-Maclaurin
+    int weight_class  # 0 table in n, 1 universal, 2 per site, 3 mixed, 4 per site, Euler-Maclaurin, 5 folded
     int far
     far_t *far_factors  # the far points over the gap, for tables.sizes
     double p  # the sum of the held exponents, as Group.p

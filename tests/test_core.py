@@ -1606,6 +1606,25 @@ def test_the_core_classes_pairs_beyond_the_range_as_python(name):
 
 
 @pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+@pytest.mark.parametrize("name", ["lorentzian", "lorentzian-tight", "gauss+pair", "gauss+end-host", "two-pairs"])
+@pytest.mark.parametrize("n", [24, 60])
+def test_the_core_classes_pairs_within_the_range_as_python(name, n):
+    kernel, forms = case(name)
+    args = (kernel, U(h=1 / 64, n=n, start=0.5 / 64))
+    python = Sites(*args, order=6, **forms)
+    python.rule()
+    sites = core.CoreSites(*args, order=6, **forms)
+    sites.rule()
+    assert sites.classes() == python.classes()
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+def test_a_pair_at_the_fold_gap_leaves_the_core():
+    with pytest.raises(Fallback, match="at its bound"):
+        core.CoreSites(K.lorentzian(np.sqrt(108) / 64), U(h=1 / 64, n=24, start=0.5 / 64), order=6).rule()
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
 @pytest.mark.parametrize("name", [*NOT_AFFINE, *COMPLEX_KERNELS])
 def test_the_core_dense_matrix_of_points_not_affine_in_y_is_the_python_one(name):
     sites, rule = curved_points(name)
