@@ -244,6 +244,11 @@ INNER_PAIRS = {
         {},
     ),
     "pair-log": (lambda: oc.Kernel(oc.Term(1.0, oc.power(-1, at=lambda y: y + 0.2j, logs=1))), {}),
+    "cut-host": (
+        lambda: oc.Kernel(oc.Term(1.0, oc.power(1, at=lambda y: y), oc.power(-1, at=lambda y: y + 0.2j))),
+        {},
+    ),
+    "4+inpair": (lambda: K.exponential(1.0), {"data": oc.Form(oc.power(-2, at=0.3 + 0.02j))}),
 }
 MULTI_KERNELS = {
     **{name: MULTI[name] for name in ("4", "14-2", "18-1", "19-1", "value", "three", "mixed")},
@@ -962,7 +967,7 @@ SLOW_OUTER = [
 ]
 INNER_PLANS = [
     (name, order, 0.5, theta, 24)
-    for name in ("lorentzian", "gauss+pair", "gauss+pair-log", "gauss+end-host", "two-pairs")
+    for name in ("lorentzian", "gauss+pair", "gauss+pair-log", "gauss+end-host", "two-pairs", "cut-host", "4+inpair")
     for order, theta in ((2, 0.0), (6, 0.5))
 ]
 SLOW_INNER = [
@@ -1606,7 +1611,10 @@ def test_the_core_classes_pairs_beyond_the_range_as_python(name):
 
 
 @pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
-@pytest.mark.parametrize("name", ["lorentzian", "lorentzian-tight", "gauss+pair", "gauss+end-host", "two-pairs"])
+@pytest.mark.parametrize(
+    "name",
+    ["lorentzian", "lorentzian-tight", "gauss+pair", "gauss+end-host", "two-pairs", "cut-host", "4+inpair"],
+)
 @pytest.mark.parametrize("n", [24, 60])
 def test_the_core_classes_pairs_within_the_range_as_python(name, n):
     kernel, forms = case(name)
