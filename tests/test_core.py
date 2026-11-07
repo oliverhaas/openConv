@@ -228,6 +228,23 @@ OUTER_PAIRS = {
         {},
     ),
 }
+INNER_PAIRS = {
+    "lorentzian": (lambda: K.lorentzian(0.3), {}),
+    "lorentzian-tight": (lambda: K.lorentzian(0.01), {}),
+    "ri+pair": (K.running_integral, {"data": oc.Form(oc.power(-1, at=0.5 + 0.01j))}),
+    "gauss+pair": (lambda: K.gaussian(0.5), {"data": oc.Form(oc.power(-2, at=0.3 + 0.02j))}),
+    "gauss+pair-log": (lambda: K.gaussian(0.5), {"data": oc.Form(oc.power(-1, at=0.6 + 0.03j, logs=1))}),
+    "gauss+end-host": (lambda: K.gaussian(0.5), {"data": oc.Form(oc.power(-1, at=0.7 / 64 + 0.01j))}),
+    "two-pairs": (
+        lambda: K.gaussian(0.5),
+        {"data": oc.Form(oc.power(-2, at=0.3 + 0.02j), oc.power(-1, at=0.3 + 0.05j))},
+    ),
+    "kink+pair": (
+        lambda: oc.Kernel(oc.Term(1.0, oc.power(-0.5, at=lambda y: y), oc.power(-1, at=lambda y: y + 0.2j))),
+        {},
+    ),
+    "pair-log": (lambda: oc.Kernel(oc.Term(1.0, oc.power(-1, at=lambda y: y + 0.2j, logs=1))), {}),
+}
 MULTI_KERNELS = {
     **{name: MULTI[name] for name in ("4", "14-2", "18-1", "19-1", "value", "three", "mixed")},
     "pinned": lambda: oc.Kernel(oc.Term(1.0, oc.power(1, at=294 / 64)), oc.Term(lambda _y, r: np.cos(r))),
@@ -369,7 +386,7 @@ FAST_FAMILIES = [
 
 
 def case(name):
-    with_forms = {**DATA, **MULTI_DATA, **RESULT, **FAMILIES, **MULTI_FAMILIES, **OUTER_PAIRS}
+    with_forms = {**DATA, **MULTI_DATA, **RESULT, **FAMILIES, **MULTI_FAMILIES, **OUTER_PAIRS, **INNER_PAIRS}
     if name in with_forms:
         kernel, options = with_forms[name]
         return kernel(), options
@@ -943,6 +960,18 @@ SLOW_OUTER = [
     for theta in (0.0, 0.5)
     if (name, theta) != ("6+beyond", 0.0)
 ]
+INNER_PLANS = [
+    (name, order, 0.5, theta, 24)
+    for name in ("lorentzian", "gauss+pair", "gauss+pair-log", "gauss+end-host", "two-pairs")
+    for order, theta in ((2, 0.0), (6, 0.5))
+]
+SLOW_INNER = [
+    pytest.param(name, order, 0.5, theta, n, marks=pytest.mark.slow)
+    for name in INNER_PAIRS
+    for order, theta in ((2, 0.0), (6, 0.5))
+    for n in (24, 60)
+    if (name, order, 0.5, theta, n) not in INNER_PLANS
+] + [pytest.param("12+pair", 6, 0.5, theta, 60, marks=pytest.mark.slow) for theta in (0.0, 0.5)]
 SIGNS = ((0, 0.0, "even"), (0, 0.5, "odd"), (0.5, 0.0, "odd"), (0.5, 0.5, "even"))
 EXPECTED_FALLBACKS: dict[str, str] = {
     **{f"6+log-k6-s{start}-t{theta}-n24": "mixed weights past the guard" for start, theta in ((0, 0.0), (0.5, 0.5))},
@@ -1174,7 +1203,9 @@ def agree(core_rule, python):
     + SLOW_FAMILIES
     + ORDER_ZERO
     + OUTER_PLANS
-    + SLOW_OUTER,
+    + SLOW_OUTER
+    + INNER_PLANS
+    + SLOW_INNER,
 )
 def test_the_core_plans_agree_with_the_python_plans(name, order, start, theta, n):
     kernel, forms = case(name)
@@ -1497,11 +1528,7 @@ def test_a_point_complex_off_the_outputs_plans_in_the_core(monkeypatch, grid, ba
 
 
 OUTER_SITES = [
-    (name, order, theta, n)
-    for name in OUTER_PAIRS
-    for order, theta in ((2, 0.0), (6, 0.0), (6, 0.5))
-    for n in (24, 60)
-    if not (name == "12+pair" and n == 60)
+    (name, order, theta, n) for name in OUTER_PAIRS for order, theta in ((2, 0.0), (6, 0.0), (6, 0.5)) for n in (24, 60)
 ]
 
 
@@ -1511,20 +1538,47 @@ def test_the_core_finds_the_sites_of_pairs_beyond_the_range(name, order, theta, 
     same_sites(python_sites(name, order, 0.5, theta, n))
 
 
+INNER_SITES = [
+    (name, order, theta, n) for name in INNER_PAIRS for order, theta in ((2, 0.0), (6, 0.0), (6, 0.5)) for n in (24, 60)
+] + [("12+pair", order, theta, 60) for order, theta in ((2, 0.0), (6, 0.0), (6, 0.5))]
+
+
 @pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
-@pytest.mark.parametrize("name", ["2", "pair-log"])
-@pytest.mark.parametrize("order", [0, 6])
-def test_a_pair_within_the_range_leaves_the_core(name, order):
-    kernel = {"2": lambda: K.lorentzian(0.3), "pair-log": COMPLEX_KERNELS["pair-log"]}[name]()
-    why = "a far point" if order == 0 else "a complex point"
-    with pytest.raises(Fallback, match=why):
-        core.CoreSites(kernel, U(h=1 / 64, n=24, start=0.5 / 64), order=order).rule()
+@pytest.mark.parametrize(("name", "order", "theta", "n"), INNER_SITES)
+def test_the_core_finds_the_sites_of_pairs_within_the_range(name, order, theta, n):
+    same_sites(python_sites(name, order, 0.5, theta, n))
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+@pytest.mark.parametrize("name", ["lorentzian", "pair-log"])
+def test_a_pair_within_the_range_at_order_0_leaves_the_core(name):
+    kernel, _ = case(name)
+    with pytest.raises(Fallback, match="a far point"):
+        core.CoreSites(kernel, U(h=1 / 64, n=24, start=0.5 / 64), order=0).rule()
 
 
 @pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
 @pytest.mark.parametrize("backend", ["dense", "fmm"])
 @pytest.mark.parametrize("name", ["1+below", "1+above-log", "user-beyond"])
 def test_a_plan_with_a_pair_beyond_the_range_plans_in_the_core(monkeypatch, name, backend):
+    kernel, forms = case(name)
+    grid = U(h=1 / 64, n=60, start=0.5 / 64)
+    options: dict[str, Any] = {"order": 6, "backend": backend, **forms}
+    with monkeypatch.context() as m:
+        m.setattr(core, "reason", lambda *_, **__: "forced")
+        python = oc.Conv(kernel, grid, **options)
+    conv = oc.Conv(kernel, grid, **options)
+    assert planner(conv) == "planner: core"
+    same_matrix(conv._corrections, python._corrections)  # noqa: SLF001
+    f = np.exp(-(grid.r**2))[:, None] * np.array([1, 1j, 2])
+    want = python.execute(f)
+    np.testing.assert_allclose(conv.execute(f), want, rtol=0, atol=1e-13 * np.abs(want).max())
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+@pytest.mark.parametrize("backend", ["dense", "fmm"])
+@pytest.mark.parametrize("name", ["lorentzian", "gauss+pair-log"])
+def test_a_plan_with_a_pair_within_the_range_plans_in_the_core(monkeypatch, name, backend):
     kernel, forms = case(name)
     grid = U(h=1 / 64, n=60, start=0.5 / 64)
     options: dict[str, Any] = {"order": 6, "backend": backend, **forms}
