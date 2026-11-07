@@ -128,9 +128,9 @@
   0d44c57.
 - Python 3.14 on NumPy, SciPy, mpmath and platformdirs, with the local problems of the planner compiled with Cython,
   and the exact numbers of the compiled core past int64 in GMP and MPFR. Wheels for Python 3.14 and the free-threaded
-  3.14t on Linux x86_64 and macOS arm64, which bundle GMP and MPFR, and an sdist that builds with GCC or Clang and the
-  GMP and MPFR headers and carries the tests, the examples and the documentation pages. The wheels ship the type hints
-  of the package for type checkers (`py.typed`).
+  3.14t on Linux x86_64 and macOS 15 or later on arm64, which bundle GMP and MPFR, and an sdist that builds with GCC
+  or Clang and the GMP and MPFR headers and carries the tests, the examples and the documentation pages. The wheels
+  ship the type hints of the package for type checkers (`py.typed`).
 - pytest with pytest-xdist (tests marked `slow` are skipped by default; `-n 4` runs on 4 cores), ruff, ty and pre-
   commit; GitHub Actions CI on Linux and macOS, with the free-threaded build on Linux, a workflow started by hand for
   the slow tests, and workflows that tag a release, build the wheels with cibuildwheel, publish them to PyPI and deploy
