@@ -1115,6 +1115,9 @@ FAST_MAPPED = (
     ("atomic", "two-pairs", 0.0),
     ("sinh", "gauss+pair-conj", 0.5),
     ("log", "value+r", 0.5),
+    ("log", "6+r+fam", 0.5),
+    ("log", "mode-2", 0.5),
+    ("atomic", "12", 0.5),
 )
 MAPPED_PLANS = [
     pytest.param(*params, marks=[pytest.mark.slow] * (params not in FAST_MAPPED))
