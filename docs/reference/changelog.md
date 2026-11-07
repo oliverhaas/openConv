@@ -100,6 +100,9 @@
   `power(-1, at=1j)` on a grid that `Mapped` builds of `np.tan`, took it too, and `summary()` named "a far point".
   They now run in the compiled core: a later plan takes 41 to 86 ms at n = 2000 instead of 2.2 to 2.3 s. A first plan
   of such data computes weights for every output and takes an hour or more at n = 2000. No action is needed.
+- Plans with `parity="even"` or `parity="odd"` on Log, Atomic and `Mapped` grids took the Python planner, and
+  `summary()` named "a folded kernel". They now run in the compiled core: a later plan at n = 2000 takes 21 to 30 ms
+  instead of 0.64 to 0.92 s, and at n = 10^4 43 to 158 ms instead of 2.4 to 3.8 s. No action is needed.
 
 ### Kernels
 

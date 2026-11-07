@@ -167,7 +167,7 @@ where the compiled core found the sites and built $C$, which it does for kernels
 that are not affine in $y$, complex points within reach of the grid, real points beyond it, difference kernels, kernels
 of several terms, kernels with a value, principal values, jumps, log factors, data and result forms, extra families of
 a data form, points off the lattice, output shifts such as 1/1024 or 0.7071, exact numbers past int64, kinks that a
-range end carries, plans of order 0 and parity on Uniform grids among them, else `planner: Python` and the reason the
+range end carries, plans of order 0 and parity on every grid among them, else `planner: Python` and the reason the
 core left the plan.
 
 ## Memory and threads
