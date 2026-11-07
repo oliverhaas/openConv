@@ -76,10 +76,11 @@
   instead of 3.3 to 7.4 s. `execute` takes 3 to 16 times less. No action is needed.
 - Plans on Log, Sinh, Atomic and `Mapped` grids with a complex point within reach of the grid, such as data
   `power(-2, at=0.3 + 0.003j)` on `Log(r0=1e-4, h=0.006, n=2000)`, took the Python planner, and `summary()` named "a
-  complex point". They now run in the compiled core: a later plan at n = 2000 takes 78 to 81 ms instead of 0.85 to
-  1.2 s, and at n = 10^4 0.50 to 0.62 s instead of 4.7 to 4.9 s. `execute` takes 1.3 to 11 times less. Kernel pairs
-  such as `lorentzian(a)` on these grids still take the Python planner from a few thousand outputs, where `summary()`
-  names "a number past int64". No action is needed.
+  complex point". They now run in the compiled core: a later plan at n = 2000 takes 41 to 45 ms instead of 0.54 to 0.61
+  s, and at n = 10^4 0.24 to 0.34 s instead of 2.6 to 2.8 s. `execute` takes about as long as before. Kernel pairs such
+  as `lorentzian(a)` on these grids mostly still take the Python planner: on Sinh grids from about 100 outputs, or from
+  a few thousand where the grid starts at t = 0, `summary()` names "a number past int64", and on Log grids or for a pair
+  far from the axis, such as `lorentzian(0.3)`, "a far point". No action is needed.
 
 ### Kernels
 
