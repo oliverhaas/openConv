@@ -497,6 +497,7 @@ def test_exponential_meets_a_data_point_at_the_output(kappa):
     assert np.max(np.abs(got - exact)) < 1e-6 * np.max(np.abs(exact))
 
 
+@pytest.mark.slow
 def test_finite_hilbert_of_the_semicircle_is_y():
     """(1/pi) PV int sqrt(1 - r^2) / (y - r) dr over (-1, 1) is y, and y - sqrt(y^2 - 1) at the output past 1."""
     grid = oc.grids.Uniform(h=1 / 32, n=65, start=-1.0)

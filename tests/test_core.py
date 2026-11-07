@@ -307,6 +307,17 @@ MULTI_FAMILIES = {
     ),
 }
 LOG_POINTS = ("9", "20", "logged", "two-below", "log-out")
+
+
+def thin(rows):
+    """Keeps every seventh row in the default run and marks the others slow. Seven is coprime to the loops of the
+    lists, so the rows kept still see every order, start, theta and size."""
+    return [
+        row if i % 7 == 0 else pytest.param(*row.values, id=row.id, marks=[*row.marks, pytest.mark.slow])
+        for i, row in enumerate(rows)
+    ]
+
+
 FAST_DIFFERENCE = {
     "1": (1, 6, 19),
     "5": (1, 6, 19),
@@ -427,15 +438,8 @@ def groups_of(sites):
 @pytest.mark.filterwarnings("ignore:the accuracy tests of")
 @pytest.mark.parametrize(
     ("name", "order", "start", "theta", "n"),
-    FAST
-    + FAST_MULTI
-    + FAST_LATER
-    + FAST_SINGULAR
-    + FAST_LOGS
-    + FAST_DATA
-    + FAST_MULTI_DATA
-    + FAST_RESULT
-    + FAST_FAMILIES,
+    thin(FAST + FAST_MULTI + FAST_LATER + FAST_SINGULAR + FAST_LOGS + FAST_DATA + FAST_MULTI_DATA + FAST_RESULT)
+    + thin(FAST_FAMILIES),
 )
 def test_the_core_finds_the_sites_of_the_python_planner(name, order, start, theta, n):
     sites = python_sites(name, order, start, theta, n)
@@ -592,7 +596,14 @@ def test_a_joined_site_takes_the_data_points_it_leaves_in_u(name):
 
 
 @pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
-@pytest.mark.parametrize(("name", "start", "theta"), [("mode-2", 0, 0.0), ("meet/c", 0.5, 0.5), ("7-0.7/c", 0, 0.0)])
+@pytest.mark.parametrize(
+    ("name", "start", "theta"),
+    [
+        ("mode-2", 0, 0.0),
+        pytest.param("meet/c", 0.5, 0.5, marks=pytest.mark.slow),
+        pytest.param("7-0.7/c", 0, 0.0, marks=pytest.mark.slow),
+    ],
+)
 def test_a_limit_row_plans_in_the_core(name, start, theta):
     kernel, options = case(name)
     args = (kernel, U(h=1 / 64, n=60, start=start / 64))
@@ -1062,7 +1073,7 @@ MAPPED_SITES = [
 
 
 @pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
-@pytest.mark.parametrize(("grid", "name", "order", "theta"), MAPPED_SITES)
+@pytest.mark.parametrize(("grid", "name", "order", "theta"), thin(MAPPED_SITES))
 def test_the_core_finds_the_sites_on_mapped_grids(grid, name, order, theta):
     sites = mapped_sites(grid, name, order, theta)
     if sites is None:
@@ -1230,10 +1241,9 @@ def agree(core_rule, python):
 @pytest.mark.filterwarnings("ignore:the accuracy tests of")
 @pytest.mark.parametrize(
     ("name", "order", "start", "theta", "n"),
-    FAST
-    + FAST_MULTI
+    thin(FAST + FAST_MULTI)
     + LATER_PLANS
-    + FAST_SINGULAR
+    + thin(FAST_SINGULAR)
     + LOG_PLANS
     + SLOW
     + SLOW_MULTI
@@ -1248,7 +1258,7 @@ def agree(core_rule, python):
     + SLOW_RESULT
     + FAMILY_PLANS
     + SLOW_FAMILIES
-    + ORDER_ZERO
+    + thin(ORDER_ZERO)
     + OUTER_PLANS
     + SLOW_OUTER
     + INNER_PLANS
@@ -2028,8 +2038,16 @@ def test_the_core_kernel_of_several_terms_agrees_with_numpy(name):
     assert np.all(np.abs(got[ok] - want[ok]) <= 1e-12 * size[ok])
 
 
+SEVERAL_TERMS = [
+    *MULTI,
+    *SINGULAR,
+    *(name for name in LOG_POINTS if name != "log-out"),
+    pytest.param("log-out", marks=pytest.mark.slow),
+]
+
+
 @pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
-@pytest.mark.parametrize("name", [*MULTI, *SINGULAR, *LOG_POINTS])
+@pytest.mark.parametrize("name", SEVERAL_TERMS)
 def test_the_core_dense_matrix_of_several_terms_agrees_with_the_python_one(name):
     sites, rule = python_points(name)
     got, want = core.CoreDense(describe(sites), rule.points).matrix, Dense(rule.points).matrix
@@ -2038,7 +2056,7 @@ def test_the_core_dense_matrix_of_several_terms_agrees_with_the_python_one(name)
 
 
 @pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
-@pytest.mark.parametrize("name", [*MULTI, *SINGULAR, *LOG_POINTS])
+@pytest.mark.parametrize("name", SEVERAL_TERMS)
 @pytest.mark.parametrize(("n", "start"), [(8, 0.5), (300, 0), (300, 0.5)])
 def test_the_core_fmm_takes_the_pairs_of_a_kernel_of_several_terms(name, n, start):
     sites, rule = python_points(name, n, start)
@@ -2050,7 +2068,7 @@ def test_the_core_fmm_takes_the_pairs_of_a_kernel_of_several_terms(name, n, star
 
 
 @pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
-@pytest.mark.parametrize("name", [*MULTI, *SINGULAR, *LOG_POINTS])
+@pytest.mark.parametrize("name", SEVERAL_TERMS)
 @pytest.mark.parametrize(("n", "start"), [(8, 0.5), (21, 0), (300, 0), (300, 0.5)])
 def test_the_core_fmm_meets_criterion_4_on_a_kernel_of_several_terms(name, n, start):
     sites, rule = python_points(name, n, start)

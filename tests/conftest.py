@@ -1,3 +1,5 @@
+import os
+
 import pytest
 
 from openconv.weights import cache, stored, tables
@@ -5,10 +7,14 @@ from openconv.weights import cache, stored, tables
 
 @pytest.fixture(autouse=True, scope="session")
 def _cache_dir(tmp_path_factory):
-    """Every test session starts with an empty cache folder of its own, while the shipped moments still come from the
-    package."""
+    """Every test run starts with an empty cache folder that its xdist workers share, or takes $OPENCONV_TEST_CACHE,
+    which later runs keep warm; the shipped moments still come from the package."""
+    run = tmp_path_factory.getbasetemp()
+    folder = (
+        os.environ.get("OPENCONV_TEST_CACHE") or (run.parent if "PYTEST_XDIST_WORKER" in os.environ else run) / "cache"
+    )
     with pytest.MonkeyPatch.context() as mp:
-        mp.setenv("OPENCONV_CACHE_DIR", str(tmp_path_factory.mktemp("cache")))
+        mp.setenv("OPENCONV_CACHE_DIR", str(folder))
         yield
 
 

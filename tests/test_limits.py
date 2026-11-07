@@ -95,6 +95,7 @@ def test_inner_limit_is_the_scaled_integral_times_the_data(grid, shift):
     assert got[i] == pytest.approx(3 * beta, rel=1e-14)
 
 
+@pytest.mark.slow
 def test_limit_at_the_last_output_takes_the_integral_below_it():
     """At y = 2, the grid end, the range of the scaled integral is the half line below 0: B(1/4, 1/4) + B(1/2, 1/4)."""
     f = 1 + GRID.r + GRID.r**2

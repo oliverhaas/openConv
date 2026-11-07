@@ -66,6 +66,10 @@ uv run pre-commit install  # ruff and the other hooks on commit, ty on push
 uv run mkdocs serve        # the documentation at http://127.0.0.1:8000
 ```
 
+The workers of a test run share one empty cache folder for the moments and weights that the package does not ship. With
+`OPENCONV_TEST_CACHE` set to a folder, a run keeps them there and later runs read them, which takes minutes off a run.
+After a change to the moments or the weights, start from an empty folder.
+
 The design is in the [core design
 spec](https://github.com/oliverhaas/openConv/blob/master/docs/superpowers/specs/2026-09-28-openconv-core-design.md). The
 2020 code is in the git history at [commit 0d44c57](https://github.com/oliverhaas/openConv/tree/0d44c57).
