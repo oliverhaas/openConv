@@ -115,7 +115,8 @@ class Conv:
             sites = _sites(kernel, line, theta, options, data=data, images=images, why=str(err))
             self._build(sites, line, options["backend"], eps, clock)
         messages += sites.messages
-        if isinstance(kernel, Bound) and isinstance(self._backend, fmm.FMM):  # leaves are near up to two leaves away
+        # leaves are near up to two leaves away
+        if isinstance(kernel, Bound) and isinstance(self._backend, fmm.FMM | core.CoreFMM):
             messages += diagnostics.sampled(kernel, 2 * (self._backend.tree.size or 1))
         clock.lap("T")
         self._n, self.y = grid.n, sites.y
@@ -313,7 +314,7 @@ def _sites(  # noqa: PLR0913
     }
     sites: Sites | None = None
     if why is None:
-        why = core.reason(kernel, options)
+        why = core.reason(options)
     if why is None:
         try:
             sites = core.CoreSites(kernel, line.grid, **arguments)

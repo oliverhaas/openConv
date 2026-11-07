@@ -8,6 +8,7 @@ from typing import Any
 
 import numpy as np
 import pytest
+import test_sampled as ts
 from scipy import sparse
 from test_fmm import MACHINE, TINY, Reference, data
 
@@ -61,7 +62,7 @@ def OWN():  # noqa: N802
 @pytest.mark.parametrize(
     ("kernel", "grid", "options", "expected"),
     [
-        (lambda: K.Sampled(np.full(2 * GRID.n - 1, 1.0)), GRID, {}, "planner: Python (a sampled kernel)"),
+        (lambda: K.gaussian(0.5), GRID, {"backend": "fft"}, "planner: Python (backend fft)"),
     ],
 )
 def test_summary_says_why_the_python_planner_took_a_plan(kernel, grid, options, expected):
@@ -72,6 +73,35 @@ def test_summary_says_why_the_python_planner_took_a_plan(kernel, grid, options, 
 def test_a_fitted_kernel_plans_in_the_core():
     conv = oc.Conv(K.Fitted(lambda x: np.exp(-((x / 0.5) ** 2)), difference=True), GRID, order=6)
     assert planner(conv) == "planner: core"
+
+
+SAMPLED_GRID = U(h=0.05, n=61)
+SAMPLED_LOG = oc.grids.Log(r0=ts.TOP * np.exp(-4), h=1 / 16, n=65)
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+@pytest.mark.parametrize("backend", ["dense", "fmm"])
+@pytest.mark.parametrize(
+    ("make", "grid", "theta"),
+    [
+        (ts.gaussian, SAMPLED_GRID, 0.0),
+        (ts.causal_exponential, SAMPLED_GRID, 0.5),
+        (ts.hilbert, SAMPLED_GRID, 0.5),
+        (ts.abel, SAMPLED_LOG, 0.0),
+    ],
+    ids=["gaussian", "causal", "hilbert", "abel"],
+)
+def test_a_sampled_kernel_plans_in_the_core(monkeypatch, make, grid, theta, backend):
+    options = {"order": 6, "output_shift": theta, "backend": backend}
+    with monkeypatch.context() as m:
+        m.setattr(core, "reason", lambda *_, **__: "forced")
+        python = oc.Conv(make(grid, theta), grid, **options)
+    conv = oc.Conv(make(grid, theta), grid, **options)
+    assert planner(conv) == "planner: core"
+    same_matrix(conv._corrections, python._corrections)  # noqa: SLF001
+    f = np.exp(-grid.r) * np.cos(grid.r)
+    want = python.execute(f)
+    np.testing.assert_allclose(conv.execute(f), want, rtol=0, atol=1e-13 * np.abs(want).max())
 
 
 @pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")

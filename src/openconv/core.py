@@ -11,7 +11,6 @@ from openconv._core.assemble import assemble
 from openconv._core.kernel import describe
 from openconv._core.sites import analyse
 from openconv.backends.dense import Dense
-from openconv.kernels.sampled import Bound, Sampled
 from openconv.trapezoid import Sites
 from openconv.weights import stored
 
@@ -21,18 +20,16 @@ if TYPE_CHECKING:
     from openconv._core.kernel import Kern
     from openconv.backends import Points
     from openconv.backends.fmm import Own
-    from openconv.kernels.terms import Kernel
 
 CANDIDATES = 2**20  # pairs of output and node at a time in CoreSites.kept_pair
 CORE_DENSE_LIMIT = 400  # "auto" takes the core's dense backend up to 400 sources, where it builds and runs faster
 
 
-def reason(kernel: Kernel, options: dict[str, Any]) -> str | None:
+def reason(options: dict[str, Any]) -> str | None:
     """Why the core leaves a plan to the Python planner, the text that summary() shows, or None where it takes it."""
     rows = (
         (lambda: stored.PURE, "OPENCONV_PURE=1"),
         (lambda: options["backend"] == "fft", "backend fft"),
-        (lambda: isinstance(kernel, Sampled | Bound), "a sampled kernel"),
     )
     return next((why for applies, why in rows if applies()), None)
 
