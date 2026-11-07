@@ -249,6 +249,7 @@ ctypedef struct plan_t:
     double h, t0, eps
     bint affine  # r is affine in t: a Uniform grid
     q_t shift
+    q_t start  # the range start in steps: 0, or -1/2 on a folded half grid
     q_t reach  # real reach exactly, d == 0 where no distance passes it
     const double *y
     const uint8_t *limit  # by output: 1 where T's row is 0 and C holds the limit row
@@ -885,7 +886,8 @@ cdef int output(plan_t *P, Py_ssize_t i) except -1 nogil:
         P.fam[c] = f
         P.nfam += 1
     P.nleft = 0
-    add_left(P, 0)
+    if P.start.d == 1:
+        add_left(P, P.start.n)
     add_left(P, P.n - 1)
     for loc in range(P.nloc):
         x = P.pos[loc]
@@ -960,7 +962,7 @@ cdef bint vanishes(plan_t *P, Py_ssize_t i, q_t lo, q_t hi) except -1 with gil:
 
 cdef inline void term_range(plan_t *P, int t, q_t x_y, q_t *lo, q_t *hi) noexcept nogil:
     """Sites.span: the range of term t at y."""
-    lo[0], hi[0] = q_of(0, 1), q_of(P.n - 1, 1)
+    lo[0], hi[0] = P.start, q_of(P.n - 1, 1)
     if P.term_support[t] == ABOVE and q_cmp(x_y, lo[0]) > 0:
         lo[0] = x_y
     elif P.term_support[t] == BELOW and q_cmp(x_y, hi[0]) < 0:
@@ -1117,8 +1119,8 @@ cdef bint sorts_before(plan_t *P, place_t a, place_t b) noexcept nogil:
     cdef bint ga = isguard(P, a.x), gb = isguard(P, b.x), ea, eb
     if ga != gb:
         return ga
-    ea = ga and a.x.d == 1 and (a.x.n == 0 or a.x.n == P.n - 1)
-    eb = gb and b.x.d == 1 and (b.x.n == 0 or b.x.n == P.n - 1)
+    ea = ga and (q_eq(a.x, P.start) or (a.x.d == 1 and a.x.n == P.n - 1))
+    eb = gb and (q_eq(b.x, P.start) or (b.x.d == 1 and b.x.n == P.n - 1))
     if ea != eb:
         return eb
     if a.rank != b.rank:
@@ -3388,7 +3390,6 @@ def analyse(sites):
     kernel = sites.kernel
     rows = (
         (bool(sites.own), "the kernel's families"),
-        (bool(sites.ends[0]) or sites.images is not None, "a folded kernel"),
         (sites.split_reach is not None, "a split kernel"),
         (sites.order > C_ORDERS, "an order past LEAVE"),
     )
@@ -3459,6 +3460,7 @@ def analyse(sites):
         P.h, P.t0, P.eps = sites.grid.h, sites.grid.t0, sites.eps
         P.affine = sites.affine
         ratio(sites.shift, &P.shift)
+        ratio(sites.ends[0], &P.start)
         P.reach = q_of_double(sites.real_reach)
         P.y, P.limit = &y[0], &limit[0]
         P.nloc, P.ndecl = len(located), len(declared)

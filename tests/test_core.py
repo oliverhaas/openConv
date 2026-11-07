@@ -4,7 +4,6 @@ import itertools
 import pickle
 import warnings
 from concurrent.futures import ThreadPoolExecutor
-from fractions import Fraction
 from typing import Any
 
 import numpy as np
@@ -62,12 +61,6 @@ def OWN():  # noqa: N802
 @pytest.mark.parametrize(
     ("kernel", "grid", "options", "expected"),
     [
-        (
-            lambda: K.gaussian(0.5),
-            oc.grids.Atomic(r0=0.01, h=0.05, n=40, t0=0.025),
-            {"parity": "even"},
-            "planner: Python (a folded kernel)",
-        ),
         (lambda: K.Sampled(np.full(2 * GRID.n - 1, 1.0)), GRID, {}, "planner: Python (a sampled kernel)"),
     ],
 )
@@ -1437,10 +1430,121 @@ def test_a_plan_with_parity_plans_in_the_core(monkeypatch, backend, start, sign,
         conv.execute(f[:-1])
 
 
+def BELOW():  # noqa: N802
+    return oc.Kernel(oc.Term(lambda y, r: np.exp(r - y)), support="r < y")
+
+
+def ABOVE():  # noqa: N802
+    return oc.Kernel(oc.Term(lambda y, r: np.exp(y - r)), support="r > y")
+
+
+FOLD_GRIDS = {
+    "atomic": oc.grids.Atomic(r0=1.0, h=1 / 16, n=33),
+    "atomic_half": oc.grids.Atomic(r0=1.0, h=1 / 16, n=33, t0=1 / 32),
+    "mapped_half": oc.grids.Mapped(np.sinh, np.cosh, np.arcsinh, h=1 / 16, n=41, t0=1 / 32),
+    "log": oc.grids.Log(r0=1e-3, h=1 / 8, n=73),
+}
+FOLD_CASES = {
+    "hilbert": (K.hilbert, 0.5, {}),
+    "lorentzian": (lambda: K.lorentzian(0.1), 0.0, {}),
+    "causal": (lambda: K.causal_exponential(1.0), 0.0, {}),
+    "gaussian": (lambda: K.gaussian(0.5), 0.0, {}),
+    "riemann_liouville": (lambda: K.riemann_liouville(0.5), 0.5, {}),
+    "gauss+r": (lambda: K.gaussian(0.5), 0.0, {"data": oc.Form(oc.power(1, at=0))}),
+    "below+fam": (BELOW, 0.0, {"data": oc.Form(extra=[oc.power(0.5, at=0.2)])}),
+    "above+fam": (ABOVE, 0.5, {"data": oc.Form(extra=[oc.power(-0.5, at=1.3)])}),
+}
+FOLD_SITES = [pytest.param(*params) for params in itertools.product(FOLD_GRIDS, FOLD_CASES, (1, -1), (2, 6))]
+
+
+def folded_sites(grid, name, sign, order):
+    make, theta, options = FOLD_CASES[name]
+    kernel, at = make(), FOLD_GRIDS[grid]
+    try:
+        return Sites(
+            parity.folded(kernel, sign),
+            at,
+            order=order,
+            theta=theta,
+            start=parity.start(at),
+            images=len(kernel.terms),
+            **options,
+        )
+    except ValueError:
+        return None
+
+
 @pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
-def test_a_folded_kernel_leaves_the_core():
-    with pytest.raises(Fallback, match="a folded kernel"):
-        core.CoreSites(parity.folded(K.hilbert(), 1), GRID, order=6, start=Fraction(-1, 2), images=1)
+@pytest.mark.filterwarnings("ignore:the accuracy tests of")
+@pytest.mark.parametrize(("grid", "name", "sign", "order"), thin(FOLD_SITES))
+def test_the_core_finds_the_sites_of_a_folded_kernel(grid, name, sign, order):
+    sites = folded_sites(grid, name, sign, order)
+    if sites is None:
+        pytest.skip("the Python planner rejects this plan")
+    same_sites(sites)
+    same_taus(sites)
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+@pytest.mark.filterwarnings("ignore:the accuracy tests of", r"ignore:\S+ needs steps")
+@pytest.mark.parametrize("backend", ["dense", "fmm"])
+@pytest.mark.parametrize(
+    ("grid", "name", "sign"),
+    [
+        ("atomic_half", "hilbert", "odd"),
+        ("atomic_half", "causal", "even"),
+        ("mapped_half", "lorentzian", "even"),
+        ("log", "gaussian", "odd"),
+        ("atomic", "gauss+r", "odd"),
+    ],
+)
+def test_a_folded_plan_plans_in_the_core(monkeypatch, backend, grid, name, sign):
+    make, theta, forms = FOLD_CASES[name]
+    at = FOLD_GRIDS[grid]
+    options: dict[str, Any] = {"order": 6, "output_shift": theta, "parity": sign, "backend": backend, **forms}
+    with monkeypatch.context() as m:
+        m.setattr(core, "reason", lambda *_, **__: "forced")
+        python = oc.Conv(make(), at, **options)
+    conv = oc.Conv(make(), at, **options)
+    assert planner(conv) == "planner: core"
+    same_matrix(conv._corrections, python._corrections)  # noqa: SLF001
+    f = np.exp(-(at.r**2)) * (at.r if sign == "odd" else 1)
+    want = python.execute(f)
+    np.testing.assert_allclose(conv.execute(f), want, rtol=0, atol=1e-13 * np.abs(want).max())
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+@pytest.mark.filterwarnings("ignore:the accuracy tests of", r"ignore:\S+ needs steps")
+@pytest.mark.parametrize(
+    ("grid", "kernel", "sign"),
+    [
+        ("atomic_half", K.thin_disc, "even"),
+        ("log", lambda: K.exponential(1.5), "odd"),
+        ("atomic_half", lambda: K.multipole(0), "odd"),
+    ],
+)
+def test_a_folded_plan_the_python_planner_rejects_raises_its_error(monkeypatch, grid, kernel, sign):
+    options: dict[str, Any] = {"order": 6, "parity": sign}
+    with monkeypatch.context() as m:
+        m.setattr(core, "reason", lambda *_, **__: "forced")
+        with pytest.raises(ValueError) as python:
+            oc.Conv(kernel(), FOLD_GRIDS[grid], **options)
+    with pytest.raises(ValueError) as found:
+        oc.Conv(kernel(), FOLD_GRIDS[grid], **options)
+    assert str(found.value) == str(python.value)
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+@pytest.mark.filterwarnings("ignore:the accuracy tests of")
+@pytest.mark.parametrize(("grid", "name"), [("atomic_half", "hilbert"), ("log", "lorentzian")])
+def test_the_core_fmm_takes_the_pairs_of_the_python_fmm_under_the_fold(grid, name):
+    sites = folded_sites(grid, name, 1, 6)
+    rule = sites.rule()
+    python, far, near = python_fmm_pairs(rule.points, FMM_EPS)
+    backend = core.CoreFMM(describe(sites), rule.points, FMM_EPS)
+    assert (backend.p, backend.tree.depth) == (python.p, python.tree.depth)
+    np.testing.assert_allclose(backend.rates, python.rates, rtol=1e-12, atol=1e-12 / python.tree.width)
+    assert core_fmm_pairs(backend) == (far, near)
 
 
 WRONG = {
