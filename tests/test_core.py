@@ -1168,6 +1168,21 @@ def test_a_complex_far_point_with_no_position_plans_in_the_core(monkeypatch, ker
     np.testing.assert_allclose(conv.execute(f), want, rtol=0, atol=1e-13 * np.abs(want).max())
 
 
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+@pytest.mark.filterwarnings("ignore:the accuracy tests of", r"ignore:\S+ needs steps")
+def test_a_called_complex_far_point_with_no_position_takes_the_python_planner(monkeypatch):
+    kernel = oc.Kernel(oc.Term(lambda _y, r: np.exp(-(r**2)), oc.power(-1, at=lambda y: 1j + 0 * y)))
+    grid = oc.grids.Mapped(np.tan, lambda t: 1 / np.cos(t) ** 2, np.arctan, h=1 / 16, n=24, t0=1 / 32)
+    with monkeypatch.context() as m:
+        m.setattr(core, "reason", lambda *_, **__: "forced")
+        python = oc.Conv(kernel, grid, order=6)
+    conv = oc.Conv(kernel, grid, order=6)
+    f = np.exp(-(grid.r**2))
+    want = python.execute(f)
+    np.testing.assert_allclose(conv.execute(f), want, rtol=0, atol=1e-13 * np.abs(want).max())
+    assert planner(conv) == "planner: Python (a far point)"
+
+
 FAST_MAPPED = (
     ("sinh", "12", 0.5),
     ("sinh", "9", 0.5),

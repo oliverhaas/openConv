@@ -675,7 +675,7 @@ cdef int positions(plan_t *P, Py_ssize_t i) except -1 nogil:
     cdef int loc, m
     cdef double x, v, tol, lift
     cdef q_t on, at
-    cdef bint seen
+    cdef bint seen, loose
     P.known[0] = q_add(q_of(P.first + i, 1), P.shift)
     good(P.known[0])
     P.nknown = 1
@@ -686,8 +686,9 @@ cdef int positions(plan_t *P, Py_ssize_t i) except -1 nogil:
         tol = P.window[loc * P.nout + i]
         v = x * P.lattice
         lift = fabs(P.tau_im[loc * P.nout + i]) / P.h
+        loose = P.pfar[loc] and not (P.called[loc] and P.sigma_im[loc * P.nout + i] != 0)
         if not isfinite(v) or not isfinite(lift):
-            if P.pfar[loc]:  # no position, and none that the others snap to
+            if loose:  # no position, and none that the others snap to
                 continue
             fail(b"a far point")
         if fabs(v) >= 4611686018427387904.0:
@@ -718,6 +719,8 @@ cdef int positions(plan_t *P, Py_ssize_t i) except -1 nogil:
         P.pos[loc] = at
         P.plift[loc] = lift
         P.pdist[loc] = P.pfar[loc] != 0 and lift != 0 and P.sigma_im[loc * P.nout + i] != 0
+        if P.pfar[loc] and not loose and not P.pdist[loc]:
+            fail(b"a far point")  # u takes a called far point at its real sigma
     return 0
 
 
