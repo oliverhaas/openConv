@@ -20,19 +20,30 @@ from openconv._core.keys cimport buf_bool, buf_dyadic, buf_free, buf_int, buf_ra
 from openconv._core.murmur cimport murmur3_128
 from openconv._core.ratio cimport (
     q_add,
+    q_arena_close,
+    q_arena_open,
+    q_arena_output,
+    q_capped,
     q_ceil,
     q_clear,
     q_cmp,
+    q_den_gt,
+    q_eq,
     q_floor,
+    q_inv,
     q_mul,
     q_neg,
     q_of,
     q_of_double,
+    q_of_text,
     q_overflowed,
+    q_str,
+    q_strlen,
     q_sub,
     q_t,
     q_tied,
     q_to_double,
+    q_valid,
 )
 from openconv._core.store cimport Store, record_free, record_t
 
@@ -45,6 +56,8 @@ from openconv.weights.tables import FIRST_ROW_GAP, FOLD_DIGITS, FOLD_GAP, FOLD_T
 MAX_CORE_SITES = 2**26  # sites of a plan: their numbers, outputs, nodes and points take 8 bytes each
 MAX_CORE_GROUPS = 2**20
 MAX_CORE_POINTS = 2**12  # located powers and declared factors: kernels declare a few
+MAX_CORE_RATIOS = 2**16  # exact numbers past int64 that one analyse or one output holds in GMP
+MAX_RATIO_BITS = 2**12  # the bits of the numerator or the denominator of each
 
 cdef size_t C_MAX_SITES = MAX_CORE_SITES
 cdef size_t C_MAX_GROUPS = MAX_CORE_GROUPS
@@ -374,7 +387,12 @@ cdef int no_memory() except -1 with gil:
 
 
 cdef int fail(const char *why) except -1 with gil:
-    if q_overflowed():  # a ratio past int64 is the cause: a check failed on its garbage
+    cdef int capped = q_capped(), past = q_overflowed()
+    if capped == 3:
+        raise MemoryError
+    if capped:  # a full arena is the cause: a check failed on the invalid value it gave
+        raise Fallback("a plan past MAX_CORE_RATIOS" if capped == 1 else "a plan past MAX_RATIO_BITS")
+    if past:  # a ratio left the core's numbers: a check failed on its garbage
         raise Fallback("a number past int64")
     raise Fallback(why.decode())
 
@@ -394,13 +412,18 @@ cdef int reserve(void **data, size_t *capacity, size_t need, size_t item) except
 
 
 cdef inline int good(q_t a) except -1 nogil:
-    if a.d == 0:
+    if not q_valid(a):
         fail(b"a number past int64")
     return 0
 
 
-cdef inline bint qeq(q_t a, q_t b) noexcept nogil:
-    return a.n == b.n and a.d == b.d
+cdef inline int buf_q(buf_t *b, q_t a) except -1 nogil:
+    """a in a key that no other module reads: two ints, and a big value's digits after two zeros."""
+    buf_int(b, a.n if a.d else 0)
+    buf_int(b, a.d)
+    if not a.d:
+        buf_ratio(b, a)
+    return 0
 
 
 cdef inline int qsign(q_t a) noexcept nogil:
@@ -416,7 +439,7 @@ cdef inline bint within(q_t x, q_t lo, q_t hi) noexcept nogil:
 
 
 cdef inline int sides(q_t x, q_t lo, q_t hi) noexcept nogil:
-    return UP if qeq(x, lo) else DOWN if qeq(x, hi) else BOTH
+    return UP if q_eq(x, lo) else DOWN if q_eq(x, hi) else BOTH
 
 
 cdef inline int first_side(int on) noexcept nogil:
@@ -473,7 +496,7 @@ cdef inline int add_logs(int *logs, int more) except -1 nogil:
 cdef inline bint converges(q_t alpha, bint odd, int on) noexcept nogil:
     """check_convergent: an exponent above -1, or -1 odd on both sides."""
     cdef q_t minus = q_of(-1, 1)
-    return q_cmp(alpha, minus) > 0 or (qeq(alpha, minus) and odd and on == BOTH)
+    return q_cmp(alpha, minus) > 0 or (q_eq(alpha, minus) and odd and on == BOTH)
 
 
 cdef inline bint spoils(place_t q, int64_t lo, int64_t hi) noexcept nogil:
@@ -504,7 +527,7 @@ cdef inline bint inside(span_t s, q_t v) noexcept nogil:
 
 
 cdef inline bint isguard(plan_t *P, q_t x) noexcept nogil:
-    return (P.guard_lo and qeq(x, P.lo)) or (P.guard_hi and qeq(x, P.hi))
+    return (P.guard_lo and q_eq(x, P.lo)) or (P.guard_hi and q_eq(x, P.hi))
 
 
 cdef inline void far_side(plan_t *P, q_t x, int64_t *a, int64_t *b) noexcept nogil:
@@ -676,11 +699,11 @@ cdef int positions(plan_t *P, Py_ssize_t i) except -1 nogil:
                     break
             if not seen:  # Fraction(x), which the core holds where it fits int64
                 at = q_of_double(x)
-                if at.d == 0:
+                if not q_valid(at):
                     fail(b"a point off the lattice")
         seen = False
         for m in range(P.nknown):
-            if qeq(P.known[m], at):
+            if q_eq(P.known[m], at):
                 seen = True
                 break
         if not seen:
@@ -708,7 +731,7 @@ cdef void add_left(plan_t *P, int64_t j) noexcept nogil:
 cdef bint pinned(plan_t *P, q_t s, q_t q) noexcept nogil:
     cdef size_t m
     for m in range(P.npinned):
-        if qeq(P.pinned[2 * m], s) and qeq(P.pinned[2 * m + 1], q):
+        if q_eq(P.pinned[2 * m], s) and q_eq(P.pinned[2 * m + 1], q):
             return True
     return False
 
@@ -732,7 +755,7 @@ cdef int pin_conflicts(plan_t *P) except -1 nogil:
         if not P.keeps[a].kept:
             continue
         for b in range(P.nkeeps):
-            if not P.keeps[b].kept and qeq(P.keeps[a].s, P.keeps[b].s) and qeq(P.keeps[a].q, P.keeps[b].q):
+            if not P.keeps[b].kept and q_eq(P.keeps[a].s, P.keeps[b].s) and q_eq(P.keeps[a].q, P.keeps[b].q):
                 count += pin(P, P.keeps[a].s, P.keeps[a].q)
                 break
     return count
@@ -757,7 +780,7 @@ cdef int grouped(plan_t *P, int t) except -1 nogil:
             if (lift != 0) != (part == 1):
                 continue
             for g in range(start, P.ngroups + 1):
-                if g == P.ngroups or (qeq(P.pl[g].x, x) and P.pl[g].lift == lift):
+                if g == P.ngroups or (q_eq(P.pl[g].x, x) and P.pl[g].lift == lift):
                     break
             if g == P.ngroups:
                 P.pl[g] = place_t(x, q_of(0, 1), False, 0, KERNEL, P.decl_loc[d], q_of(0, 1), False, 0, False,
@@ -798,7 +821,7 @@ cdef int grouped(plan_t *P, int t) except -1 nogil:
 cdef bint is_kink(plan_t *P, q_t x) noexcept nogil:
     cdef int m
     for m in range(P.nkinks):
-        if qeq(P.kinks[m], x):
+        if q_eq(P.kinks[m], x):
             return True
     return False
 
@@ -902,9 +925,21 @@ cdef int terms(plan_t *P, Py_ssize_t i, size_t mark) except -1 nogil:
     return 0
 
 
+cdef object q_fraction(q_t a):
+    """a as a Fraction, through its str where it is big."""
+    cdef bytes text
+    if a.d:
+        return Fraction(a.n, a.d)
+    text = PyBytes_FromStringAndSize(NULL, q_strlen(a))
+    text = text[:q_str(a, text)]
+    if not text:
+        fail(b"a number past int64")
+    return Fraction(text.decode())
+
+
 cdef bint vanishes(plan_t *P, Py_ssize_t i, q_t lo, q_t hi) except -1 with gil:
     """Sites.vanishes, in Python: whether the coefficient is zero on the range at output i."""
-    return bool((<object>P.sites).vanishes(i, P.t, (Fraction(lo.n, lo.d), Fraction(hi.n, hi.d))))
+    return bool((<object>P.sites).vanishes(i, P.t, (q_fraction(lo), q_fraction(hi))))
 
 
 cdef inline void term_range(plan_t *P, int t, q_t x_y, q_t *lo, q_t *hi) noexcept nogil:
@@ -938,10 +973,10 @@ cdef int host(plan_t *P, q_t lo, q_t hi) except -1 nogil:
             fail(b"a complex point")
         h = -1
         for m in range(P.nreal):
-            if qeq(P.pl[m].x, j):
+            if q_eq(P.pl[m].x, j):
                 h = m
         for m in range(P.ngroups, P.ngroups + P.nhosts):
-            if qeq(P.pl[m].x, j):
+            if q_eq(P.pl[m].x, j):
                 h = m
         if h < 0:
             h = P.ngroups + P.nhosts
@@ -969,7 +1004,7 @@ cdef int term(plan_t *P, Py_ssize_t i) except -1 nogil:
         else:
             x, alpha, odd = P.fam[g - P.nreal].at, zero, False
             for m in range(P.nreal):
-                if qeq(P.pl[m].x, x):
+                if q_eq(P.pl[m].x, x):
                     alpha, odd = P.pl[m].alpha, P.pl[m].odd
             alpha = q_tied(q_add(alpha, P.fam[g - P.nreal].alpha))
             good(alpha)
@@ -982,21 +1017,21 @@ cdef int term(plan_t *P, Py_ssize_t i) except -1 nogil:
         j = q_of(P.left[m], 1)
         place = P.r.voids[P.left[m]] != 0  # a blocked node, or the node of a family, whose absorber takes its weight
         for g in range(P.nreal):
-            if qeq(P.pl[g].x, j):
+            if q_eq(P.pl[g].x, j):
                 place = True
         for g in range(P.ngroups, P.ngroups + P.nhosts):
-            if qeq(P.pl[g].x, j):
+            if q_eq(P.pl[g].x, j):
                 place = True
         for g in range(P.nfam if P.k else 0):  # order 0 has no absorbers
-            if qeq(P.fam[g].at, j):
+            if q_eq(P.fam[g].at, j):
                 place = True
-        if place or q_cmp(j, lo) < 0 or q_cmp(j, hi) > 0 or (P.k and (qeq(j, lo) or qeq(j, hi))):
+        if place or q_cmp(j, lo) < 0 or q_cmp(j, hi) > 0 or (P.k and (q_eq(j, lo) or q_eq(j, hi))):
             continue
         reserve(<void **>&P.r.plain, &P.r.cplain, 4 * (P.r.nplain + 1), sizeof(double))
         P.r.plain[4 * P.r.nplain] = i
         P.r.plain[4 * P.r.nplain + 1] = P.left[m]
         P.r.plain[4 * P.r.nplain + 2] = P.t
-        P.r.plain[4 * P.r.nplain + 3] = 0.5 if qeq(j, lo) or qeq(j, hi) else 1.0
+        P.r.plain[4 * P.r.nplain + 3] = 0.5 if q_eq(j, lo) or q_eq(j, hi) else 1.0
         P.r.nplain += 1
     P.lo, P.hi = lo, hi
     return correct(P, i) if P.k else 0
@@ -1018,7 +1053,7 @@ cdef int correct(plan_t *P, Py_ssize_t i) except -1 nogil:
     for e in range(2):
         seen = False
         for g in range(P.npl):
-            if (g < P.nreal or g >= P.ngroups) and qeq(P.pl[g].x, ends[e]):
+            if (g < P.nreal or g >= P.ngroups) and q_eq(P.pl[g].x, ends[e]):
                 seen = True
         if not seen:
             P.pl[P.npl] = place_t(ends[e], q_of(0, 1), False, 0, END, -1, q_of(0, 1), False, 0, False, q_of(0, 1), 0.0,
@@ -1082,7 +1117,7 @@ cdef bint left_by_end(plan_t *P, place_t end, place_t q) noexcept nogil:
         and q_cmp(q.alpha, q_of(1, 2)) <= 0
         and q.logs <= 2
     )
-    return leavable and P.reach.d != 0 and q_cmp(qabs(q_sub(q.x, end.x)), P.reach) >= 0
+    return leavable and q_valid(P.reach) and q_cmp(qabs(q_sub(q.x, end.x)), P.reach) >= 0
 
 
 cdef int kept(plan_t *P) except -1 nogil:
@@ -1303,7 +1338,7 @@ cdef int merge(plan_t *P, size_t count, size_t *start) except -1 nogil:
     for j in range(count):
         f = P.fsrc[j]
         for g in range(ngrp + 1):
-            if g == ngrp or (qeq(P.fgrp[g].at, f.at) and P.fgrp[g].lift == f.lift):
+            if g == ngrp or (q_eq(P.fgrp[g].at, f.at) and P.fgrp[g].lift == f.lift):
                 break
         if g == ngrp:
             P.fgrp[ngrp] = f
@@ -1317,7 +1352,7 @@ cdef int merge(plan_t *P, size_t count, size_t *start) except -1 nogil:
         f = P.fgrp[j]
         g = j
         while g > 0 and (
-            q_cmp(P.fgrp[g - 1].at, f.at) > 0 or (qeq(P.fgrp[g - 1].at, f.at) and P.fgrp[g - 1].lift > f.lift)
+            q_cmp(P.fgrp[g - 1].at, f.at) > 0 or (q_eq(P.fgrp[g - 1].at, f.at) and P.fgrp[g - 1].lift > f.lift)
         ):
             P.fgrp[g] = P.fgrp[g - 1]
             g -= 1
@@ -1414,7 +1449,7 @@ cdef inline held_t held_of(plan_t *P, place_t q, fac_t f, Py_ssize_t i) noexcept
         q.dodd,
         q.dlogs,
         q.rank,
-        qeq(f.alpha, q.dalpha) and f.odd == q.dodd and f.logs == q.dlogs,
+        q_eq(f.alpha, q.dalpha) and f.odd == q.dodd and f.logs == q.dlogs,
         q.lift,
         P.tau_im[q.loc * P.nout + i] if q.loc >= 0 else 0.0,
     )
@@ -1542,7 +1577,7 @@ cdef int build(plan_t *P, Py_ssize_t i, int p, int on, int nearl, int nheld, int
         if a.factor.at.n == 0:
             fail(b"a plan the Python planner rejects")
         for m in range(e + 1, nearl):
-            if qeq(P.earls[s.earlier + m].factor.at, a.factor.at):
+            if q_eq(P.earls[s.earlier + m].factor.at, a.factor.at):
                 fail(b"a plan the Python planner rejects")
         if (a.on == UP and a.factor.at.n > 0) or (a.on == DOWN and a.factor.at.n < 0):
             fail(b"a plan the Python planner rejects")
@@ -1699,7 +1734,7 @@ cdef int layout(plan_t *P, Py_ssize_t i) except -1 nogil:
             if not spoils(q, base + P.nodes[0], base + P.nodes[P.nnodes - 1]):
                 continue
             for s in range(P.spoil_mark, P.nspoiled):
-                if qeq(P.spoiled[2 * s], place.x) and qeq(P.spoiled[2 * s + 1], q.x):
+                if q_eq(P.spoiled[2 * s], place.x) and q_eq(P.spoiled[2 * s + 1], q.x):
                     break
             else:
                 reserve(<void **>&P.spoiled, &P.cspoiled, 2 * P.nspoiled + 2, sizeof(q_t))
@@ -1758,7 +1793,7 @@ cdef bint taken_elsewhere(plan_t *P, size_t first, size_t n, q_t x) noexcept nog
         if o == n:
             continue
         for e in range(P.found[o].nearlier):
-            if qeq(P.pl[P.earls[P.found[o].earlier + e].place].x, x):
+            if q_eq(P.pl[P.earls[P.found[o].earlier + e].place].x, x):
                 return True
     return False
 
@@ -1783,7 +1818,7 @@ cdef bint holds_all(plan_t *P, earl_t *e, site_t *s) noexcept nogil:
             if m == s.noutside:
                 return False
             g = P.facs[s.outside + m]
-            if qeq(f.alpha, g.alpha) and qeq(f.at, g.at) and f.odd == g.odd and f.logs == g.logs and f.lift == g.lift:
+            if q_eq(f.alpha, g.alpha) and q_eq(f.at, g.at) and f.odd == g.odd and f.logs == g.logs and f.lift == g.lift:
                 break
     return True
 
@@ -1821,7 +1856,7 @@ cdef int carry(plan_t *P, size_t first) except -1 nogil:
                 if ftrivial(a.factor) or a.key >= 0:
                     continue
                 for m in range(first, P.nfound + 1):
-                    if m == P.nfound or qeq(P.pl[P.found[m].place].x, P.pl[a.place].x):
+                    if m == P.nfound or q_eq(P.pl[P.found[m].place].x, P.pl[a.place].x):
                         break
                 if m == P.nfound or gone[m - first]:
                     continue
@@ -1907,7 +1942,7 @@ cdef int conditions(plan_t *P, q_t theta, int count, int extra) except -1 nogil:
             g = f
             g.logs = c
             for e in range(nsingle):
-                if qeq(P.fgrp[e].alpha, g.alpha) and qeq(P.fgrp[e].at, g.at) and P.fgrp[e].logs == c:
+                if q_eq(P.fgrp[e].alpha, g.alpha) and q_eq(P.fgrp[e].at, g.at) and P.fgrp[e].logs == c:
                     break
             else:
                 P.fgrp[nsingle] = g
@@ -1917,7 +1952,7 @@ cdef int conditions(plan_t *P, q_t theta, int count, int extra) except -1 nogil:
         cancel = g.logs == 0 and polynomial(g.alpha, g.at, low, high)
         for e in range(nsingle):
             f = P.fgrp[e]
-            if qeq(f.at, g.at) and f.logs == g.logs and q_cmp(f.alpha, g.alpha) < 0:
+            if q_eq(f.at, g.at) and f.logs == g.logs and q_cmp(f.alpha, g.alpha) < 0:
                 cancel = cancel or polynomial(q_sub(g.alpha, f.alpha), g.at, low, high)
         if not cancel:
             out += max(0, q_ceil(q_sub(q_of(P.k, 1), g.alpha)))
@@ -2029,7 +2064,7 @@ cdef fac_t factor_at(plan_t *P, size_t start, size_t count, q_t at) noexcept nog
     """The factor of P.facs[start:start + count] at a point, trivial where none lies there."""
     cdef size_t j
     for j in range(count):
-        if qeq(P.facs[start + j].at, at):
+        if q_eq(P.facs[start + j].at, at):
             return P.facs[start + j]
     return fac_t(q_of(0, 1), at, False, 0, 0.0)
 
@@ -2077,7 +2112,7 @@ cdef int stations(plan_t *P) except -1 nogil:
         elif q_cmp(P.fam[m].at, P.hi) >= 0:
             past += 1
     for m in range(behind, P.nfam - past):
-        if m == behind or not qeq(P.fam[m].at, P.fam[m - 1].at):
+        if m == behind or not q_eq(P.fam[m].at, P.fam[m - 1].at):
             P.sx[count], P.sa[count], P.sb[count] = P.fam[m].at, at, 0
             count += 1
         P.sord[at] = m
@@ -2127,7 +2162,7 @@ cdef int absorber(plan_t *P, Py_ssize_t i, size_t first, size_t usual, int j) ex
         if q_cmp(P.lo, at) < 0 and q_cmp(at, P.hi) < 0:
             continue
         for c in range(upto):
-            if qeq(P.fam[P.sord[c]].at, at):
+            if q_eq(P.fam[P.sord[c]].at, at):
                 break
         else:
             far_side(P, at, &P.avoid_a, &P.avoid_b)
@@ -2204,13 +2239,13 @@ cdef int absorber(plan_t *P, Py_ssize_t i, size_t first, size_t usual, int j) ex
             fail(b"a plan the Python planner rejects")
         for k in range(n + 1, nearlier):
             b = &P.earls[s.earlier + k]
-            if qeq(b.factor.at, a.factor.at) and (b.on != a.on or not (ftrivial(a.factor) or ftrivial(b.factor))):
+            if q_eq(b.factor.at, a.factor.at) and (b.on != a.on or not (ftrivial(a.factor) or ftrivial(b.factor))):
                 fail(b"a plan the Python planner rejects")
         if (a.on == UP and a.factor.at.n > 0) or (a.on == DOWN and a.factor.at.n < 0):
             fail(b"a plan the Python planner rejects")
         cut_at(&r, a.factor.at, a.on)
         d = q_sub(theta, a.factor.at)
-        if not qeq(q_sub(d, q_of(q_floor(d), 1)), P.found[first + n].theta):
+        if not q_eq(q_sub(d, q_of(q_floor(d), 1)), P.found[first + n].theta):
             fail(b"a plan the Python planner rejects")
     for n in range(nearlier):
         if not inside(r, P.earls[s.earlier + n].factor.at):
@@ -2248,7 +2283,7 @@ cdef int absorber(plan_t *P, Py_ssize_t i, size_t first, size_t usual, int j) ex
             q.dodd,
             q.dlogs,
             q.rank,
-            qeq(q.alpha, q.dalpha) and q.odd == q.dodd and q.logs == q.dlogs,
+            q_eq(q.alpha, q.dalpha) and q.odd == q.dodd and q.logs == q.dlogs,
             q.lift,
             P.tau_im[q.loc * P.nout + i] if q.loc >= 0 else 0.0,
         )
@@ -2300,14 +2335,14 @@ cdef bint same_station(plan_t *P, site_t *a, site_t *b) noexcept nogil:
     """The key of Sites.merge: the same place, families, settled families and extra rows."""
     cdef size_t j
     cdef fac_t f, g
-    if not qeq(P.helds[a.held].x, P.helds[b.held].x):
+    if not q_eq(P.helds[a.held].x, P.helds[b.held].x):
         return False
     if a.nfams != b.nfams or a.nsettled != b.nsettled or a.extra != b.extra:
         return False
     for j in range(a.nfams + a.nsettled):
         f = P.facs[(a.fams + j) if j < a.nfams else (a.settled + j - a.nfams)]
         g = P.facs[(b.fams + j) if j < b.nfams else (b.settled + j - b.nfams)]
-        if not qeq(f.alpha, g.alpha) or not qeq(f.at, g.at) or f.odd != g.odd or f.logs != g.logs:
+        if not q_eq(f.alpha, g.alpha) or not q_eq(f.at, g.at) or f.odd != g.odd or f.logs != g.logs:
             return False
     return True
 
@@ -2325,9 +2360,9 @@ cdef bint agrees(plan_t *P, site_t *a, site_t *b) except -1 nogil:
             return False
     for j in range(a.nheld):
         x, y = &P.helds[a.held + j], &P.helds[b.held + j]
-        if not qeq(x.x, y.x) or not qeq(x.alpha, y.alpha) or x.odd != y.odd or x.logs != y.logs or x.lift != y.lift:
+        if not q_eq(x.x, y.x) or not q_eq(x.alpha, y.alpha) or x.odd != y.odd or x.logs != y.logs or x.lift != y.lift:
             return False
-        if not qeq(x.dalpha, y.dalpha) or x.dodd != y.dodd or x.dlogs != y.dlogs or x.rank != y.rank:
+        if not q_eq(x.dalpha, y.dalpha) or x.dodd != y.dodd or x.dlogs != y.dlogs or x.rank != y.rank:
             return False
     write_canon(P, a, &P.canon)
     write_canon(P, b, &P.other)
@@ -2453,7 +2488,7 @@ cdef int write_far(buf_t *b, const fac_t *far, size_t count, q_t shape) except -
     buf_tuple(b, count)
     for j in range(count):
         f = far[j]
-        f.at = q_mul(f.at, q_of(shape.d, shape.n))
+        f.at = q_mul(f.at, q_inv(shape))
         good(f.at)
         write_factor(b, f)
     return 0
@@ -2546,7 +2581,7 @@ cdef int list_records(plan_t *P, site_t *s, group_t *g, size_t far, size_t nfar,
             buf_ratio(&P.record, s.theta)
             write_sides(&P.record, s.on)
             write_far(&P.record, P.fsrc, kept, near)
-            near = q_mul(near, q_of(shape.d, shape.n))
+            near = q_mul(near, q_inv(shape))
             good(near)
             g.record_ratio[r], g.record_sets[r] = q_to_double(near), 1
         else:  # a near reduced problem: a grid end with an empty product, or a universal one
@@ -2678,7 +2713,7 @@ cdef int new_group(plan_t *P, site_t *s, bint rows, size_t far, size_t nfar, q_t
     else:
         g.weight_class = 0
         for j in range(s.nproduct):
-            if P.facs[s.product + j].at.d > C_DENOMINATOR:
+            if q_den_gt(P.facs[s.product + j].at, C_DENOMINATOR):
                 g.weight_class = 2
     if rows:
         g.far = nfar
@@ -2687,8 +2722,8 @@ cdef int new_group(plan_t *P, site_t *s, bint rows, size_t far, size_t nfar, q_t
             no_memory()
         for j in range(nfar):
             g.far_factors[j] = far_t(
-                P.facs[far + j].alpha,
-                q_mul(P.facs[far + j].at, q_of(shape.d, shape.n)),
+                q_to_double(P.facs[far + j].alpha),
+                q_to_double(q_mul(P.facs[far + j].at, q_inv(shape))),
                 P.facs[far + j].odd,
                 P.facs[far + j].logs,
             )
@@ -2735,7 +2770,7 @@ cdef int new_group(plan_t *P, site_t *s, bint rows, size_t far, size_t nfar, q_t
     for m in range(g.nlogged):
         g.top[m] = lg[m].logs
         if rows and lg[m].at.n != 0:
-            at = qabs(q_mul(lg[m].at, q_of(shape.d, shape.n)))
+            at = qabs(q_mul(lg[m].at, q_inv(shape)))
             good(at)
             g.shift[m] = q_to_double(at)
     list_records(P, s, g, far, nfar, shape)
@@ -2831,7 +2866,7 @@ cdef int logged_taus(plan_t *P, site_t *s, double *out, double *im) except -1 no
     for c in range(count):
         x = q_add(P.helds[s.held].x, lg[c].at)
         for j in range(s.nheld):
-            if qeq(P.helds[s.held + j].x, x) and P.helds[s.held + j].lift == lg[c].lift:
+            if q_eq(P.helds[s.held + j].x, x) and P.helds[s.held + j].lift == lg[c].lift:
                 out[c] = P.helds[s.held + j].tau
                 if im != NULL:
                     im[c] = P.helds[s.held + j].tau_im
@@ -2922,8 +2957,7 @@ cdef int keep(plan_t *P, Py_ssize_t i) except -1 nogil:
         buf_int(&P.ident, count)
         for j in range(s.nheld):
             if P.helds[s.held + j].alpha.n != 0:
-                buf_int(&P.ident, P.helds[s.held + j].alpha.n)
-                buf_int(&P.ident, P.helds[s.held + j].alpha.d)
+                buf_q(&P.ident, P.helds[s.held + j].alpha)
                 buf_bool(&P.ident, P.helds[s.held + j].lift != 0)
         logged(P, s, lg, &nlg)
         buf_int(&P.ident, nlg)
@@ -3088,6 +3122,7 @@ cdef int run(plan_t *P) except -1 nogil:
     cdef Py_ssize_t i
     q_clear()
     for i in range(P.nout):
+        q_arena_output()  # the big values of the last output are gone: only the prelude's stay
         output(P, i)
         if q_overflowed():
             fail(b"a number past int64")
@@ -3184,15 +3219,50 @@ cdef class Analysis:
 
 
 cdef int ratio(object x, q_t *out) except -1:
-    """A Fraction as q_t; Fallback past int64."""
+    """A Fraction as q_t: big past int64, in the arena of the analyse."""
     if not (-(2**63) < x.numerator < 2**63 and 0 < x.denominator < 2**63):
-        raise Fallback("a number past int64")
+        out[0] = q_of_text(f"{x.numerator:x}/{x.denominator:x}".encode())
+        good(out[0])
+        return 0
     out[0] = q_of(x.numerator, x.denominator)
     return 0
 
 
+def ratio_ops(texts, stale=False):
+    """The operations of the core on two numbers given as "n/d" in base 16, as strs of Fractions: for the tests."""
+    cdef void *previous = NULL
+    cdef q_t a, b, s
+    cdef int64_t whole
+    if q_arena_open(MAX_CORE_RATIOS, MAX_RATIO_BITS, &previous):
+        raise MemoryError
+    try:
+        q_clear()
+        a, b = q_of_text(texts[0].encode()), q_of_text(texts[1].encode())
+        good(a)
+        good(b)
+        if stale:  # a sum of one output, read in the next
+            q_arena_output()
+            s = q_add(a, b)
+            q_arena_output()
+            q_cmp(s, a)
+            return ["flag"] if q_overflowed() else []
+        out = [str(q_fraction(x)) for x in (q_add(a, b), q_sub(a, b), q_mul(a, b))]
+        out.append(str(q_cmp(a, b)))
+        whole = q_floor(a)
+        out.append("past int64" if q_overflowed() else str(whole))
+        whole = q_ceil(a)
+        out.append("past int64" if q_overflowed() else str(whole))
+        out.append(repr(q_to_double(a)))
+        out += [str(q_fraction(x)) for x in (q_tied(a), q_inv(a))]
+        out += [str(bool(q_eq(a, b))), str(q_fraction(q_neg(a)))]
+        return out
+    finally:
+        q_arena_close(previous)
+
+
 def analyse(sites):
     """The sites of every output of a plan of the slice in their groups, from the prelude of a Sites (design 6.3)."""
+    cdef void *previous = NULL
     cdef plan_t P
     cdef Analysis out = Analysis()
     cdef double[:, ::1] sigma, tau, window
@@ -3242,6 +3312,8 @@ def analyse(sites):
     sampled = np.ascontiguousarray(np.real(sites.sampled), float)
     supports = [kernel.support_of(term) for term in kernel.terms]
     memset(&P, 0, sizeof(plan_t))
+    if q_arena_open(MAX_CORE_RATIOS, MAX_RATIO_BITS, &previous):
+        raise MemoryError
     try:
         P.sites, P.store, P.r = <PyObject *>sites, <PyObject *>store, &out.r
         P.n, P.k, P.lattice = n, sites.order, sites.lattice
@@ -3342,8 +3414,8 @@ def analyse(sites):
         for d in range(P.ndecl):
             power = declared[d][0]
             alpha = q_of_double(float(power.alpha))
-            if alpha.d == 0:
-                raise Fallback("a number past int64")
+            if not q_valid(alpha):
+                fail(b"a number past int64")
             P.decl_loc[d], P.decl_alpha[d], P.decl_odd[d] = index[power], alpha, bool(power.odd)
             P.decl_logs[d], P.decl_kern[d] = power.logs, declared[d][1]
         for m, power in enumerate(sites.mixing):  # Sites.mixing, of the data alone
@@ -3354,4 +3426,5 @@ def analyse(sites):
             run(&P)
     finally:
         free_plan(&P)
+        q_arena_close(previous)
     return out

@@ -8,8 +8,8 @@ cdef enum:
 
 
 ctypedef struct far_t:
-    q_t alpha
-    q_t at  # over the gap
+    double alpha
+    double at  # over the gap
     bint odd
     int logs
 

@@ -16,6 +16,7 @@ import openconv as oc
 from openconv import core, parity
 from openconv._core import Fallback
 from openconv._core import assemble as assembly
+from openconv._core import sites as core_sites
 from openconv._core.kernel import describe
 from openconv._core.keys import encode
 from openconv._core.sites import analyse
@@ -734,17 +735,27 @@ def test_a_store_miss_of_a_log_kernel_hands_the_next_plan_to_the_core(tmp_path, 
     same_matrix(second._corrections, first._corrections)  # noqa: SLF001
 
 
-@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
-def test_the_core_leaves_an_exponent_past_int64_to_python():
-    kernel = oc.Kernel(oc.Term(1.0, oc.power(-0.5, at=lambda y: y), oc.power(1e-5, at=0)), support="r > y")
-    with pytest.raises(Fallback, match="int64"):
-        analyse(Sites(kernel, GRID, order=6))
+BIG_PLANS = {
+    "atomic-abel": lambda: (K.abel(), oc.grids.Atomic(r0=0.01, h=10 / 200, n=200, t0=0.1 * 10 / 200)),
+    "sinh-lorentzian": lambda: (K.lorentzian(0.01), oc.grids.Sinh(r0=1, h=8 / 100, n=100, t0=4 / 100)),
+    "pair-at-0": lambda: (
+        oc.Kernel(oc.Term(1.0, oc.power(-0.5, at=lambda y: y), oc.power(1e-5, at=0)), support="r > y"),
+        GRID,
+    ),
+    "off-lattice": lambda: (K.abel(), U(h=1 / 64, n=60, start=1e-4 / 64)),
+}
 
 
 @pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
-def test_the_core_leaves_a_point_off_the_lattice_to_python():
-    with pytest.raises(Fallback, match="off the lattice"):
-        analyse(Sites(K.abel(), U(h=1 / 64, n=60, start=1e-4 / 64), order=6))
+@pytest.mark.filterwarnings("ignore:the accuracy tests of")
+@pytest.mark.parametrize("name", BIG_PLANS)
+def test_plans_with_ratios_past_int64_plan_in_the_core(name):
+    kernel, grid = BIG_PLANS[name]()
+    same_sites(Sites(kernel, grid, order=6))
+    first = oc.Conv(kernel, grid, order=6)
+    second = oc.Conv(kernel, grid, order=6)
+    assert planner(second) == "planner: core"
+    same_matrix(second._corrections, first._corrections)  # noqa: SLF001
 
 
 @pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
@@ -773,17 +784,22 @@ def test_the_core_leaves_a_point_off_the_lattice_to_python():
         ),
     ],
 )
-def test_a_ratio_past_int64_within_an_output_stops_the_core(data, order, theta):
-    with pytest.raises(Fallback, match="a number past int64"):
-        analyse(Sites(K.running_integral(), U(h=1 / 64, n=60), order=order, theta=theta, data=data))
+def test_a_ratio_past_int64_within_an_output_plans_in_the_core(data, order, theta):
+    same_sites(Sites(K.running_integral(), U(h=1 / 64, n=60), order=order, theta=theta, data=data))
 
 
 @pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
-def test_a_plan_after_a_ratio_past_int64_plans_in_the_core():
-    data = oc.Form(oc.power(0.5, at=0.0123 / 64))
-    with pytest.raises(Fallback):
-        analyse(Sites(K.running_integral(), U(h=1 / 64, n=60), order=2, theta=0.5, data=data))
-    same_sites(Sites(K.abel(), GRID, order=6))
+def test_plans_in_threads_keep_their_own_arena():
+    data = oc.Form(extra=[oc.power(0.5, at=0.001 / 64)])
+    plans = [
+        lambda: Sites(K.running_integral(), U(h=1 / 64, n=60), order=6, theta=0.5, data=data),
+        lambda: Sites(K.abel(), GRID, order=6),
+    ]
+    with ThreadPoolExecutor(2) as pool:
+        for _ in range(2):
+            list(pool.map(lambda make: same_sites(make()), plans))
+    for make in plans:
+        same_sites(make())
 
 
 @pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
@@ -801,9 +817,12 @@ def test_an_output_shift_that_does_not_snap_plans_in_the_core(name, theta):
 
 
 @pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
-def test_an_output_shift_past_int64_at_later_outputs_leaves_the_core():
-    conv = oc.Conv(K.running_integral(), U(h=1 / 64, n=200), order=2, output_shift=0.123456789)
-    assert planner(conv) == "planner: Python (a number past int64)"
+def test_an_output_shift_past_int64_plans_in_the_core():
+    kernel, grid = K.running_integral(), U(h=1 / 64, n=200)
+    rule = Sites(kernel, grid, order=2, theta=0.123456789).rule()
+    conv = oc.Conv(kernel, grid, order=2, output_shift=0.123456789)
+    assert planner(conv) == "planner: core"
+    same_matrix(conv._corrections, rule.corrections)  # noqa: SLF001
 
 
 SLOW = [
@@ -1034,7 +1053,7 @@ MAPPED_FALLBACKS = {
     },
     **{("sinh", name): "a far point" for name in ("lorentzian", "kink+pair", "pair-log", "cut-host")},
 }
-BY_DESIGN = ("a number past int64", "mixed weights past the guard")
+BY_DESIGN = ("mixed weights past the guard",)
 
 
 def mapped_case(name):
@@ -1439,18 +1458,13 @@ def test_a_user_kernel_in_the_slice_plans_in_the_core():
 @pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
 @pytest.mark.filterwarnings("ignore:the accuracy tests of")
 @pytest.mark.parametrize(
-    ("kernel", "grid", "reason"),
-    [
-        (
-            lambda: oc.Kernel(oc.Term(1.0, oc.power(-0.5, at=lambda y: y), oc.power(1e-5, at=0)), support="r > y"),
-            GRID,
-            "a number past int64",
-        ),
-        (K.abel, U(h=1 / 64, n=60, start=1e-4 / 64), "a point off the lattice"),
-    ],
+    ("cap", "value"),
+    [("MAX_CORE_RATIOS", 0), ("MAX_RATIO_BITS", 32)],
 )
-def test_the_python_planner_takes_what_the_core_cannot_hold(kernel, grid, reason):
-    assert planner(oc.Conv(kernel(), grid, order=6)) == f"planner: Python ({reason})"
+def test_the_python_planner_takes_what_the_core_cannot_hold(monkeypatch, cap, value):
+    monkeypatch.setattr(core_sites, cap, value)
+    kernel, grid = BIG_PLANS["pair-at-0"]()
+    assert planner(oc.Conv(kernel, grid, order=6)) == f"planner: Python (a plan past {cap})"
 
 
 @pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")

@@ -3,7 +3,7 @@ from libc.stdint cimport int64_t, uint8_t, uint32_t, uint64_t
 from libc.stdlib cimport free, realloc
 from libc.string cimport memcpy
 
-from openconv._core.ratio cimport q_mark, q_t
+from openconv._core.ratio cimport q_mark, q_str, q_strlen, q_t
 
 
 ctypedef struct buf_t:
@@ -93,8 +93,16 @@ cdef inline int buf_ratio(buf_t *b, q_t value) except -1 nogil:
     """The str of the Fraction: "n" for an integer, else "n/d"."""
     cdef char text[48]
     cdef char *start = text + 48
-    if value.d == 0:
-        q_mark()
+    cdef size_t length
+    if value.d == 0:  # a big value: GMP writes its digits into the key
+        grow(b, 5 + q_strlen(value))
+        length = q_str(value, <char *>b.data + b.used + 5)
+        if length == 0:
+            q_mark()
+            return 0
+        b.data[b.used] = 0x02
+        put32(b.data + b.used + 1, <uint32_t>length)
+        b.used += 5 + length
         return 0
     if value.d != 1:
         start = digits(start, <uint64_t>value.d)

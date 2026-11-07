@@ -11,7 +11,6 @@ import numpy as np
 
 from openconv._core import Fallback
 from openconv._core.kernel cimport npow
-from openconv._core.ratio cimport q_to_double
 from openconv._core.sites cimport LOGGED, Analysis, group_t, result_t
 from openconv._core.store cimport Store, record_free, record_t
 
@@ -74,8 +73,8 @@ cdef int sizes(group_t *g, double gap, double *size) noexcept nogil:
     cdef double m = 1.0, ratio, factor
     cdef int f
     for f in range(g.far):
-        ratio = q_to_double(g.far_factors[f].at)
-        factor = pow(fabs(ratio * gap), q_to_double(g.far_factors[f].alpha))
+        ratio = g.far_factors[f].at
+        factor = pow(fabs(ratio * gap), g.far_factors[f].alpha)
         factor = factor * (-sign(ratio) if g.far_factors[f].odd else 1.0)
         m = m * factor
         if not normal(factor) or not normal(m):

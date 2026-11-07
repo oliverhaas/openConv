@@ -5,6 +5,8 @@ from openconv.trapezoid import Sites
 MAX_CORE_SITES: int
 MAX_CORE_GROUPS: int
 MAX_CORE_POINTS: int
+MAX_CORE_RATIOS: int
+MAX_RATIO_BITS: int
 
 class Analysis:
     @property
@@ -24,3 +26,4 @@ class Analysis:
     def void(self) -> np.ndarray: ...
 
 def analyse(sites: Sites) -> Analysis: ...
+def ratio_ops(texts: list[str], stale: bool = False) -> list[str]: ...
