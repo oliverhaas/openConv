@@ -24,6 +24,7 @@ from openconv.backends import fmm
 from openconv.backends.dense import Dense
 from openconv.kernels import builtin
 from openconv.kernels.terms import inside
+from openconv.trapezoid import EPS as PLAN_EPS
 from openconv.trapezoid import Sites
 from openconv.weights import mixed, stored, tables
 
@@ -1570,6 +1571,111 @@ def test_a_folded_plan_the_python_planner_rejects_raises_its_error(monkeypatch, 
     with pytest.raises(ValueError) as found:
         oc.Conv(kernel(), FOLD_GRIDS[grid], **options)
     assert str(found.value) == str(python.value)
+
+
+def infinite(point, placeholder=0.0, **kwargs):
+    """e^(-x^2 / 8) (1 + |x|^(-1/2)) at x = 0, or in rho = e^x at rho = 1, as test_sampled has it."""
+
+    def make(grid, theta):
+        z = ts.lattice(grid, -theta if point else theta)
+        with np.errstate(divide="ignore"):
+            values = np.exp(-(z**2) / 8) * (1 + np.abs(np.expm1(z) if point else z) ** -0.5)
+        values[~np.isfinite(values)] = placeholder
+        return ts.Sampled(values, form=oc.Form(extra=[oc.power(-0.5, at=point)]), **kwargs)
+
+    return make
+
+
+def log_family(grid, theta):
+    return ts.Sampled(ts.with_family(ts.lattice(grid, theta), 2), form=oc.Form(extra=[oc.power(2, at=0, logs=1)]))
+
+
+OWN_LOGGED = U(h=0.05, n=21)
+OWN_CASES: dict[str, tuple[Any, Any, Any]] = {
+    "ones": (
+        lambda g, _: ts.Sampled(np.ones(2 * g.n - 1), form=oc.Form(extra=[oc.power(0.5, at=0)])),
+        U(h=0.1, n=11),
+        None,
+    ),
+    "x log": (log_family, OWN_LOGGED, oc.Form(oc.power(0.5, at=0))),
+    "x log+fam": (log_family, OWN_LOGGED, oc.Form(extra=[oc.power(0.5, at=0.33)])),
+    "x log+void": (log_family, OWN_LOGGED, oc.Form(extra=[oc.power(-0.5, at=float(OWN_LOGGED.r[7]))])),
+    "x inf": (infinite(0), ts.WIDE, None),
+    "rho inf": (infinite(1, homogeneous=0), SAMPLED_LOG, None),
+}
+OWN_SITES = [pytest.param(*params) for params in itertools.product(OWN_CASES, (4, 6), (0.0, 0.5))]
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+@pytest.mark.parametrize(("name", "order", "theta"), OWN_SITES)
+def test_the_core_finds_the_sites_of_a_kernel_with_families(name, order, theta):
+    make, grid, data = OWN_CASES[name]
+    try:
+        kernel = make(grid, theta).bind(grid, theta, order=order, eps=PLAN_EPS, split=False)
+        sites = Sites(kernel, grid, order=order, theta=theta, data=data)
+    except ValueError:
+        pytest.skip("the Python planner rejects this plan")
+    assert sites.own
+    same_sites(sites)
+    same_taus(sites)
+
+
+def cannot_split(n, scale, families):
+    grid = U(h=0.05, n=n)
+    form = oc.Form(extra=[oc.power(a, at=0, logs=1) for a in families])
+    return ts.Sampled(ts.with_family(ts.lattice(grid, 0.5), scale), form=form), grid
+
+
+def limit_row():
+    kernel = ts.Sampled(np.ones(21), form=oc.Form(oc.power(-0.75, at=0), extra=[oc.power(0.5, at=0)]))
+    data, result = oc.Form(oc.power(-0.75, at=1.0)), oc.Form(oc.power(-0.5, at=1.0))
+    return kernel, U(h=0.2, n=11), {"order": 4, "data": data, "result": result}
+
+
+def own_plan(n, order, scale, families, power):
+    kernel, grid = cannot_split(n, scale, families)
+    data = oc.Form(oc.power(power, at=0)) if power else None
+    return kernel, grid, {"order": order, "output_shift": 0.5, "data": data}
+
+
+def infinite_plan(backend):
+    return infinite(1, 1e300, homogeneous=0)(ts.LOG, 0.0), ts.LOG, {"order": 6, "backend": backend}
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+@pytest.mark.parametrize(
+    ("make", "error"),
+    [
+        pytest.param(lambda: own_plan(61, 6, 2, [2], 0.5), None, id="data point"),
+        pytest.param(lambda: own_plan(61, 15, 0.5, [2], 0.0), None, id="order 15", marks=pytest.mark.slow),
+        pytest.param(lambda: own_plan(61, 6, 2, [2, 4, 6], 0.0), None, id="three members", marks=pytest.mark.slow),
+        pytest.param(lambda: own_plan(7, 4, 2, [2], 0.0), None, id="seven nodes"),
+        pytest.param(lambda: infinite_plan("dense"), None, id="rho inf-dense"),
+        pytest.param(lambda: infinite_plan("fmm"), None, id="rho inf-fmm"),
+        pytest.param(limit_row, NotImplementedError, id="limit row"),
+    ],
+)
+def test_a_sampled_kernel_with_families_plans_in_the_core_or_raises(monkeypatch, make, error):
+    kernel, grid, options = make()
+    if error is not None:
+        with monkeypatch.context() as m:
+            m.setattr(core, "reason", lambda *_, **__: "forced")
+            with pytest.raises(error) as python:
+                oc.Conv(kernel, grid, **options)
+        with pytest.raises(error) as found:
+            oc.Conv(kernel, grid, **options)
+        assert str(found.value) == str(python.value)
+        return
+    with monkeypatch.context() as m:
+        m.setattr(core, "reason", lambda *_, **__: "forced")
+        python = oc.Conv(kernel, grid, **options)
+    conv = oc.Conv(kernel, grid, **options)
+    assert planner(conv) == "planner: core"
+    same_matrix(conv._corrections, python._corrections)  # noqa: SLF001
+    f = ts.smooth(grid.r)
+    want = python.execute(f)
+    scale = np.abs(want).max() + abs(python._corrections) @ np.abs(f)  # noqa: SLF001
+    assert np.all(np.abs(conv.execute(f) - want) <= 1e-13 * scale)
 
 
 @pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")

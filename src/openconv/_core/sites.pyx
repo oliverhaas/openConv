@@ -367,6 +367,9 @@ ctypedef struct plan_t:
     q_t *mix_alpha
     int *mix_logs
     uint8_t *mix_unread  # alpha <= 0 or a log: the sample at its node is no smooth value
+    uint8_t *mix_own  # a family of the kernel (Sites.own), which blocks its node at its output only
+    int64_t *own_nodes  # the nodes that the kernel's families block at the output in planning
+    int nown
     const double *sampled
     fac_t *fam  # Sites.families at the output in planning, by position and then in the order of mixing
     int nfam
@@ -552,10 +555,21 @@ cdef inline bint has(const int *items, int count, int item) noexcept nogil:
     return False
 
 
-cdef inline bint bad_node(plan_t *P, int nbad, int64_t j) noexcept nogil:
-    """Whether a stencil keeps off node j: a void node, one of avoid while it holds, or one of P.bad[:nbad]."""
+cdef inline bint blocked(plan_t *P, int64_t j) noexcept nogil:
+    """Whether node j is in Sites.blocked: void, or left unread by a family of the kernel at the output in planning."""
     cdef int m
     if 0 <= j < P.n and P.r.voids[j]:
+        return True
+    for m in range(P.nown):
+        if P.own_nodes[m] == j:
+            return True
+    return False
+
+
+cdef inline bint bad_node(plan_t *P, int nbad, int64_t j) noexcept nogil:
+    """Whether a stencil keeps off node j: a blocked node, one of avoid while it holds, or one of P.bad[:nbad]."""
+    cdef int m
+    if blocked(P, j):
         return True
     if P.avoiding and (j >= P.avoid_a or j < P.avoid_b):
         return True
@@ -868,8 +882,8 @@ cdef int output(plan_t *P, Py_ssize_t i) except -1 nogil:
     cdef fac_t f
     positions(P, i)
     x_y = P.known[0]
-    P.nfam = 0
-    for m in range(P.nmix):  # Sites.unread and Sites.families: own is empty, so blocked is void
+    P.nfam, P.nown = 0, 0
+    for m in range(P.nmix):  # Sites.unread and Sites.families
         loc = P.mix_loc[m]
         if P.pfar[loc]:
             continue
@@ -877,7 +891,11 @@ cdef int output(plan_t *P, Py_ssize_t i) except -1 nogil:
         if P.plift[loc]:
             fail(b"a complex point")
         if x.d == 1 and 0 <= x.n < P.n and (P.mix_unread[m] or P.sigma[loc * P.nout + i] != P.sampled[x.n]):
-            P.r.voids[x.n] = 1
+            if not P.mix_own[m]:
+                P.r.voids[x.n] = 1
+            elif not blocked(P, x.n):
+                P.own_nodes[P.nown] = x.n
+                P.nown += 1
         f = fac_t(P.mix_alpha[m], x, False, P.mix_logs[m], 0.0)
         c = P.nfam
         while c > 0 and q_cmp(P.fam[c - 1].at, x) > 0:
@@ -1031,7 +1049,7 @@ cdef int term(plan_t *P, Py_ssize_t i) except -1 nogil:
     host(P, lo, hi)
     for m in range(P.nleft):
         j = q_of(P.left[m], 1)
-        place = P.r.voids[P.left[m]] != 0  # a blocked node, or the node of a family, whose absorber takes its weight
+        place = blocked(P, P.left[m])  # a blocked node, or the node of a family, whose absorber takes its weight
         for g in range(P.nreal):
             if q_eq(P.pl[g].x, j):
                 place = True
@@ -1268,11 +1286,11 @@ cdef int around(plan_t *P, place_t place, int nbad, int64_t *base, int size) exc
 cdef int stencil(plan_t *P, place_t place, int nbad, int64_t *base) except -1 nogil:
     """Sites.stencil: off the nodes of avoid where it can, and k + EXTRA nodes on a blocked node where they fit."""
     cdef int64_t node = q_ceil(place.x)
-    cdef bint blocked = place.x.d == 1 and 0 <= node < P.n and P.r.voids[node]
+    cdef bint on_blocked = place.x.d == 1 and blocked(P, node)
     cdef int t
     for t in range(0 if P.avoid_a < P.n or P.avoid_b > 0 else 1, 2):
         P.avoiding = t == 0
-        if blocked and around(P, place, nbad, base, min(P.k + C_EXTRA, C_COUNT - 1)) == 0:
+        if on_blocked and around(P, place, nbad, base, min(P.k + C_EXTRA, C_COUNT - 1)) == 0:
             break
         if around(P, place, nbad, base, P.k) == 0:
             break
@@ -3213,6 +3231,8 @@ cdef void free_plan(plan_t *P) noexcept nogil:
     free(P.mix_alpha)
     free(P.mix_logs)
     free(P.mix_unread)
+    free(P.mix_own)
+    free(P.own_nodes)
     free(P.fam)
     free(P.sx)
     free(P.sa)
@@ -3389,7 +3409,6 @@ def analyse(sites):
         raise Fallback("pure mode")
     kernel = sites.kernel
     rows = (
-        (bool(sites.own), "the kernel's families"),
         (sites.split_reach is not None, "a split kernel"),
         (sites.order > C_ORDERS, "an order past LEAVE"),
     )
@@ -3437,6 +3456,8 @@ def analyse(sites):
         P.mix_alpha = <q_t *>malloc(P.nmix * sizeof(q_t) + 1)
         P.mix_logs = <int *>malloc(P.nmix * sizeof(int) + 1)
         P.mix_unread = <uint8_t *>malloc(P.nmix + 1)
+        P.mix_own = <uint8_t *>malloc(P.nmix + 1)
+        P.own_nodes = <int64_t *>malloc((P.nmix + 1) * sizeof(int64_t))
         P.fam = <fac_t *>malloc((P.nmix + 1) * sizeof(fac_t))
         P.sx = <q_t *>malloc((P.nmix + 2) * sizeof(q_t))
         P.sa = <int *>malloc((P.nmix + 2) * sizeof(int))
@@ -3447,7 +3468,7 @@ def analyse(sites):
             raise MemoryError
         if P.mix_unread == NULL or P.fam == NULL or P.sx == NULL or P.sa == NULL or P.sb == NULL:
             raise MemoryError
-        if P.sord == NULL or P.wfam == NULL:
+        if P.sord == NULL or P.wfam == NULL or P.mix_own == NULL or P.own_nodes == NULL:
             raise MemoryError
         P.term_decl = <int *>malloc((P.nterms + 1) * sizeof(int))
         P.term_support = <int *>malloc(P.nterms * sizeof(int) + 1)
@@ -3529,10 +3550,11 @@ def analyse(sites):
                 fail(b"a number past int64")
             P.decl_loc[d], P.decl_alpha[d], P.decl_odd[d] = index[power], alpha, bool(power.odd)
             P.decl_logs[d], P.decl_kern[d] = power.logs, declared[d][1]
-        for m, power in enumerate(sites.mixing):  # Sites.mixing, of the data alone
+        for m, power in enumerate(sites.mixing):  # Sites.mixing: the data's extra families, then the kernel's
             ratio(family(power, Fraction(0)).alpha, &P.mix_alpha[m])
             P.mix_loc[m], P.mix_logs[m] = index[power], power.logs
             P.mix_unread[m] = power.alpha <= 0 or bool(power.logs)
+            P.mix_own[m] = power in sites.own
         with nogil:
             run(&P)
     finally:
