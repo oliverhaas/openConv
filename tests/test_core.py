@@ -1448,7 +1448,7 @@ FOLD_GRIDS = {
     "mapped_half": oc.grids.Mapped(np.sinh, np.cosh, np.arcsinh, h=1 / 16, n=41, t0=1 / 32),
     "log": oc.grids.Log(r0=1e-3, h=1 / 8, n=73),
 }
-FOLD_CASES = {
+FOLD_CASES: dict[str, tuple[Any, float, dict[str, Any]]] = {
     "hilbert": (K.hilbert, 0.5, {}),
     "lorentzian": (lambda: K.lorentzian(0.1), 0.0, {}),
     "causal": (lambda: K.causal_exponential(1.0), 0.0, {}),

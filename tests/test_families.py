@@ -182,7 +182,8 @@ def test_a_nan_on_a_log_family_that_mixes_no_rows_is_not_read_on_a_void_node():
         for log in ([power(6, at=NODE, logs=1)], [])
     ]
     with_log, without = (conv.execute(x) for conv in plans)
-    assert np.array_equal(with_log, without)
+    assert np.all(np.isfinite(with_log))
+    np.testing.assert_allclose(with_log, without, rtol=1e-14, atol=0)
 
 
 def test_execute_leaves_the_callers_samples_alone():
