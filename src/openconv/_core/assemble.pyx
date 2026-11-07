@@ -2,7 +2,7 @@
 """The weights and C of a plan of the slice in C (core design of 2026-11-01, Section 6): rule() of trapezoid, ported."""
 
 from libc.math cimport fabs, floor, frexp, hypot, isfinite, ldexp, log, pow
-from libc.stdint cimport int64_t, uint32_t
+from libc.stdint cimport int64_t, uint8_t, uint32_t
 from libc.stdlib cimport calloc, free, malloc
 
 import math
@@ -356,9 +356,10 @@ def assemble(sites, Analysis analysis not None):
     cdef size_t *first = NULL
     cdef double *scratch = NULL
     cdef size_t g, total = 0, e = 0, s, nrecords = 0, listed = 0, most = 1, nratios = 0, filled = 0, lo, step
-    cdef int code, m, j, c
+    cdef int code, m, j, c, im
     cdef int64_t[::1] rows, cols, numbers, terms
-    cdef double[::1] values, weights, tnode, tau
+    cdef double[::1] values, weights, tnode, tau, tau_im
+    cdef uint8_t[::1] lifts
     cdef const double[::1] coefficient, dphi, scale, grid_r, grid_t, ratios
     cdef group_t *group
     cdef Store store = stored.store()
@@ -374,6 +375,7 @@ def assemble(sites, Analysis analysis not None):
     rows, cols, values = np.empty(total, np.int64), np.empty(total, np.int64), np.empty(total)
     numbers, terms = np.empty(total, np.int64), np.empty(total, np.int64)
     tnode, tau, grid_t = np.empty(nratios), np.empty(nratios), np.asarray(grid.t, float)
+    tau_im, lifts = np.zeros(nratios), np.zeros(nratios, np.uint8)
     for g in range(r.ngroups):  # the outputs and nodes of the entries, for one call of the coefficient
         group = &r.groups[g]
         for s in range(group.count):
@@ -383,14 +385,29 @@ def assemble(sites, Analysis analysis not None):
                 numbers[e] = <int64_t>group.values[s * group.width]
                 terms[e] = group.term
                 if not affine:  # the points of Map.ratio: the node in t and each held and logged point
+                    im = group.width - group.tlift
                     for c in range(group.held + group.nlogged):
                         tnode[filled], tau[filled] = grid_t[cols[e]], group.values[s * group.width + 4 + c]
+                        if group.tau_lift[c]:
+                            tau_im[filled], lifts[filled] = group.values[s * group.width + im], 1
+                            im += 1
                         filled += 1
                 e += 1
     table, step = np.empty(nratios), <size_t>RATIOS
+    lifted = lifts.base.view(bool)
     with np.errstate(all="ignore"):
         for lo in range(0, nratios, step):
-            table[lo : lo + step] = grid.map.ratio(tnode.base[lo : lo + step], tau.base[lo : lo + step])
+            part = slice(lo, lo + step)
+            if not lifted[part].any():
+                table[part] = grid.map.ratio(tnode.base[part], tau.base[part])
+                continue
+            here, real = lifted[part], ~lifted[part]  # Sites.smooth: real points for real columns, |ratio| for lifts
+            z = np.empty(np.count_nonzero(here), complex)
+            z.real, z.imag = tau.base[part][here], tau_im.base[part][here]
+            got = np.empty(here.size)
+            got[real] = grid.map.ratio(tnode.base[part][real], tau.base[part][real])
+            got[here] = np.abs(grid.map.ratio(tnode.base[part][here], z))
+            table[part] = got
     ratios = table
     y, r_nodes = np.asarray(sites.y, float), np.asarray(grid.r, float)
     found, kernel = np.empty(total), sites.kernel

@@ -162,6 +162,7 @@ ctypedef struct held_t:  # a held place as shape() reads it: the factor that bui
     int rank
     bint pure  # its factor is its data part
     double lift
+    double tau_im  # the signed imaginary part of its point in t, 0 for a place with no point
 
 
 ctypedef struct loose_t:
@@ -1387,6 +1388,7 @@ cdef inline held_t held_of(plan_t *P, place_t q, fac_t f, Py_ssize_t i) noexcept
         q.rank,
         qeq(f.alpha, q.dalpha) and f.odd == q.dodd and f.logs == q.dlogs,
         q.lift,
+        P.tau_im[q.loc * P.nout + i] if q.loc >= 0 else 0.0,
     )
 
 
@@ -2187,7 +2189,7 @@ cdef int absorber(plan_t *P, Py_ssize_t i, size_t first, size_t usual, int j) ex
     reserve(<void **>&P.helds, &P.chelds, P.nhelds + 1 + usual + P.nouter, sizeof(held_t))
     s.held = P.nhelds  # its place, the places of the usual sites, and the outside places
     P.helds[P.nhelds] = held_t(
-        q_of(0, 1), P.t0 + q_to_double(x) * P.h, x, False, 0, q_of(0, 1), False, 0, DATA, True, 0.0
+        q_of(0, 1), P.t0 + q_to_double(x) * P.h, x, False, 0, q_of(0, 1), False, 0, DATA, True, 0.0, 0.0
     )
     P.nhelds += 1
     for n in range(first, first + usual):
@@ -2207,6 +2209,7 @@ cdef int absorber(plan_t *P, Py_ssize_t i, size_t first, size_t usual, int j) ex
             q.rank,
             qeq(q.alpha, q.dalpha) and q.odd == q.dodd and q.logs == q.dlogs,
             q.lift,
+            P.tau_im[q.loc * P.nout + i] if q.loc >= 0 else 0.0,
         )
         P.nhelds += 1
     s.nheld = P.nhelds - s.held
@@ -2669,7 +2672,19 @@ cdef int new_group(plan_t *P, site_t *s, bint rows, size_t far, size_t nfar, q_t
         g.loose_pair[j] = P.looses[s.loose + j].pair
         g.imag += g.loose_pair[j]
     g.nsets = logged(P, s, lg, &g.nlogged)
-    g.width = 4 + held + g.nlogged + s.nloose + g.imag
+    g.tau_lift = <uint8_t *>malloc(held + g.nlogged + 1)
+    if g.tau_lift == NULL:
+        no_memory()
+    m = 0
+    for j in range(s.nheld):
+        if P.helds[s.held + j].alpha.n != 0:
+            g.tau_lift[m] = P.helds[s.held + j].lift != 0
+            m += 1
+    for m in range(g.nlogged):
+        g.tau_lift[held + m] = lg[m].lift != 0
+    for m in range(held + g.nlogged):
+        g.tlift += g.tau_lift[m]
+    g.width = 4 + held + g.nlogged + s.nloose + g.imag + g.tlift
     for m in range(g.nlogged):
         g.top[m] = lg[m].logs
         if rows and lg[m].at.n != 0:
@@ -2759,8 +2774,8 @@ cdef int write_canon(plan_t *P, site_t *s, buf_t *out) except -1 nogil:
     return 0
 
 
-cdef int logged_taus(plan_t *P, site_t *s, double *out) except -1 nogil:
-    """The taus of the logged points of s into out, from its held places, as split() reads them."""
+cdef int logged_taus(plan_t *P, site_t *s, double *out, double *im) except -1 nogil:
+    """The taus of the logged points of s into out and their imaginary parts into im, from its held places."""
     cdef fac_t lg[LOGGED]
     cdef int count, c
     cdef size_t j
@@ -2771,6 +2786,8 @@ cdef int logged_taus(plan_t *P, site_t *s, double *out) except -1 nogil:
         for j in range(s.nheld):
             if qeq(P.helds[s.held + j].x, x) and P.helds[s.held + j].lift == lg[c].lift:
                 out[c] = P.helds[s.held + j].tau
+                if im != NULL:
+                    im[c] = P.helds[s.held + j].tau_im
                 break
         else:
             fail(b"a logged point that is not held")
@@ -2793,6 +2810,7 @@ cdef int keep(plan_t *P, Py_ssize_t i) except -1 nogil:
     cdef int m, nlg
     cdef int64_t count
     cdef fac_t lg[LOGGED]
+    cdef double lg_im[LOGGED]
     for n in range(P.nfound):
         s = &P.found[n]
         far, nfar = 0, 0  # tables.far_points, which an absorber does without, and none for a pair
@@ -2890,13 +2908,21 @@ cdef int keep(plan_t *P, Py_ssize_t i) except -1 nogil:
             if P.helds[s.held + j].alpha.n != 0:
                 row[m] = P.helds[s.held + j].tau
                 m += 1
-        m += logged_taus(P, s, row + m)
+        m += logged_taus(P, s, row + m, lg_im)
         for j in range(s.nloose):
             row[m + j] = P.looses[s.loose + j].sigma
         m += s.nloose
         for j in range(s.nloose):  # the imaginary parts of the pairs in u
             if P.looses[s.loose + j].pair:
                 row[m] = P.looses[s.loose + j].sigma_im
+                m += 1
+        for j in range(s.nheld):  # the imaginary parts of the lifted columns in t
+            if P.helds[s.held + j].alpha.n != 0 and P.helds[s.held + j].lift != 0:
+                row[m] = P.helds[s.held + j].tau_im
+                m += 1
+        for j in range(nlg):
+            if lg[j].lift != 0:
+                row[m] = lg_im[j]
                 m += 1
         g.count += 1
         P.r.count += 1
@@ -2916,6 +2942,7 @@ cdef void free_result(result_t *r) noexcept nogil:
         free(r.groups[g].loose_odd)
         free(r.groups[g].loose_logs)
         free(r.groups[g].loose_pair)
+        free(r.groups[g].tau_lift)
         if r.groups[g].records != NULL:
             for j in range(r.groups[g].nrecords):
                 free(r.groups[g].records[j])
@@ -3075,13 +3102,16 @@ cdef class Analysis:
         """The points in t of the group's held factors with an exponent and of its logged factors, by site."""
         cdef group_t *group = group_at(self, g)
         values = np.array(<double[:group.count * group.width]>group.values).reshape(-1, group.width)
-        return values[:, 4 : 4 + group.held + group.nlogged].copy()
+        out = values[:, 4 : 4 + group.held + group.nlogged].astype(complex)
+        lifted = np.array([group.tau_lift[m] for m in range(group.held + group.nlogged)], bool)
+        out.imag[:, lifted] = values[:, group.width - group.tlift :]
+        return out
 
     def imag(self, Py_ssize_t g):
         """The imaginary parts of the points of the group's pairs in u, by site."""
         cdef group_t *group = group_at(self, g)
         values = np.array(<double[:group.count * group.width]>group.values).reshape(-1, group.width)
-        return values[:, group.width - group.imag :].copy()
+        return values[:, group.width - group.tlift - group.imag : group.width - group.tlift].copy()
 
     def left(self):
         """The outputs and nodes of the pairs that T leaves out, by output and node."""
@@ -3143,8 +3173,6 @@ def analyse(sites):
     arrays = [sites.located[p] for p in located]
     if any(np.any(far) for *_, far, _ in arrays):
         raise Fallback("a far point")
-    if not sites.affine and any(np.any(np.imag(s) != 0) or np.any(np.imag(t) != 0) for s, t, *_ in arrays):
-        raise Fallback("a complex point")
     n, nout = sites.grid.n, len(sites.y)
     shape = (len(located), nout)
     sigma = np.ascontiguousarray(np.real([a[0] for a in arrays]), float).reshape(shape)

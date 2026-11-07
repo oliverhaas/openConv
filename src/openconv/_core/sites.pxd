@@ -36,6 +36,8 @@ ctypedef struct group_t:
     uint8_t *loose_logs
     uint8_t *loose_pair  # a pair whose point is complex
     int imag  # the pairs in u
+    uint8_t *tau_lift  # per held column with an exponent, then per logged column: whether its point is lifted
+    int tlift  # the lifted columns, whose imaginary parts end the values of each site
     int nlogged  # the factors of Problem.logged, their logs, and |at| over the gap of a group with rows
     int top[LOGGED]
     double shift[LOGGED]
@@ -46,7 +48,7 @@ ctypedef struct group_t:
     uint8_t *record_rows
     double *record_ratio  # gap(q) over the gap of the group's problem, for a rows record
     int *record_sets  # the sets of a weight record
-    int width  # per site: number, output, base, gap, the held and logged points in t, the loose in r, Im of the pairs
+    int width  # per site: number, output, base, gap, held and logged points in t, loose in r, Im of pairs, then lifts
     double *values
     size_t count
     size_t capacity

@@ -250,6 +250,7 @@ INNER_PAIRS = {
     ),
     "4+inpair": (lambda: K.exponential(1.0), {"data": oc.Form(oc.power(-2, at=0.3 + 0.02j))}),
 }
+MAPPED_PAIRS = {"gauss+pair-conj": (lambda: K.gaussian(0.5), {"data": oc.Form(oc.power(-2, at=0.3 - 0.02j))})}
 MULTI_KERNELS = {
     **{name: MULTI[name] for name in ("4", "14-2", "18-1", "19-1", "value", "three", "mixed")},
     "pinned": lambda: oc.Kernel(oc.Term(1.0, oc.power(1, at=294 / 64)), oc.Term(lambda _y, r: np.cos(r))),
@@ -391,7 +392,16 @@ FAST_FAMILIES = [
 
 
 def case(name):
-    with_forms = {**DATA, **MULTI_DATA, **RESULT, **FAMILIES, **MULTI_FAMILIES, **OUTER_PAIRS, **INNER_PAIRS}
+    with_forms = {
+        **DATA,
+        **MULTI_DATA,
+        **RESULT,
+        **FAMILIES,
+        **MULTI_FAMILIES,
+        **OUTER_PAIRS,
+        **INNER_PAIRS,
+        **MAPPED_PAIRS,
+    }
     if name in with_forms:
         kernel, options = with_forms[name]
         return kernel(), options
@@ -1004,6 +1014,7 @@ MAPPED_GRIDS = {
 LIN = {"lin": lambda: oc.Kernel(oc.Term(1.0, oc.power(1, at=lambda y: y)))}
 MAPPED_NAMES = (*PLANS, *MULTI, *LATER, *SINGULAR, *LOGS, *LIN, *DATA, *MULTI_DATA, *RESULT, *FAMILIES)
 MAPPED_NAMES += tuple(MULTI_FAMILIES)
+MAPPED_NAMES += (*INNER_PAIRS, "12+pair", *MAPPED_PAIRS)
 FAR = ("12", "14-0", "14-2", "14-3", "14-4", "15-0.3", "15-1.5", "17", "18-0", "18-1", "18-2", "19-1", "mixed")
 FAR_DATA = ("12+r", "12+sqrt", "6+r", "1+two", "12+meet", "12+jump", "4+r", "14-2+r", "14-2+sqrt", "14-2+inner")
 FAR_DATA += ("18-1+r", "18-1+sqrt", "18-1+inner", "19-1+r", "19-1+sqrt", "19-1+inner", "value+r", "three+r")
@@ -1015,6 +1026,12 @@ COMPLEX_DATA += ("mode-2", "12/r", "12+fam", "12+off")
 MAPPED_FALLBACKS = {
     **{("log", name): "a far point" for name in (*FAR, *FAR_DATA, "13", "14-1", "16", *BELOW, "13+inner", "mode-2")},
     **{("atomic", name): "a far point" for name in (*COMPLEX, *COMPLEX_DATA)},
+    **{
+        (grid, name): "a far point"
+        for grid in ("log", "atomic")
+        for name in ("lorentzian", "lorentzian-tight", "gauss+end-host", "kink+pair", "pair-log", "12+pair")
+    },
+    **{("sinh", name): "a far point" for name in ("lorentzian", "kink+pair", "pair-log")},
 }
 BY_DESIGN = ("a number past int64", "mixed weights past the guard")
 
@@ -1034,7 +1051,7 @@ def mapped_sites(grid, name, order, theta):
 def same_taus(sites):
     found = analyse(sites)
     for g, group in enumerate(sites.groups.values()):
-        taus = np.frombuffer(group.values).reshape(-1, group.width)[:, 4::2]
+        taus = np.frombuffer(group.values).reshape(-1, group.width)[:, 4:].view(complex)
         np.testing.assert_array_equal(found.taus(g), taus[:, : len(group.held) + len(group.logged)])
 
 
@@ -1076,6 +1093,11 @@ FAST_MAPPED = (
     ("mapped", "12", 0.5),
     ("mapped", "9", 0.5),
     ("mapped", "20", 0.5),
+    ("sinh0", "lorentzian", 0.5),
+    ("mapped", "gauss+pair-log", 0.0),
+    ("log", "gauss+pair", 0.5),
+    ("atomic", "two-pairs", 0.0),
+    ("sinh", "gauss+pair-conj", 0.5),
 )
 MAPPED_PLANS = [
     pytest.param(*params, marks=[pytest.mark.slow] * (params not in FAST_MAPPED))
@@ -1105,12 +1127,32 @@ def test_the_core_plans_agree_with_the_python_plans_on_mapped_grids(grid, name, 
 
 
 @pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
-def test_the_ratios_of_a_mapped_grid_come_in_chunks(monkeypatch):
-    args = (mapped_case("9")[0], MAPPED_GRIDS["mapped"])
-    options: dict[str, Any] = {"order": 6, "theta": 0.5}
+@pytest.mark.parametrize(("grid", "name"), [("mapped", "9"), ("sinh0", "gauss+pair-log")])
+def test_the_ratios_of_a_mapped_grid_come_in_chunks(monkeypatch, grid, name):
+    kernel, forms = mapped_case(name)
+    args = (kernel, MAPPED_GRIDS[grid])
+    options: dict[str, Any] = {"order": 6, "theta": 0.5, **forms}
     python = Sites(*args, **options).rule()
     monkeypatch.setattr(assembly, "RATIOS", 7)
     agree(core.CoreSites(*args, **options).rule(), python)
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+@pytest.mark.filterwarnings("ignore:the accuracy tests of")
+@pytest.mark.parametrize("backend", ["dense", "fmm"])
+@pytest.mark.parametrize(("grid", "name"), [("sinh0", "lorentzian"), ("log", "gauss+pair-log")])
+def test_a_plan_with_a_complex_point_on_a_mapped_grid_plans_in_the_core(monkeypatch, grid, name, backend):
+    kernel, forms = case(name)
+    options: dict[str, Any] = {"order": 6, "backend": backend, **forms}
+    with monkeypatch.context() as m:
+        m.setattr(core, "reason", lambda *_, **__: "forced")
+        python = oc.Conv(kernel, MAPPED_GRIDS[grid], **options)
+    conv = oc.Conv(kernel, MAPPED_GRIDS[grid], **options)
+    assert planner(conv) == "planner: core"
+    same_matrix(conv._corrections, python._corrections)  # noqa: SLF001
+    f = np.exp(-(MAPPED_GRIDS[grid].r ** 2))[:, None] * np.array([1, 1j, 2])
+    want = python.execute(f)
+    np.testing.assert_allclose(conv.execute(f), want, rtol=0, atol=1e-13 * np.abs(want).max())
 
 
 def full_line(name, n, start, sign):
