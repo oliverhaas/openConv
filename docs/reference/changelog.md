@@ -81,6 +81,12 @@
   as `lorentzian(a)` on these grids mostly still take the Python planner: on Sinh grids from about 100 outputs, or from
   a few thousand where the grid starts at t = 0, `summary()` names "a number past int64", and on Log grids or for a pair
   far from the axis, such as `lorentzian(0.3)`, "a far point". No action is needed.
+- Plans on Log and Atomic grids with a real point far from the grid, such as `abel()`, whose point r = 0 lies at
+  infinite t on a Log grid and whose point r = -y an Atomic grid sends off the axis, took the Python planner, and
+  `summary()` named "a far point". They now run in the compiled core: a later plan at n = 2000 takes 14 to 19 ms
+  instead of 0.73 to 0.88 s, and on a Log grid at n = 10^4 44 ms instead of 1.7 s. `execute` takes 4 to 15 times less.
+  On Atomic grids from about 5000 nodes these plans still take the Python planner, and `summary()` names "a number past
+  int64". No action is needed.
 
 ### Kernels
 
