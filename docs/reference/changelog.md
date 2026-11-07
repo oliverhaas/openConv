@@ -66,6 +66,11 @@
   plan at n = 2000 takes 17 to 35 ms instead of 0.29 to 0.78 s, and at n = 10^4 79 to 194 ms instead of 1.4 to 3.4 s.
   Plans on these grids that the core leaves name "a far point" or "a complex point" in `summary()`. No action is
   needed.
+- Plans on Uniform grids with a complex point beyond the range of a term, such as data `power(-1, at=1 + 0.01j)` on a
+  grid that ends before r = 1, took the Python planner, and `summary()` named "a complex point". They now run in the
+  compiled core: a later plan at n = 2000 takes 8 to 10 ms instead of 0.43 to 0.61 s, and at n = 10^4 26 to 43 ms
+  instead of 1.6 to 2.8 s. `execute` takes 4 to 20 times less. Plans with a complex point within the range, on other
+  grids or at order 0 still take the Python planner. No action is needed.
 
 ### Kernels
 
