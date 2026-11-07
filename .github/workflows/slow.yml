@@ -22,5 +22,12 @@ jobs:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v10.3.3
       - run: uv python install 3.14
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libgmp-dev libmpfr-dev
+      - if: runner.os == 'macOS'
+        run: |
+          brew install gmp mpfr
+          echo "CPATH=$(brew --prefix)/include" >> "$GITHUB_ENV"
+          echo "LIBRARY_PATH=$(brew --prefix)/lib" >> "$GITHUB_ENV"
       - run: uv sync --locked
       - run: uv run pytest -m "" -n auto

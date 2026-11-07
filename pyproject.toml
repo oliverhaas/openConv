@@ -85,9 +85,14 @@ test-requires = ["pytest==9.2.0"]
 
 [tool.cibuildwheel.linux]
 archs = ["x86_64"]
+# auditwheel copies the libraries into the wheels
+before-all = "dnf install -y gmp-devel mpfr-devel"
 
 [tool.cibuildwheel.macos]
 archs = ["arm64"]
+# delocate copies the libraries into the wheels
+before-all = "brew install gmp mpfr"
+environment = { CPATH = "$(brew --prefix)/include", LIBRARY_PATH = "$(brew --prefix)/lib", MACOSX_DEPLOYMENT_TARGET = "$(sw_vers -productVersion | cut -d. -f1).0" }
 
 [tool.pytest.ini_options]
 addopts = "-m 'not slow' --strict-markers"

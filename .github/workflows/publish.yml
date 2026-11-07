@@ -27,6 +27,7 @@ jobs:
           ref: ${{ github.event.inputs.version && format('v{0}', github.event.inputs.version) || github.ref }}
       - uses: astral-sh/setup-uv@v10.3.3
       - run: uv python install 3.14
+      - run: sudo apt-get update && sudo apt-get install -y libgmp-dev libmpfr-dev
       - run: uv sync --locked
       - run: uv run ruff check --no-fix
       - run: uv run ruff format --check
@@ -64,6 +65,7 @@ jobs:
       - uses: astral-sh/setup-uv@v10.3.3
       - run: uv python install 3.14
       # The sdist, and a wheel built from it for the tests below; only the sdist ships.
+      - run: sudo apt-get update && sudo apt-get install -y libgmp-dev libmpfr-dev
       - run: uv build
       # The sdist leaves out the C of Cython, so each build makes it again with the Cython of its build.
       - run: if tar -tzf dist/*.tar.gz | grep '[.]c$'; then exit 1; fi
