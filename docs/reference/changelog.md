@@ -64,12 +64,11 @@
   plans with a point that is not affine in y, such as `power(-0.5, at=lambda y: y * y)`, named "a point that is not
   affine in y". They now run in the compiled core where every point is real and the plan holds no far point: a later
   plan at n = 2000 takes 17 to 35 ms instead of 0.29 to 0.78 s, and at n = 10^4 79 to 194 ms instead of 1.4 to 3.4 s.
-  Plans on these grids that the core leaves name "a far point" in `summary()`. No action is needed.
+  No action is needed.
 - Plans on Uniform grids with a complex point beyond the range of a term, such as data `power(-1, at=1 + 0.01j)` on a
   grid that ends before r = 1, took the Python planner, and `summary()` named "a complex point". They now run in the
   compiled core: a later plan at n = 2000 takes 8 to 10 ms instead of 0.43 to 0.61 s, and at n = 10^4 26 to 43 ms
-  instead of 1.6 to 2.8 s. `execute` takes 4 to 20 times less. Plans with a complex point at order 0 still take the
-  Python planner. No action is needed.
+  instead of 1.6 to 2.8 s. `execute` takes 4 to 20 times less. No action is needed.
 - Plans on Uniform grids with a complex point within the range of a term, such as `lorentzian(0.3)` or data
   `power(-2, at=0.3 + 0.02j)`, took the Python planner, and `summary()` named "a complex point". They now run in the
   compiled core: a later plan at n = 2000 takes 16 to 27 ms instead of 1.1 to 2.1 s, and at n = 10^4 63 to 147 ms
@@ -77,9 +76,8 @@
 - Plans on Log, Sinh, Atomic and `Mapped` grids with a complex point within reach of the grid, such as data
   `power(-2, at=0.3 + 0.003j)` on `Log(r0=1e-4, h=0.006, n=2000)`, took the Python planner, and `summary()` named "a
   complex point". They now run in the compiled core: a later plan at n = 2000 takes 41 to 45 ms instead of 0.54 to 0.61
-  s, and at n = 10^4 0.24 to 0.34 s instead of 2.6 to 2.8 s. `execute` takes about as long as before. Kernel pairs such
-  as `lorentzian(a)` on Log grids, or far from the axis such as `lorentzian(0.3)`, still take the Python planner, and
-  `summary()` names "a far point". No action is needed.
+  s, and at n = 10^4 0.24 to 0.34 s instead of 2.6 to 2.8 s. `execute` takes about as long as before. No action is
+  needed.
 - Plans on Log and Atomic grids with a real point far from the grid, such as `abel()`, whose point r = 0 lies at
   infinite t on a Log grid and whose point r = -y an Atomic grid sends off the axis, took the Python planner, and
   `summary()` named "a far point". They now run in the compiled core: a later plan at n = 2000 takes 14 to 19 ms
@@ -92,6 +90,13 @@
   these numbers exactly with GMP: a later plan at n = 2000 takes 7 to 63 ms instead of 0.48 to 1.7 s, and at n = 10^4
   28 to 329 ms instead of 1.1 to 6.9 s. `execute` takes 1.3 to 4.3 times less. No action is needed. Building from the
   sdist now needs the GMP and MPFR headers; the wheels bundle the libraries.
+- Plans on Log, Sinh and Atomic grids with a complex point that the grid sends far from the axis, such as
+  `lorentzian(0.3)`, and plans with a complex point at order 0 took the Python planner, and `summary()` named "a far
+  point". They now run in the compiled core: a later plan at n = 2000 takes 26 to 52 ms instead of 0.76 to 1.2 s, and
+  at n = 10^4 81 to 204 ms instead of 1.7 to 3.5 s. `execute` takes 1.0 to 3.2 times less. Plans that also have a
+  complex point within the range of a term next to an extra family of the data, such as `lorentzian(0.3)` with
+  `data=Form(extra=[power(0.5, at=0.02)])` on Sinh grids, still take the Python planner, and `summary()` names "a
+  complex point". No action is needed.
 
 ### Kernels
 
