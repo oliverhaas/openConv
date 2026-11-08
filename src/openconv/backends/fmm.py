@@ -800,7 +800,8 @@ def diagonals(points: Points, tree: Tree, near: Pairs) -> tuple[Diagonals, Pair 
             on = (i >= 0) & (i < m) & (j < n)
             i, j = i[on], j[on]
             code = (i.astype(np.int64) * n + j)[w[j] != 0]
-            code = code[~np.isin(code, left_out)]
+            if len(left_out):  # sorted and unique, so a code is left out where the next code from it is the same
+                code = code[left_out[np.minimum(np.searchsorted(left_out, code), len(left_out) - 1)] != code]
             if len(code) and (first_bad is None or code.min() < first_bad):
                 first_bad = int(code.min())  # the first pair in the order of targets, then sources
         v[tuple(bad.T)] = 0.0

@@ -418,6 +418,26 @@ def test_an_infinite_term_off_the_diagonal_raises_at_the_first_pair_not_left_out
     assert (fmm.value.target, fmm.value.source) == (10, 110)
 
 
+def test_the_near_blocks_take_no_longer_in_batches_of_one_entry(monkeypatch):
+    """1 / u on the diagonal of 2^18 nodes, left out there: a batch costs its pairs, not a sort of the left-out pairs."""
+    n, h = 2**18, 2.0**-18
+    i = np.arange(n)
+    weights = np.full(n, h)
+    z = Toeplitz(reciprocal, np.ones(n), weights, ())
+    points = Points(i * h, i * h, weights, pole, (i, i), layout=Layout(0.0, h, 0.0), toeplitz=z)
+    tree = tree_of(points, order(MACHINE))
+    leaves = np.arange(2**tree.depth)
+
+    def took():
+        start = time.perf_counter()
+        diagonals(points, tree, (leaves, leaves))
+        return time.perf_counter() - start
+
+    whole = min(took() for _ in range(3))
+    monkeypatch.setattr("openconv.backends.fmm.BAD", 1)
+    assert min(took() for _ in range(3)) < 3 * whole
+
+
 N = 3000
 UNIFORM = grids.Uniform(h=1 / N, n=N)
 RESULT = Form(power(1.0, at=-4.0))  # a result form, so that the targets carry a factor
