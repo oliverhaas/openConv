@@ -542,12 +542,42 @@ Warm plans timed on `827a4bb` against `c6561f6`, interleaved, the best of 4 plan
 
 A probe planned the 28 `Sampled` kernels of `test_sampled.py` (gaussian, causal_exponential, hilbert and abel samples, output shifts 0 and 0.5, dense and FMM) and the eight cases of the table on both commits, and compared C, T where dense, and one result per plan: all 41 arrays are identical. The final review compared 9000 random calls (1 to 64 weights, samples from $10^{-310}$ to $10^{308}$, zeros, NaN and infinities) with the NumPy body, and 495 arrays of `scale`, `held` and `at` of 165 lattices of up to 150 001 samples on both commits, all bit for bit. The Python planner under `OPENCONV_PURE=1` calls the same C function; the NumPy body stays in the tests as the reference.
 
+### 8.25 The cold path at M7e (2026-11-08)
+
+Cold plans on `98d8619` at $n = 200$, an empty cache folder, under cProfile, cumulative seconds and calls:
+
+| plan | cold plan | `abel_plana` | `euler_maclaurin` (its `head`) | `series` | solves |
+|---|---|---|---|---|---|
+| `riesz(0.3)`, Uniform, order 6, shift 0.3 | 157.8 | 151.0 (61) | | 5.6 (72) | 0.5 |
+| `logarithmic()`, Uniform, order 8, shift 0.3 | 144.0 | 141.7 (61) | | 0.4 (4) | 1.3 |
+| `lorentzian(0.3)`, Sinh, order 6 | 14.2 | | 12.2 (22), 9.8 | | 0.3 |
+| `gaussian(0.5)`, Uniform, order 12, shift 0.25 | 0.1 | | | | |
+| `abel()`, Log, order 8, shift 0.5 | 0.7 | | | | 0.5 |
+
+Every second of `abel_plana` goes to `routes.quad`, mpmath's tanh-sinh rule on 20 moments at 40 digits: three quadratures per call (the head by $x = v^q$ or the finite part at $\alpha = -1$, the tail on the octaves of $t$ from 0 to 64, and the tail past 64 in $u = 64 / t$). Each node takes the complex powers and logs of the far factors in mpmath, and 20 complex products and sums in Python.
+
+Double-double keeps 32 digits, short of the 40 that the moments keep (`DPS`) and of the more that `extra_digits` adds for later problems, so no series in double-double replaces the quadrature. MPFR, which the core links already (Section 8.17), has no complex type and is slower than Arb in C on the functions of the tail, the best of $2 \cdot 10^5$ calls at 156 bits (400 bits): log 1.98 against 0.27 µs (4.8 against 0.56), exp 1.06 against 0.21, expm1 1.32 against 0.26, sin and cos 1.14 against 0.34, atan2 5.42 against 0.36 (11.2 against 0.69). Arb is part of FLINT from 3.0, and its `acb` type has the complex log and exp. A prototype of the tail in Cython on Arb agrees with `routes.quad` within $8.1 \times 10^{-41}$ relative on four cases (one far factor; two far factors with logs; $\alpha = -1$ with $s = -1$; no far factor) and takes 0.03 to 0.05 s against 0.78 to 0.98 s, 17 to 29 times less. A node costs about 3 µs, most of it in the 20 complex products of the monomials and their sums.
+
+Arb carries a radius on every number. At $t = 64 / u$ for $u$ near 0 ($t$ up to about $2^{210}$), $2 \pi t$ has a radius above 1, so $e^{2 \pi t}$ loses its midpoint: at $t = 6.4 \times 10^{45}$ Arb gives $[0 \pm 2^{9 \times 10^{46}}]$, and the quotient $[\pm \infty]$ makes every moment of the far tail 0. The tail takes the midpoint of $2 \pi t$ and evaluates
+
+$$\frac{\exp\left(\alpha \log x + \sum_j e_j \log(x + d_j) - 2 \pi t\right) \prod (\log)}{-\operatorname{expm1}(-2 \pi t)}, \quad x = a + i t,$$
+
+one complex log per factor and one complex exp, finite for every $t$. The product of principal powers equals the exp of the sum of their principal logs, so this is the integrand of `routes.abel_plana`. mpmath carries no radius either.
+
+M7e1, the quadratures of Abel-Plana in C:
+
+- A Cython module `openconv._core.moments` that links FLINT. `abel_plana(parts, a, alpha, logs, origin, s, sgn, prec, degrees)` returns the 20 values of `routes.abel_plana(far_product(far, sgn), a, alpha, logs, origin, s)` as (mantissa, exponent) pairs, rounded to `prec` bits; `parts` holds $(d, e, \text{logs}, \text{unit})$ of each far factor, as `far_product` takes them. It runs mpmath's rule: the nodes of `TanhSinh.calc_nodes` at `prec + 40` bits, rounded to `prec + 20`; the degrees 1 to `degrees` (`guess_degree(prec) + 2`); the stop rule of `routes.converged`; sums at `prec + 20` bits; the head, the near tail on `TAIL` and the far tail. It releases the GIL around the quadratures. Its node sets are kept per degree count and precision, at most `MAX_NODE_SETS = 16`. It raises `ValueError` for `prec` above `MAX_PREC = 16384` bits, more than `MAX_PARTS = 256` far factors, $\alpha < -1$, $a \le 0$, $d \le 0$ or a unit $\le 0$.
+- `routes.side()` calls it for both of its Abel-Plana sums, unless `OPENCONV_PURE=1`. The values agree with mpmath within $10^{-38}$ relative, not bit for bit. The shipped archive of moments stays mpmath's: its strings have 50 digits, which keep all 136 bits, and `test_the_shipped_moments_are_those_computed_afresh` compares them exactly. `shipped.main` and that test compute through `cache.reference`, `work` under `routes.reference()`, which turns the C path off while it holds `routes.LOCK`.
+- FLINT 3.0 or later becomes a build dependency of the package, linked by this module only: `libflint-dev` on Debian 13 and Ubuntu 24.04, `flint-devel` on Fedora, `brew install flint` on macOS. The Linux wheels build GMP 6.3.0, MPFR 4.2.2 and FLINT 3.6.0 from source, pinned by SHA-256, since manylinux_2_28 has GMP 6.1.2 and MPFR 3.1.6 and FLINT 3 needs newer ones.
+
+After M7e1, plans by measurement: `routes.head` with its lifted factors for `euler_maclaurin` and `kinds.integral`, the series and their products, and the solves.
+
 ## 9. Stages
 
 - **M7b, the slice.** The core's modules and data, exact numbers, the caches and the shipped core table, the analysis of the sites, the assembly of C, the C FMM and dense backends, the built-ins' C kernels and `execute`, with the gates of Section 8. M7b can take several plans. M7b1 to M7b4 leave goal 1 open at $n = 2000$ and for first plans, and M7b closed with M7b4 (Section 8.1).
 - **M7c, the rest of the real line on Uniform grids**, in ten plans: M7c1, difference kernels, with the FMM's shared operators and rates of their own (Section 8.2); M7c2, kernels of several terms and kernels with a value (4, 14 at $m \ge 2$, 18 and 19; Section 8.3); M7c3a, principal values, jumps and later problems (10, 11 and 17; Section 8.4); M7c3b, logs (9 and 20; Section 8.5); M7c4a, data factors, result forms and limit rows (Section 8.6); M7c4b, extra families, absorbers, mixed weights and void nodes (Section 8.7); M7c5a, points off the lattice and output shifts that do not snap, wherever their ratios fit int64 (Section 8.8); M7c5b, range ends that carry (Section 8.9); M7c5c, order 0 and the C value of kernel 19, the one built-in whose value dominated a plan (Sections 8.3 and 8.10); M7c5d, parity on Uniform grids (Section 8.11). M7c closes with M7c5d.
 - **M7d, everything else**, in thirteen plans: M7d1, mapped grids with real points, and points that are not affine in $y$ (Section 8.12); M7d2 in two plans, M7d2a, complex points beyond the range, the kernel at complex points and the complex offsets of the Toeplitz form (Section 8.13), and M7d2b in two plans, M7d2b1, pairs within the range and the folded class (Section 8.14), and M7d2b2, complex points on mapped grids (Section 8.15); M7d3 in four plans, M7d3a, far points whose point is real (Section 8.16), M7d3b, distant points, the complex far points that range ends hold within end reach (Section 8.18), M7d3c, every "a number past int64" fallback, with the exact numbers past int64 in GMP (Section 8.17), and M7d3d, complex points within the range of a term next to extra families, whose absorbers carry the lifted pairs of the usual sites, and complex far points with no finite position (Section 8.19); M7d4, the parity fold (Section 8.20); M7d5 in four plans, M7d5a, `Sampled` and `Bound` kernels, the extra families of a kernel and the FMM's warning on its interpolation of `Sampled` kernels (Section 8.21), M7d5b, split kernels (Section 8.22), M7d5c, the near blocks of the Toeplitz form in one pass (Section 8.23), and M7d5d, the interpolation of `Sampled` kernels in C (Section 8.24); `Fitted` kernels reach the core as kernels with `Piece` coefficients (Section 7). After M7d the core plans every plan, and the Python planner runs only under `OPENCONV_PURE=1` and in the tests.
-- **M7e, the cold path.** Moments and solves in C, with a C library such as FLINT/Arb if a measurement favors it over series in double-double, so that a first plan of a new kernel or order costs little. mpmath stays for the Python reference and for building the shipped tables.
+- **M7e, the cold path.** Moments and solves in C, with a C library such as FLINT/Arb if a measurement favors it over series in double-double, so that a first plan of a new kernel or order costs little. mpmath stays for the Python reference and for building the shipped tables. M7e1, the quadratures of Abel-Plana in C with Arb (Section 8.25).
 - **M7f, threads.** Outputs in parallel under free-threaded Python, if a measurement after M7e shows a need.
 
 ## 10. Who decided what
@@ -574,6 +604,8 @@ Calls in this document that the author has not seen yet:
 - Errors and warnings stay with the Python planner, which takes over the plan.
 - `summary()` names the planner.
 - One thread in M7b, with loops that release the GIL.
+- FLINT 3.0 or later is a build dependency from M7e1, and the Linux wheels build it with GMP and MPFR from source.
+- The moments of the compiled path agree with mpmath within $10^{-38}$, not bit for bit; the shipped archive stays mpmath's.
 
 ## 11. Left to the builder
 
