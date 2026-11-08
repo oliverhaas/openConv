@@ -11,6 +11,7 @@ import pytest
 from scipy import integrate, special
 
 import openconv as oc
+from openconv._core.lattice import polynomial
 from openconv.kernels import Sampled, sampled
 from openconv.trapezoid import Sites
 from openconv.weights import prefetch
@@ -465,3 +466,81 @@ def test_a_limit_row_that_reads_a_sampled_kernel_between_its_samples_raises(kern
     at = re.escape(f"{c:.6g}")
     with pytest.raises(ValueError, match=rf"the limit row at y = {at} takes .*: a Sampled kernel is nan between"):
         oc.Conv(kernel, grid, order=4, output_shift=0.5, data=data, result=result)
+
+
+def numpy_polynomial(samples, scale, s, c, degree):
+    """sampled._polynomial on c6561f6, the reference that the C loop matches bit for bit."""
+    lo = np.clip(c - degree // 2, 0, len(samples) - degree - 1)
+    nodes = lo[:, None] + np.arange(degree + 1)
+    v = samples[nodes]
+    with np.errstate(divide="ignore", invalid="ignore"):
+        v = np.where(scale[c][:, None] != 0, np.log(np.abs(v)), v)
+        q = sampled.WEIGHTS[degree] / (s[:, None] - nodes)
+        total = q.sum(1)
+        return (q * v).sum(1) / total, np.abs(q).sum(1) / np.abs(total), np.abs(v).max(1)
+
+
+def bits(x):
+    """The bits of x, with every NaN the same NaN."""
+    return np.where(np.isnan(x), np.nan, x).view(np.uint64)
+
+
+def samples_of(kind, rng):
+    if kind == "mixed":
+        return rng.standard_normal(40), rng.integers(-1, 2, 40).astype(np.int8)
+    if kind == "zero":
+        samples = rng.uniform(0.5, 2.0, 40)
+        samples[20] = 0.0
+        return samples, np.ones(40, np.int8)
+    if kind == "nan":
+        samples = rng.standard_normal(40)
+        samples[5], samples[30] = np.nan, np.inf
+        return samples, rng.integers(-1, 2, 40).astype(np.int8)
+    samples = rng.uniform(0.5, 2.0, 17)
+    samples.flags.writeable = False
+    return samples, rng.integers(-1, 2, 17).astype(np.int8)
+
+
+@pytest.mark.parametrize("count", [1, 8, 9, 1000])
+@pytest.mark.parametrize("kind", ["mixed", "zero", "nan", "few"])
+@pytest.mark.parametrize("degree", [sampled.DEGREE, sampled.DEGREE - 2])
+def test_the_polynomial_between_samples_matches_numpy_bit_for_bit(degree, kind, count):
+    rng = np.random.default_rng([degree, len(kind), count])
+    samples, scale = samples_of(kind, rng)
+    n = len(samples)
+    s = rng.uniform(0, n - 1, count)
+    edges = [0.5, 1.25, n - 1.5, n - 1.25][:count]
+    s[: len(edges)] = edges
+    c = np.clip(np.rint(s), 0, n - 1).astype(np.int64)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        logs = np.log(np.abs(samples))
+    got = polynomial(samples, logs, scale, s, c, sampled.WEIGHTS[degree])
+    want = numpy_polynomial(samples, scale, s, c, degree)
+    for a, b in zip(got, want, strict=True):
+        assert np.array_equal(bits(a), bits(b))
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"c": np.array([-1])},
+        {"c": np.array([40])},
+        {"s": np.array([3.5, 4.5])},
+        {"logs": np.zeros(39)},
+        {"scale": np.zeros(39, np.int8)},
+        {"samples": np.ones(16), "logs": np.zeros(16), "scale": np.zeros(16, np.int8)},
+        {"samples": np.ones(100), "logs": np.zeros(100), "scale": np.zeros(100, np.int8), "weights": np.ones(65)},
+    ],
+    ids=["c below", "c past", "s and c", "logs", "scale", "too few samples", "too many weights"],
+)
+def test_the_polynomial_rejects_inputs_that_leave_its_arrays(change):
+    args = {
+        "samples": np.ones(40),
+        "logs": np.zeros(40),
+        "scale": np.zeros(40, np.int8),
+        "s": np.array([3.5]),
+        "c": np.array([3]),
+        "weights": sampled.WEIGHTS[sampled.DEGREE],
+    }
+    with pytest.raises(ValueError, match="polynomial"):
+        polynomial(**(args | change))

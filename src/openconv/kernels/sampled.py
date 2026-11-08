@@ -7,6 +7,7 @@ from dataclasses import dataclass
 import numpy as np
 from numpy.polynomial import legendre
 
+from openconv._core.lattice import polynomial
 from openconv.forms import Form
 from openconv.grids import MAX_NODES, Grid, Log, Uniform
 from openconv.kernels.terms import Kernel, Power, Term
@@ -41,6 +42,7 @@ class Lattice:
     power: float | None  # None for a difference kernel
     scale: np.ndarray  # per sample: 1 or -1 where the polynomial around it takes log |values| of that sign, else 0
     held: np.ndarray  # per sample: whether the polynomial around it holds the values to eps up to half a step away
+    logs: np.ndarray  # log |samples|, which the polynomial around a sample of scale 1 or -1 takes
 
     def __call__(self, y: np.ndarray, r: np.ndarray) -> np.ndarray:
         y, r = np.asarray(y, float), np.asarray(r, float)
@@ -69,7 +71,7 @@ class Lattice:
         between = np.flatnonzero(inside & ~on & self.held[c])
         if len(between):
             k = self.scale[c[between]]
-            p, _, _ = _polynomial(self.samples, self.scale, s[between], c[between], DEGREE)
+            p, _, _ = polynomial(self.samples, self.logs, self.scale, s[between], c[between], WEIGHTS[DEGREE])
             out[between] = np.where(k != 0, k * np.exp(p), p)
         return out
 
@@ -358,20 +360,23 @@ def _lattice(  # noqa: PLR0913
 ) -> Lattice:
     """The lattice with the scale of the polynomial around each sample, log where its samples have one sign and it
     holds them there, and where it holds the values to eps."""
-    n = len(samples)
+    samples, n = np.ascontiguousarray(samples, float), len(samples)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        logs = np.log(np.abs(samples))
     scale = np.zeros(n, np.int8)
     if n > DEGREE:
         lo = np.clip(np.arange(n) - DEGREE // 2, 0, n - DEGREE - 1)
         for k, side in ((1, samples > 0), (-1, samples < 0)):
             count = np.concatenate([[0], np.cumsum(side)])
             scale[count[lo + DEGREE + 1] - count[lo] == DEGREE + 1] = k
-    log = (scale != 0) & _held(samples, scale, eps)  # near a zero of the samples the linear scale holds them better
+    # near a zero of the samples the linear scale holds them better
+    log = (scale != 0) & _held(samples, logs, scale, eps)
     scale = np.where(log, scale, 0).astype(np.int8)
-    held = log | _held(samples, np.zeros(n, np.int8), eps)
-    return Lattice(samples, start, h, tol, sign, power, scale, held)
+    held = log | _held(samples, logs, np.zeros(n, np.int8), eps)
+    return Lattice(samples, start, h, tol, sign, power, scale, held, logs)
 
 
-def _held(samples: np.ndarray, scale: np.ndarray, eps: float) -> np.ndarray:
+def _held(samples: np.ndarray, logs: np.ndarray, scale: np.ndarray, eps: float) -> np.ndarray:
     """Whether the polynomial around each sample meets the one of degree DEGREE - 2 half a step to each side, to eps
     relative to the samples, or to eps in log scale, above the rounding of the samples times its Lebesgue constant."""
     n = len(samples)
@@ -384,33 +389,14 @@ def _held(samples: np.ndarray, scale: np.ndarray, eps: float) -> np.ndarray:
         for half in (-0.5, 0.5):
             inside = (c + half > 0) & (c + half < n - 1)
             s = np.where(inside, c + half, c + 0.25)  # a point off the samples where the side lies past them
-            p, lebesgue, size = _polynomial(samples, scale, s, c, DEGREE)
-            q, _, _ = _polynomial(samples, scale, s, c, DEGREE - 2)
+            p, lebesgue, size = polynomial(samples, logs, scale, s, c, WEIGHTS[DEGREE])
+            q, _, _ = polynomial(samples, logs, scale, s, c, WEIGHTS[DEGREE - 2])
             log = scale[c] != 0
             floor = 4 * MACHINE * lebesgue * np.where(log, 1 + size, size)
             with np.errstate(invalid="ignore"):
                 ok &= ~inside | (np.abs(p - q) <= np.where(log, eps, eps * size) + floor)
         held[c] = ok
     return held
-
-
-def _polynomial(
-    samples: np.ndarray,
-    scale: np.ndarray,
-    s: np.ndarray,
-    c: np.ndarray,
-    degree: int,
-) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """At s off the samples, the polynomial through the degree + 1 samples around sample c, clamped to the samples, in
-    the scale of c; its Lebesgue constant; and the largest |value| it takes, in that scale."""
-    lo = np.clip(c - degree // 2, 0, len(samples) - degree - 1)
-    nodes = lo[:, None] + np.arange(degree + 1)
-    v = samples[nodes]
-    with np.errstate(divide="ignore", invalid="ignore"):
-        v = np.where(scale[c][:, None] != 0, np.log(np.abs(v)), v)
-        q = WEIGHTS[degree] / (s[:, None] - nodes)
-        total = q.sum(1)
-        return (q * v).sum(1) / total, np.abs(q).sum(1) / np.abs(total), np.abs(v).max(1)
 
 
 WEIGHTS = {d: np.array([(-1.0) ** k * math.comb(d, k) for k in range(d + 1)]) for d in (DEGREE, DEGREE - 2)}
