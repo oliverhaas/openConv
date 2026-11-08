@@ -251,6 +251,7 @@ ctypedef struct plan_t:
     q_t shift
     q_t start  # the range start in steps: 0, or -1/2 on a folded half grid
     q_t reach  # real reach exactly, d == 0 where no distance passes it
+    int64_t split  # the reach of a split kernel in steps, -1 where the kernel does not split
     const double *y
     const uint8_t *limit  # by output: 1 where T's row is 0 and C holds the limit row
     int nloc
@@ -1147,7 +1148,7 @@ cdef bint sorts_before(plan_t *P, place_t a, place_t b) noexcept nogil:
 
 
 cdef bint left_by_end(plan_t *P, place_t end, place_t q) noexcept nogil:
-    """Sites.left_by_end without a split kernel: a leavable place past real reach."""
+    """Sites.left_by_end: a leavable place past real reach, and a member of a split kernel past its reach."""
     cdef bint leavable = (
         (q.rank == KERNEL or q.rank == DATA)
         and q.npairs == 0
@@ -1155,7 +1156,19 @@ cdef bint left_by_end(plan_t *P, place_t end, place_t q) noexcept nogil:
         and q_cmp(q.alpha, q_of(1, 2)) <= 0
         and q.logs <= 2
     )
-    return leavable and q_valid(P.reach) and q_cmp(qabs(q_sub(q.x, end.x)), P.reach) >= 0
+    cdef q_t d = qabs(q_sub(q.x, end.x))
+    if leavable and q_valid(P.reach) and q_cmp(d, P.reach) >= 0:
+        return True
+    return (
+        P.split >= 0
+        and q_cmp(d, q_of(P.split, 1)) >= 0
+        and q.rank == KERNEL
+        and q.dalpha.n == 0
+        and not q.dodd
+        and q.dlogs == 0
+        and q.npairs == 0
+        and q.lift == 0
+    )
 
 
 cdef int kept(plan_t *P) except -1 nogil:
@@ -2449,6 +2462,8 @@ cdef int absorbers(plan_t *P, Py_ssize_t i, size_t first) except -1 nogil:
     order, which makes the rule exact for its families and keeps it exact for the earlier ones (spec 9.4)."""
     cdef int j, count = stations(P)
     cdef size_t usual = P.nfound - first
+    if P.split >= 0:
+        fail(b"a split kernel")
     for j in range(count):
         absorber(P, i, first, usual, j)
     return 0
@@ -3408,13 +3423,8 @@ def analyse(sites):
     if store is None:
         raise Fallback("pure mode")
     kernel = sites.kernel
-    rows = (
-        (sites.split_reach is not None, "a split kernel"),
-        (sites.order > C_ORDERS, "an order past LEAVE"),
-    )
-    why = next((why for applies, why in rows if applies), None)
-    if why is not None:
-        raise Fallback(why)
+    if sites.order > C_ORDERS:
+        raise Fallback("an order past LEAVE")
     declared = [f for term in sites.declared for f in term]
     located = list(sites.located)
     if len(located) > MAX_CORE_POINTS or len(declared) > MAX_CORE_POINTS:
@@ -3483,6 +3493,7 @@ def analyse(sites):
         ratio(sites.shift, &P.shift)
         ratio(sites.ends[0], &P.start)
         P.reach = q_of_double(sites.real_reach)
+        P.split = -1 if sites.split_reach is None else sites.split_reach
         P.y, P.limit = &y[0], &limit[0]
         P.nloc, P.ndecl = len(located), len(declared)
         P.sigma = &sigma[0, 0] if P.nloc else NULL

@@ -1692,6 +1692,62 @@ def test_a_sampled_kernel_with_families_plans_in_the_core_or_raises(monkeypatch,
     assert np.all(np.abs(conv.execute(f) - want) <= 1e-13 * scale)
 
 
+def wide_family(grid, theta):
+    return ts.Sampled(ts.with_family(ts.lattice(grid, theta), 1 / 8), form=oc.Form(extra=[oc.power(2, at=0, logs=1)]))
+
+
+SPLIT_CASES: dict[str, tuple[Any, Any, Any]] = {
+    "x log": (log_family, SAMPLED_GRID, None),
+    "wide": (wide_family, ts.WIDE, None),
+    "x inf": (infinite(0), ts.WIDE, None),
+    "ones": OWN_CASES["ones"],
+}
+SPLIT_SITES = [pytest.param(*params) for params in itertools.product(SPLIT_CASES, (4, 6), (0.0, 0.5))]
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+@pytest.mark.parametrize(("name", "order", "theta"), thin(SPLIT_SITES))
+def test_the_core_finds_the_sites_of_a_split_kernel(name, order, theta):
+    make, grid, data = SPLIT_CASES[name]
+    try:
+        kernel = make(grid, theta).bind(grid, theta, order=order, eps=PLAN_EPS)
+        sites = Sites(kernel, grid, order=order, theta=theta, data=data)
+    except ValueError:
+        pytest.skip("the Python planner rejects this plan")
+    assert sites.split_reach is not None
+    same_sites(sites)
+    same_taus(sites)
+
+
+def split_plan(name, theta, backend):
+    make, grid, data = SPLIT_CASES[name]
+    kernel = infinite(0, 1e300)(grid, theta) if name == "x inf" else make(grid, theta)
+    return kernel, grid, {"order": 6, "output_shift": theta, "data": data, "backend": backend}, ts.smooth
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+@pytest.mark.parametrize(
+    "make",
+    [
+        pytest.param(lambda: split_plan("x log", 0.0, "dense"), id="x log-0-dense"),
+        pytest.param(lambda: split_plan("x log", 0.5, "fmm"), id="x log-0.5-fmm"),
+        pytest.param(lambda: split_plan("x inf", 0.0, "fmm"), id="x inf-fmm"),
+    ],
+)
+def test_a_split_kernel_plans_in_the_core(monkeypatch, make):
+    kernel, grid, options, data = make()
+    with monkeypatch.context() as m:
+        m.setattr(core, "reason", lambda *_, **__: "forced")
+        python = oc.Conv(kernel, grid, **options)
+    conv = oc.Conv(kernel, grid, **options)
+    assert planner(conv) == "planner: core"
+    same_matrix(conv._corrections, python._corrections)  # noqa: SLF001
+    f = data(grid.r)
+    want = python.execute(f)
+    scale = np.abs(want).max() + abs(python._corrections) @ np.abs(f)  # noqa: SLF001
+    assert np.all(np.abs(conv.execute(f) - want) <= 1e-13 * scale)
+
+
 @pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
 @pytest.mark.filterwarnings("ignore:the accuracy tests of")
 @pytest.mark.parametrize(("grid", "name"), [("atomic_half", "hilbert"), ("log", "lorentzian")])

@@ -411,15 +411,19 @@ def test_a_split_of_float32_samples_names_their_rounding():
 @pytest.mark.parametrize(("grid", "point", "kwargs"), [(WIDE, 0, {}), (LOG, 1, {"homogeneous": 0})], ids=["x", "rho"])
 def test_sampled_reads_no_sample_where_its_family_is_infinite(grid, point, kwargs, backend):
     """kappa = e^(-x^2 / 8) (1 + |x|^(-1/2)) is infinite at x = 0, and K(1, rho) = e^(-log^2 rho / 8) (1 + |rho -
-    1|^(-1/2)) at rho = 1, where the plan reads no sample: any finite value stands in for it, on either backend."""
+    1|^(-1/2)) at rho = 1, where the plan reads no sample: any finite value stands in for it, on either backend.
+    A first plan fills the store, so that one planner takes both."""
     z = lattice(grid, 0.0)
     with np.errstate(divide="ignore"):
         values = np.exp(-(z**2) / 8) * (1 + np.abs(np.expm1(z) if point else z) ** -0.5)
-    out = []
-    for placeholder in (0.0, 1e300):
+
+    def plan(placeholder):
         values[grid.n - 1] = placeholder
         kernel = Sampled(values, form=oc.Form(extra=[oc.power(-0.5, at=point)]), **kwargs)
-        out.append(oc.Conv(kernel, grid, order=6, backend=backend).execute(smooth(grid.r)))
+        return oc.Conv(kernel, grid, order=6, backend=backend)
+
+    plan(0.0)
+    out = [plan(placeholder).execute(smooth(grid.r)) for placeholder in (0.0, 1e300)]
     assert np.array_equal(out[0], out[1])
 
 
