@@ -4,16 +4,17 @@
 
 openConv needs Python 3.14 on Linux or macOS; the free-threaded build 3.14t works too. pip installs a wheel on Linux
 x86_64 and on macOS 15 or later on arm64, and elsewhere builds the package from the sdist, which needs GCC or Clang and
-the GMP and MPFR headers: `libgmp-dev libmpfr-dev` on Debian and Ubuntu, `gmp-devel mpfr-devel` on Fedora, and on macOS
-`brew install gmp mpfr` with `export CPATH=$(brew --prefix)/include LIBRARY_PATH=$(brew --prefix)/lib`, as the compiler
-does not search the folders of Homebrew on arm64. It installs NumPy, SciPy, mpmath and platformdirs with it.
+the headers of GMP, MPFR and FLINT 3.0 or later: `libgmp-dev libmpfr-dev libflint-dev` on Debian 13 and Ubuntu 24.04,
+`gmp-devel mpfr-devel flint-devel` on Fedora, and on macOS `brew install gmp mpfr flint` with
+`export CPATH=$(brew --prefix)/include LIBRARY_PATH=$(brew --prefix)/lib`, as the compiler does not search the folders
+of Homebrew on arm64. It installs NumPy, SciPy, mpmath and platformdirs with it.
 
 ```bash
 pip install openconv
 ```
 
 A checkout of the repository installs the package with the tools for the tests, the examples and the docs. It
-builds the compiled modules, so it needs the GMP and MPFR headers as well:
+builds the compiled modules, so it needs the GMP, MPFR and FLINT headers as well:
 
 ```bash
 git clone https://github.com/oliverhaas/openConv

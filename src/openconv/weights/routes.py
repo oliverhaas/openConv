@@ -15,7 +15,7 @@ from mpmath.ctx_mp import MPContext
 from openconv._core import moments
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator, Sequence
+    from collections.abc import Callable, Generator, Sequence
 
     from openconv.weights.problem import Factor
 
@@ -163,7 +163,7 @@ def series(own: Factor, far: Sequence[tuple[Fraction, Factor]], a: Fraction, sgn
 
 
 @contextlib.contextmanager
-def reference() -> Iterator[None]:
+def reference() -> Generator[None]:
     """Abel-Plana's sums in mpmath while it lasts, as the shipped archive keeps them; it holds LOCK."""
     global COMPILED  # noqa: PLW0603
     with LOCK:

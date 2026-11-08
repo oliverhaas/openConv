@@ -86,12 +86,13 @@ test-requires = ["pytest==9.2.0"]
 [tool.cibuildwheel.linux]
 archs = ["x86_64"]
 # auditwheel copies the libraries into the wheels
-before-all = "dnf install -y gmp-devel mpfr-devel"
+before-all = "dnf install -y m4 && bash {project}/ci/build-flint.sh /usr/local"
+environment = { CPATH = "/usr/local/include", LIBRARY_PATH = "/usr/local/lib", LD_LIBRARY_PATH = "/usr/local/lib" }
 
 [tool.cibuildwheel.macos]
 archs = ["arm64"]
 # delocate copies the libraries into the wheels
-before-all = "brew install gmp mpfr"
+before-all = "brew install gmp mpfr flint"
 environment = { CPATH = "$(brew --prefix)/include", LIBRARY_PATH = "$(brew --prefix)/lib", MACOSX_DEPLOYMENT_TARGET = "$(sw_vers -productVersion | cut -d. -f1).0" }
 
 [tool.pytest.ini_options]

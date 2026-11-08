@@ -118,6 +118,11 @@
   the samples in C: the Gaussian samples at n = 2000 plan in 29 ms instead of 63 ms, the split kernel at n = 10^4 in
   0.11 s instead of 0.20 s, and a chain on 1025 nodes in 20 ms instead of 31 ms, on a machine under load. Plans and
   results stay the same bit for bit. No action is needed.
+- First plans of kernels whose moments take sums of Abel-Plana (Riesz and logarithmic kernels with an output shift,
+  and other kernels with points a few steps from the outputs) took minutes: at n = 200 `riesz(0.3)` took 152 s and
+  `logarithmic()` 155 s with an empty cache folder. They now take 22 and 12 s, as the core computes these sums in C on
+  FLINT's Arb. The moments agree with mpmath's within 10^-38 relative, and the shipped moments stay mpmath's. A
+  build from the sdist needs FLINT 3.0 or later (see the packaging entry below).
 
 ### Kernels
 
@@ -153,9 +158,10 @@
 - New package `openconv` in a `src/` layout. It replaces the 2020 code, which stays in the git history at commit
   0d44c57.
 - Python 3.14 on NumPy, SciPy, mpmath and platformdirs, with the local problems of the planner compiled with Cython,
-  and the exact numbers of the compiled core past int64 in GMP and MPFR. Wheels for Python 3.14 and the free-threaded
-  3.14t on Linux x86_64 and macOS 15 or later on arm64, which bundle GMP and MPFR, and an sdist that builds with GCC
-  or Clang and the GMP and MPFR headers and carries the tests, the examples and the documentation pages. The wheels
+  the exact numbers of the compiled core past int64 in GMP and MPFR, and the sums of Abel-Plana of the moments in
+  FLINT's Arb. Wheels for Python 3.14 and the free-threaded 3.14t on Linux x86_64 and macOS 15 or later on arm64,
+  which bundle GMP, MPFR and FLINT, and an sdist that builds with GCC or Clang and the headers of GMP, MPFR and FLINT
+  3.0 or later and carries the tests, the examples and the documentation pages. The wheels
   ship the type hints of the package for type checkers (`py.typed`).
 - pytest with pytest-xdist (tests marked `slow` are skipped by default; `-n 4` runs on 4 cores), ruff, ty and pre-
   commit; GitHub Actions CI on Linux and macOS, with the free-threaded build on Linux, a workflow started by hand for

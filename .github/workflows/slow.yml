@@ -23,10 +23,10 @@ jobs:
       - uses: astral-sh/setup-uv@v10.3.3
       - run: uv python install 3.14
       - if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libgmp-dev libmpfr-dev
+        run: sudo apt-get update && sudo apt-get install -y libgmp-dev libmpfr-dev libflint-dev
       - if: runner.os == 'macOS'
         run: |
-          brew install gmp mpfr
+          brew install gmp mpfr flint
           echo "CPATH=$(brew --prefix)/include" >> "$GITHUB_ENV"
           echo "LIBRARY_PATH=$(brew --prefix)/lib" >> "$GITHUB_ENV"
       - run: uv sync --locked
