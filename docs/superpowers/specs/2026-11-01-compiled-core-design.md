@@ -595,6 +595,20 @@ M7e2, the head integrals in C:
 - `openconv._core.moments.head(own, rest, points, sgn, prec, degrees)` returns the 20 values of `routes.head` past its closed form, as (mantissa, exponent) pairs rounded to `prec` bits. `own` is None for a trivial factor, else $(\alpha, \text{logs}, \text{unit})$; `rest` holds $(\text{at}, \alpha, \text{logs}, \text{unit}, \text{lift}, \text{odd})$ of each factor; `points` are the cuts of `routes.head` as exact Fractions, from 0 to the end. It runs the rule and the stop of M7e1 on the integrals of `routes.head`: over all points for a trivial own factor; else from the first cut to the end with $x^\alpha (\log x - \log \text{unit})^\text{logs}$, and before the first cut by $x = v^q$, $q = 1 / (1 + \min(\alpha, 0))$, or at $\alpha = -1$ by the finite part about $G(0)$, rounded to `prec` bits as mpmath rounds it. The factors are those of `routes.value`: lifted ones $(d^2 + \lambda^2)^{\alpha / 2} (\log(d^2 + \lambda^2) / 2 - \log \text{unit})^\text{logs}$, real ones $|d|^\alpha \operatorname{sign}(d)^\text{odd} (\log |d| - \log \text{unit})^\text{logs}$, in one exp of the sum of the logs. A node on the point of a real factor makes the weight 0 for $\alpha > 0$, leaves the factor out for $\alpha = 0$ without a jump or a log, and raises `ValueError` as `value` does where the factor is singular. It raises `ValueError` for the limits of M7e1, more than `MAX_POINTS = 4096` points, points that do not rise from 0, $\alpha < -1$ of the own factor, a unit $\le 0$, a lift below 0 or on an odd factor, and `ArithmeticError` where a sum is not finite.
 - `routes.head` calls it with the cuts it computes now, converted exactly, unless `COMPILED` is off, `CTX.prec` exceeds `MAX_PREC`, or the factors or points exceed `MAX_PARTS` or `MAX_POINTS`; there mpmath's path stays as it is. The closed form of one lifted factor stays in Python. `test_routes.py` holds C within 4 times mpmath's error against `prec + 64` bits, or $2^{10 - \text{prec}}$, as for Abel-Plana.
 
+Cold plans at $n = 200$ under cProfile with an empty cache folder, `241bf81` and M7e2 interleaved, at a load of 19 to 29 from other jobs:
+
+| Plan | `241bf81` | `head` | M7e2 | `head` |
+|---|---|---|---|---|
+| `running_integral()`, family $\lvert x - 2.5 \rvert^{1/2}$, as above | 112.5 s | 94.4 s in 334 calls | 19.7 s | 1.9 s |
+| `abel()`, family $\lvert x - 0.5 - h/4 \rvert^{-1/2}$, Uniform, order 6, output shift 0.5 | 599.2 s | 355.9 s in 928 calls | 230.9 s | 5.6 s |
+| `lorentzian(0.3)`, Sinh, as above | 16.4 s | 11.2 s in 22 calls | 6.4 s | 0.2 s |
+| `riesz(0.3)`, Uniform, order 6, output shift 0.3 | 21.1 s | | 10.2 s | |
+| `logarithmic()`, Uniform, order 8, output shift 0.3 | 13.7 s | | 5.9 s | |
+
+The stop of `quad`, which `head` and `abel_plana` share, takes log10 of the midpoints, as mpmath's numbers are, and stops at mpmath's degree. The log of the ball is NaN once the change of a degree sinks into its radius, and with it every interval ran to the last degree: `head` of the running integral took 17.8 s, and the first plans of `riesz(0.3)` and `logarithmic()` took the times of `241bf81`.
+
+After M7e2 the series of `routes.series` lead: 185.6 of 230.9 s in the Abel plan, of which Hurwitz zeta 137.4 s in 37825 calls and the cut sums 154.7 s, and 6.5 of 10.2 s for `riesz(0.3)`. The running integral spends 10.3 of 19.7 s in `segment`, 4.1 s of it in `integral`; `lorentzian` spends 2.2 of 6.4 s in `expansion`.
+
 ## 9. Stages
 
 - **M7b, the slice.** The core's modules and data, exact numbers, the caches and the shipped core table, the analysis of the sites, the assembly of C, the C FMM and dense backends, the built-ins' C kernels and `execute`, with the gates of Section 8. M7b can take several plans. M7b1 to M7b4 leave goal 1 open at $n = 2000$ and for first plans, and M7b closed with M7b4 (Section 8.1).
