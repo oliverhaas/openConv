@@ -310,3 +310,106 @@ def test_the_moments_of_a_far_point_come_from_c_within_its_tolerance(monkeypatch
     want = compute(problem)
     assert got != want
     assert worst(got, want) < 2.0 ** (10 - CTX.prec)
+
+
+HEAD = {
+    "one real factor ahead": (Factor(0), [Factor(HALF, F(5, 2))], HALF, 1),
+    "two real factors, own power": (Factor(-HALF), [Factor(-HALF, F(-1, 4)), Factor(1, F(3, 2))], HALF, 1),
+    "own power with logs": (Factor(HALF, logs=1, unit=THIRD), [Factor(F(-3, 10), -4, logs=2)], F(2), -1),
+    "finite part with a log": (Factor(-1, logs=1), [Factor(-HALF, -3)], F(2), 1),
+    "odd factor ahead": (Factor(-THIRD), [Factor(-HALF, 3, odd=True)], F(3, 2), 1),
+    "lifted factor with a log": (Factor(0), [Factor(-2, F(1, 4), logs=1, lift=F(3, 10))], F(2), 1),
+    "lifted and real": (Factor(HALF), [Factor(-1, F(7, 10), lift=F(1, 100)), Factor(-HALF, -2)], F(3), 1),
+}
+
+
+def head(own, rest, end, sgn):
+    return routes.head(own, rest, num(end), sgn)
+
+
+@pytest.mark.parametrize("name", HEAD)
+def test_the_compiled_head_is_as_accurate_as_mpmath(name):
+    got = head(*HEAD[name])
+    with routes.reference():
+        want = head(*HEAD[name])
+        with CTX.workprec(CTX.prec + 64):
+            exact = head(*HEAD[name])
+    assert worst(got, exact) <= max(4 * worst(want, exact), 2.0 ** (10 - CTX.prec))
+
+
+@pytest.mark.skipif(os.environ.get("OPENCONV_PURE") == "1", reason="the Python reference computes every moment")
+def test_head_comes_from_c(monkeypatch):
+    calls = []
+
+    def spy(*args):
+        calls.append(args)
+        return compiled(*args)
+
+    compiled = moments.head
+    monkeypatch.setattr(moments, "head", spy)
+    got = head(*HEAD["two real factors, own power"])
+    with routes.reference():
+        want = head(*HEAD["two real factors, own power"])
+    assert len(calls) == 1
+    assert worst(got, want) < 2.0 ** (10 - CTX.prec)
+
+
+def compiled_head(prec=136, **change):
+    args = {
+        "own": (HALF, 1, THIRD),
+        "rest": [(F(-4), F(-3, 10), 2, F(1), F(0), False)],
+        "points": [F(0), F(2)],
+        "sgn": -1,
+        "prec": prec,
+        "degrees": routes.TANH_SINH.guess_degree(prec) + 2,
+    }
+    return moments.head(**(args | change))
+
+
+def test_the_compiled_head_gives_the_same_bits_from_threads():
+    precs = [136, 170, 203, 236] * 2
+    alone = {p: compiled_head(p) for p in precs}
+    with ThreadPoolExecutor(4) as pool:
+        found = list(pool.map(compiled_head, precs))
+    assert found == [alone[p] for p in precs]
+
+
+@pytest.mark.parametrize("on", [True, False])
+def test_head_refuses_a_node_on_a_singular_point(on, monkeypatch):
+    monkeypatch.setattr(routes, "COMPILED", on)
+    with pytest.raises(ValueError, match="where the weight is infinite"):
+        head(Factor(0), [Factor(-HALF, HALF)], F(1), 1)
+
+
+def test_head_takes_mpmath_past_the_limits(monkeypatch):
+    monkeypatch.setattr(moments, "MAX_PARTS", 1)
+    got = head(*HEAD["two real factors, own power"])
+    with routes.reference():
+        assert got == head(*HEAD["two real factors, own power"])
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"own": (F(-3, 2), 0, F(1))},
+        {"own": (HALF, -1, F(1))},
+        {"own": (HALF, 0, F(0))},
+        {"rest": [(F(-4), HALF, 1, F(0), F(0), False)]},
+        {"rest": [(F(-4), HALF, 0, F(1), F(-1), False)]},
+        {"rest": [(F(-4), HALF, 0, F(1), F(1), True)]},
+        {"rest": [(F(-4), HALF, moments.MAX_LOGS + 1, F(1), F(0), False)]},
+        {"rest": [(F(-4), HALF, 0, F(1), F(0), False)] * (moments.MAX_PARTS + 1)},
+        {"points": [F(0)]},
+        {"points": [F(1, 4), F(1, 2)]},
+        {"points": [F(0), F(1, 2), F(1, 4)]},
+        {"points": [F(i, moments.MAX_POINTS) for i in range(moments.MAX_POINTS + 1)]},
+        {"prec": moments.MAX_PREC + 1},
+        {"degrees": 0},
+        {"degrees": moments.MAX_DEGREES + 1},
+        {"sgn": 2},
+    ],
+    ids=lambda c: next(iter(c)) + " " + str(c[next(iter(c))])[:30],
+)
+def test_the_compiled_head_rejects_inputs_outside_its_rule(change):
+    with pytest.raises(ValueError):
+        compiled_head(**change)

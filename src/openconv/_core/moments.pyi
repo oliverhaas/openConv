@@ -6,6 +6,7 @@ MAX_PARTS: int
 MAX_DEGREES: int
 MAX_LOGS: int
 MAX_NODE_SETS: int
+MAX_POINTS: int
 
 def abel_plana(
     parts: Sequence[tuple[Fraction | int, Fraction | int, int, Fraction | int]],
@@ -14,6 +15,14 @@ def abel_plana(
     logs: int,
     origin: Fraction | int,
     s: int,
+    sgn: int,
+    prec: int,
+    degrees: int,
+) -> list[tuple[int, int]]: ...
+def head(
+    own: tuple[Fraction | int, int, Fraction | int] | None,
+    rest: Sequence[tuple[Fraction | int, Fraction | int, int, Fraction | int, Fraction | int, bool]],
+    points: Sequence[Fraction | int],
     sgn: int,
     prec: int,
     degrees: int,

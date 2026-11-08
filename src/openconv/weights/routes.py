@@ -42,6 +42,12 @@ def num(x: Fraction | int) -> Mp:
     return CTX.mpf(x.numerator) / x.denominator
 
 
+def fraction(x: Mp) -> Fraction:
+    """The exact value of a number of the context."""
+    man, exp = CTX.mpf(x).man_exp
+    return Fraction(man) * Fraction(2) ** exp
+
+
 def extra_digits(gap: Fraction | int) -> int:
     """Guard digits for moments that hold a point gap steps away: their sums and shifts cancel about m log10(gap)."""
     return int(20 * math.log10(float(gap) + 1)) + 20
@@ -298,7 +304,8 @@ def head(own: Factor, rest: Sequence[Factor], end: Mp, sgn: int) -> list[Mp]:
     """int_0^end W x^l, l < COUNT, for W = sgn own rest, own at 0 and the rest behind it or off the axis.
 
     One factor off the axis alone takes its closed form where its point lies over [0, end]; else tanh-sinh, graded
-    towards the points off the axis, and x = v^q or the finite part at alpha = -1 near 0 as in abel_plana.
+    towards the points off the axis, and x = v^q or the finite part at alpha = -1 near 0 as in abel_plana. The
+    tanh-sinh sums come from moments.head in C unless COMPILED is off or a limit of it is passed (spec 8.26).
     """
     if own.trivial and len(rest) == 1 and rest[0].lift and not rest[0].logs and 0 <= num(rest[0].at) <= end:
         return [sgn * x for x in lifted_integral(rest[0], end)]
@@ -307,6 +314,17 @@ def head(own: Factor, rest: Sequence[Factor], end: Mp, sgn: int) -> list[Mp]:
         c, lam = num(f.at), num(f.lift)
         cuts |= {c} | {c + sg * lam * 10**i for i in range(int(CTX.log10(end / lam)) + 2) for sg in (1, -1)}
     points = sorted(x for x in cuts if 0 <= x <= end)
+    if (
+        COMPILED
+        and CTX.prec <= moments.MAX_PREC
+        and len(rest) <= moments.MAX_PARTS
+        and 1 < len(points) <= moments.MAX_POINTS
+    ):
+        mine = None if own.trivial else (own.alpha, own.logs, own.unit)
+        parts = [(f.at, f.alpha, f.logs, f.unit, f.lift, f.odd) for f in rest]
+        degrees = TANH_SINH.guess_degree(CTX.prec) + 2
+        found = moments.head(mine, parts, [fraction(x) for x in points], sgn, CTX.prec, degrees)
+        return [CTX.mpf(x) for x in found]
 
     def g(x: Mp) -> Mp:
         return sgn * value(rest, x)

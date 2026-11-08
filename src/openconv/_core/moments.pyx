@@ -1,8 +1,10 @@
 # cython: boundscheck=False, wraparound=False, initializedcheck=False, cdivision=True
-"""The sums of Abel-Plana of routes.abel_plana on FLINT's Arb, with mpmath's tanh-sinh rule (core design 8.25)."""
+"""The sums of Abel-Plana of routes.abel_plana and the integrals of routes.head on FLINT's Arb, with mpmath's tanh-sinh
+rule (core design 8.25 and 8.26)."""
 
 import threading
 from fractions import Fraction
+from itertools import pairwise
 
 from libc.math cimport log10
 
@@ -30,6 +32,7 @@ cdef extern from "flint/arf.h" nogil:
     void arf_get_fmpz_2exp(fmpz_t, fmpz_t, const arf_t)
     double arf_get_d(const arf_t, arf_rnd_t)
     int arf_is_zero(const arf_t)
+    int arf_sgn(const arf_t)
     int arf_is_finite(const arf_t)
     int arf_cmp(const arf_t, const arf_t)
     int arf_set_round(arf_t, const arf_t, slong, arf_rnd_t)
@@ -99,10 +102,17 @@ cdef enum:
     OCTAVES = 10  # the points 0 and 2^-2 .. 2^6 of routes.TAIL
     DEGREES = 16  # tanh-sinh degrees: guess_degree(2048) + 2 is 12
 
+cdef enum:  # the kinds of a factor of head
+    LIFTED = 1
+    ODD = 2
+    SINGULAR = 4
+    POSITIVE = 8
+
 MAX_PREC = 2048  # bits: 616 digits, far past the 40 of the moments and the guard digits of later problems
 MAX_PARTS = 256  # far factors of one sum
 MAX_DEGREES = DEGREES
 MAX_LOGS = 64  # the power of one log
+MAX_POINTS = 4096  # the cuts of one head integral
 MAX_NODE_SETS = 16  # node sets kept, one per precision and degree
 
 _LOCK = threading.Lock()
@@ -207,8 +217,8 @@ cdef class Nodes:
 cdef struct Sum:
     slong prec  # the working precision, prec + 20
     int nparts
-    arb_ptr d
-    arb_ptr e
+    arb_ptr d  # the gaps of the far factors; in head the squared lifts
+    arb_ptr e  # their exponents; in head half the exponent of a lifted factor
     arb_ptr logunit
     int *logs
     int own  # the power of log x
@@ -220,6 +230,14 @@ cdef struct Sum:
     arb_struct q  # 1 / (1 + alpha) of the head
     arb_struct twopi
     arb_ptr lead  # origin^l G(0) of the finite part at alpha = -1
+    arb_ptr at  # the points of the factors of head
+    int *kind  # their LIFTED, ODD, SINGULAR and POSITIVE flags
+    int hit  # 1 + the index of a factor whose point a node of head hit, else 0
+    bint ownmode  # head's own factor is not trivial
+    bint qone  # q is 1
+    arb_struct ownlog  # the log of its unit
+    arb_struct qa  # q (1 + alpha) - 1
+    arb_struct g0  # G(0) of the finite part, rounded to prec
 
 
 ctypedef void (*Integrand)(Sum *, const arb_t, arb_ptr) noexcept nogil
@@ -353,6 +371,130 @@ cdef void head_finite(Sum *S, const arb_t x, arb_ptr out) noexcept nogil:
             arb_mul(out + l, out + l, lg, p)
         arb_div(out + l, out + l, x, p)
     arb_clear(y); arb_clear(lg)
+
+
+cdef bint weight(Sum *S, const arb_t x, arb_t g) noexcept nogil:
+    """sgn routes.value of head's factors at a real x, in one exp; False where x hits a singular point, which S.hit
+    names."""
+    cdef arb_t d, z, L, P
+    cdef slong p = S.prec
+    cdef int j, k
+    cdef bint neg = S.sgn < 0, ok = True
+    arb_init(d); arb_init(z); arb_init(L); arb_init(P)
+    arb_zero(L)
+    arb_one(P)
+    for j in range(S.nparts):
+        k = S.kind[j]
+        arb_sub(d, x, S.at + j, p)
+        arb_get_mid_arb(d, d)
+        if k & LIFTED:
+            arb_mul(z, d, d, p)
+            arb_add(z, z, S.d + j, p)
+            arb_log(z, z, p)
+            arb_addmul(L, z, S.e + j, p)
+            if S.logs[j]:
+                arb_mul_2exp_si(z, z, -1)
+                arb_sub(z, z, S.logunit + j, p)
+                arb_pow_ui(z, z, S.logs[j], p)
+                arb_mul(P, P, z, p)
+            continue
+        if arf_is_zero(arb_midref(d)):
+            if k & SINGULAR:
+                S.hit = j + 1
+                ok = False
+                arb_zero(P)
+                break
+            if k & POSITIVE:
+                arb_zero(P)
+                break
+            continue
+        if arf_sgn(arb_midref(d)) < 0:
+            arb_neg(d, d)
+            if k & ODD:
+                neg = not neg
+        arb_log(z, d, p)
+        arb_addmul(L, z, S.e + j, p)
+        if S.logs[j]:
+            arb_sub(z, z, S.logunit + j, p)
+            arb_pow_ui(z, z, S.logs[j], p)
+            arb_mul(P, P, z, p)
+    arb_exp(g, L, p)
+    arb_mul(g, g, P, p)
+    if neg:
+        arb_neg(g, g)
+    arb_clear(d); arb_clear(z); arb_clear(L); arb_clear(P)
+    return ok
+
+
+cdef void own_log(Sum *S, const arb_t lx, arb_t y) noexcept nogil:
+    """y times (lx - log unit)^logs of head's own factor."""
+    cdef arb_t z
+    if S.own:
+        arb_init(z)
+        arb_sub(z, lx, &S.ownlog, S.prec)
+        arb_pow_ui(z, z, S.own, S.prec)
+        arb_mul(y, y, z, S.prec)
+        arb_clear(z)
+
+
+cdef void whole(Sum *S, const arb_t x, arb_ptr out) noexcept nogil:
+    """x^l G(x), times x^alpha (log x - log unit)^logs where head's own factor is not trivial."""
+    cdef arb_t y, lx, z
+    cdef slong p = S.prec
+    arb_init(y); arb_init(lx); arb_init(z)
+    weight(S, x, y)
+    if S.ownmode:
+        arb_log(lx, x, p)
+        own_log(S, lx, y)
+        arb_mul(z, lx, &S.alpha, p)
+        arb_exp(z, z, p)
+        arb_mul(y, y, z, p)
+    powers(S, y, x, out)
+    arb_clear(y); arb_clear(lx); arb_clear(z)
+
+
+cdef void near_power(Sum *S, const arb_t v, arb_ptr out) noexcept nogil:
+    """X^l q v^qa G(X) (q log v - log unit)^logs at X = v^q: head's own factor near 0 for alpha > -1."""
+    cdef arb_t lv, X, y, z
+    cdef slong p = S.prec
+    arb_init(lv); arb_init(X); arb_init(y); arb_init(z)
+    arb_log(lv, v, p)
+    if S.qone:
+        arb_set(X, v)
+    else:
+        arb_mul(lv, lv, &S.q, p)
+        arb_exp(X, lv, p)
+    weight(S, X, y)
+    if not S.qone:
+        arb_mul(y, y, &S.q, p)
+    if not arb_is_zero(&S.qa):  # only where q is 1, so lv is log v
+        arb_mul(z, lv, &S.qa, p)
+        arb_exp(z, z, p)
+        arb_mul(y, y, z, p)
+    own_log(S, lv, y)
+    powers(S, y, X, out)
+    arb_clear(lv); arb_clear(X); arb_clear(y); arb_clear(z)
+
+
+cdef void near_finite(Sum *S, const arb_t x, arb_ptr out) noexcept nogil:
+    """(log x - log unit)^logs (G(x) - g0) / x, then x^l (log x - log unit)^logs G(x): head's own 1 / x near 0."""
+    cdef arb_t y, lg, z
+    cdef slong p = S.prec
+    cdef int l
+    arb_init(y); arb_init(lg); arb_init(z)
+    weight(S, x, y)
+    arb_one(lg)
+    if S.own:
+        arb_log(z, x, p)
+        own_log(S, z, lg)
+    arb_sub(z, y, &S.g0, p)
+    arb_mul(z, z, lg, p)
+    arb_div(out, z, x, p)
+    arb_mul(y, y, lg, p)
+    for l in range(1, COUNT):
+        arb_set(out + l, y)
+        arb_mul(y, y, x, p)
+    arb_clear(y); arb_clear(lg); arb_clear(z)
 
 
 cdef bint converged(const arb_t r1, const arb_t r2, const arb_t r3, const arb_t size, slong p) noexcept nogil:
@@ -641,3 +783,134 @@ def abel_plana(parts, a, alpha, logs, origin, s, sgn, prec, degrees):
         flint_free(S.logs)
         arb_clear(&S.a); arb_clear(&S.alpha); arb_clear(&S.origin); arb_clear(&S.q); arb_clear(&S.twopi)
         arb_clear(g); arb_clear(part); arb_clear(tmp)
+
+
+cdef tuple checked_head(own, rest, points, sgn, prec, degrees):
+    """The inputs of head as Fractions and ints, or ValueError where they leave the rule."""
+    if not 2 <= prec <= MAX_PREC:
+        raise ValueError(f"precision {prec} bits outside 2 to {MAX_PREC}")
+    if not 1 <= degrees <= MAX_DEGREES:
+        raise ValueError(f"{degrees} tanh-sinh degrees outside 1 to {MAX_DEGREES}")
+    if len(rest) > MAX_PARTS:
+        raise ValueError(f"{len(rest)} factors, past MAX_PARTS = {MAX_PARTS}")
+    if not 2 <= len(points) <= MAX_POINTS:
+        raise ValueError(f"{len(points)} points outside 2 to {MAX_POINTS}")
+    if sgn not in {1, -1}:
+        raise ValueError(f"sgn = {sgn} must be 1 or -1")
+    rest = [
+        (Fraction(at), Fraction(e), int(lg), Fraction(u), Fraction(lift), bool(odd)) for at, e, lg, u, lift, odd in rest
+    ]
+    points = [Fraction(x) for x in points]
+    if points[0] != 0 or any(a >= b for a, b in pairwise(points)):
+        raise ValueError("the points must rise from 0")
+    logs = [part[2] for part in rest]
+    units = [part[3] for part in rest]
+    if own is not None:
+        own = (Fraction(own[0]), int(own[1]), Fraction(own[2]))
+        if own[0] < -1:
+            raise ValueError(f"the own factor x^{own[0]} needs alpha >= -1")
+        logs.append(own[1])
+        units.append(own[2])
+    if not all(0 <= lg <= MAX_LOGS for lg in logs):
+        raise ValueError(f"a power of a log outside 0 to {MAX_LOGS}")
+    if any(unit <= 0 for unit in units):
+        raise ValueError("a unit must be above 0")
+    if any(lift < 0 or (lift and odd) for _, _, _, _, lift, odd in rest):
+        raise ValueError("a lift must be 0 or more, and 0 for an odd factor")
+    return own, rest, points, int(sgn), int(prec), int(degrees)
+
+
+def head(own, rest, points, sgn, prec, degrees):
+    """int_0^end W x^l, l < 20, as routes.head past its closed form, as (mantissa, exponent) pairs rounded to prec bits.
+
+    own is (alpha, logs, unit) of the factor at 0, None where it is trivial; rest holds (at, alpha, logs, unit, lift,
+    odd) of the others.
+    """
+    own, rest, points, sgn, prec, degrees = checked_head(own, rest, points, sgn, prec, degrees)
+    cdef Nodes nodes = node_set(degrees, prec)
+    cdef Rule rule
+    cdef Sum S
+    cdef slong p = prec + GUARD, bits = prec
+    cdef int j, l, n = len(rest), npoints = len(points), logs = 0 if own is None else own[1]
+    cdef bint finite = own is not None and own[0] == -1
+    cdef arb_ptr pts = _arb_vec_init(npoints)
+    cdef arb_ptr near = _arb_vec_init(COUNT)
+    cdef arb_ptr tail = _arb_vec_init(COUNT)
+    cdef arb_ptr span = _arb_vec_init(2)
+    cdef arb_t part, tmp
+    rule.x, rule.w, rule.start, rule.degrees = nodes.x, nodes.w, nodes.start, nodes.degrees
+    S.prec, S.nparts, S.own, S.s, S.sgn, S.hit, S.ownmode, S.qone = p, n, logs, 1, sgn, 0, own is not None, True
+    S.at = _arb_vec_init(n)
+    S.d = _arb_vec_init(n)
+    S.e = _arb_vec_init(n)
+    S.logunit = _arb_vec_init(n)
+    S.logs = <int *>flint_malloc(max(1, n) * sizeof(int))
+    S.kind = <int *>flint_malloc(max(1, n) * sizeof(int))
+    arb_init(&S.alpha); arb_init(&S.origin); arb_init(&S.q); arb_init(&S.qa); arb_init(&S.ownlog); arb_init(&S.g0)
+    arb_init(part); arb_init(tmp)
+    try:
+        for j, (at, e, lg, u, lift, odd) in enumerate(rest):
+            exact(S.at + j, at, p)
+            exact(S.e + j, e / 2 if lift else e, p)
+            exact(S.d + j, lift * lift, p)
+            exact(tmp, u, p)
+            arb_log(S.logunit + j, tmp, p)
+            S.logs[j] = lg
+            singular = not lift and (e < 0 or (e == 0 and (odd or lg > 0)))
+            S.kind[j] = (LIFTED if lift else 0) | (ODD if odd else 0) | (SINGULAR if singular else 0)
+            S.kind[j] |= POSITIVE if e > 0 else 0
+        for j, x in enumerate(points):
+            exact(pts + j, x, p)
+            nearest(pts + j, bits)
+        arb_zero(&S.origin)
+        if own is not None:
+            q = Fraction(0) if finite else Fraction(1) / (1 + min(own[0], 0))
+            exact(&S.alpha, own[0], p)
+            exact(tmp, own[2], p)
+            arb_log(&S.ownlog, tmp, p)
+            exact(&S.q, q, p)
+            exact(&S.qa, 0 if finite else q * (1 + own[0]) - 1, p)
+            S.qone = q == 1
+        if finite:
+            arb_zero(tmp)
+            weight(&S, tmp, &S.g0)
+            nearest(&S.g0, bits)
+        arb_set(span + 1, pts + 1)
+        if own is not None and not finite and not S.qone:
+            arb_log(tmp, pts + 1, p)
+            exact(part, 1 + own[0], p)
+            arb_mul(tmp, tmp, part, p)
+            arb_exp(span + 1, tmp, p)
+            nearest(span + 1, bits)
+        with nogil:
+            if not S.ownmode:
+                quad(&S, whole, &rule, pts, npoints, bits, tail)
+            else:
+                quad(&S, whole, &rule, pts + 1, npoints - 1, bits, tail)
+                quad(&S, near_finite if finite else near_power, &rule, span, 2, bits, near)
+        if S.hit:
+            at, e = rest[S.hit - 1][:2]
+            raise ValueError(f"a node at {at} lies on a point with exponent {e}, where the weight is infinite")
+        if finite:
+            arb_log(part, pts + 1, p)
+            arb_sub(part, part, &S.ownlog, p)
+            arb_pow_ui(part, part, logs + 1, p)
+            arb_div_ui(part, part, logs + 1, p)
+            arb_mul(part, part, &S.g0, p)
+            nearest(part, bits)
+            arb_add(near, near, part, p)
+            nearest(near, bits)
+        out = []
+        for l in range(COUNT):
+            if S.ownmode:
+                arb_add(tail + l, tail + l, near + l, p)
+                nearest(tail + l, bits)
+            out.append(pair(tail + l))
+        return out
+    finally:
+        _arb_vec_clear(pts, npoints); _arb_vec_clear(near, COUNT); _arb_vec_clear(tail, COUNT)
+        _arb_vec_clear(span, 2)
+        _arb_vec_clear(S.at, n); _arb_vec_clear(S.d, n); _arb_vec_clear(S.e, n); _arb_vec_clear(S.logunit, n)
+        flint_free(S.logs); flint_free(S.kind)
+        arb_clear(&S.alpha); arb_clear(&S.origin); arb_clear(&S.q); arb_clear(&S.qa); arb_clear(&S.ownlog)
+        arb_clear(&S.g0); arb_clear(part); arb_clear(tmp)
