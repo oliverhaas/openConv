@@ -93,11 +93,10 @@ SAMPLED_LOG = oc.grids.Log(r0=ts.TOP * np.exp(-4), h=1 / 16, n=65)
     ids=["gaussian", "causal", "hilbert", "abel"],
 )
 def test_a_sampled_kernel_plans_in_the_core(monkeypatch, make, grid, theta, backend):
-    options = {"order": 6, "output_shift": theta, "backend": backend}
     with monkeypatch.context() as m:
         m.setattr(core, "reason", lambda *_, **__: "forced")
-        python = oc.Conv(make(grid, theta), grid, **options)
-    conv = oc.Conv(make(grid, theta), grid, **options)
+        python = oc.Conv(make(grid, theta), grid, order=6, output_shift=theta, backend=backend)
+    conv = oc.Conv(make(grid, theta), grid, order=6, output_shift=theta, backend=backend)
     assert planner(conv) == "planner: core"
     same_matrix(conv._corrections, python._corrections)  # noqa: SLF001
     f = np.exp(-grid.r) * np.cos(grid.r)
