@@ -110,6 +110,10 @@
   Python planner, and `summary()` named "a split kernel". They now run in the compiled core: a later plan takes 92 ms
   at n = 2000 and 148 ms at n = 10^4 instead of 0.77 and 3.3 s, and a chain on 1025 nodes 127 ms instead of 0.99 s.
   No action is needed.
+- Later plans on the FMM backend of kernels that are infinite at t = s or elsewhere close to it (Riesz and
+  logarithmic kernels, split kernels, chains) set up faster: at n = 2000 `riesz(0.5)` plans in 12 ms instead of 18 ms
+  and the split kernel above in 48 ms instead of 96 ms, and a chain on 1025 nodes in 31 ms instead of 0.13 s. No
+  action is needed.
 
 ### Kernels
 
