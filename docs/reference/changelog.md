@@ -114,6 +114,10 @@
   logarithmic kernels, split kernels, chains) set up faster: at n = 2000 `riesz(0.5)` plans in 12 ms instead of 18 ms
   and the split kernel above in 48 ms instead of 96 ms, and a chain on 1025 nodes in 31 ms instead of 0.13 s. No
   action is needed.
+- Later plans of `Sampled` kernels and of the kernels that a plan splits off set up faster, as the core interpolates
+  the samples in C: the Gaussian samples at n = 2000 plan in 29 ms instead of 63 ms, the split kernel at n = 10^4 in
+  0.11 s instead of 0.20 s, and a chain on 1025 nodes in 20 ms instead of 31 ms, on a machine under load. Plans and
+  results stay the same bit for bit. No action is needed.
 
 ### Kernels
 
