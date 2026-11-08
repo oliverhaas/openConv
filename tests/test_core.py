@@ -1707,8 +1707,9 @@ CHAIN_DATA = oc.Form(extra=[oc.log(at=0)])
 SPLIT_CASES |= {
     "chain 17": (lambda g, _: ts.chain_kernel(g, g.n), U(h=1 / 4, n=17), CHAIN_DATA),
     "chain 33": (lambda g, _: ts.chain_kernel(g, g.n), U(h=1 / 8, n=33), CHAIN_DATA),
+    "x inf data": (infinite(0), ts.WIDE, CHAIN_DATA),
 }
-SPLIT_SITES += [pytest.param(name, order, 0.0) for name in ("chain 17", "chain 33") for order in (4, 6)]
+SPLIT_SITES += [pytest.param(name, order, 0.0) for name in ("chain 17", "chain 33", "x inf data") for order in (4, 6)]
 
 
 @pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
