@@ -382,6 +382,11 @@ ctypedef struct plan_t:
     int nwfam
     bint avoiding  # far_sides of correct(): the nodes from avoid_a on and those below avoid_b are bad
     int64_t avoid_a, avoid_b
+    size_t *early  # the found indices of the usual sites that the absorbers take, nkept of them
+    size_t nkept, cearly
+    uint8_t *mv  # per place in Sites.dropped: 1 where a kept site holds it, 2 where it moves into u
+    int *moved  # the places that move into u in order, nmoved of them
+    int nmoved
     table_t singulars  # the stencil checks of absorbers by key, and their records
     int64_t *sing
     size_t csing
@@ -2163,16 +2168,16 @@ cdef fac_t factor_at(plan_t *P, size_t start, size_t count, q_t at, double lift)
     return fac_t(q_of(0, 1), at, False, 0, lift)
 
 
-cdef int check_nodes(plan_t *P, site_t *s, q_t x, size_t first) except -1 nogil:
-    """Problem.check_nodes of the absorber s, whose earlier sites are found[first:]: no node of theirs on a point where
-    the quotient of the absorber's factors over theirs has no finite value."""
+cdef int check_nodes(plan_t *P, site_t *s, q_t x, size_t first, size_t usual) except -1 nogil:
+    """Problem.check_nodes of the absorber s, whose earlier sites earlier_site() gives: no node of theirs on a point
+    where the quotient of the absorber's factors over theirs has no finite value."""
     cdef size_t e, j, start, count, mark = P.nfacs
     cdef int c
     cdef site_t *u
     cdef q_t at, alpha
     cdef fac_t f, g
     for e in range(s.nearlier):
-        u = &P.found[first + e]
+        u = &P.found[earlier_site(P, first, usual, e)]
         at = P.earls[s.earlier + e].factor.at
         reserve(<void **>&P.fsrc, &P.cfsrc, u.nlifted + u.nproduct + 2, sizeof(fac_t))
         P.fsrc[0] = u.own
@@ -2230,13 +2235,113 @@ cdef int stations(plan_t *P) except -1 nogil:
     return count
 
 
+cdef inline size_t earlier_site(plan_t *P, size_t first, size_t usual, size_t n) noexcept nogil:
+    """The found index of the earlier site n of an absorber: the usual sites in P.early, then the earlier absorbers."""
+    return P.early[n] if n < P.nkept else first + usual + n - P.nkept
+
+
+cdef inline bint is_kept(plan_t *P, size_t n) noexcept nogil:
+    cdef size_t k
+    for k in range(P.nkept):
+        if P.early[k] == n:
+            return True
+    return False
+
+
+cdef int take(plan_t *P, int c, bint cut, bint kept) except -1 nogil:
+    """Sites.dropped of a place that a usual site holds: a kept site makes it mine, another moves it into u where it is
+    not mine and its kernel part holds a factor. A kink that the site cuts is another place there."""
+    if cut:
+        return 0
+    if kept:
+        P.mv[c] = 1
+    elif P.mv[c] == 0 and not bare(kernel_part(P.pl[c])):
+        if P.pl[c].npairs or (c >= P.nreal and not has(P.dist, P.ndist, c)):
+            fail(b"a split kernel with pairs past its reach")
+        P.mv[c] = 2
+        P.moved[P.nmoved] = c
+        P.nmoved += 1
+    return 0
+
+
+cdef int walk(plan_t *P, size_t e, bint kept) except -1 nogil:
+    """take() of each place that the usual site of done[e] holds, in the order of Site.held: its place and the earlier
+    places each with its pairs, then the held places."""
+    cdef site_t *u = &P.found[P.done[e].site]
+    cdef size_t m, pos = u.held
+    cdef int c, g
+    for m in range(1 + u.nearlier + P.done[e].nheld):
+        if m == 0:
+            c = u.place
+        elif m <= u.nearlier:
+            c = P.earls[u.earlier + m - 1].place
+        else:
+            c = P.idx[P.done[e].held + m - 1 - u.nearlier]
+        take(P, c, m > 0 and P.helds[pos].pure and not bare(kernel_part(P.pl[c])), kept)
+        pos += 1
+        for g in range(P.nreal, P.ngroups if m <= u.nearlier else 0):
+            if P.pl[g].host == c:
+                take(P, g, False, kept)
+                pos += 1
+    if pos != u.held + u.nheld:
+        fail(b"a split kernel whose sites the core misreads")
+    return 0
+
+
+cdef bint dropped(plan_t *P, size_t first, size_t usual, int count) except -1 nogil:
+    """Sites.dropped: past the reach of a split from y, P.early takes the usual sites within reach of a station unless
+    one holds the factor at y, and P.moved the kernel places that the others hold; False where it does not apply."""
+    cdef q_t y = P.known[0], reach = q_of(P.split, 1), at
+    cdef size_t e, k, start, total, mark = P.nfacs
+    cdef int j
+    cdef bint near
+    cdef site_t *u
+    if P.split < 0:
+        return False
+    for j in range(count):
+        if q_cmp(qabs(q_sub(P.sx[j], y)), reach) < 0:
+            return False
+    P.nkept = 0
+    for e in range(P.ndone):
+        u = &P.found[P.done[e].site]
+        near = False
+        for j in range(count):
+            near = near or q_cmp(qabs(q_sub(P.helds[u.held].x, P.sx[j])), reach) < 0
+        if not near:
+            continue
+        at = q_sub(y, P.helds[u.held].x)
+        good(at)
+        reserve(<void **>&P.fsrc, &P.cfsrc, u.nlifted + u.nproduct + 2, sizeof(fac_t))
+        P.fsrc[0] = u.own  # Problem.whole
+        for k in range(u.nlifted):
+            P.fsrc[1 + k] = P.facs[u.lifted + k]
+        for k in range(u.nproduct):
+            P.fsrc[1 + u.nlifted + k] = P.facs[u.product + k]
+        total = merge(P, u.nlifted + u.nproduct + 1, &start)
+        near = ftrivial(factor_at(P, start, total, at, 0.0))
+        P.nfacs = mark
+        if not near:
+            return False
+        P.early[P.nkept] = P.done[e].site
+        P.nkept += 1
+    memset(P.mv, 0, P.npl)
+    P.nmoved = 0
+    for e in range(P.ndone):
+        if is_kept(P, P.done[e].site):
+            walk(P, e, True)
+    for e in range(P.ndone):
+        if not is_kept(P, P.done[e].site):
+            walk(P, e, False)
+    return True
+
+
 cdef int absorber(plan_t *P, Py_ssize_t i, size_t first, size_t usual, int j) except -1 nogil:
-    """The absorber of station j: after the usual sites from found[first] and the absorbers of the stations before it,
-    a site at its families that holds every point the usual sites hold."""
-    cdef int m, c, e, on, more = C_EXTRA, extra, nmine = P.sb[j], nlg, upto = P.sa[j] + P.sb[j], nd = 0
+    """The absorber of station j: after the usual sites in P.early and the absorbers of the stations before it, a site
+    at its families that holds every point those usual sites hold."""
+    cdef int m, c, e, on, more = C_EXTRA, extra, nmine = P.sb[j], nlg, upto = P.sa[j] + P.sb[j], nd = 0, nout = 0
     cdef q_t x = P.sx[j], theta, at, d
     cdef int64_t base
-    cdef size_t n, k, start, count, nearlier = usual + <size_t>j
+    cdef size_t n, k, start, count, nearlier = P.nkept + <size_t>j
     cdef site_t s
     cdef site_t *u
     cdef earl_t *a
@@ -2286,8 +2391,8 @@ cdef int absorber(plan_t *P, Py_ssize_t i, size_t first, size_t usual, int j) ex
         P.noffs += 1
     reserve(<void **>&P.earls, &P.cearls, P.nearls + nearlier + 1, sizeof(earl_t))
     s.earlier, s.nearlier = P.nearls, nearlier
-    for n in range(first, first + nearlier):  # Earlier.of each usual site and each earlier absorber, with its problem
-        u = &P.found[n]
+    for n in range(nearlier):  # Earlier.of each usual site and each earlier absorber, with its problem
+        u = &P.found[earlier_site(P, first, usual, n)]
         at = q_sub(P.helds[u.held].x, x)
         good(at)
         if not converges(u.own.alpha, u.own.odd, u.on):
@@ -2299,10 +2404,10 @@ cdef int absorber(plan_t *P, Py_ssize_t i, size_t first, size_t usual, int j) ex
             good(P.fsrc[k].at)
         count = merge(P, u.noutside, &start)
         f = fac_t(u.own.alpha, at, u.own.odd, u.own.logs, 0.0)
-        e = u.noffsets if n < first + usual else P.k
+        e = u.noffsets if n < P.nkept else P.k
         P.earls[P.nearls] = earl_t(
-            u.place, f, u.on, start, count, u.offsets, u.noffsets, e, problem_key(P, n), 0, 0, 0, 0, u.extra, False, 0,
-            0,
+            u.place, f, u.on, start, count, u.offsets, u.noffsets, e, problem_key(P, earlier_site(P, first, usual, n)),
+            0, 0, 0, 0, u.extra, False, 0, 0,
         )
         a = &P.earls[P.nearls]
         reserve(<void **>&P.facs, &P.cfacs, P.nfacs + u.nfams + u.nsettled + u.nlifted + 1, sizeof(fac_t))
@@ -2322,6 +2427,8 @@ cdef int absorber(plan_t *P, Py_ssize_t i, size_t first, size_t usual, int j) ex
         P.nearls += 1
     for m in range(P.ndist):  # it holds the outer places and the distant ones that a usual site holds
         for e in range(P.ndone):
+            if not is_kept(P, P.done[e].site):
+                continue
             for k in range(P.done[e].nheld):
                 if P.idx[P.done[e].held + k] == P.dist[m]:
                     break
@@ -2331,10 +2438,14 @@ cdef int absorber(plan_t *P, Py_ssize_t i, size_t first, size_t usual, int j) ex
             nd += 1
             break
     reserve(<void **>&P.fsrc, &P.cfsrc, P.nouter + nd + 1, sizeof(fac_t))
-    for m in range(P.nouter + nd):
-        P.fsrc[m] = moved(P.pl[P.outer[m] if m < P.nouter else P.near[m - P.nouter]], x, False)
-        good(P.fsrc[m].at)
-    s.noutside = merge(P, P.nouter + nd, &s.outside)
+    for m in range(P.nouter + nd):  # less the places that move into u
+        c = P.outer[m] if m < P.nouter else P.near[m - P.nouter]
+        if m < P.nouter and P.mv[c] == 2:
+            continue
+        P.fsrc[nout] = moved(P.pl[c], x, False)
+        good(P.fsrc[nout].at)
+        nout += 1
+    s.noutside = merge(P, nout, &s.outside)
     f = s.own  # Problem.__init__: the convergence at the site, check_positions and the theta of each earlier site
     for n in range(nearlier):
         a = &P.earls[s.earlier + n]
@@ -2358,7 +2469,7 @@ cdef int absorber(plan_t *P, Py_ssize_t i, size_t first, size_t usual, int j) ex
             fail(b"a plan the Python planner rejects")
         cut_at(&r, a.factor.at, a.on)
         d = q_sub(theta, a.factor.at)
-        if not q_eq(q_sub(d, q_of(q_floor(d), 1)), P.found[first + n].theta):
+        if not q_eq(q_sub(d, q_of(q_floor(d), 1)), P.found[earlier_site(P, first, usual, n)].theta):
             fail(b"a plan the Python planner rejects")
     for n in range(nearlier):
         if not inside(r, P.earls[s.earlier + n].factor.at):
@@ -2383,23 +2494,27 @@ cdef int absorber(plan_t *P, Py_ssize_t i, size_t first, size_t usual, int j) ex
         P.fsrc[count] = P.facs[s.outside + k]
         count += 1
     s.nproduct = merge(P, count, &s.product)
-    check_nodes(P, &s, x, first)
+    check_nodes(P, &s, x, first, usual)
     logged(P, &s, lg, &nlg)  # check_sets
-    reserve(<void **>&P.helds, &P.chelds, P.nhelds + 1 + usual + P.ngroups + P.nouter + nd, sizeof(held_t))
+    reserve(<void **>&P.helds, &P.chelds, P.nhelds + 1 + P.nkept + P.ngroups + P.nouter + nd, sizeof(held_t))
     s.held = P.nhelds  # its place, the places of the usual sites each with its pairs, and the outside places
     P.helds[P.nhelds] = held_t(
         q_of(0, 1), P.t0 + q_to_double(x) * P.h, x, False, 0, q_of(0, 1), False, 0, DATA, True, 0.0, 0.0
     )
     P.nhelds += 1
-    for n in range(first, first + usual):
+    for n in range(P.nkept):
+        u = &P.found[P.early[n]]
         count = 1
         for c in range(P.nreal, P.ngroups):
-            count += P.pl[c].host == P.found[n].place
+            count += P.pl[c].host == u.place
         for k in range(count):  # Place.flat, as the usual site holds it first
-            P.helds[P.nhelds] = P.helds[P.found[n].held + k]
+            P.helds[P.nhelds] = P.helds[u.held + k]
             P.nhelds += 1
     for m in range(P.nouter + nd):
-        q = P.pl[P.outer[m] if m < P.nouter else P.near[m - P.nouter]]
+        c = P.outer[m] if m < P.nouter else P.near[m - P.nouter]
+        if m < P.nouter and P.mv[c] == 2:
+            continue
+        q = P.pl[c]
         P.helds[P.nhelds] = held_t(
             q.alpha,
             P.tau[q.loc * P.nout + i] if q.loc >= 0 else P.t0 + q_to_double(q.x) * P.h,
@@ -2416,11 +2531,15 @@ cdef int absorber(plan_t *P, Py_ssize_t i, size_t first, size_t usual, int j) ex
         )
         P.nhelds += 1
     s.nheld = P.nhelds - s.held
-    reserve(<void **>&P.looses, &P.clooses, P.nlooses + P.ngroups + 2 * P.ndist + 2 * P.nfarl + 1, sizeof(loose_t))
+    reserve(<void **>&P.looses, &P.clooses, P.nlooses + 2 * P.ngroups + 2 * P.ndist + 2 * P.nfarl + 1, sizeof(loose_t))
     s.loose = P.nlooses
-    for m in range(P.ndist):  # the distant places that it does not hold, then the far points
+    for m in range(P.ndist):  # the distant places that it does not hold, the places that move into u, the far points
         if not has(P.near, nd, P.dist[m]) and not bare(P.pl[P.dist[m]]):
             P.looses[P.nlooses] = loose(P, P.pl[P.dist[m]], i)
+            P.nlooses += 1
+    for m in range(P.nmoved):
+        if not has(P.dist, P.ndist, P.moved[m]) and not bare(P.pl[P.moved[m]]):
+            P.looses[P.nlooses] = loose(P, P.pl[P.moved[m]], i)
             P.nlooses += 1
     for m in range(P.nfarl):
         P.looses[P.nlooses] = far_loose(P, P.farl[m], i)
@@ -2430,10 +2549,11 @@ cdef int absorber(plan_t *P, Py_ssize_t i, size_t first, size_t usual, int j) ex
     if P.whole and P.has_data:
         for c in range(P.ngroups):  # Site.data: the data parts of the places that neither a usual site nor it holds
             q = data_part(P.pl[c])
-            if bare(q) or has(P.outer, P.nouter, c):
+            if bare(q) or (has(P.outer, P.nouter, c) and P.mv[c] != 2):
                 continue
-            for n in range(first, first + usual):
-                if P.found[n].place == c or (c >= P.nreal and P.pl[c].host == P.found[n].place):
+            for n in range(P.nkept):
+                u = &P.found[P.early[n]]
+                if u.place == c or (c >= P.nreal and P.pl[c].host == u.place):
                     break
             else:
                 P.looses[P.nlooses] = loose(P, q, i)
@@ -2461,9 +2581,30 @@ cdef int absorbers(plan_t *P, Py_ssize_t i, size_t first) except -1 nogil:
     """Sites.absorber_sites: after the usual sites of the term from found[first], the absorber of each station in
     order, which makes the rule exact for its families and keeps it exact for the earlier ones (spec 9.4)."""
     cdef int j, count = stations(P)
-    cdef size_t usual = P.nfound - first
-    if P.split >= 0:
-        fail(b"a split kernel")
+    cdef size_t n, usual = P.nfound - first, found = P.nfound, facs = P.nfacs, earls = P.nearls, helds = P.nhelds
+    cdef size_t looses = P.nlooses, offs = P.noffs
+    cdef q_t y = P.known[0], gap = q_of(P.k + 2, 1)
+    cdef site_t *s
+    cdef bint near = False
+    reserve(<void **>&P.early, &P.cearly, usual + 1, sizeof(size_t))
+    if dropped(P, first, usual, count):
+        for j in range(count):
+            absorber(P, i, first, usual, j)
+        for n in range(found, P.nfound):  # each stencil lies order + 2 steps from y on one side, or all start over
+            s = &P.found[n]
+            if (
+                q_cmp(q_sub(q_of(s.base + P.offs[s.offsets], 1), y), gap) < 0
+                and q_cmp(q_sub(y, q_of(s.base + P.offs[s.offsets + s.noffsets - 1], 1)), gap) < 0
+            ):
+                near = True
+        if not near:
+            return 0
+        P.nfound, P.nfacs, P.nearls, P.nhelds, P.nlooses, P.noffs = found, facs, earls, helds, looses, offs
+    memset(P.mv, 0, P.npl)
+    P.nmoved = 0
+    P.nkept = usual
+    for n in range(usual):
+        P.early[n] = first + n
     for j in range(count):
         absorber(P, i, first, usual, j)
     return 0
@@ -3213,6 +3354,9 @@ cdef void free_plan(plan_t *P) noexcept nogil:
     free(P.earlier)
     free(P.gone)
     free(P.cut)
+    free(P.early)
+    free(P.mv)
+    free(P.moved)
     free(P.later)
     free(P.leftl)
     free(P.earl)
@@ -3537,6 +3681,7 @@ def analyse(sites):
         P.nodes = <int64_t *>malloc((max(C_COUNT, n) + 1) * sizeof(int64_t))
         P.snap = <int64_t *>malloc(C_COUNT * sizeof(int64_t))
         P.done = <done_t *>malloc(size * sizeof(done_t))
+        P.mv, P.moved = <uint8_t *>malloc(size), <int *>malloc(size * sizeof(int))
         if P.decl_loc == NULL or P.decl_alpha == NULL or P.decl_odd == NULL or P.decl_logs == NULL:
             raise MemoryError
         if P.decl_kern == NULL:
@@ -3552,6 +3697,8 @@ def analyse(sites):
         if P.earl == NULL or P.held == NULL or P.beyond == NULL or P.plain == NULL or P.loose == NULL:
             raise MemoryError
         if P.bad == NULL or P.nodes == NULL or P.snap == NULL or P.done == NULL:
+            raise MemoryError
+        if P.mv == NULL or P.moved == NULL:
             raise MemoryError
         index = {p: m for m, p in enumerate(located)}
         for d in range(P.ndecl):

@@ -1703,10 +1703,16 @@ SPLIT_CASES: dict[str, tuple[Any, Any, Any]] = {
     "ones": OWN_CASES["ones"],
 }
 SPLIT_SITES = [pytest.param(*params) for params in itertools.product(SPLIT_CASES, (4, 6), (0.0, 0.5))]
+CHAIN_DATA = oc.Form(extra=[oc.log(at=0)])
+SPLIT_CASES |= {
+    "chain 17": (lambda g, _: ts.chain_kernel(g, g.n), U(h=1 / 4, n=17), CHAIN_DATA),
+    "chain 33": (lambda g, _: ts.chain_kernel(g, g.n), U(h=1 / 8, n=33), CHAIN_DATA),
+}
+SPLIT_SITES += [pytest.param(name, order, 0.0) for name in ("chain 17", "chain 33") for order in (4, 6)]
 
 
 @pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
-@pytest.mark.parametrize(("name", "order", "theta"), thin(SPLIT_SITES))
+@pytest.mark.parametrize(("name", "order", "theta"), thin(SPLIT_SITES[:16]) + SPLIT_SITES[16:])
 def test_the_core_finds_the_sites_of_a_split_kernel(name, order, theta):
     make, grid, data = SPLIT_CASES[name]
     try:
@@ -1725,6 +1731,12 @@ def split_plan(name, theta, backend):
     return kernel, grid, {"order": 6, "output_shift": theta, "data": data, "backend": backend}, ts.smooth
 
 
+def chain_plan(n, h, *, odd):
+    grid = U(h=h, n=n)
+    options = {"order": 6, "data": CHAIN_DATA, "parity": "odd" if odd else None}
+    return ts.chain_kernel(grid, 2 * n - 1 if odd else n), grid, options, ts.chain_data
+
+
 @pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
 @pytest.mark.parametrize(
     "make",
@@ -1732,6 +1744,8 @@ def split_plan(name, theta, backend):
         pytest.param(lambda: split_plan("x log", 0.0, "dense"), id="x log-0-dense"),
         pytest.param(lambda: split_plan("x log", 0.5, "fmm"), id="x log-0.5-fmm"),
         pytest.param(lambda: split_plan("x inf", 0.0, "fmm"), id="x inf-fmm"),
+        pytest.param(lambda: chain_plan(65, 1 / 16, odd=True), id="chain odd"),
+        pytest.param(lambda: chain_plan(33, 1 / 8, odd=False), id="chain 33", marks=pytest.mark.slow),
     ],
 )
 def test_a_split_kernel_plans_in_the_core(monkeypatch, make):
