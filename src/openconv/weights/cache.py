@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 import platformdirs
 
+from openconv.weights import routes
 from openconv.weights.kinds import compute
 from openconv.weights.routes import COUNT, CTX, DPS, LOCK, Mp
 
@@ -99,6 +100,12 @@ def work(problem: Problem) -> list[str]:
     """The moments as decimal strings, computed at 40 digits."""
     with LOCK, CTX.workdps(DPS):
         return [CTX.nstr(z, DIGITS) for z in compute(problem)]
+
+
+def reference(problem: Problem) -> list[str]:
+    """work with Abel-Plana's sums in mpmath, as the shipped archive keeps them."""
+    with routes.reference():
+        return work(problem)
 
 
 def remember(key: str, strings: list[str]) -> None:

@@ -112,7 +112,7 @@ def test_the_shipped_moments_are_those_computed_afresh():
     """About a thousand problems: 95 s on 16 processes."""
     found = shipped.problems()
     with ProcessPoolExecutor(mp_context=cache.START) as pool:
-        strings = dict(zip(found, pool.map(cache.work, found.values()), strict=True))
+        strings = dict(zip(found, pool.map(cache.reference, found.values()), strict=True))
     archive = cache.packaged()
     assert all([s.decode() for s in archive[key]] == strings[key] for key in found)
 

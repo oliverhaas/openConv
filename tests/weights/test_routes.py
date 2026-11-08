@@ -2,6 +2,7 @@
 the Lorentzian's closed form and Abel-Plana, and 80 digits."""
 
 import math
+import os
 from concurrent.futures import ThreadPoolExecutor
 from fractions import Fraction
 
@@ -294,3 +295,13 @@ def changed(**change):
 def test_the_compiled_abel_plana_rejects_inputs_outside_its_rule(change):
     with pytest.raises(ValueError):
         compiled(**changed(**change))
+
+
+@pytest.mark.skipif(os.environ.get("OPENCONV_PURE") == "1", reason="the Python reference computes every moment")
+def test_the_moments_of_a_far_point_come_from_c_within_its_tolerance(monkeypatch):
+    problem = FAMILIES["logs"](5, HALF)
+    got = compute(problem)
+    monkeypatch.setattr(routes, "COMPILED", False)
+    want = compute(problem)
+    assert got != want
+    assert worst(got, want) < 2.0 ** (10 - CTX.prec)

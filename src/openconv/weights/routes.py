@@ -1,6 +1,8 @@
 """Routes to the regularized moments (spec Sections 4.1 and 9.2) in a private mpmath context of 40 digits."""
 
+import contextlib
 import math
+import os
 import threading
 from copy import replace
 from fractions import Fraction
@@ -10,8 +12,10 @@ from typing import TYPE_CHECKING, Any
 from mpmath.calculus.quadrature import TanhSinh
 from mpmath.ctx_mp import MPContext
 
+from openconv._core import moments
+
 if TYPE_CHECKING:
-    from collections.abc import Callable, Sequence
+    from collections.abc import Callable, Iterator, Sequence
 
     from openconv.weights.problem import Factor
 
@@ -29,6 +33,7 @@ MIN_TERMS = 4
 CANCEL = 4  # digits the hump of an asymptotic series may cancel before Abel-Plana takes the moment
 EM_GAP = 20  # the Euler-Maclaurin route sums about 2 dps / 5 steps past every point, which costs extra_digits of that
 TAIL = [CTX.ldexp(1, k) for k in range(-2, 7)]  # Abel-Plana's tail in octaves of t: all of [0, inf] keeps 32 digits
+COMPILED = os.environ.get("OPENCONV_PURE") != "1"  # Abel-Plana's sums in C (spec 8.25); reference() turns it off
 
 
 def num(x: Fraction | int) -> Mp:
@@ -155,6 +160,36 @@ def series(own: Factor, far: Sequence[tuple[Fraction, Factor]], a: Fraction, sgn
 
     sums = [cut_sum(lambda r, i=i: term(i, lead + r), SERIES_TERMS - lead) for i in range(COUNT)]
     return [None if x is None else sgn * scale * x for x in sums]
+
+
+@contextlib.contextmanager
+def reference() -> Iterator[None]:
+    """Abel-Plana's sums in mpmath while it lasts, as the shipped archive keeps them; it holds LOCK."""
+    global COMPILED  # noqa: PLW0603
+    with LOCK:
+        before, COMPILED = COMPILED, False
+        try:
+            yield
+        finally:
+            COMPILED = before
+
+
+def plana(  # noqa: PLR0913, PLR0917
+    far: Sequence[tuple[Fraction, Factor]],
+    sgn: int,
+    a: Fraction,
+    alpha: Fraction,
+    logs: int,
+    origin: Fraction = Fraction(0),
+    s: int = 1,
+) -> list[Mp]:
+    """abel_plana of sgn times the far factors, from moments.abel_plana in C unless COMPILED is off or CTX.prec is past
+    its MAX_PREC."""
+    if not COMPILED or CTX.prec > moments.MAX_PREC:
+        return abel_plana(far_product(far, sgn), a, alpha, logs, origin, s)
+    parts = [(d, f.alpha, f.logs, f.unit) for d, f in far]
+    degrees = TANH_SINH.guess_degree(CTX.prec) + 2
+    return [CTX.mpf(x) for x in moments.abel_plana(parts, a, alpha, logs, origin, s, sgn, CTX.prec, degrees)]
 
 
 def far_product(far: Sequence[tuple[Fraction, Factor]], sgn: int) -> Callable[[Mp], Mp]:
@@ -391,12 +426,12 @@ def side(origin: Fraction, s: int, a: Fraction, own: Factor, others: Sequence[Fa
     if min(d for d, _ in far) >= SERIES_GAP and not any(f.lift for _, f in far):
         t = series(own, far, a, sgn)
         if any(x is None for x in t):
-            plana = abel_plana(far_product(far, sgn), a, own.alpha, own.logs)
-            t = [p if x is None else x for x, p in zip(t, plana, strict=True)]
+            sums = plana(far, sgn, a, own.alpha, own.logs)
+            t = [p if x is None else x for x, p in zip(t, sums, strict=True)]
         return shifted([s**i * x for i, x in enumerate(t)], origin)
     if any(f.lift for _, f in far):
         ahead = max(0, *(-d for d, f in far if f.lift))  # the sums run past the points ahead
         with CTX.extradps(extra_digits(math.ceil(ahead) + EM_GAP)):
             t = euler_maclaurin(own, far, a, sgn)
         return shifted([s**i * +x for i, x in enumerate(t)], origin)
-    return abel_plana(far_product(far, sgn), a, own.alpha, own.logs, origin, s)
+    return plana(far, sgn, a, own.alpha, own.logs, origin, s)

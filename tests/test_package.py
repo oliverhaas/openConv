@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 import openconv
-from openconv.weights import problem, stored
+from openconv.weights import problem, routes, stored
 
 ROOT = Path(__file__).parents[1]
 BLOCK = re.compile(r"^```(python|text)\n(.*?)^```$", flags=re.MULTILINE | re.DOTALL)
@@ -81,6 +81,10 @@ def test_local_problems_are_compiled_unless_pure():
     module = "openconv.weights.problem" if os.environ.get("OPENCONV_PURE") == "1" else "openconv.weights._problem"
     names = ("Earlier", "Factor", "Problem", "check_convergent", "check_families", "check_lifted", "merge")
     assert {getattr(problem, name).__module__ for name in names} == {module}
+
+
+def test_moments_are_compiled_unless_pure():
+    assert (os.environ.get("OPENCONV_PURE") != "1") == routes.COMPILED
 
 
 @pytest.mark.skipif(not sysconfig.get_config_var("Py_GIL_DISABLED"), reason="a build with the GIL")

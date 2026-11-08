@@ -79,7 +79,7 @@ def main(path: Path) -> None:
     start = time.perf_counter()
     found = dict(sorted(problems().items()))
     with ProcessPoolExecutor(mp_context=cache.START) as pool:
-        strings = list(pool.map(cache.work, found.values()))
+        strings = list(pool.map(cache.reference, found.values()))
     np.savez_compressed(path, keys=np.array(list(found), dtype="S"), moments=np.array(strings, dtype="S"))
     print(f"{len(found)} problems in {time.perf_counter() - start:.1f} s to {path}")  # noqa: T201
 

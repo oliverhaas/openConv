@@ -53,6 +53,7 @@ jobs:
         run: >-
           uv run pytest tests/weights/test_problem.py tests/test_plan_digests.py
           tests/test_package.py::test_local_problems_are_compiled_unless_pure
+          tests/test_package.py::test_moments_are_compiled_unless_pure
 
   test-free-threaded:
     runs-on: ubuntu-latest

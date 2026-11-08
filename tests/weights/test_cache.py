@@ -15,7 +15,7 @@ import numpy as np
 import platformdirs
 import pytest
 
-from openconv.weights import Earlier, Factor, Problem, cache, compute, moments, prefetch
+from openconv.weights import Earlier, Factor, Problem, cache, compute, moments, prefetch, routes
 from openconv.weights.routes import COUNT
 
 PROBLEM = Problem(Factor(Fraction(-1, 2)), Fraction(1, 2))
@@ -234,3 +234,18 @@ def test_prefetch_runs_while_another_thread_holds_the_lock(tmp_path):
         "    prefetch([Problem(Factor(-0.5), 0.25)], workers=1)\n",
     )
     assert run.returncode == 0, run.stderr
+
+
+def test_reference_computes_the_moments_in_mpmath(monkeypatch):
+    problem = Problem(
+        Factor(Fraction(-1, 2), logs=1),
+        Fraction(1, 2),
+        (1,),
+        outside=(Factor(Fraction(-1, 2), -5, logs=2),),
+    )
+    before = routes.COMPILED
+    monkeypatch.setattr(routes, "COMPILED", False)
+    want = cache.work(problem)
+    monkeypatch.undo()
+    assert cache.reference(problem) == want
+    assert before == routes.COMPILED
