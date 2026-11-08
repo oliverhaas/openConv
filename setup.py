@@ -13,7 +13,7 @@ extensions = [
         pyx.relative_to(SRC).with_suffix("").as_posix().replace("/", "."),
         [str(pyx)],
         extra_compile_args=["-O3", "-ffp-contract=off", "-fno-math-errno"],
-        libraries=["mpfr", "gmp"],  # the exact numbers past int64 of ratio.pxd
+        libraries=["flint", "mpfr", "gmp"] if pyx.stem == "moments" else ["mpfr", "gmp"],  # Arb; ratio.pxd past int64
     )
     for pyx in sorted((SRC / "openconv").rglob("*.pyx"))
 ]

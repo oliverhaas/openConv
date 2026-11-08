@@ -1,0 +1,643 @@
+# cython: boundscheck=False, wraparound=False, initializedcheck=False, cdivision=True
+"""The sums of Abel-Plana of routes.abel_plana on FLINT's Arb, with mpmath's tanh-sinh rule (core design 8.25)."""
+
+import threading
+from fractions import Fraction
+
+from libc.math cimport log10
+
+cdef extern from "flint/flint.h" nogil:
+    ctypedef long slong
+    ctypedef unsigned long ulong
+    void *flint_malloc(size_t)
+    void *flint_realloc(void *, size_t)
+    void flint_free(void *)
+
+cdef extern from "flint/fmpz.h" nogil:
+    ctypedef slong fmpz
+    ctypedef fmpz fmpz_t[1]
+    void fmpz_init(fmpz_t)
+    void fmpz_clear(fmpz_t)
+    int fmpz_set_str(fmpz_t, const char *, int)
+    char *fmpz_get_str(char *, int, const fmpz_t)
+
+cdef extern from "flint/arf.h" nogil:
+    ctypedef struct arf_struct:
+        pass
+    ctypedef arf_struct arf_t[1]
+    ctypedef enum arf_rnd_t:
+        ARF_RND_NEAR
+    void arf_get_fmpz_2exp(fmpz_t, fmpz_t, const arf_t)
+    double arf_get_d(const arf_t, arf_rnd_t)
+    int arf_is_zero(const arf_t)
+    int arf_is_finite(const arf_t)
+    int arf_cmp(const arf_t, const arf_t)
+    int arf_set_round(arf_t, const arf_t, slong, arf_rnd_t)
+
+cdef extern from "flint/arb.h" nogil:
+    ctypedef struct arb_struct:
+        arf_struct mid
+    ctypedef arb_struct arb_t[1]
+    ctypedef arb_struct *arb_ptr
+    arf_struct *arb_midref(const arb_t)
+    void arb_init(arb_t)
+    void arb_clear(arb_t)
+    arb_ptr _arb_vec_init(slong)
+    void _arb_vec_clear(arb_ptr, slong)
+    void arb_set(arb_t, const arb_t)
+    void arb_set_si(arb_t, slong)
+    void arb_zero(arb_t)
+    void arb_one(arb_t)
+    void arb_neg(arb_t, const arb_t)
+    void arb_add(arb_t, const arb_t, const arb_t, slong)
+    void arb_sub(arb_t, const arb_t, const arb_t, slong)
+    void arb_mul(arb_t, const arb_t, const arb_t, slong)
+    void arb_mul_si(arb_t, const arb_t, slong, slong)
+    void arb_div(arb_t, const arb_t, const arb_t, slong)
+    void arb_div_ui(arb_t, const arb_t, ulong, slong)
+    void arb_ui_div(arb_t, ulong, const arb_t, slong)
+    void arb_abs(arb_t, const arb_t)
+    void arb_mul_2exp_si(arb_t, const arb_t, slong)
+    void arb_exp(arb_t, const arb_t, slong)
+    void arb_expm1(arb_t, const arb_t, slong)
+    void arb_log(arb_t, const arb_t, slong)
+    void arb_log_ui(arb_t, ulong, slong)
+    void arb_pow_ui(arb_t, const arb_t, ulong, slong)
+    void arb_const_pi(arb_t, slong)
+    void arb_fmpz_div_fmpz(arb_t, const fmpz_t, const fmpz_t, slong)
+    void arb_get_mid_arb(arb_t, const arb_t)
+    void arb_addmul(arb_t, const arb_t, const arb_t, slong)
+    int arb_is_zero(const arb_t)
+
+cdef extern from "flint/acb.h" nogil:
+    ctypedef struct acb_struct:
+        arb_struct real
+        arb_struct imag
+    ctypedef acb_struct acb_t[1]
+    arb_ptr acb_realref(const acb_t)
+    arb_ptr acb_imagref(const acb_t)
+    void acb_init(acb_t)
+    void acb_clear(acb_t)
+    void acb_set_arb_arb(acb_t, const arb_t, const arb_t)
+    void acb_one(acb_t)
+    void acb_neg(acb_t, const acb_t)
+    void acb_add_arb(acb_t, const acb_t, const arb_t, slong)
+    void acb_sub_arb(acb_t, const acb_t, const arb_t, slong)
+    void acb_mul(acb_t, const acb_t, const acb_t, slong)
+    void acb_mul_si(acb_t, const acb_t, slong, slong)
+    void acb_mul_arb(acb_t, const acb_t, const arb_t, slong)
+    void acb_addmul_arb(acb_t, const acb_t, const arb_t, slong)
+    void acb_div_arb(acb_t, const acb_t, const arb_t, slong)
+    void acb_pow_ui(acb_t, const acb_t, ulong, slong)
+    void acb_log(acb_t, const acb_t, slong)
+    void acb_exp(acb_t, const acb_t, slong)
+
+cdef enum:
+    COUNT = 20  # moments m < 20, as routes.COUNT
+    GUARD = 20  # the extra bits of routes.quad, mpmath's extraprec(20)
+    TOP = 64  # the last octave of routes.TAIL, past which the tail runs in u = 64 / t
+    OCTAVES = 10  # the points 0 and 2^-2 .. 2^6 of routes.TAIL
+    DEGREES = 16  # tanh-sinh degrees: guess_degree(2048) + 2 is 12
+
+MAX_PREC = 2048  # bits: 616 digits, far past the 40 of the moments and the guard digits of later problems
+MAX_PARTS = 256  # far factors of one sum
+MAX_DEGREES = DEGREES
+MAX_LOGS = 64  # the power of one log
+MAX_NODE_SETS = 16  # node sets kept, one per precision and degree
+
+_LOCK = threading.Lock()
+_NODES = {}  # (degrees, prec): Nodes, built under _LOCK and never changed after
+
+
+cdef class Nodes:
+    """The nodes x >= 0 and weights of mpmath's TanhSinh.calc_nodes per degree, as midpoints rounded to prec + 20."""
+
+    cdef arb_ptr x
+    cdef arb_ptr w
+    cdef slong count
+    cdef slong cap
+    cdef slong start[DEGREES + 2]  # degree d holds the nodes start[d] to start[d + 1]
+    cdef int degrees
+
+    def __cinit__(self, int degrees, slong prec):
+        cdef slong wp = prec + 2 * GUARD, k
+        cdef int d
+        cdef arb_t pi4, t0, h, a, b, ud, urd, c, ic, co, si, x, tmp, tol
+        self.degrees = degrees
+        arb_init(pi4); arb_init(t0); arb_init(h); arb_init(a); arb_init(b); arb_init(ud); arb_init(urd)
+        arb_init(c); arb_init(ic); arb_init(co); arb_init(si); arb_init(x); arb_init(tmp); arb_init(tol)
+        try:
+            arb_one(tol)
+            arb_mul_2exp_si(tol, tol, -prec - 10)
+            arb_const_pi(pi4, wp)
+            arb_mul_2exp_si(pi4, pi4, -2)
+            for d in range(1, degrees + 1):
+                self.start[d] = self.count
+                arb_one(t0)
+                arb_mul_2exp_si(t0, t0, -d)
+                if d == 1:
+                    arb_zero(x)
+                    arb_mul_2exp_si(tmp, pi4, 1)
+                    self.push(x, tmp, prec)
+                    arb_set(h, t0)
+                else:
+                    arb_mul_2exp_si(h, t0, 1)
+                arb_exp(tmp, t0, wp)
+                arb_mul(a, pi4, tmp, wp)
+                arb_div(b, pi4, tmp, wp)
+                arb_exp(ud, h, wp)
+                arb_ui_div(urd, 1, ud, wp)
+                for k in range(20 * (1 << d) + 1):
+                    arb_sub(tmp, a, b, wp)
+                    arb_exp(c, tmp, wp)
+                    arb_ui_div(ic, 1, c, wp)
+                    arb_add(co, c, ic, wp)
+                    arb_mul_2exp_si(co, co, -1)
+                    arb_sub(si, c, ic, wp)
+                    arb_mul_2exp_si(si, si, -1)
+                    arb_div(x, si, co, wp)
+                    arb_one(tmp)
+                    arb_sub(tmp, x, tmp, wp)
+                    arb_abs(tmp, tmp)
+                    if arf_cmp(arb_midref(tmp), arb_midref(tol)) <= 0:
+                        break
+                    arb_add(tmp, a, b, wp)
+                    arb_mul(ic, co, co, wp)
+                    arb_div(tmp, tmp, ic, wp)
+                    self.push(x, tmp, prec)
+                    arb_mul(a, a, ud, wp)
+                    arb_mul(b, b, urd, wp)
+            self.start[degrees + 1] = self.count
+        finally:
+            arb_clear(pi4); arb_clear(t0); arb_clear(h); arb_clear(a); arb_clear(b); arb_clear(ud); arb_clear(urd)
+            arb_clear(c); arb_clear(ic); arb_clear(co); arb_clear(si); arb_clear(x); arb_clear(tmp); arb_clear(tol)
+
+    cdef int push(self, const arb_t x, const arb_t w, slong prec) except -1:
+        """Appends a node and its weight as midpoints rounded to prec + 20 bits, doubling the arrays when full."""
+        cdef slong cap, i
+        cdef void *nx
+        cdef void *nw
+        if self.count == self.cap:
+            cap = max(1024, 2 * self.cap)
+            nx = flint_realloc(self.x, cap * sizeof(arb_struct)) if self.cap else flint_malloc(cap * sizeof(arb_struct))
+            if nx == NULL:
+                raise MemoryError
+            self.x = <arb_ptr>nx
+            nw = flint_realloc(self.w, cap * sizeof(arb_struct)) if self.cap else flint_malloc(cap * sizeof(arb_struct))
+            if nw == NULL:
+                raise MemoryError
+            self.w = <arb_ptr>nw
+            for i in range(self.cap, cap):
+                arb_init(self.x + i)
+                arb_init(self.w + i)
+            self.cap = cap
+        arb_set(self.x + self.count, x)
+        nearest(self.x + self.count, prec + GUARD)
+        arb_set(self.w + self.count, w)
+        nearest(self.w + self.count, prec + GUARD)
+        self.count += 1
+        return 0
+
+    def __dealloc__(self):
+        if self.cap:
+            _arb_vec_clear(self.x, self.cap)
+            _arb_vec_clear(self.w, self.cap)
+
+
+cdef struct Sum:
+    slong prec  # the working precision, prec + 20
+    int nparts
+    arb_ptr d
+    arb_ptr e
+    arb_ptr logunit
+    int *logs
+    int own  # the power of log x
+    int s
+    int sgn
+    arb_struct a
+    arb_struct alpha
+    arb_struct origin
+    arb_struct q  # 1 / (1 + alpha) of the head
+    arb_struct twopi
+    arb_ptr lead  # origin^l G(0) of the finite part at alpha = -1
+
+
+ctypedef void (*Integrand)(Sum *, const arb_t, arb_ptr) noexcept nogil
+
+
+cdef void far(Sum *S, const arb_t x, arb_t g) noexcept nogil:
+    """G(x) = sgn prod_j (x + d_j)^e_j (log(x + d_j) - log unit_j)^logs_j for real x >= 0, in one exp."""
+    cdef arb_t z, L, P
+    cdef slong p = S.prec
+    cdef int j
+    arb_init(z); arb_init(L); arb_init(P)
+    arb_zero(L)
+    arb_one(P)
+    for j in range(S.nparts):
+        arb_add(z, x, S.d + j, p)
+        arb_log(z, z, p)
+        arb_addmul(L, z, S.e + j, p)
+        if S.logs[j]:
+            arb_sub(z, z, S.logunit + j, p)
+            arb_pow_ui(z, z, S.logs[j], p)
+            arb_mul(P, P, z, p)
+    arb_exp(g, L, p)
+    arb_mul(g, g, P, p)
+    if S.sgn < 0:
+        arb_neg(g, g)
+    arb_clear(z); arb_clear(L); arb_clear(P)
+
+
+cdef void powers(Sum *S, arb_t y, const arb_t x, arb_ptr out) noexcept nogil:
+    """out[l] = y (origin + s x)^l; y is spent."""
+    cdef arb_t z
+    cdef int l
+    arb_init(z)
+    arb_mul_si(z, x, S.s, S.prec)
+    arb_add(z, z, &S.origin, S.prec)
+    for l in range(COUNT):
+        arb_set(out + l, y)
+        arb_mul(y, y, z, S.prec)
+    arb_clear(z)
+
+
+cdef void tail(Sum *S, const arb_t t, arb_ptr out) noexcept nogil:
+    """Im of (origin + s x)^l x^alpha (log x)^own G(x) / expm1(2 pi t) at x = a + i t, with one complex exp."""
+    cdef acb_t x, L, P, z, lz
+    cdef arb_t r, q
+    cdef slong p = S.prec
+    cdef int j, l
+    acb_init(x); acb_init(L); acb_init(P); acb_init(z); acb_init(lz); arb_init(r); arb_init(q)
+    acb_set_arb_arb(x, &S.a, t)
+    acb_log(lz, x, p)
+    acb_mul_arb(L, lz, &S.alpha, p)
+    acb_one(P)
+    if S.own:
+        acb_pow_ui(z, lz, S.own, p)
+        acb_mul(P, P, z, p)
+    for j in range(S.nparts):
+        acb_add_arb(z, x, S.d + j, p)
+        acb_log(lz, z, p)
+        acb_addmul_arb(L, lz, S.e + j, p)
+        if S.logs[j]:
+            acb_sub_arb(lz, lz, S.logunit + j, p)
+            acb_pow_ui(lz, lz, S.logs[j], p)
+            acb_mul(P, P, lz, p)
+    arb_mul(r, &S.twopi, t, p)
+    arb_get_mid_arb(r, r)
+    arb_sub(acb_realref(L), acb_realref(L), r, p)
+    acb_exp(L, L, p)
+    acb_mul(L, L, P, p)
+    arb_neg(r, r)
+    arb_expm1(q, r, p)
+    arb_neg(q, q)
+    acb_div_arb(L, L, q, p)
+    if S.sgn < 0:
+        acb_neg(L, L)
+    acb_mul_si(x, x, S.s, p)
+    acb_add_arb(x, x, &S.origin, p)
+    for l in range(COUNT):
+        arb_set(out + l, acb_imagref(L))
+        acb_mul(L, L, x, p)
+    acb_clear(x); acb_clear(L); acb_clear(P); acb_clear(z); acb_clear(lz); arb_clear(r); arb_clear(q)
+
+
+cdef void far_tail(Sum *S, const arb_t u, arb_ptr out) noexcept nogil:
+    """64 / u^2 times the tail at t = 64 / u."""
+    cdef arb_t t, f
+    cdef int l
+    arb_init(t); arb_init(f)
+    arb_set_si(t, TOP)
+    arb_div(t, t, u, S.prec)
+    arb_get_mid_arb(t, t)
+    tail(S, t, out)
+    arb_set_si(f, TOP)
+    arb_div(f, f, u, S.prec)
+    arb_div(f, f, u, S.prec)
+    for l in range(COUNT):
+        arb_mul(out + l, out + l, f, S.prec)
+    arb_clear(t); arb_clear(f)
+
+
+cdef void head_power(Sum *S, const arb_t v, arb_ptr out) noexcept nogil:
+    """(origin + s X)^l q (q log v)^own G(X) at X = v^q, the head for alpha > -1."""
+    cdef arb_t lv, X, y, z
+    cdef slong p = S.prec
+    arb_init(lv); arb_init(X); arb_init(y); arb_init(z)
+    arb_log(lv, v, p)
+    arb_mul(lv, lv, &S.q, p)
+    arb_exp(X, lv, p)
+    far(S, X, y)
+    arb_mul(y, y, &S.q, p)
+    if S.own:
+        arb_pow_ui(z, lv, S.own, p)
+        arb_mul(y, y, z, p)
+    powers(S, y, X, out)
+    arb_clear(lv); arb_clear(X); arb_clear(y); arb_clear(z)
+
+
+cdef void head_finite(Sum *S, const arb_t x, arb_ptr out) noexcept nogil:
+    """(log x)^own ((origin + s x)^l G(x) - lead[l]) / x, the finite part of the head at alpha = -1."""
+    cdef arb_t y, lg
+    cdef slong p = S.prec
+    cdef int l
+    arb_init(y); arb_init(lg)
+    far(S, x, y)
+    powers(S, y, x, out)
+    if S.own:
+        arb_log(lg, x, p)
+        arb_pow_ui(lg, lg, S.own, p)
+    for l in range(COUNT):
+        arb_sub(out + l, out + l, S.lead + l, p)
+        if S.own:
+            arb_mul(out + l, out + l, lg, p)
+        arb_div(out + l, out + l, x, p)
+    arb_clear(y); arb_clear(lg)
+
+
+cdef bint converged(const arb_t r1, const arb_t r2, const arb_t r3, const arb_t size, slong p) noexcept nogil:
+    """routes.converged with eps = 2^(1 - p): mpmath's estimate from the last three degrees, relative to size."""
+    cdef arb_t d1, d2, tmp
+    cdef double e1, e2
+    cdef bint ok
+    arb_init(d1); arb_init(d2); arb_init(tmp)
+    arb_sub(d1, r1, r2, p)
+    arb_abs(d1, d1)
+    arb_sub(d2, r1, r3, p)
+    arb_abs(d2, d2)
+    arb_mul_2exp_si(tmp, size, 1 - p)
+    if arf_cmp(arb_midref(d1), arb_midref(tmp)) <= 0:
+        ok = True
+    elif arf_is_zero(arb_midref(d2)) or arf_is_zero(arb_midref(size)):
+        ok = False
+    else:
+        e1 = decimal(d1, size, p)
+        e2 = decimal(d2, size, p)
+        ok = min(0.0, max(e1 * e1 / e2, 2 * e1)) <= (1 - p) * log10(2.0)
+    arb_clear(d1); arb_clear(d2); arb_clear(tmp)
+    return ok
+
+
+cdef double decimal(const arb_t x, const arb_t size, slong p) noexcept nogil:
+    """log10(x / size), taken in Arb, as a double."""
+    cdef arb_t y, ten
+    cdef double out
+    arb_init(y); arb_init(ten)
+    arb_div(y, x, size, p)
+    arb_log(y, y, p)
+    arb_log_ui(ten, 10, p)
+    arb_div(y, y, ten, p)
+    out = arf_get_d(arb_midref(y), ARF_RND_NEAR)
+    arb_clear(y); arb_clear(ten)
+    return out
+
+
+cdef struct Rule:
+    arb_ptr x
+    arb_ptr w
+    slong *start
+    int degrees
+
+
+cdef void quad(Sum *S, Integrand f, Rule *rule, arb_ptr points, int npoints, slong prec, arb_ptr total) noexcept nogil:
+    """routes.quad: tanh-sinh on each interval between points, at p = prec + 20, the sum rounded to prec."""
+    cdef slong p = S.prec, j
+    cdef int i, k, degree, last = 0
+    cdef bint ok
+    cdef arb_ptr raw = _arb_vec_init(COUNT)
+    cdef arb_ptr mass = _arb_vec_init(COUNT)
+    cdef arb_ptr y = _arb_vec_init(COUNT)
+    cdef arb_ptr res = _arb_vec_init(COUNT * rule.degrees)
+    cdef arb_t half, mid, at, step, tmp
+    arb_init(half); arb_init(mid); arb_init(at); arb_init(step); arb_init(tmp)
+    for k in range(COUNT):
+        arb_zero(total + k)
+    for i in range(npoints - 1):
+        arb_sub(half, points + i + 1, points + i, p)
+        arb_mul_2exp_si(half, half, -1)
+        arb_add(mid, points + i + 1, points + i, p)
+        arb_mul_2exp_si(mid, mid, -1)
+        for k in range(COUNT):
+            arb_zero(raw + k)
+            arb_zero(mass + k)
+        for degree in range(1, rule.degrees + 1):
+            for j in range(rule.start[degree], rule.start[degree + 1]):
+                arb_mul(at, half, rule.x + j, p)
+                arb_add(at, mid, at, p)
+                arb_get_mid_arb(at, at)
+                f(S, at, y)
+                gather(raw, mass, y, rule.w + j, p)
+                if not arb_is_zero(rule.x + j):
+                    arb_mul(at, half, rule.x + j, p)
+                    arb_sub(at, mid, at, p)
+                    arb_get_mid_arb(at, at)
+                    f(S, at, y)
+                    gather(raw, mass, y, rule.w + j, p)
+            arb_mul_2exp_si(step, half, -degree)
+            last = degree - 1
+            for k in range(COUNT):
+                arb_mul(res + COUNT * last + k, step, raw + k, p)
+            if degree > 2:
+                ok = True
+                for k in range(COUNT):
+                    arb_mul(tmp, step, mass + k, p)
+                    if not converged(
+                        res + COUNT * last + k, res + COUNT * (last - 1) + k, res + COUNT * (last - 2) + k, tmp, p
+                    ):
+                        ok = False
+                        break
+                if ok:
+                    break
+        for k in range(COUNT):
+            arb_add(total + k, total + k, res + COUNT * last + k, p)
+    for k in range(COUNT):
+        nearest(total + k, prec)
+    _arb_vec_clear(raw, COUNT); _arb_vec_clear(mass, COUNT); _arb_vec_clear(y, COUNT)
+    _arb_vec_clear(res, COUNT * rule.degrees)
+    arb_clear(half); arb_clear(mid); arb_clear(at); arb_clear(step); arb_clear(tmp)
+
+
+cdef inline void gather(arb_ptr raw, arb_ptr mass, arb_ptr y, const arb_t w, slong p) noexcept nogil:
+    """raw[l] += w y[l] and mass[l] += |w y[l]|."""
+    cdef arb_t tmp
+    cdef int k
+    arb_init(tmp)
+    for k in range(COUNT):
+        arb_mul(tmp, w, y + k, p)
+        arb_add(raw + k, raw + k, tmp, p)
+        arb_abs(tmp, tmp)
+        arb_add(mass + k, mass + k, tmp, p)
+    arb_clear(tmp)
+
+
+cdef inline void nearest(arb_t x, slong prec) noexcept nogil:
+    """The midpoint of x rounded to nearest at prec bits, as mpmath rounds; Arb's own rounding truncates."""
+    arb_get_mid_arb(x, x)
+    arf_set_round(arb_midref(x), arb_midref(x), prec, ARF_RND_NEAR)
+
+
+cdef void exact(arb_t out, x, slong prec) except *:
+    """A Fraction as the quotient of its numerator and denominator at prec bits."""
+    cdef fmpz_t num, den
+    fmpz_init(num); fmpz_init(den)
+    fmpz_set_str(num, str(x.numerator).encode(), 10)
+    fmpz_set_str(den, str(x.denominator).encode(), 10)
+    arb_fmpz_div_fmpz(out, num, den, prec)
+    fmpz_clear(num); fmpz_clear(den)
+
+
+cdef object pair(const arb_t x):
+    """The midpoint of x as (mantissa, exponent)."""
+    cdef fmpz_t man, exp
+    cdef char *sm
+    cdef char *se
+    if not arf_is_finite(arb_midref(x)):
+        raise ArithmeticError("a sum of Abel-Plana is not finite")
+    fmpz_init(man); fmpz_init(exp)
+    arf_get_fmpz_2exp(man, exp, arb_midref(x))
+    sm = fmpz_get_str(NULL, 16, man)
+    se = fmpz_get_str(NULL, 10, exp)
+    out = (int(sm.decode(), 16), int(se.decode()))
+    flint_free(sm); flint_free(se)
+    fmpz_clear(man); fmpz_clear(exp)
+    return out
+
+
+cdef Nodes node_set(int degrees, slong prec):
+    """The node set of (degrees, prec), built once; past MAX_NODE_SETS the oldest goes."""
+    key = (degrees, prec)
+    with _LOCK:
+        nodes = _NODES.get(key)
+        if nodes is None:
+            nodes = Nodes(degrees, prec)
+            if len(_NODES) >= MAX_NODE_SETS:
+                del _NODES[next(iter(_NODES))]
+            _NODES[key] = nodes
+    return nodes
+
+
+cdef tuple checked(parts, a, alpha, logs, origin, s, sgn, prec, degrees):
+    """The inputs as Fractions and ints, or ValueError where they leave the rule."""
+    parts = [(Fraction(d), Fraction(e), int(lg), Fraction(unit)) for d, e, lg, unit in parts]
+    a, alpha, origin = Fraction(a), Fraction(alpha), Fraction(origin)
+    if not 2 <= prec <= MAX_PREC:
+        raise ValueError(f"precision {prec} bits outside 2 to {MAX_PREC}")
+    if not 1 <= degrees <= MAX_DEGREES:
+        raise ValueError(f"{degrees} tanh-sinh degrees outside 1 to {MAX_DEGREES}")
+    if len(parts) > MAX_PARTS:
+        raise ValueError(f"{len(parts)} far factors, past MAX_PARTS = {MAX_PARTS}")
+    if not all(0 <= lg <= MAX_LOGS for lg in (logs, *(part[2] for part in parts))):
+        raise ValueError(f"a power of a log outside 0 to {MAX_LOGS}")
+    if s not in {1, -1} or sgn not in {1, -1}:
+        raise ValueError(f"s = {s} and sgn = {sgn} must be 1 or -1")
+    if alpha < -1 or a <= 0:
+        raise ValueError(f"the sum of x^{alpha} from {a} needs alpha >= -1 and a > 0")
+    if any(d <= 0 or unit <= 0 for d, _, _, unit in parts):
+        raise ValueError("a far factor needs d > 0 and unit > 0")
+    return parts, a, alpha, int(logs), origin, int(s), int(sgn), int(prec), int(degrees)
+
+
+def abel_plana(parts, a, alpha, logs, origin, s, sgn, prec, degrees):
+    """reg[sum_{i >= 0} F(a + i) - int_0^inf F], m < 20, as routes.abel_plana, as (mantissa, exponent) pairs.
+
+    F = x^alpha (log x)^logs G(x) (origin + s x)^m, G the far factors (d, e, logs, unit) times sgn.
+    """
+    parts, a, alpha, logs, origin, s, sgn, prec, degrees = checked(
+        parts, a, alpha, logs, origin, s, sgn, prec, degrees
+    )
+    cdef Nodes nodes = node_set(degrees, prec)
+    cdef Rule rule
+    cdef Sum S
+    cdef slong p = prec + GUARD, bits = prec
+    cdef int j, l, n = len(parts)
+    cdef arb_ptr near = _arb_vec_init(COUNT)
+    cdef arb_ptr tails = _arb_vec_init(COUNT)
+    cdef arb_ptr head = _arb_vec_init(COUNT)
+    cdef arb_ptr ends = _arb_vec_init(COUNT)
+    cdef arb_ptr lead = _arb_vec_init(COUNT)
+    cdef arb_ptr octaves = _arb_vec_init(OCTAVES)
+    cdef arb_ptr unit = _arb_vec_init(2)
+    cdef arb_ptr span = _arb_vec_init(2)
+    cdef arb_t g, part, tmp
+    cdef bint finite = alpha == -1
+    rule.x, rule.w, rule.start, rule.degrees = nodes.x, nodes.w, nodes.start, nodes.degrees
+    S.prec, S.nparts, S.own, S.s, S.sgn, S.lead = p, n, logs, s, sgn, lead
+    S.d = _arb_vec_init(n)
+    S.e = _arb_vec_init(n)
+    S.logunit = _arb_vec_init(n)
+    S.logs = <int *>flint_malloc(max(1, n) * sizeof(int))
+    arb_init(&S.a); arb_init(&S.alpha); arb_init(&S.origin); arb_init(&S.q); arb_init(&S.twopi)
+    arb_init(g); arb_init(part); arb_init(tmp)
+    try:
+        for j, (d, e, lg, u) in enumerate(parts):
+            exact(S.d + j, d, p)
+            exact(S.e + j, e, p)
+            exact(tmp, u, p)
+            arb_log(S.logunit + j, tmp, p)
+            S.logs[j] = lg
+        exact(&S.a, a, p)
+        exact(&S.alpha, alpha, p)
+        exact(&S.origin, origin, p)
+        exact(&S.q, 1 / (1 + alpha) if not finite else Fraction(0), p)
+        arb_const_pi(&S.twopi, p)
+        arb_mul_2exp_si(&S.twopi, &S.twopi, 1)
+        for j in range(1, OCTAVES):
+            arb_one(octaves + j)
+            arb_mul_2exp_si(octaves + j, octaves + j, j - 3)
+        arb_one(unit + 1)
+        if finite:
+            arb_zero(tmp)
+            far(&S, tmp, g)
+            nearest(g, bits)
+            arb_set(part, &S.origin)
+            nearest(part, bits)
+            for l in range(COUNT):
+                arb_set(lead + l, g)
+                arb_mul(g, g, part, p)
+                nearest(g, bits)
+            arb_set(span + 1, &S.a)
+        else:
+            arb_log(tmp, &S.a, p)
+            exact(part, 1 + alpha, p)
+            arb_mul(tmp, tmp, part, p)
+            arb_exp(span + 1, tmp, p)
+            nearest(span + 1, bits)
+        with nogil:
+            quad(&S, tail, &rule, octaves, OCTAVES, bits, near)
+            quad(&S, far_tail, &rule, unit, 2, bits, tails)
+            quad(&S, head_finite if finite else head_power, &rule, span, 2, bits, head)
+        if finite:
+            arb_log(part, &S.a, p)
+            arb_pow_ui(part, part, logs + 1, p)
+            arb_div_ui(part, part, logs + 1, p)
+            for l in range(COUNT):
+                arb_addmul(head + l, lead + l, part, p)
+                nearest(head + l, bits)
+        far(&S, &S.a, g)
+        arb_log(tmp, &S.a, p)
+        if logs:
+            arb_pow_ui(part, tmp, logs, p)
+            arb_mul(g, g, part, p)
+        arb_mul(tmp, tmp, &S.alpha, p)
+        arb_exp(tmp, tmp, p)
+        arb_mul(g, g, tmp, p)
+        powers(&S, g, &S.a, ends)
+        out = []
+        for l in range(COUNT):
+            nearest(ends + l, bits)
+            arb_mul_2exp_si(ends + l, ends + l, -1)
+            arb_add(tmp, near + l, tails + l, p)
+            arb_mul_2exp_si(tmp, tmp, 1)
+            arb_sub(tmp, ends + l, tmp, p)
+            arb_sub(tmp, tmp, head + l, p)
+            nearest(tmp, bits)
+            out.append(pair(tmp))
+        return out
+    finally:
+        _arb_vec_clear(near, COUNT); _arb_vec_clear(tails, COUNT); _arb_vec_clear(head, COUNT)
+        _arb_vec_clear(ends, COUNT); _arb_vec_clear(lead, COUNT); _arb_vec_clear(octaves, OCTAVES)
+        _arb_vec_clear(unit, 2); _arb_vec_clear(span, 2)
+        _arb_vec_clear(S.d, n); _arb_vec_clear(S.e, n); _arb_vec_clear(S.logunit, n)
+        flint_free(S.logs)
+        arb_clear(&S.a); arb_clear(&S.alpha); arb_clear(&S.origin); arb_clear(&S.q); arb_clear(&S.twopi)
+        arb_clear(g); arb_clear(part); arb_clear(tmp)

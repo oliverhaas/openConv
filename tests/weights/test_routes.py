@@ -2,12 +2,14 @@
 the Lorentzian's closed form and Abel-Plana, and 80 digits."""
 
 import math
+from concurrent.futures import ThreadPoolExecutor
 from fractions import Fraction
 
 import pytest
 
+from openconv._core import moments
 from openconv.weights import Earlier, Factor, Problem, compute, routes
-from openconv.weights.routes import COUNT, CTX, abel_plana, first_node, hurwitz, num
+from openconv.weights.routes import COUNT, CTX, abel_plana, far_product, first_node, hurwitz, num
 
 HALF, THIRD = Fraction(1, 2), Fraction(1, 3)
 
@@ -220,3 +222,75 @@ def test_moments_hold_at_80_digits(name):
     z = compute(SAMPLES[name])
     with CTX.workdps(80):
         assert worst(z, compute(SAMPLES[name])) < 1e-37
+
+
+F = Fraction
+PLANA = {
+    "no parts": ([], F(1, 2), F(5, 4), 2, F(0), 1, 1),
+    "one far factor": ([(40, F(-7, 10), 0, 1)], F(1, 3), F(-3, 10), 0, F(0), 1, 1),
+    "logs": ([(35, HALF, 1, 1), (50, -HALF, 0, 1)], F(7, 10), HALF, 1, F(3, 10), 1, 1),
+    "alpha -1, s -1": ([(31, 2, 2, HALF)], F(3, 2), F(-1), 0, F(5, 2), -1, -1),
+    "alpha -1 with a log": ([(3, -HALF, 0, 1)], HALF, F(-1), 1, F(0), 1, 1),
+    "near branch point": ([(HALF, -HALF, 0, 1)], F(1), F(0), 0, F(0), 1, 1),
+    "large exponents": ([(2, -2, 0, 1)], HALF, F(3), 0, F(7), 1, 1),
+}
+
+
+def compiled(parts, a, alpha, logs, origin, s, sgn, prec=None, degrees=None):  # noqa: PLR0913, PLR0917
+    prec = CTX.prec if prec is None else prec
+    degrees = routes.TANH_SINH.guess_degree(prec) + 2 if degrees is None else degrees
+    return moments.abel_plana(parts, a, alpha, logs, origin, s, sgn, prec, degrees)
+
+
+def reference(parts, a, alpha, logs, origin, s, sgn):  # noqa: PLR0913, PLR0917
+    far = [(F(d), Factor(e, logs=lg, unit=u)) for d, e, lg, u in parts]
+    return abel_plana(far_product(far, sgn), a, alpha, logs, origin, s)
+
+
+@pytest.mark.parametrize("name", PLANA)
+def test_the_compiled_abel_plana_matches_mpmath(name):
+    got = [CTX.mpf(x) for x in compiled(*PLANA[name])]
+    assert worst(got, reference(*PLANA[name])) < 2.0 ** (10 - CTX.prec)
+
+
+def test_the_compiled_abel_plana_matches_mpmath_at_80_digits():
+    with CTX.workdps(80):
+        got = [CTX.mpf(x) for x in compiled(*PLANA["logs"])]
+        assert worst(got, reference(*PLANA["logs"])) < 2.0 ** (10 - CTX.prec)
+
+
+def test_the_compiled_abel_plana_gives_the_same_bits_from_threads():
+    precs = [136, 170, 203, 236] * 2
+    alone = {p: compiled(*PLANA["logs"], prec=p) for p in precs}
+    with ThreadPoolExecutor(4) as pool:
+        found = list(pool.map(lambda p: compiled(*PLANA["logs"], prec=p), precs))
+    assert found == [alone[p] for p in precs]
+
+
+def changed(**change):
+    parts, a, alpha, logs, origin, s, sgn = PLANA["one far factor"]
+    return {"parts": parts, "a": a, "alpha": alpha, "logs": logs, "origin": origin, "s": s, "sgn": sgn} | change
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"alpha": F(-3, 2)},
+        {"a": 0},
+        {"parts": [(0, F(-7, 10), 0, 1)]},
+        {"parts": [(40, F(-7, 10), 0, 0)]},
+        {"prec": moments.MAX_PREC + 1},
+        {"parts": [(40, F(-7, 10), 0, 1)] * (moments.MAX_PARTS + 1)},
+        {"degrees": 0},
+        {"degrees": moments.MAX_DEGREES + 1},
+        {"logs": -1},
+        {"logs": moments.MAX_LOGS + 1},
+        {"parts": [(40, F(-7, 10), moments.MAX_LOGS + 1, 1)]},
+        {"s": 0},
+        {"sgn": 2},
+    ],
+    ids=lambda c: next(iter(c)) + " " + str(c[next(iter(c))])[:20],
+)
+def test_the_compiled_abel_plana_rejects_inputs_outside_its_rule(change):
+    with pytest.raises(ValueError):
+        compiled(**changed(**change))
