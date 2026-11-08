@@ -234,6 +234,8 @@ PLANA = {
     "alpha -1 with a log": ([(3, -HALF, 0, 1)], HALF, F(-1), 1, F(0), 1, 1),
     "near branch point": ([(HALF, -HALF, 0, 1)], F(1), F(0), 0, F(0), 1, 1),
     "large exponents": ([(2, -2, 0, 1)], HALF, F(3), 0, F(7), 1, 1),
+    "riesz far point": ([(F(283, 10), F(-3, 10), 0, 1)], F(1), F(0), 0, F(0), -1, 1),
+    "log far point": ([(F(287, 10), F(0), 1, 1)], F(1), F(0), 0, F(0), 1, 1),
 }
 
 
@@ -249,9 +251,12 @@ def reference(parts, a, alpha, logs, origin, s, sgn):  # noqa: PLR0913, PLR0917
 
 
 @pytest.mark.parametrize("name", PLANA)
-def test_the_compiled_abel_plana_matches_mpmath(name):
+def test_the_compiled_abel_plana_is_as_accurate_as_mpmath(name):
     got = [CTX.mpf(x) for x in compiled(*PLANA[name])]
-    assert worst(got, reference(*PLANA[name])) < 2.0 ** (10 - CTX.prec)
+    want = reference(*PLANA[name])
+    with CTX.workprec(CTX.prec + 64):
+        exact = reference(*PLANA[name])
+    assert worst(got, exact) <= max(4 * worst(want, exact), 2.0 ** (10 - CTX.prec))
 
 
 def test_the_compiled_abel_plana_matches_mpmath_at_80_digits():

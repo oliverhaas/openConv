@@ -34,6 +34,15 @@ build() {
     (cd "$dir" && ./configure --prefix="$prefix" --disable-static "$@" && make -j"$(nproc)" && make install)
 }
 
-build gmp-6.3.0
-build mpfr-4.2.2 --with-gmp="$prefix"
-build flint-3.6.0 --with-gmp="$prefix" --with-mpfr="$prefix"
+# A generic host keeps -march and ADX assembly of the build machine out of the x86_64 wheels; fat GMP picks its code at run time.
+generic=(--build=x86_64-pc-linux-gnu --host=x86_64-pc-linux-gnu)
+build gmp-6.3.0 "${generic[@]}" --enable-fat
+build mpfr-4.2.2 "${generic[@]}" --with-gmp="$prefix"
+build flint-3.6.0 "${generic[@]}" --with-gmp="$prefix" --with-mpfr="$prefix"
+
+# Checks that the libraries run on any x86_64 CPU.
+if grep -q -- -march "$prefix/include/gmp.h" \
+    || grep -Eq 'FLINT_HAVE_(ASSEMBLY_x86_64_adx|FFT_SMALL) 1' "$prefix/include/flint/flint-config.h"; then
+    echo "build-flint.sh: the libraries in $prefix are built for this CPU, not for any x86_64" >&2
+    exit 1
+fi

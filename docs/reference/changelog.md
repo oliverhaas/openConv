@@ -121,8 +121,9 @@
 - First plans of kernels whose moments take sums of Abel-Plana (Riesz and logarithmic kernels with an output shift,
   and other kernels with points a few steps from the outputs) took minutes: at n = 200 `riesz(0.3)` took 152 s and
   `logarithmic()` 155 s with an empty cache folder. They now take 22 and 12 s, as the core computes these sums in C on
-  FLINT's Arb. The moments agree with mpmath's within 10^-38 relative, and the shipped moments stay mpmath's. A
-  build from the sdist needs FLINT 3.0 or later (see the packaging entry below).
+  FLINT's Arb. The moments differ from mpmath's by up to 2 × 10^-37 relative, about as much as both differ from the
+  exact values, and the shipped moments stay mpmath's. A build from the sdist needs FLINT 3.0 or later (see the
+  packaging entry below).
 
 ### Kernels
 
