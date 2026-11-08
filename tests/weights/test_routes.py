@@ -5,6 +5,7 @@ import math
 import os
 from concurrent.futures import ThreadPoolExecutor
 from fractions import Fraction
+from typing import Any
 
 import pytest
 
@@ -354,8 +355,16 @@ def test_head_comes_from_c(monkeypatch):
     assert worst(got, want) < 2.0 ** (10 - CTX.prec)
 
 
+def test_the_compiled_head_stops_at_the_degree_of_mpmath():
+    with CTX.workprec(249):
+        got = head(Factor(0), [Factor(HALF, 167)], F(9, 4), 1)
+        with routes.reference():
+            want = head(Factor(0), [Factor(HALF, 167)], F(9, 4), 1)
+    assert got == want
+
+
 def compiled_head(prec=136, **change):
-    args = {
+    args: dict[str, Any] = {
         "own": (HALF, 1, THIRD),
         "rest": [(F(-4), F(-3, 10), 2, F(1), F(0), False)],
         "points": [F(0), F(2)],

@@ -521,11 +521,16 @@ cdef bint converged(const arb_t r1, const arb_t r2, const arb_t r3, const arb_t 
 
 
 cdef double decimal(const arb_t x, const arb_t size, slong p) noexcept nogil:
-    """log10(x / size), taken in Arb, as a double."""
+    """log10(x / size) of the midpoints, taken in Arb, as a double.
+
+    A ball of x would hold 0 once the change of a degree sinks into its radius, and its log is NaN.
+    """
     cdef arb_t y, ten
     cdef double out
     arb_init(y); arb_init(ten)
-    arb_div(y, x, size, p)
+    arb_get_mid_arb(y, x)
+    arb_get_mid_arb(ten, size)
+    arb_div(y, y, ten, p)
     arb_log(y, y, p)
     arb_log_ui(ten, 10, p)
     arb_div(y, y, ten, p)
