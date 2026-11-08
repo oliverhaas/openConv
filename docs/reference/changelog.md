@@ -105,8 +105,11 @@
   instead of 0.64 to 0.92 s, and at n = 10^4 43 to 158 ms instead of 2.4 to 3.8 s. No action is needed.
 - Plans of `Sampled` kernels took the Python planner, and `summary()` named "a sampled kernel". They now run in the
   compiled core, also where the kernel's form has extra families: a later plan at n = 2000 takes 45 to 49 ms instead
-  of 0.33 to 1.3 s, and at n = 10^4 101 ms instead of 1.1 s. A `Sampled` kernel whose family the plan splits off
-  still takes the Python planner, and `summary()` names "a split kernel". No action is needed.
+  of 0.33 to 1.3 s, and at n = 10^4 101 ms instead of 1.1 s. No action is needed.
+- Plans of a `Sampled` kernel whose family the plan splits off, such as the kernels of the chain examples, took the
+  Python planner, and `summary()` named "a split kernel". They now run in the compiled core: a later plan takes 92 ms
+  at n = 2000 and 148 ms at n = 10^4 instead of 0.77 and 3.3 s, and a chain on 1025 nodes 127 ms instead of 0.99 s.
+  No action is needed.
 
 ### Kernels
 
