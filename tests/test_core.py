@@ -105,6 +105,21 @@ def test_a_sampled_kernel_plans_in_the_core(monkeypatch, make, grid, theta, back
 
 
 @pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+@pytest.mark.parametrize("make", [ts.coarse, ts.rounded], ids=["coarse", "float32"])
+def test_the_core_fmm_warns_where_it_cannot_interpolate_a_sampled_kernel(monkeypatch, make):
+    with monkeypatch.context() as m, warnings.catch_warnings():
+        m.setattr(core, "reason", lambda *_, **__: "forced")
+        warnings.simplefilter("ignore")
+        oc.Conv(make(ts.UNIFORM, 0.0), ts.UNIFORM, order=ts.ORDER, backend="fmm")
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        conv = oc.Conv(make(ts.UNIFORM, 0.0), ts.UNIFORM, order=ts.ORDER, backend="fmm")
+    assert planner(conv) == "planner: core"
+    assert isinstance(conv._backend, core.CoreFMM)  # noqa: SLF001
+    assert any("polynomials of degree 16" in str(w.message) for w in caught)
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
 def test_a_plan_of_order_0_plans_in_the_core():
     conv = oc.Conv(K.abel(), GRID, order=0, output_shift=0.5)
     rule = Sites(K.abel(), GRID, order=0, theta=0.5).rule()
