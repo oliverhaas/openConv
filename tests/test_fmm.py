@@ -384,17 +384,38 @@ def bad(case):
         left_out = (np.array([0]), np.array([0]))
         z = Toeplitz(reciprocal, scale, weights, ())
         return Points(i * h, i * h, weights, pole, left_out, layout=Layout(0.0, h, 0.0), toeplitz=z)
+    if case == "toeplitz far":
+        rows = np.concatenate([i, np.arange(10)])
+        left_out = (rows, np.concatenate([i, np.arange(10) + 100]))
+        z = Toeplitz(far_poles, scale, weights, ())
+        return Points(i * h, i * h, weights, far_pole, left_out, layout=Layout(0.0, h, 0.0), toeplitz=z)
     kernel = shifted_pole if case == "kernel" else gauss(0.3)
     return Points(i * h, i * h, weights, kernel, left_out, scale, layout=Layout(0.0, h, 0.0))
 
 
-@pytest.mark.parametrize("case", ["kernel", "weight", "scale", "toeplitz"])
+def far_poles(u):
+    """Infinite at u = 0 and at u = 100 steps of 2^-12 either way, exactly."""
+    with np.errstate(divide="ignore"):
+        return 1 / u + 1 / (u * u - (100 * 2.0**-12) ** 2)
+
+
+def far_pole(s, t):
+    return far_poles(t - s)
+
+
+@pytest.mark.parametrize("case", ["kernel", "weight", "scale", "toeplitz", "toeplitz far"])
 def test_terms_that_are_not_finite_raise_at_the_same_pair_as_dense(case):
     with pytest.raises(NotFiniteError) as dense:
         Dense(bad(case))
     with pytest.raises(NotFiniteError) as fmm:
         FMM(bad(case), EPS)
     assert (fmm.value.target, fmm.value.source) == (dense.value.target, dense.value.source)
+
+
+def test_an_infinite_term_off_the_diagonal_raises_at_the_first_pair_not_left_out():
+    with pytest.raises(NotFiniteError) as fmm:
+        FMM(bad("toeplitz far"), EPS)
+    assert (fmm.value.target, fmm.value.source) == (10, 110)
 
 
 N = 3000

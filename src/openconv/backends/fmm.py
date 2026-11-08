@@ -24,6 +24,7 @@ CHUNK = 4096  # pairs of boxes per batch, to bound the memory of the samples
 SPLIT, FAR, DROP, OWN = 0, 1, 2, 3
 # a batch holds up to about 5 times as many doubles at once, 42 MB, besides two arrays the size of the data
 POINTS = 2**20  # points times columns times pairs per batch of pairs that take their own rates
+BAD = 2**20  # pairs per batch of the terms of the near blocks that are not finite
 APART = 1.0  # a pair takes rates of its own only if one lies further than this from its side's rate, in w / 2
 SPAN = 512  # data columns past 2^SPAN or below 2^-SPAN scale by an exact power of 2: their moments stay in float64
 
@@ -784,20 +785,25 @@ def diagonals(points: Points, tree: Tree, near: Pairs) -> tuple[Diagonals, Pair 
     by = np.argsort(d.astype(np.int64) * 2**tree.depth + a)
     a, d = a[by], d[by]
     offsets = np.unique(d)
-    found, values, targets = [], [], []
+    first_bad, values, targets = None, [], []
     for e, lo, hi in zip(offsets, np.searchsorted(d, offsets), np.searchsorted(d, offsets, side="right"), strict=True):
         at = a[lo:hi]
         u = (e * size + k[None, :] - k[:, None] - lay.theta) * lay.h  # t - s, the same at every target leaf
         with np.errstate(all="ignore"):
             v = np.array(np.broadcast_to(z.core(u), (size, size)), float)
         v[~inside(points.support, np.zeros_like(u), u)] = 0.0
-        for i0, j0 in np.argwhere(~np.isfinite(v)):
-            i, j = at * size + i0 - first, (at + e) * size + j0
+        bad = np.argwhere(~np.isfinite(v))
+        step = max(1, BAD // len(at))
+        for start in range(0, len(bad), step):
+            i0, j0 = bad[start : start + step, :1], bad[start : start + step, 1:]
+            i, j = (at * size + i0 - first).ravel(), ((at + e) * size + j0).ravel()
             on = (i >= 0) & (i < m) & (j < n)
             i, j = i[on], j[on]
-            kept = (w[j] != 0) & ~np.isin(i.astype(np.int64) * n + j, left_out)
-            found += [(int(i[kept][0]), int(j[kept][0]))] if kept.any() else []
-            v[i0, j0] = 0.0
+            code = (i.astype(np.int64) * n + j)[w[j] != 0]
+            code = code[~np.isin(code, left_out)]
+            if len(code) and (first_bad is None or code.min() < first_bad):
+                first_bad = int(code.min())  # the first pair in the order of targets, then sources
+        v[tuple(bad.T)] = 0.0
         values.append(v)
         targets.append(at)
     u = (cols - rows - first - lay.theta) * lay.h
@@ -815,7 +821,7 @@ def diagonals(points: Points, tree: Tree, near: Pairs) -> tuple[Diagonals, Pair 
         size,
         slice(first, first + m),
     )
-    return field, min(found, default=None)
+    return field, None if first_bad is None else (first_bad // n, first_bad % n)
 
 
 @dataclass(frozen=True)
