@@ -120,16 +120,15 @@
   results stay the same bit for bit. No action is needed.
 - First plans of kernels whose moments take sums of Abel-Plana (Riesz and logarithmic kernels with an output shift,
   and other kernels with points a few steps from the outputs) took minutes: at n = 200 `riesz(0.3)` took 152 s and
-  `logarithmic()` 155 s with an empty cache folder. They now take 22 and 12 s, as the core computes these sums in C on
+  `logarithmic()` 155 s with an empty cache folder. They now take 10 and 6 s, as the core computes these sums in C on
   FLINT's Arb. The moments differ from mpmath's by up to 2 × 10^-37 relative, about as much as both differ from the
   exact values, and the shipped moments stay mpmath's. A build from the sdist needs FLINT 3.0 or later (see the
   packaging entry below).
-- First plans of data with extra families and of kernels with complex points on mapped grids took minutes: at n = 200
-  with an empty cache folder, the running integral on data with the family |x - 2.5|^(1/2) took 113 s, the Abel
-  transform on data with |x - 0.5 - h/4|^(-1/2) 599 s, and `lorentzian(0.3)` on a Sinh grid 16 s. They now take 20,
-  231 and 6 s, as the core computes the integrals near the points of the data in C. First plans of Riesz and
-  logarithmic kernels with an output shift take 10 and 6 s instead of 21 and 14 s, as the sums of Abel-Plana stop at
-  the degree where mpmath stops. No action is needed.
+- First plans of data with extra families and of kernels with complex points on mapped grids took up to ten minutes:
+  at n = 200 with an empty cache folder, the running integral on data with the family |x - 2.5|^(1/2) took 113 s, the
+  Abel transform on data with |x - 0.5 - h/4|^(-1/2) 599 s, and `lorentzian(0.3)` on a Sinh grid 16 s. They now take
+  20, 231 and 6 s, as the core computes the integrals near the points of the data and of the kernel in C. No action
+  is needed.
 
 ### Kernels
 
