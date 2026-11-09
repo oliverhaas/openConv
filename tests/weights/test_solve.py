@@ -2,6 +2,7 @@
 
 import contextlib
 import importlib
+import os
 import threading
 import time
 from fractions import Fraction
@@ -201,11 +202,13 @@ def test_a_zero_row_is_singular_on_both_paths(path):
         assert solver(((None, 1),), (Fraction(0),), PREC) is None
 
 
+@pytest.mark.skipif(os.environ.get("OPENCONV_PURE") == "1", reason="the Python reference solves every system")
 def test_compiled_solve_rejects_a_moment_that_is_not_finite(z):
     with pytest.raises(ArithmeticError, match="not finite"):
         solve([CTX.inf, *z[1:6]], range(-2, 4), THIRD)
 
 
+@pytest.mark.skipif(os.environ.get("OPENCONV_PURE") == "1", reason="the Python reference solves every system")
 def test_reference_takes_the_mpmath_systems():
     conditions, nodes = mixed_case("square family")
     with routes.reference():
