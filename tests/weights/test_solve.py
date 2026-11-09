@@ -106,7 +106,9 @@ def plain_reference(z, stencil, theta, k, prec):
 
 def mixed_reference(conditions, nodes, z, prec):
     with routes.reference(), CTX.workprec(prec):
-        return solver(conditions, nodes, prec)(z)
+        found = solver(conditions, nodes, prec)
+        assert found is not None
+        return found(z)
 
 
 @pytest.mark.parametrize("name", PLAIN)
@@ -114,6 +116,7 @@ def test_compiled_plain_systems_meet_mpmath(name):
     stencil, theta, k = PLAIN[name]
     z = right_side(k)
     found = core.system(tuple((None, m) for m in range(k)), tuple(j + theta for j in stencil), PREC, 0, 0.0)
+    assert found is not None
     got = numbers(found.solve(pairs(z)))
     want, exact = (plain_reference(z, stencil, theta, k, p) for p in (PREC, PREC + 64))
     assert worst(got, exact) <= max(4 * worst(want, exact), CTX.mpf(2) ** (10 - PREC))
@@ -171,6 +174,7 @@ def test_system_rejects(conditions, nodes, prec, message):
 
 def test_system_solve_rejects_a_wrong_count_of_pairs():
     found = core.system(ONE, (Fraction(1),), PREC, 0, 0.0)
+    assert found is not None
     with pytest.raises(ValueError, match="pairs"):
         found.solve([(1, 0), (1, 0)])
 

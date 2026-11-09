@@ -782,6 +782,19 @@ M7e8:
 - `solve.solve` and `solve.solver` take these systems unless `routes.COMPILED` is off or a limit is passed. mpmath stays as the reference, which `routes.reference()` selects and from which the shipped tables come. Both paths keep at most `MAX_SOLVERS` factored systems each, and `solve` keeps its systems too. On the C path a moment that is not finite raises `ArithmeticError`. On both paths a row of zeros gives None, where mpmath raised `ZeroDivisionError` from `scaled_rows`.
 - Tests: the weights of plain systems (square and minimum norm) and of mixed rows, with logs and units, odd and lifted factors and a positive exponent on a node, within 4 times mpmath's error against `prec + 64` bits, or $2^{10 - \text{prec}}$. Also: the singular cases of `test_mixed.py` on both paths, the `ValueError` of a singular node, a row of zeros, the rejections, the same bits from threads, and a mixed system built and solved at least 10 times faster in C.
 
+Cold plans at $n = 200$, empty cache, master (`0259255`) against M7e8 on a quiet machine (a second run within 0.03 s):
+
+| plan | master | M7e8 |
+|---|---|---|
+| `riesz(0.3)`, shift 0.3 | 0.74 s | 0.62 s |
+| `logarithmic()`, shift 0.3 | 0.89 s | 0.57 s |
+| `exponential(1.0)`, data $x^{1/2}$ | 2.32 s | 1.97 s |
+| `abel()`, an extra family | 7.96 s | 5.68 s |
+| `logarithmic()`, data $x^{1/2}$ | 5.43 s | 4.76 s |
+| `exponential(1.0)`, data $x^{-0.3}$ | 2.56 s | 2.22 s |
+
+By wall clock the solves of `abel()` with a family take 0.11 s on M7e8 (2.3 s on master), 0.07 s of it in 239 calls of `moments.system`; those of `logarithmic()` with data $x^{1/2}$ take 0.01 s.
+
 ## 9. Stages
 
 - **M7b, the slice.** The core's modules and data, exact numbers, the caches and the shipped core table, the analysis of the sites, the assembly of C, the C FMM and dense backends, the built-ins' C kernels and `execute`, with the gates of Section 8. M7b can take several plans. M7b1 to M7b4 leave goal 1 open at $n = 2000$ and for first plans, and M7b closed with M7b4 (Section 8.1).

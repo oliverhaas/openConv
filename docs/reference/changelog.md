@@ -155,6 +155,12 @@
   the Abel transform on data with |x - 0.5 - h/4|^(-1/2) went from 9.9 to 7.9 s and `logarithmic()` on data with
   x^(1/2) at 0 from 6.0 to 5.4 s. The core now takes these weights and powers from products and roots where each
   exponent is an integer over at most 8. No action is needed.
+- First plans with extra families or weights of earlier sites spent seconds solving their linear systems in mpmath.
+  At n = 200 with an empty cache folder, timed before and after this change in one run on a quiet machine, the Abel
+  transform on data with |x - 0.5 - h/4|^(-1/2) went from 8.0 to 5.7 s, `logarithmic()` on data with x^(1/2) at 0
+  from 5.4 to 4.8 s and `logarithmic()` with a shift of 0.3 from 0.89 to 0.57 s. The core now builds, factors and
+  solves these systems in C on Arb's arf numbers, as mpmath does. A system of mixed weights with a row of zeros now
+  raises the `ValueError` of a singular system instead of `ZeroDivisionError`. No action is needed.
 
 ### Kernels
 
