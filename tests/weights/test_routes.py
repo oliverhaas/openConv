@@ -239,6 +239,10 @@ PLANA = {
     "large exponents": ([(2, -2, 0, 1)], HALF, F(3), 0, F(7), 1, 1),
     "riesz far point": ([(F(283, 10), F(-3, 10), 0, 1)], F(1), F(0), 0, F(0), -1, 1),
     "log far point": ([(F(287, 10), F(0), 1, 1)], F(1), F(0), 0, F(0), 1, 1),
+    "exponents over 3": ([(40, F(1, 3), 0, 1), (45, F(-2, 3), 1, 1)], F(1, 3), HALF, 0, F(0), 1, 1),
+    "exponents over 4 and 8": ([(40, F(-3, 4), 0, 1), (45, F(3, 8), 0, 1)], HALF, -THIRD, 0, F(1, 4), 1, -1),
+    "exponent over 7": ([(38, F(5, 7), 0, 1)], F(2, 3), -HALF, 1, F(0), -1, 1),
+    "denominator past 8": ([(40, F(1, 9), 0, 1)], HALF, F(1, 10), 0, F(0), 1, 1),
 }
 
 
@@ -391,6 +395,9 @@ HEAD = {
     "odd factor ahead": (Factor(-THIRD), [Factor(-HALF, 3, odd=True)], F(3, 2), 1),
     "lifted factor with a log": (Factor(0), [Factor(-2, F(1, 4), logs=1, lift=F(3, 10))], F(2), 1),
     "lifted and real": (Factor(HALF), [Factor(-1, F(7, 10), lift=F(1, 100)), Factor(-HALF, -2)], F(3), 1),
+    "roots over 4 and 8": (Factor(-THIRD), [Factor(F(-3, 4), F(-1, 4)), Factor(F(3, 8), F(3, 2))], F(2), 1),
+    "own power over 3 with logs": (Factor(F(2, 3), logs=1), [Factor(F(5, 7), -3)], F(2), -1),
+    "own power past the bound": (Factor(F(-5, 9)), [Factor(F(1, 9), F(5, 2))], HALF, 1),
 }
 
 
@@ -503,6 +510,9 @@ NODES = {
     "point between nodes": ([Factor(-HALF, F(5, 7)), Factor(1, F(-3, 2))], THIRD, -4, 8),
     "far nodes": ([Factor(-HALF, F(1, 2)), Factor(-HALF, 10**6 + F(2, 5))], THIRD, 10**6 - 50, 10**6),
     "no node": ([Factor(-HALF, F(1, 2))], THIRD, 3, 3),
+    "roots over 3": ([Factor(-THIRD, 7), Factor(F(-2, 3), F(-1, 2))], F(1, 4), 1, 6),
+    "lifted root": ([Factor(F(-3, 2), F(1, 4), lift=F(3, 10)), Factor(HALF, -1)], THIRD, 0, 8),
+    "powers past 64": ([Factor(F(-65, 2), -3), Factor(HALF, -1)], THIRD, 1, 9),
 }
 
 
@@ -601,6 +611,18 @@ def spent(pure):
 @pytest.mark.skipif(os.environ.get("OPENCONV_PURE") == "1", reason="the Python reference computes every sum")
 def test_the_compiled_node_sums_are_faster_than_the_loop():
     assert min(spent(pure=False) for _ in range(3)) < min(spent(pure=True) for _ in range(3)) / 4
+
+
+def rooted(alpha):
+    rest = [(F(-40 - 7 * i), alpha, 0, F(1), F(0), False) for i in range(8)]
+    start = time.perf_counter()
+    moments.node_sums(rest, THIRD, 1, 201, 136)
+    return time.perf_counter() - start
+
+
+def test_exponents_over_small_denominators_take_roots():
+    logs = -HALF + F(1, 10**9)
+    assert min(rooted(-HALF) for _ in range(5)) < min(rooted(logs) for _ in range(5)) / 1.5
 
 
 HURWITZ = {

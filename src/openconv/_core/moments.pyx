@@ -2,6 +2,7 @@
 """The sums of Abel-Plana of routes.abel_plana, the integrals of routes.head and the series of routes.series on FLINT's
 Arb, with mpmath's tanh-sinh rule (core design 8.25 to 8.27)."""
 
+import math
 import threading
 from fractions import Fraction
 from itertools import pairwise
@@ -88,6 +89,7 @@ cdef extern from "flint/arb.h" nogil:
     void arb_mul(arb_t, const arb_t, const arb_t, slong)
     void arb_mul_si(arb_t, const arb_t, slong, slong)
     void arb_div(arb_t, const arb_t, const arb_t, slong)
+    void arb_inv(arb_t, const arb_t, slong)
     void arb_div_ui(arb_t, const arb_t, ulong, slong)
     void arb_ui_div(arb_t, ulong, const arb_t, slong)
     void arb_abs(arb_t, const arb_t)
@@ -97,6 +99,8 @@ cdef extern from "flint/arb.h" nogil:
     void arb_log(arb_t, const arb_t, slong)
     void arb_log_ui(arb_t, ulong, slong)
     void arb_pow_ui(arb_t, const arb_t, ulong, slong)
+    void arb_sqrt(arb_t, const arb_t, slong)
+    void arb_root_ui(arb_t, const arb_t, ulong, slong)
     void arb_const_pi(arb_t, slong)
     void arb_fmpz_div_fmpz(arb_t, const fmpz_t, const fmpz_t, slong)
     void arb_get_mid_arb(arb_t, const arb_t)
@@ -182,6 +186,8 @@ MAX_GRADES = 64  # the tail's first point 2^-m, m <= 64, for first nodes a down 
 MAX_LOGS = 64  # the power of one log
 MAX_POINTS = 4096  # the cuts of one head integral
 MAX_NODES = 2**20  # the nodes of one node sum
+MAX_ROOT = 8  # the largest common denominator of the exponents whose weight takes a root
+MAX_ROOT_POWERS = 64  # the largest sum of their numerators, past which the products cost more than logs
 MAX_NODE_SETS = 16  # node sets kept, one per precision and degree
 MAX_ZETA_SETS = 64  # zeta sets kept, one per exponent, first node, logs and precision
 ZETAS = VALUES
@@ -334,6 +340,9 @@ cdef struct Sum:
     int *kind  # their LIFTED, ODD, SINGULAR and POSITIVE flags
     int hit  # 1 + the index of a factor whose point a node of head hit, else 0
     arb_ptr gap  # scratch: the gaps x - at of weight
+    int root  # D where each exponent is an integer over D, see set_root; 0 for one exp of the logs
+    int *pw  # D times each exponent where root is set, else 0
+    int qn, qd, an, ad, qan, qad  # q, alpha and qa as small, or a denominator 0 where they are not small
     bint ownmode  # head's own factor is not trivial
     bint qone  # q is 1
     arb_struct ownlog  # the log of its unit
@@ -344,27 +353,75 @@ cdef struct Sum:
 ctypedef void (*Integrand)(Sum *, const arb_t, arb_ptr) noexcept nogil
 
 
+cdef inline void root(arb_t x, int d, slong p) noexcept nogil:
+    """x^(1 / d) for x > 0: square roots for d = 2, 4 and 8, else arb_root_ui."""
+    if d == 2 or d == 4 or d == 8:
+        while d > 1:
+            arb_sqrt(x, x, p)
+            d >>= 1
+    elif d > 1:
+        arb_root_ui(x, x, d, p)
+
+
+cdef inline void raise_into(arb_t top, arb_t bot, const arb_t b, int k, arb_t z, slong p) noexcept nogil:
+    """top times b^k for k > 0, bot times b^-k for k < 0; z is scratch."""
+    if k == 1:
+        arb_mul(top, top, b, p)
+    elif k == -1:
+        arb_mul(bot, bot, b, p)
+    elif k > 0:
+        arb_pow_ui(z, b, k, p)
+        arb_mul(top, top, z, p)
+    elif k < 0:
+        arb_pow_ui(z, b, -k, p)
+        arb_mul(bot, bot, z, p)
+
+
+cdef inline void settle(Sum *S, arb_t g, const arb_t L, const arb_t top, const arb_t bot, slong p) noexcept nogil:
+    """g = (top / bot)^(1 / S.root), or exp(L) where S.root is 0."""
+    if S.root:
+        arb_div(g, top, bot, p)
+        root(g, S.root, p)
+    else:
+        arb_exp(g, L, p)
+
+
+cdef inline void rational_power(arb_t out, const arb_t x, int n, int d, slong p) noexcept nogil:
+    """x^(n / d) for x > 0 by a power and a root."""
+    if n >= 0:
+        arb_pow_ui(out, x, n, p)
+    else:
+        arb_pow_ui(out, x, -n, p)
+        arb_inv(out, out, p)
+    root(out, d, p)
+
+
 cdef void far(Sum *S, const arb_t x, arb_t g) noexcept nogil:
-    """G(x) = sgn prod_j (x + d_j)^e_j (log(x + d_j) - log unit_j)^logs_j for real x >= 0, in one exp."""
-    cdef arb_t z, L, P
+    """G(x) = sgn prod_j (x + d_j)^e_j (log(x + d_j) - log unit_j)^logs_j for real x >= 0, by one root or one exp."""
+    cdef arb_t z, L, P, top, bot, t
     cdef slong p = S.prec
     cdef int j
-    arb_init(z); arb_init(L); arb_init(P)
+    arb_init(z); arb_init(L); arb_init(P); arb_init(top); arb_init(bot); arb_init(t)
     arb_zero(L)
-    arb_one(P)
+    arb_one(P); arb_one(top); arb_one(bot)
     for j in range(S.nparts):
         arb_add(z, x, S.d + j, p)
+        if S.root:
+            raise_into(top, bot, z, S.pw[j], t, p)
+            if not S.logs[j]:
+                continue
         arb_log(z, z, p)
-        arb_addmul(L, z, S.e + j, p)
+        if not S.root:
+            arb_addmul(L, z, S.e + j, p)
         if S.logs[j]:
             arb_sub(z, z, S.logunit + j, p)
             arb_pow_ui(z, z, S.logs[j], p)
             arb_mul(P, P, z, p)
-    arb_exp(g, L, p)
+    settle(S, g, L, top, bot, p)
     arb_mul(g, g, P, p)
     if S.sgn < 0:
         arb_neg(g, g)
-    arb_clear(z); arb_clear(L); arb_clear(P)
+    arb_clear(z); arb_clear(L); arb_clear(P); arb_clear(top); arb_clear(bot); arb_clear(t)
 
 
 cdef void powers(Sum *S, arb_t y, const arb_t x, arb_ptr out) noexcept nogil:
@@ -443,9 +500,14 @@ cdef void head_power(Sum *S, const arb_t v, arb_ptr out) noexcept nogil:
     cdef arb_t lv, X, y, z
     cdef slong p = S.prec
     arb_init(lv); arb_init(X); arb_init(y); arb_init(z)
-    arb_log(lv, v, p)
-    arb_mul(lv, lv, &S.q, p)
-    arb_exp(X, lv, p)
+    if S.qd:
+        rational_power(X, v, S.qn, S.qd, p)
+        if S.own:
+            arb_log(lv, X, p)
+    else:
+        arb_log(lv, v, p)
+        arb_mul(lv, lv, &S.q, p)
+        arb_exp(X, lv, p)
     far(S, X, y)
     arb_mul(y, y, &S.q, p)
     if S.own:
@@ -487,21 +549,26 @@ cdef bint weight(Sum *S, const arb_t x, arb_t g) noexcept nogil:
 cdef bint gap_weight(Sum *S, arb_ptr gaps, arb_t g) noexcept nogil:
     """weight from the gaps x - at of the factors, which it spends."""
     cdef arb_struct *d
-    cdef arb_t z, L, P
+    cdef arb_t z, L, P, top, bot, t
     cdef slong p = S.prec
     cdef int j, k
     cdef bint neg = S.sgn < 0, ok = True
-    arb_init(z); arb_init(L); arb_init(P)
+    arb_init(z); arb_init(L); arb_init(P); arb_init(top); arb_init(bot); arb_init(t)
     arb_zero(L)
-    arb_one(P)
+    arb_one(P); arb_one(top); arb_one(bot)
     for j in range(S.nparts):
         k = S.kind[j]
         d = gaps + j
         if k & LIFTED:
             arb_mul(z, d, d, p)
             arb_add(z, z, S.d + j, p)
+            if S.root:
+                raise_into(top, bot, z, S.pw[j], t, p)
+                if not S.logs[j]:
+                    continue
             arb_log(z, z, p)
-            arb_addmul(L, z, S.e + j, p)
+            if not S.root:
+                arb_addmul(L, z, S.e + j, p)
             if S.logs[j]:
                 arb_mul_2exp_si(z, z, -1)
                 arb_sub(z, z, S.logunit + j, p)
@@ -522,17 +589,22 @@ cdef bint gap_weight(Sum *S, arb_ptr gaps, arb_t g) noexcept nogil:
             arb_neg(d, d)
             if k & ODD:
                 neg = not neg
+        if S.root:
+            raise_into(top, bot, d, S.pw[j], t, p)
+            if not S.logs[j]:
+                continue
         arb_log(z, d, p)
-        arb_addmul(L, z, S.e + j, p)
+        if not S.root:
+            arb_addmul(L, z, S.e + j, p)
         if S.logs[j]:
             arb_sub(z, z, S.logunit + j, p)
             arb_pow_ui(z, z, S.logs[j], p)
             arb_mul(P, P, z, p)
-    arb_exp(g, L, p)
+    settle(S, g, L, top, bot, p)
     arb_mul(g, g, P, p)
     if neg:
         arb_neg(g, g)
-    arb_clear(z); arb_clear(L); arb_clear(P)
+    arb_clear(z); arb_clear(L); arb_clear(P); arb_clear(top); arb_clear(bot); arb_clear(t)
     return ok
 
 
@@ -553,7 +625,13 @@ cdef void whole(Sum *S, const arb_t x, arb_ptr out) noexcept nogil:
     cdef slong p = S.prec
     arb_init(y); arb_init(lx); arb_init(z)
     weight(S, x, y)
-    if S.ownmode:
+    if S.ownmode and S.ad:
+        if S.own:
+            arb_log(lx, x, p)
+            own_log(S, lx, y)
+        rational_power(z, x, S.an, S.ad, p)
+        arb_mul(y, y, z, p)
+    elif S.ownmode:
         arb_log(lx, x, p)
         own_log(S, lx, y)
         arb_mul(z, lx, &S.alpha, p)
@@ -568,6 +646,20 @@ cdef void near_power(Sum *S, const arb_t v, arb_ptr out) noexcept nogil:
     cdef arb_t lv, X, y, z
     cdef slong p = S.prec
     arb_init(lv); arb_init(X); arb_init(y); arb_init(z)
+    if S.qd and S.qad:
+        rational_power(X, v, S.qn, S.qd, p)
+        if S.own:
+            arb_log(lv, X, p)
+        weight(S, X, y)
+        if not S.qone:
+            arb_mul(y, y, &S.q, p)
+        if S.qan:
+            rational_power(z, v, S.qan, S.qad, p)
+            arb_mul(y, y, z, p)
+        own_log(S, lv, y)
+        powers(S, y, X, out)
+        arb_clear(lv); arb_clear(X); arb_clear(y); arb_clear(z)
+        return
     arb_log(lv, v, p)
     if S.qone:
         arb_set(X, v)
@@ -927,6 +1019,8 @@ def abel_plana(parts, a, alpha, logs, origin, s, sgn, prec, degrees, legendre):
     S.e = _arb_vec_init(n)
     S.logunit = _arb_vec_init(n)
     S.logs = <int *>flint_malloc(max(1, n) * sizeof(int))
+    S.pw = <int *>flint_malloc(max(1, n) * sizeof(int))
+    S.qn = S.qd = S.an = S.ad = S.qan = S.qad = 0
     arb_init(&S.a); arb_init(&S.alpha); arb_init(&S.origin); arb_init(&S.q); arb_init(&S.twopi)
     arb_init(g); arb_init(part); arb_init(tmp)
     try:
@@ -936,10 +1030,12 @@ def abel_plana(parts, a, alpha, logs, origin, s, sgn, prec, degrees, legendre):
             exact(tmp, u, p)
             arb_log(S.logunit + j, tmp, p)
             S.logs[j] = lg
+        set_root(&S, [e for _, e, _, _ in parts])
         exact(&S.a, a, p)
         exact(&S.alpha, alpha, p)
         exact(&S.origin, origin, p)
         exact(&S.q, 1 / (1 + alpha) if not finite else Fraction(0), p)
+        S.qn, S.qd = (0, 0) if finite else small(1 / (1 + alpha))
         arb_const_pi(&S.twopi, p)
         arb_mul_2exp_si(&S.twopi, &S.twopi, 1)
         for j in range(1, npoints):
@@ -999,9 +1095,28 @@ def abel_plana(parts, a, alpha, logs, origin, s, sgn, prec, degrees, legendre):
         _arb_vec_clear(ends, COUNT); _arb_vec_clear(lead, COUNT); _arb_vec_clear(octaves, npoints)
         _arb_vec_clear(unit, 2); _arb_vec_clear(span, 2); _arb_vec_clear(cum, COUNT)
         _arb_vec_clear(S.d, n); _arb_vec_clear(S.e, n); _arb_vec_clear(S.logunit, n)
-        flint_free(S.logs)
+        flint_free(S.logs); flint_free(S.pw)
         arb_clear(&S.a); arb_clear(&S.alpha); arb_clear(&S.origin); arb_clear(&S.q); arb_clear(&S.twopi)
         arb_clear(g); arb_clear(part); arb_clear(tmp)
+
+
+cdef tuple small(x):
+    """(numerator, denominator) of a Fraction over at most MAX_ROOT with a numerator of at most MAX_ROOT_POWERS in
+    absolute value, else (0, 0)."""
+    x = Fraction(x)
+    if x.denominator <= MAX_ROOT and abs(x.numerator) <= MAX_ROOT_POWERS:
+        return x.numerator, x.denominator
+    return 0, 0
+
+
+cdef void set_root(Sum *S, list exponents) except *:
+    """S.root = D and S.pw[j] = D e_j where the exponents are integers over one D <= MAX_ROOT whose numerators sum to
+    at most MAX_ROOT_POWERS in absolute value; else 0, and the weight takes logs."""
+    D = math.lcm(1, *(Fraction(e).denominator for e in exponents))
+    pw = [int(Fraction(e) * D) for e in exponents] if D <= MAX_ROOT else []
+    S.root = D if D <= MAX_ROOT and sum(abs(k) for k in pw) <= MAX_ROOT_POWERS else 0
+    for j in range(len(exponents)):
+        S.pw[j] = pw[j] if S.root else 0
 
 
 cdef void check_log(lg, unit) except *:
@@ -1037,6 +1152,7 @@ cdef void open_rest(Sum *S, int n) noexcept:
     S.gap = _arb_vec_init(n)
     S.logs = <int *>flint_malloc(max(1, n) * sizeof(int))
     S.kind = <int *>flint_malloc(max(1, n) * sizeof(int))
+    S.pw = <int *>flint_malloc(max(1, n) * sizeof(int))
 
 
 cdef void fill_rest(Sum *S, list rest, slong p) except *:
@@ -1054,6 +1170,7 @@ cdef void fill_rest(Sum *S, list rest, slong p) except *:
         singular = not lift and (e < 0 or (e == 0 and (odd or lg > 0)))
         S.kind[j] = (LIFTED if lift else 0) | (ODD if odd else 0) | (SINGULAR if singular else 0)
         S.kind[j] |= POSITIVE if e > 0 else 0
+    set_root(S, [e / 2 if lift else e for _, e, _, _, lift, _ in rest])
     arb_clear(tmp)
 
 
@@ -1062,7 +1179,7 @@ cdef void clear_rest(Sum *S) noexcept:
     cdef int n = S.nparts
     _arb_vec_clear(S.at, n); _arb_vec_clear(S.d, n); _arb_vec_clear(S.e, n); _arb_vec_clear(S.logunit, n)
     _arb_vec_clear(S.gap, n)
-    flint_free(S.logs); flint_free(S.kind)
+    flint_free(S.logs); flint_free(S.kind); flint_free(S.pw)
 
 
 cdef tuple checked_head(own, rest, points, sgn, prec, degrees):
@@ -1107,6 +1224,7 @@ def head(own, rest, points, sgn, prec, degrees):
     cdef arb_t part, tmp
     rule.x, rule.w, rule.start, rule.degrees = nodes.x, nodes.w, nodes.start, nodes.degrees
     S.prec, S.own, S.s, S.sgn, S.hit, S.ownmode, S.qone = p, logs, 1, sgn, 0, own is not None, True
+    S.qn = S.qd = S.an = S.ad = S.qan = S.qad = 0
     open_rest(&S, n)
     arb_init(&S.alpha); arb_init(&S.origin); arb_init(&S.q); arb_init(&S.qa); arb_init(&S.ownlog); arb_init(&S.g0)
     arb_init(part); arb_init(tmp)
@@ -1124,6 +1242,9 @@ def head(own, rest, points, sgn, prec, degrees):
             exact(&S.q, q, p)
             exact(&S.qa, 0 if finite else q * (1 + own[0]) - 1, p)
             S.qone = q == 1
+            S.qn, S.qd = small(q)
+            S.an, S.ad = small(own[0])
+            S.qan, S.qad = small(0 if finite else q * (1 + own[0]) - 1)
         if finite:
             arb_zero(tmp)
             weight(&S, tmp, &S.g0)
