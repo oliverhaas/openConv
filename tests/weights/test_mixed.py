@@ -1,18 +1,20 @@
 """Mixed weights of extra families of the data (spec Sections 4.3 and 9.4)."""
 
+import contextlib
 from fractions import Fraction
 
 import numpy as np
 import pytest
 
 import openconv as oc
-from openconv.weights import Factor, Problem, mixed, moments, stored
+from openconv.weights import Factor, Problem, mixed, moments, routes, stored
 from openconv.weights.routes import CTX, num, value
 
 HALF = Fraction(1, 2)
 K = 4
 
 
+@pytest.mark.parametrize("path", [contextlib.nullcontext, routes.reference], ids=["compiled", "reference"])
 @pytest.mark.parametrize(
     ("at", "k", "nodes", "extra", "expected"),
     [
@@ -21,9 +23,10 @@ K = 4
         (Fraction(1, 2), 5, range(-5, 7), 2, True),  # seven even rows, six even dimensions, and no pivot is zero
     ],
 )
-def test_singular_tells_singular_systems_from_regular_ones(at, k, nodes, extra, expected):
+def test_singular_tells_singular_systems_from_regular_ones(at, k, nodes, extra, expected, *, path):  # noqa: PLR0913
     family = Factor(Fraction(1, 2), at=at)
-    assert mixed.singular([family], k, [Fraction(j) for j in nodes], extra) is expected
+    with path():
+        assert mixed.singular([family], k, [Fraction(j) for j in nodes], extra) is expected
 
 
 @pytest.mark.parametrize(("families", "settled", "extra"), [((Factor(HALF),), (), 2), ((), (Factor(HALF),), 0)])

@@ -1,6 +1,9 @@
 """Weights from moments (spec Section 4.1): exact on polynomials, minimum-norm on wide stencils."""
 
+import contextlib
+import importlib
 import threading
+import time
 from fractions import Fraction
 
 import numpy as np
@@ -27,6 +30,8 @@ MIXED = {
     "positive exponent on a node": (Factor(Fraction(3, 2), at=2), 4, range(8), Fraction(0), 0),
 }
 ONE = ((None, 0),)
+PATHS = {"compiled": contextlib.nullcontext, "reference": routes.reference}
+solving = importlib.import_module("openconv.weights.solve")
 
 
 @pytest.fixture(scope="module")
@@ -184,3 +189,39 @@ def test_systems_give_the_same_bits_from_threads():
     for t in threads:
         t.join()
     assert results == [found.solve(z)] * 80
+
+
+@pytest.mark.parametrize("path", PATHS.values(), ids=PATHS)
+def test_a_zero_row_is_singular_on_both_paths(path):
+    with path():
+        assert solver(((None, 1),), (Fraction(0),), PREC) is None
+
+
+def test_compiled_solve_rejects_a_moment_that_is_not_finite(z):
+    with pytest.raises(ArithmeticError, match="not finite"):
+        solve([CTX.inf, *z[1:6]], range(-2, 4), THIRD)
+
+
+def test_reference_takes_the_mpmath_systems():
+    conditions, nodes = mixed_case("square family")
+    with routes.reference():
+        assert isinstance(solver(conditions, nodes, MIXED_PREC), solving.Solver)
+    assert isinstance(solver(conditions, nodes, MIXED_PREC), solving.Compiled)
+
+
+def test_compiled_systems_are_faster():
+    conditions, nodes = mixed_case("square family")
+    z = right_side(len(conditions))
+
+    def best(build):
+        times = []
+        for _ in range(3):
+            start = time.perf_counter()
+            with CTX.workprec(MIXED_PREC):
+                build()(z)
+            times.append(time.perf_counter() - start)
+        return min(times)
+
+    fast = best(lambda: solving.compiled.__wrapped__(conditions, nodes, MIXED_PREC, CHECK))
+    slow = best(lambda: solving.factored.__wrapped__(conditions, nodes, MIXED_PREC))
+    assert slow >= 10 * fast

@@ -8,6 +8,10 @@ from dataclasses import dataclass
 from fractions import Fraction
 from typing import TYPE_CHECKING
 
+from mpmath.libmp import from_man_exp
+
+from openconv._core.moments import MAX_PREC, MAX_SYSTEM, System, system
+from openconv.weights import routes
 from openconv.weights.problem import Factor, Number, exact
 from openconv.weights.routes import CTX, LOCK, Mp, num, value
 
@@ -27,13 +31,19 @@ class SingularError(ValueError):
 
 
 def solve(moments: Sequence[Mp], stencil: Sequence[int], theta: Number, k: int | None = None) -> list[Mp]:
-    """The weights on the stencil, in the context's precision; minimum-norm when k is below the stencil size."""
+    """The weights on the stencil, in the context's precision; minimum-norm when k is below the stencil size. In C
+    unless routes.COMPILED is off or a limit is passed (core design 8.32)."""
     k = len(stencil) if k is None else k
     if len(set(stencil)) != len(stencil):
         raise ValueError(f"the stencil nodes must be distinct, got {tuple(stencil)}")
     if not 1 <= k <= min(len(stencil), len(moments)):
         raise ValueError(f"k must lie in 1..{min(len(stencil), len(moments))} for this stencil, got {k}")
     theta = exact(theta)
+    if fits(k, len(stencil), CTX.prec):
+        found = compiled(tuple((None, m) for m in range(k)), tuple(j + theta for j in stencil), CTX.prec, 0)
+        if found is None:
+            raise ZeroDivisionError("matrix is numerically singular")
+        return found(moments[:k])
     with LOCK:  # lu_solve raises the precision while it runs
         a = CTX.matrix([[num(j + theta) ** m for j in stencil] for m in range(k)])
         b = CTX.matrix([-z for z in moments[:k]])
@@ -92,6 +102,48 @@ class Solver:
         return list(self.scaled.T * y)
 
 
+def pair(z: Mp) -> tuple[int, int]:
+    """A number as (mantissa, exponent), exactly; ArithmeticError where it is not finite."""
+    sign, man, exp, _ = CTX.convert(z)._mpf_
+    if not man and exp:
+        raise ArithmeticError("a moment of the solve is not finite")
+    return -man if sign else man, exp
+
+
+def number(found: tuple[int, int]) -> Mp:
+    """A (mantissa, exponent) pair as an mpf, exactly."""
+    return CTX.make_mpf(from_man_exp(*found))
+
+
+@dataclass(frozen=True)
+class Compiled:
+    """A system of weights factored in C by moments.system, as Solver: two triangular solves for each set of moments
+    (core design 8.32)."""
+
+    system: System
+    scales: tuple[Mp, ...]
+
+    def __call__(self, moments: Sequence[Mp]) -> list[Mp]:
+        """The weights for Z of each row: at prec + 10 bits for a square system and at prec for others, as Solver."""
+        return [number(d) for d in self.system.solve([pair(z) for z in moments])]
+
+
+def fits(rows: int, nodes: int, prec: int) -> bool:
+    """Whether a system of this size and precision is solved in C."""
+    return routes.COMPILED and prec <= MAX_PREC and rows <= nodes <= MAX_SYSTEM
+
+
+@functools.lru_cache(maxsize=MAX_SOLVERS)
+def compiled(conditions: tuple[Row, ...], nodes: tuple[Fraction, ...], prec: int, check: int) -> Compiled | None:
+    """The system of the conditions on the nodes factored in C at prec bits: scaled and checked as solver where check
+    is above 0, as solve where it is 0; None where it is singular."""
+    parts = tuple((None if f is None else (f.at, f.alpha, f.logs, f.unit, f.lift, f.odd), m) for f, m in conditions)
+    found = system(parts, nodes, prec, check, MOVED)
+    if found is None:
+        return None
+    return Compiled(found, tuple(number(s) for s in found.scales))
+
+
 def scaled_rows(conditions: tuple[Row, ...], nodes: tuple[Fraction, ...]) -> tuple[Mp, list[Mp]]:
     """The matrix of the conditions on the nodes, each row divided by its largest entry, and those entries."""
     a = CTX.matrix(  # xi^m, times the family, which is 0 on its point for alpha > 0
@@ -116,14 +168,21 @@ def determinant(a: Mp) -> Mp | None:
     return abs(CTX.fprod(lu[i, i] for i in range(lu.rows)))
 
 
-@functools.lru_cache(maxsize=MAX_SOLVERS)
-def solver(conditions: tuple[Row, ...], nodes: tuple[Fraction, ...], prec: int) -> Solver | None:
+def solver(conditions: tuple[Row, ...], nodes: tuple[Fraction, ...], prec: int) -> Solver | Compiled | None:
     """The factored system of the conditions on the nodes at prec bits, or None where it is singular: a square one
-    whose determinant moves with the precision (spec 9.4)."""
+    whose determinant moves with the precision (spec 9.4). In C unless routes.COMPILED is off or a limit is passed."""
+    if fits(len(conditions), len(nodes), prec):
+        return compiled(conditions, nodes, prec, CHECK)
+    return factored(conditions, nodes, prec)
+
+
+@functools.lru_cache(maxsize=MAX_SOLVERS)
+def factored(conditions: tuple[Row, ...], nodes: tuple[Fraction, ...], prec: int) -> Solver | None:
+    """solver in mpmath; a row of zeros is singular too."""
     with LOCK, CTX.workprec(prec):
-        a, scales = scaled_rows(conditions, nodes)
-        g = a if a.rows == a.cols else a * a.T
         try:
+            a, scales = scaled_rows(conditions, nodes)
+            g = a if a.rows == a.cols else a * a.T
             with CTX.extraprec(10):
                 lu = CTX.LU_decomp(g.copy())
         except ZeroDivisionError:
