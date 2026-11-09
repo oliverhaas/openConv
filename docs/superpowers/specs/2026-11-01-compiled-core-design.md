@@ -754,6 +754,19 @@ M7e7:
 - The integrands take the weight of their node as an argument and apply it once, before the 20 powers; the quadratures add what they return.
 - Tests: the bound of Section 8.25 on rows with denominators 3, 4, 7 and 8, past the bounds, and $q = 2/3$ and $3/2$; `moments.node_sums` on eight factors at $-1/2$ takes 1.5 times less than at $-1/2 + 10^{-9}$.
 
+Cold plans at $n = 200$, empty cache, master (`9b60ccd`) against M7e7 on a quiet machine (a second run within 0.07 s):
+
+| plan | master | M7e7 | `kinds.segment`, master | M7e7 |
+|---|---|---|---|---|
+| `riesz(0.3)`, shift 0.3 | 0.79 s | 0.73 s | none | none |
+| `logarithmic()`, shift 0.3 | 0.94 s | 0.90 s | none | none |
+| `exponential(1.0)`, data $x^{1/2}$ | 2.42 s | 2.30 s | 0.31 s | 0.30 s |
+| `abel()`, an extra family | 9.86 s | 7.92 s | 4.40 s | 2.67 s |
+| `logarithmic()`, data $x^{1/2}$ | 6.04 s | 5.36 s | 1.97 s | 1.54 s |
+| `exponential(1.0)`, data $x^{-0.3}$ | 2.62 s | 2.54 s | 0.48 s | 0.49 s |
+
+The data $x^{-0.3}$ has denominator 10 and keeps its logs. In `routes.head`, three factors at $-1/2$ take 0.79 ms against 1.32 ms on master. Under cProfile the plan of `abel()` with a family takes 16.5 s: the solves 6.0 s (mpmath's LU and `scaled_rows`), `kinds.correction` 4.3 s, and the C integrals of `head` and `plana` 2.1 and 1.9 s. The leads after M7e7 are the solves and the loop of `kinds.correction`.
+
 ## 9. Stages
 
 - **M7b, the slice.** The core's modules and data, exact numbers, the caches and the shipped core table, the analysis of the sites, the assembly of C, the C FMM and dense backends, the built-ins' C kernels and `execute`, with the gates of Section 8. M7b can take several plans. M7b1 to M7b4 leave goal 1 open at $n = 2000$ and for first plans, and M7b closed with M7b4 (Section 8.1).

@@ -150,6 +150,11 @@
   busy machine, `exponential(1.0)` on data with x^(1/2) at 0 went from 3.6 to 2.4 s, the Abel transform on data with
   |x - 0.5 - h/4|^(-1/2) from 13.0 to 9.9 s and `logarithmic()` on data with x^(1/2) at 0 from 8.3 to 6.1 s. The core
   now computes these sums in C on Arb. No action is needed.
+- First plans of kernels and data with exponents such as -1/2 or 1/3 spent most of the time of their integrals in logs
+  and exps. At n = 200 with an empty cache folder, timed before and after this change in one run on a quiet machine,
+  the Abel transform on data with |x - 0.5 - h/4|^(-1/2) went from 9.9 to 7.9 s and `logarithmic()` on data with
+  x^(1/2) at 0 from 6.0 to 5.4 s. The core now takes these weights and powers from products and roots where each
+  exponent is an integer over at most 8. No action is needed.
 
 ### Kernels
 
