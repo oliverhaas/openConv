@@ -330,12 +330,15 @@ def test_the_compiled_abel_plana_matches_mpmath_at_80_digits():
         assert worst(got, reference(*PLANA["logs"])) < 2.0 ** (10 - CTX.prec)
 
 
-def test_the_compiled_abel_plana_gives_the_same_bits_from_threads():
+def test_the_compiled_abel_plana_gives_the_same_bits_from_threads(monkeypatch):
     precs = [136, 170, 203, 236] * 2
     alone = {p: compiled(*PLANA["logs"], prec=p) for p in precs}
+    built = {}
+    monkeypatch.setattr(moments, "_NODES", built)
     with ThreadPoolExecutor(4) as pool:
         found = list(pool.map(lambda p: compiled(*PLANA["logs"], prec=p), precs))
     assert found == [alone[p] for p in precs]
+    assert {rule for rule, _, _ in built} == {0, 1}
 
 
 def changed(**change):
