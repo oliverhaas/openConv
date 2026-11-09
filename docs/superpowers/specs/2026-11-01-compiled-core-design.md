@@ -655,6 +655,16 @@ The plans of the table above at M7e3 (`3a0c950`), interleaved with `3269112`:
 
 Under cProfile at M7e3, `side` with no far factor takes three quarters of `logarithmic()` on data $x^{1/2}$. It takes 20 values of mpmath's `zeta` per call, which `moments.hurwitz` holds in C. Abel-Plana, where the cut sum finds none, takes 8 % of that plan and 21 % of the family plan.
 
+### 8.28 The sides with no far factor at M7e4 (2026-11-09)
+
+`side` with no far factor computes $\text{hurwitz}(-\alpha - i, a, \text{logs})$, $i < 20$, with mpmath's `zeta` on every call. At $n = 200$ with an empty cache folder, `logarithmic()` on data $x^{1/2}$ makes 801 such calls on 5 keys $(\alpha, a, \text{logs})$, and `exponential(1.0)` on data $x^{-0.3}$ makes 200 on 1 key. A probe on `3aaf75d` that takes the values from `moments.hurwitz` plans them in 14.5 and 8.5 s instead of 39.1 and 11.0 s.
+
+M7e4:
+
+- `routes.zeta_values(alpha, a, logs)` returns $\text{hurwitz}(-\alpha - i, a, \text{logs})$, $i < 20$, from `moments.hurwitz(alpha, a, logs, CTX.prec)`. It takes mpmath's `hurwitz` where `COMPILED` is off, `CTX.prec` exceeds `MAX_PREC`, $\alpha < -1$, $a$ lies outside $(0, 1]$, or C raises `ArithmeticError`. `side` with no far factor calls it.
+- `tables.bases` keeps mpmath's values, once per grid end.
+- `test_routes.py` holds the moments of such sides within 4 times mpmath's error against `prec + 64` bits, or $2^{10 - \text{prec}}$, at 136 and 299 bits. It also checks that the zeta sets give the same bits from threads on an empty cache, whichever precision builds a set.
+
 ## 9. Stages
 
 - **M7b, the slice.** The core's modules and data, exact numbers, the caches and the shipped core table, the analysis of the sites, the assembly of C, the C FMM and dense backends, the built-ins' C kernels and `execute`, with the gates of Section 8. M7b can take several plans. M7b1 to M7b4 leave goal 1 open at $n = 2000$ and for first plans, and M7b closed with M7b4 (Section 8.1).
