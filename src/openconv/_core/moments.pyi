@@ -8,6 +8,7 @@ MAX_LEGENDRE: int
 MAX_GRADES: int
 MAX_LOGS: int
 MAX_NODE_SETS: int
+MAX_NODES: int
 MAX_POINTS: int
 MAX_ZETA_SETS: int
 ZETAS: int
@@ -31,6 +32,13 @@ def head(
     sgn: int,
     prec: int,
     degrees: int,
+) -> list[tuple[int, int]]: ...
+def node_sums(
+    rest: Sequence[tuple[Fraction | int, Fraction | int, int, Fraction | int, Fraction | int, bool]],
+    theta: Fraction | int,
+    j0: int,
+    j1: int,
+    prec: int,
 ) -> list[tuple[int, int]]: ...
 def hurwitz(alpha: Fraction | int, a: Fraction | int, logs: int, prec: int) -> list[tuple[int, int]]: ...
 def series(

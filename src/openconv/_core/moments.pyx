@@ -32,6 +32,10 @@ cdef extern from "flint/fmpz.h" nogil:
     int fmpz_is_zero(const fmpz_t)
     int fmpz_cmp(const fmpz_t, const fmpz_t)
 
+cdef extern from "flint/fmpz_vec.h" nogil:
+    fmpz *_fmpz_vec_init(slong)
+    void _fmpz_vec_clear(fmpz *, slong)
+
 cdef extern from "flint/mag.h" nogil:
     ctypedef struct mag_struct:
         pass
@@ -177,6 +181,7 @@ ROOT_BITS = 64  # Gauss-Legendre node sets are built at prec rounded up to this,
 MAX_GRADES = 64  # the tail's first point 2^-m, m <= 64, for first nodes a down to 2^-65
 MAX_LOGS = 64  # the power of one log
 MAX_POINTS = 4096  # the cuts of one head integral
+MAX_NODES = 2**20  # the nodes of one node sum
 MAX_NODE_SETS = 16  # node sets kept, one per precision and degree
 MAX_ZETA_SETS = 64  # zeta sets kept, one per exponent, first node, logs and precision
 ZETAS = VALUES
@@ -328,6 +333,7 @@ cdef struct Sum:
     arb_ptr at  # the points of the factors of head
     int *kind  # their LIFTED, ODD, SINGULAR and POSITIVE flags
     int hit  # 1 + the index of a factor whose point a node of head hit, else 0
+    arb_ptr gap  # scratch: the gaps x - at of weight
     bint ownmode  # head's own factor is not trivial
     bint qone  # q is 1
     arb_struct ownlog  # the log of its unit
@@ -471,17 +477,26 @@ cdef void head_finite(Sum *S, const arb_t x, arb_ptr out) noexcept nogil:
 cdef bint weight(Sum *S, const arb_t x, arb_t g) noexcept nogil:
     """sgn routes.value of head's factors at a real x, in one exp; False where x hits a singular point, which S.hit
     names."""
-    cdef arb_t d, z, L, P
+    cdef int j
+    for j in range(S.nparts):
+        arb_sub(S.gap + j, x, S.at + j, S.prec)
+        arb_get_mid_arb(S.gap + j, S.gap + j)
+    return gap_weight(S, S.gap, g)
+
+
+cdef bint gap_weight(Sum *S, arb_ptr gaps, arb_t g) noexcept nogil:
+    """weight from the gaps x - at of the factors, which it spends."""
+    cdef arb_struct *d
+    cdef arb_t z, L, P
     cdef slong p = S.prec
     cdef int j, k
     cdef bint neg = S.sgn < 0, ok = True
-    arb_init(d); arb_init(z); arb_init(L); arb_init(P)
+    arb_init(z); arb_init(L); arb_init(P)
     arb_zero(L)
     arb_one(P)
     for j in range(S.nparts):
         k = S.kind[j]
-        arb_sub(d, x, S.at + j, p)
-        arb_get_mid_arb(d, d)
+        d = gaps + j
         if k & LIFTED:
             arb_mul(z, d, d, p)
             arb_add(z, z, S.d + j, p)
@@ -517,7 +532,7 @@ cdef bint weight(Sum *S, const arb_t x, arb_t g) noexcept nogil:
     arb_mul(g, g, P, p)
     if neg:
         arb_neg(g, g)
-    arb_clear(d); arb_clear(z); arb_clear(L); arb_clear(P)
+    arb_clear(z); arb_clear(L); arb_clear(P)
     return ok
 
 
@@ -989,38 +1004,86 @@ def abel_plana(parts, a, alpha, logs, origin, s, sgn, prec, degrees, legendre):
         arb_clear(g); arb_clear(part); arb_clear(tmp)
 
 
+cdef void check_log(lg, unit) except *:
+    """ValueError where a power of a log or its unit leaves the rule."""
+    if not 0 <= lg <= MAX_LOGS:
+        raise ValueError(f"a power of a log outside 0 to {MAX_LOGS}")
+    if unit <= 0:
+        raise ValueError("a unit must be above 0")
+
+
+cdef list checked_rest(rest):
+    """The factors (at, alpha, logs, unit, lift, odd) of head and node_sums as Fractions, ints and bools, or ValueError
+    where they leave the rule."""
+    if len(rest) > MAX_PARTS:
+        raise ValueError(f"{len(rest)} factors, past MAX_PARTS = {MAX_PARTS}")
+    rest = [
+        (Fraction(at), Fraction(e), int(lg), Fraction(u), Fraction(lift), bool(odd)) for at, e, lg, u, lift, odd in rest
+    ]
+    for _, _, lg, u, lift, odd in rest:
+        check_log(lg, u)
+        if lift < 0 or (lift and odd):
+            raise ValueError("a lift must be 0 or more, and 0 for an odd factor")
+    return rest
+
+
+cdef void open_rest(Sum *S, int n) noexcept:
+    """The arrays of n factors in S."""
+    S.nparts = n
+    S.at = _arb_vec_init(n)
+    S.d = _arb_vec_init(n)
+    S.e = _arb_vec_init(n)
+    S.logunit = _arb_vec_init(n)
+    S.gap = _arb_vec_init(n)
+    S.logs = <int *>flint_malloc(max(1, n) * sizeof(int))
+    S.kind = <int *>flint_malloc(max(1, n) * sizeof(int))
+
+
+cdef void fill_rest(Sum *S, list rest, slong p) except *:
+    """The factors of checked_rest into the arrays of open_rest at p bits."""
+    cdef arb_t tmp
+    cdef int j
+    arb_init(tmp)
+    for j, (at, e, lg, u, lift, odd) in enumerate(rest):
+        exact(S.at + j, at, p)
+        exact(S.e + j, e / 2 if lift else e, p)
+        exact(S.d + j, lift * lift, p)
+        exact(tmp, u, p)
+        arb_log(S.logunit + j, tmp, p)
+        S.logs[j] = lg
+        singular = not lift and (e < 0 or (e == 0 and (odd or lg > 0)))
+        S.kind[j] = (LIFTED if lift else 0) | (ODD if odd else 0) | (SINGULAR if singular else 0)
+        S.kind[j] |= POSITIVE if e > 0 else 0
+    arb_clear(tmp)
+
+
+cdef void clear_rest(Sum *S) noexcept:
+    """Frees the arrays of open_rest."""
+    cdef int n = S.nparts
+    _arb_vec_clear(S.at, n); _arb_vec_clear(S.d, n); _arb_vec_clear(S.e, n); _arb_vec_clear(S.logunit, n)
+    _arb_vec_clear(S.gap, n)
+    flint_free(S.logs); flint_free(S.kind)
+
+
 cdef tuple checked_head(own, rest, points, sgn, prec, degrees):
     """The inputs of head as Fractions and ints, or ValueError where they leave the rule."""
     if not 2 <= prec <= MAX_PREC:
         raise ValueError(f"precision {prec} bits outside 2 to {MAX_PREC}")
     if not 1 <= degrees <= MAX_DEGREES:
         raise ValueError(f"{degrees} tanh-sinh degrees outside 1 to {MAX_DEGREES}")
-    if len(rest) > MAX_PARTS:
-        raise ValueError(f"{len(rest)} factors, past MAX_PARTS = {MAX_PARTS}")
+    rest = checked_rest(rest)
     if not 2 <= len(points) <= MAX_POINTS:
         raise ValueError(f"{len(points)} points outside 2 to {MAX_POINTS}")
     if sgn not in {1, -1}:
         raise ValueError(f"sgn = {sgn} must be 1 or -1")
-    rest = [
-        (Fraction(at), Fraction(e), int(lg), Fraction(u), Fraction(lift), bool(odd)) for at, e, lg, u, lift, odd in rest
-    ]
     points = [Fraction(x) for x in points]
     if points[0] != 0 or any(a >= b for a, b in pairwise(points)):
         raise ValueError("the points must rise from 0")
-    logs = [part[2] for part in rest]
-    units = [part[3] for part in rest]
     if own is not None:
         own = (Fraction(own[0]), int(own[1]), Fraction(own[2]))
         if own[0] < -1:
             raise ValueError(f"the own factor x^{own[0]} needs alpha >= -1")
-        logs.append(own[1])
-        units.append(own[2])
-    if not all(0 <= lg <= MAX_LOGS for lg in logs):
-        raise ValueError(f"a power of a log outside 0 to {MAX_LOGS}")
-    if any(unit <= 0 for unit in units):
-        raise ValueError("a unit must be above 0")
-    if any(lift < 0 or (lift and odd) for _, _, _, _, lift, odd in rest):
-        raise ValueError("a lift must be 0 or more, and 0 for an odd factor")
+        check_log(own[1], own[2])
     return own, rest, points, int(sgn), int(prec), int(degrees)
 
 
@@ -1043,26 +1106,12 @@ def head(own, rest, points, sgn, prec, degrees):
     cdef arb_ptr span = _arb_vec_init(2)
     cdef arb_t part, tmp
     rule.x, rule.w, rule.start, rule.degrees = nodes.x, nodes.w, nodes.start, nodes.degrees
-    S.prec, S.nparts, S.own, S.s, S.sgn, S.hit, S.ownmode, S.qone = p, n, logs, 1, sgn, 0, own is not None, True
-    S.at = _arb_vec_init(n)
-    S.d = _arb_vec_init(n)
-    S.e = _arb_vec_init(n)
-    S.logunit = _arb_vec_init(n)
-    S.logs = <int *>flint_malloc(max(1, n) * sizeof(int))
-    S.kind = <int *>flint_malloc(max(1, n) * sizeof(int))
+    S.prec, S.own, S.s, S.sgn, S.hit, S.ownmode, S.qone = p, logs, 1, sgn, 0, own is not None, True
+    open_rest(&S, n)
     arb_init(&S.alpha); arb_init(&S.origin); arb_init(&S.q); arb_init(&S.qa); arb_init(&S.ownlog); arb_init(&S.g0)
     arb_init(part); arb_init(tmp)
     try:
-        for j, (at, e, lg, u, lift, odd) in enumerate(rest):
-            exact(S.at + j, at, p)
-            exact(S.e + j, e / 2 if lift else e, p)
-            exact(S.d + j, lift * lift, p)
-            exact(tmp, u, p)
-            arb_log(S.logunit + j, tmp, p)
-            S.logs[j] = lg
-            singular = not lift and (e < 0 or (e == 0 and (odd or lg > 0)))
-            S.kind[j] = (LIFTED if lift else 0) | (ODD if odd else 0) | (SINGULAR if singular else 0)
-            S.kind[j] |= POSITIVE if e > 0 else 0
+        fill_rest(&S, rest, p)
         for j, x in enumerate(points):
             exact(pts + j, x, p)
             nearest(pts + j, bits)
@@ -1114,10 +1163,86 @@ def head(own, rest, points, sgn, prec, degrees):
     finally:
         _arb_vec_clear(pts, npoints); _arb_vec_clear(near, COUNT); _arb_vec_clear(tail, COUNT)
         _arb_vec_clear(span, 2)
-        _arb_vec_clear(S.at, n); _arb_vec_clear(S.d, n); _arb_vec_clear(S.e, n); _arb_vec_clear(S.logunit, n)
-        flint_free(S.logs); flint_free(S.kind)
+        clear_rest(&S)
         arb_clear(&S.alpha); arb_clear(&S.origin); arb_clear(&S.q); arb_clear(&S.qa); arb_clear(&S.ownlog)
         arb_clear(&S.g0); arb_clear(part); arb_clear(tmp)
+
+
+cdef tuple checked_nodes(rest, theta, j0, j1, prec):
+    """The inputs of node_sums as Fractions and ints, or ValueError where they leave the rule."""
+    if not 2 <= prec <= MAX_PREC:
+        raise ValueError(f"precision {prec} bits outside 2 to {MAX_PREC}")
+    rest = checked_rest(rest)
+    j0, j1 = int(j0), int(j1)
+    if not 0 <= j1 - j0 <= MAX_NODES:
+        raise ValueError(f"{j1 - j0} nodes outside 0 to {MAX_NODES}")
+    return rest, Fraction(theta), j0, j1, int(prec)
+
+
+cdef void set_int(fmpz_t out, x) except *:
+    """A Python int into an fmpz."""
+    fmpz_set_str(out, str(x).encode(), 10)
+
+
+def node_sums(rest, theta, j0, j1, prec):
+    """sum_{j0 <= j < j1} W(x) x^m, m < 20, x = j + theta, with W the product of routes.value over rest, the tuples
+    (at, alpha, logs, unit, lift, odd) of head, as (mantissa, exponent) pairs rounded to prec bits.
+
+    The gaps x - at come from integers and are rounded once; the terms run at prec + 20 bits.
+    """
+    rest, theta, j0, j1, prec = checked_nodes(rest, theta, j0, j1, prec)
+    cdef Sum S
+    cdef slong p = prec + GUARD, bits = prec, count = j1 - j0, k, hit = -1
+    cdef int i, l, n = len(rest)
+    cdef fmpz *top = _fmpz_vec_init(max(1, n))  # the numerators of the gaps x - at at the next node
+    cdef fmpz *den = _fmpz_vec_init(max(1, n))  # their denominators, which each node adds to them
+    cdef fmpz_t xtop, xden
+    cdef arb_ptr sums = _arb_vec_init(COUNT)
+    cdef arb_t x, w
+    S.prec, S.sgn, S.hit = p, 1, 0
+    open_rest(&S, n)
+    fmpz_init(xtop); fmpz_init(xden)
+    arb_init(x); arb_init(w)
+    try:
+        fill_rest(&S, rest, p)
+        for i, part in enumerate(rest):
+            g = theta - part[0]
+            set_int(den + i, g.denominator)
+            set_int(top + i, j0 * g.denominator + g.numerator)
+        set_int(xden, theta.denominator)
+        set_int(xtop, j0 * theta.denominator + theta.numerator)
+        with nogil:
+            for k in range(count):
+                for i in range(n):
+                    if fmpz_is_zero(top + i):
+                        arb_zero(S.gap + i)
+                    else:
+                        arb_fmpz_div_fmpz(S.gap + i, top + i, den + i, p)
+                        arb_get_mid_arb(S.gap + i, S.gap + i)
+                    fmpz_add(top + i, top + i, den + i)
+                arb_fmpz_div_fmpz(x, xtop, xden, p)
+                arb_get_mid_arb(x, x)
+                fmpz_add(xtop, xtop, xden)
+                if not gap_weight(&S, S.gap, w):
+                    hit = k
+                    break
+                for l in range(COUNT):
+                    arb_add(sums + l, sums + l, w, p)
+                    arb_mul(w, w, x, p)
+        if hit >= 0:
+            e = rest[S.hit - 1][1]
+            raise ValueError(f"a node at {j0 + hit + theta} lies on a point with exponent {e}, where the weight is infinite")
+        out = []
+        for l in range(COUNT):
+            nearest(sums + l, bits)
+            out.append(pair(sums + l))
+        return out
+    finally:
+        clear_rest(&S)
+        _fmpz_vec_clear(top, max(1, n)); _fmpz_vec_clear(den, max(1, n))
+        fmpz_clear(xtop); fmpz_clear(xden)
+        _arb_vec_clear(sums, COUNT)
+        arb_clear(x); arb_clear(w)
 
 
 cdef class ZetaSet:

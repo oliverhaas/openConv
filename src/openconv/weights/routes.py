@@ -101,6 +101,26 @@ def value(factors: Sequence[Factor], x: Mp) -> Mp:
     return v
 
 
+def powers(total: list[Mp], w: Mp, x: Mp) -> None:
+    """Adds w x^m to total[m]."""
+    for m in range(COUNT):
+        total[m] += w
+        w *= x
+
+
+def node_sums(factors: Sequence[Factor], theta: Fraction, j0: int, j1: int) -> list[Mp]:
+    """sum_{j0 <= j < j1} W(x) x^m, m < COUNT, x = j + theta, W the product of the factors; from moments.node_sums in
+    C unless COMPILED is off or a limit of it is passed (spec 8.30)."""
+    if COMPILED and CTX.prec <= moments.MAX_PREC and len(factors) <= moments.MAX_PARTS and j1 - j0 <= moments.MAX_NODES:
+        parts = [(f.at, f.alpha, f.logs, f.unit, f.lift, f.odd) for f in factors]
+        return [CTX.mpf(x) for x in moments.node_sums(parts, theta, j0, j1, CTX.prec)]
+    total = [CTX.zero] * COUNT
+    for j in range(j0, j1):
+        x = num(j + theta)
+        powers(total, value(factors, x), x)
+    return total
+
+
 def shifted(t: Sequence[Mp], origin: Fraction) -> list[Mp]:
     """Moments about origin moved to 0: sum_l binom(m, l) origin^(m - l) t_l."""
     if origin == 0:

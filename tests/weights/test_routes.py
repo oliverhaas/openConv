@@ -1,6 +1,7 @@
 """The routes against each other (spec Sections 9.2 and 14): Hurwitz, Abel-Plana, the series, Euler-Maclaurin against
 the Lorentzian's closed form and Abel-Plana, and 80 digits."""
 
+import contextlib
 import math
 import os
 import time
@@ -491,6 +492,114 @@ def test_head_takes_mpmath_past_the_limits(monkeypatch):
 def test_the_compiled_head_rejects_inputs_outside_its_rule(change):
     with pytest.raises(ValueError):
         compiled_head(**change)
+
+
+NODES = {
+    "powers": ([Factor(-HALF), Factor(HALF, 7)], HALF, 1, 7),
+    "logs with units": ([Factor(-HALF, logs=1, unit=THIRD), Factor(F(-3, 10), 9, logs=2)], F(1, 4), 1, 9),
+    "odd": ([Factor(-THIRD), Factor(-HALF, 5, odd=True)], F(1, 5), -3, 5),
+    "lifted with logs": ([Factor(-2, F(1, 4), logs=1, lift=F(3, 10)), Factor(HALF, -1)], THIRD, 0, 12),
+    "positive exponent hit": ([Factor(HALF, 2), Factor(-HALF, -1)], F(0), 0, 6),
+    "point between nodes": ([Factor(-HALF, F(5, 7)), Factor(1, F(-3, 2))], THIRD, -4, 8),
+    "far nodes": ([Factor(-HALF, F(1, 2)), Factor(-HALF, 10**6 + F(2, 5))], THIRD, 10**6 - 50, 10**6),
+    "no node": ([Factor(-HALF, F(1, 2))], THIRD, 3, 3),
+}
+
+
+@pytest.mark.parametrize("name", NODES)
+def test_the_compiled_node_sums_are_as_accurate_as_mpmath(name):
+    got = routes.node_sums(*NODES[name])
+    with routes.reference():
+        want = routes.node_sums(*NODES[name])
+        with CTX.workprec(CTX.prec + 64):
+            exact = routes.node_sums(*NODES[name])
+    assert worst(got, exact) <= max(4 * worst(want, exact), 2.0 ** (10 - CTX.prec))
+
+
+@pytest.mark.skipif(os.environ.get("OPENCONV_PURE") == "1", reason="the Python reference computes every sum")
+def test_node_sums_come_from_c(monkeypatch):
+    calls = []
+
+    def spy(*args):
+        calls.append(args)
+        return compiled(*args)
+
+    compiled = moments.node_sums
+    monkeypatch.setattr(moments, "node_sums", spy)
+    got = routes.node_sums(*NODES["powers"])
+    with routes.reference():
+        want = routes.node_sums(*NODES["powers"])
+    assert len(calls) == 1
+    assert worst(got, want) < 2.0 ** (10 - CTX.prec)
+
+
+@pytest.mark.parametrize("on", [True, False])
+def test_node_sums_refuse_a_node_on_a_singular_point(on, monkeypatch):
+    monkeypatch.setattr(routes, "COMPILED", on)
+    with pytest.raises(ValueError, match="where the weight is infinite"):
+        routes.node_sums([Factor(-HALF, F(2, 3))], F(2, 3), -2, 3)
+
+
+@pytest.mark.parametrize(("limit", "value"), [("MAX_NODES", 4), ("MAX_PARTS", 1), ("MAX_PREC", 100)])
+def test_node_sums_take_mpmath_past_the_limits(limit, value, monkeypatch):
+    monkeypatch.setattr(moments, limit, value, raising=False)
+    monkeypatch.setattr(moments, "node_sums", fail, raising=False)
+    got = routes.node_sums(*NODES["powers"])
+    with routes.reference():
+        assert got == routes.node_sums(*NODES["powers"])
+
+
+def compiled_nodes(prec=136, **change):
+    args: dict[str, Any] = {
+        "rest": [(F(-4), F(-3, 10), 2, F(1), F(0), False), (F(0), -HALF, 0, F(1), HALF, False)],
+        "theta": THIRD,
+        "j0": -3,
+        "j1": 9,
+        "prec": prec,
+    }
+    return moments.node_sums(**(args | change))
+
+
+def test_the_compiled_node_sums_give_the_same_bits_from_threads():
+    precs = [136, 170, 203, 236] * 2
+    alone = {p: compiled_nodes(p) for p in precs}
+    with ThreadPoolExecutor(4) as pool:
+        found = list(pool.map(compiled_nodes, precs))
+    assert found == [alone[p] for p in precs]
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"rest": [(F(-4), HALF, 1, F(0), F(0), False)]},
+        {"rest": [(F(-4), HALF, 0, F(1), F(-1), False)]},
+        {"rest": [(F(-4), HALF, 0, F(1), F(1), True)]},
+        {"rest": [(F(-4), HALF, moments.MAX_LOGS + 1, F(1), F(0), False)]},
+        {"rest": [(F(-4), HALF, 0, F(1), F(0), False)] * (moments.MAX_PARTS + 1)},
+        {"j1": -4},
+        {"j1": -3 + moments.MAX_NODES + 1},
+        {"prec": 1},
+        {"prec": moments.MAX_PREC + 1},
+    ],
+    ids=lambda c: next(iter(c)) + " " + str(c[next(iter(c))])[:30],
+)
+def test_the_compiled_node_sums_reject_inputs_outside_their_rule(change):
+    with pytest.raises(ValueError):
+        compiled_nodes(**change)
+
+
+SPAN = ([Factor(-HALF, logs=1), Factor(F(-3, 10), 300, logs=2), Factor(HALF, -2)], THIRD, 1, 200)
+
+
+def spent(pure):
+    start = time.perf_counter()
+    with routes.reference() if pure else contextlib.nullcontext():
+        routes.node_sums(*SPAN)
+    return time.perf_counter() - start
+
+
+def test_the_compiled_node_sums_are_faster_than_the_loop():
+    assert min(spent(pure=False) for _ in range(3)) < min(spent(pure=True) for _ in range(3)) / 4
 
 
 HURWITZ = {

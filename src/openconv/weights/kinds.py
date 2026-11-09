@@ -16,7 +16,9 @@ from openconv.weights.routes import (
     extra_digits,
     first_node,
     head,
+    node_sums,
     num,
+    powers,
     shifted,
     side,
     value,
@@ -73,19 +75,9 @@ def later(problem: Problem) -> list[Mp]:
     return [CTX.fsum(p[m] for p in parts) for m in range(COUNT)]
 
 
-def powers(total: list[Mp], w: Mp, x: Mp) -> None:
-    """Adds w x^m to total[m]."""
-    for m in range(COUNT):
-        total[m] += w
-        w *= x
-
-
 def segment(factors: list[Factor], b0: Fraction, b1: Fraction, theta: Fraction) -> list[Mp]:
     """Sum over the nodes strictly between two sites of W xi^m, less the integral between them."""
-    total = [CTX.zero] * COUNT
-    for j in range(math.floor(b0 - theta) + 1, math.ceil(b1 - theta)):
-        x = num(j + theta)
-        powers(total, value(factors, x), x)
+    total = node_sums(factors, theta, math.floor(b0 - theta) + 1, math.ceil(b1 - theta))
     return [t - i for t, i in zip(total, integral(factors, b0, b1), strict=True)]
 
 
