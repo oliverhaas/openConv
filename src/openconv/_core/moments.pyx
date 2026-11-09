@@ -42,7 +42,9 @@ cdef extern from "flint/arf.h" nogil:
         pass
     ctypedef arf_struct arf_t[1]
     ctypedef enum arf_rnd_t:
+        ARF_RND_DOWN
         ARF_RND_NEAR
+    const slong ARF_PREC_EXACT
     void arf_get_fmpz_2exp(fmpz_t, fmpz_t, const arf_t)
     double arf_get_d(const arf_t, arf_rnd_t)
     int arf_is_zero(const arf_t)
@@ -56,6 +58,9 @@ cdef extern from "flint/arf.h" nogil:
     void arf_set_mag(arf_t, const mag_t)
     void arf_mul_2exp_si(arf_t, const arf_t, slong)
     int arf_cmpabs(const arf_t, const arf_t)
+    void arf_set(arf_t, const arf_t)
+    void arf_pos_inf(arf_t)
+    int arf_mul_ui(arf_t, const arf_t, ulong, slong, arf_rnd_t)
 
 cdef extern from "flint/arb.h" nogil:
     ctypedef struct arb_struct:
@@ -75,6 +80,7 @@ cdef extern from "flint/arb.h" nogil:
     void arb_neg(arb_t, const arb_t)
     void arb_add(arb_t, const arb_t, const arb_t, slong)
     void arb_sub(arb_t, const arb_t, const arb_t, slong)
+    void arb_sub_ui(arb_t, const arb_t, ulong, slong)
     void arb_mul(arb_t, const arb_t, const arb_t, slong)
     void arb_mul_si(arb_t, const arb_t, slong, slong)
     void arb_div(arb_t, const arb_t, const arb_t, slong)
@@ -97,7 +103,8 @@ cdef extern from "flint/arb.h" nogil:
     void arb_fac_ui(arb_t, ulong, slong)
     void arb_sin_cos_pi(arb_t, arb_t, const arb_t, slong)
     void arb_hurwitz_zeta(arb_t, const arb_t, const arb_t, slong)
-    void arb_dot(arb_t, const arb_t, int, arb_ptr, slong, arb_ptr, slong, slong, slong)
+    void arb_dot(arb_t, arb_ptr, int, arb_ptr, slong, arb_ptr, slong, slong, slong)
+    void _arb_vec_set(arb_ptr, arb_ptr, slong)
 
 cdef extern from "flint/arb_poly.h" nogil:
     void _arb_poly_zeta_series(arb_ptr, arb_ptr, slong, const arb_t, int, slong, slong)
@@ -145,6 +152,8 @@ cdef enum:
     VALUES = TERMS + COUNT - 1  # the zeta values one series takes
     FORMULA = 4096  # the most terms of Hurwitz's formula
     EXTRA = 4096  # the most extra bits of a zeta value from Arb
+    MIN_TERMS = 4  # routes.MIN_TERMS
+    HUMP = 10000  # 10^routes.CANCEL: the hump of a cut sum may cancel this much
 
 cdef enum:  # the kinds of a factor of head
     LIFTED = 1
@@ -1275,3 +1284,153 @@ def hurwitz(alpha, a, logs, prec):
         return out
     finally:
         arb_clear(x)
+
+
+cdef void product(arb_ptr c, arb_ptr x, arb_ptr rev, arb_ptr out, slong p) noexcept nogil:
+    """c <- c x to TERMS terms, each by arb_dot over the reversed copy rev of x."""
+    cdef slong r
+    for r in range(TERMS):
+        arb_set(rev + TERMS - 1 - r, x + r)
+    for r in range(TERMS):
+        arb_dot(out + r, NULL, 0, c, 1, rev + TERMS - 1 - r, 1, r + 1, p)
+    _arb_vec_set(c, out, TERMS)
+
+
+cdef void expansion(arb_ptr b, arb_ptr L, arb_ptr rev, arb_ptr out, const arb_t d, const arb_t e, const arb_t logdu,
+                    int logs, slong p) noexcept nogil:
+    """The Taylor coefficients in x of (1 + x / d)^e (log((d + x) / unit))^logs, as routes.expansion off its lift."""
+    cdef slong r
+    cdef arb_t t
+    arb_init(t)
+    arb_one(b)
+    arb_set(t, e)
+    for r in range(1, TERMS):
+        arb_mul(b + r, b + r - 1, t, p)
+        arb_div_ui(b + r, b + r, r, p)
+        arb_sub_ui(t, t, 1, p)
+    if logs:
+        arb_set(L, logdu)
+        for r in range(1, TERMS):
+            arb_one(L + r)
+            arb_div_ui(L + r, L + r, r, p)
+            if r % 2 == 0:
+                arb_neg(L + r, L + r)
+        for r in range(logs):
+            product(b, L, rev, out, p)
+    arb_ui_div(t, 1, d, p)
+    arb_one(L)
+    for r in range(1, TERMS):
+        arb_mul(L, L, t, p)
+        arb_mul(b + r, b + r, L, p)
+    arb_clear(t)
+
+
+cdef bint cut_sum(arb_t total, arb_ptr c, arb_ptr v, slong length, slong prec, slong p) noexcept nogil:
+    """routes.cut_sum over t_r = c_r v_r, r < length, every test on midpoints: True with the sum in total, False where
+    routes.cut_sum gives None."""
+    cdef arb_t t, last
+    cdef arf_t e, envelope, peak, bound
+    cdef bint falling = False, found = False
+    cdef slong r
+    arb_init(t); arb_init(last); arf_init(e); arf_init(envelope); arf_init(peak); arf_init(bound)
+    arb_zero(total)
+    arf_pos_inf(envelope)
+    for r in range(length):
+        arb_mul(t, c + r, v + r, p)
+        if arf_cmpabs(arb_midref(t), arb_midref(last)) >= 0:
+            arf_abs(e, arb_midref(t))
+        else:
+            arf_abs(e, arb_midref(last))
+        arf_abs(bound, arb_midref(total))
+        arf_mul_2exp_si(bound, bound, 1 - prec)
+        if r >= MIN_TERMS and arf_cmp(e, bound) <= 0:
+            if arf_cmp(e, envelope) <= 0:
+                arb_add(total, total, t, p)
+            arf_abs(bound, arb_midref(total))
+            arf_mul_ui(bound, bound, HUMP, ARF_PREC_EXACT, ARF_RND_DOWN)
+            found = arf_cmp(peak, bound) <= 0
+            break
+        if r >= MIN_TERMS and falling and arf_cmp(e, envelope) > 0:
+            break
+        falling = falling or (r > 1 and arf_cmp(e, envelope) < 0)
+        arb_add(total, total, t, p)
+        arb_set(last, t)
+        if arf_cmpabs(arb_midref(t), peak) > 0:
+            arf_abs(peak, arb_midref(t))
+        if falling:
+            if arf_cmp(e, envelope) < 0:
+                arf_set(envelope, e)
+        elif r:
+            arf_set(envelope, e)
+    arb_clear(t); arb_clear(last); arf_clear(e); arf_clear(envelope); arf_clear(peak); arf_clear(bound)
+    return found
+
+
+cdef tuple checked_series(parts, a, alpha, logs, sgn, prec):
+    """The inputs as Fractions and ints, or ValueError where they leave the rule."""
+    parts = [(Fraction(d), Fraction(e), int(lg), Fraction(unit)) for d, e, lg, unit in parts]
+    alpha, a, logs, prec = checked_zeta(alpha, a, logs, prec)
+    if len(parts) > MAX_PARTS:
+        raise ValueError(f"{len(parts)} far factors, past MAX_PARTS = {MAX_PARTS}")
+    if not all(0 <= part[2] <= MAX_LOGS for part in parts):
+        raise ValueError(f"a power of a log outside 0 to {MAX_LOGS}")
+    if sgn not in {1, -1}:
+        raise ValueError(f"sgn = {sgn} must be 1 or -1")
+    if any(d <= 0 or unit <= 0 for d, _, _, unit in parts):
+        raise ValueError("a far factor needs d > 0 and unit > 0")
+    return parts, alpha, a, logs, int(sgn), prec
+
+
+def series(parts, a, alpha, logs, sgn, prec):
+    """T_l, l < 20, of routes.series for the far factors (d, e, logs, unit), as (mantissa, exponent) pairs, None
+    where the cut sum finds none."""
+    parts, alpha, a, logs, sgn, prec = checked_series(parts, a, alpha, logs, sgn, prec)
+    cdef int lead = sum(lg for d, _, lg, unit in parts if d == unit)
+    if lead >= TERMS:
+        return [None] * COUNT
+    cdef ZetaSet z = zeta_set(alpha, a, logs, ((prec + GUARD + 63) // 64) * 64)
+    cdef arb_ptr v = z.v
+    cdef slong p = prec + GUARD, bits = prec, sg = sgn
+    cdef int j, i, n = len(parts)
+    cdef bint found[COUNT]
+    cdef int *lg = <int *> flint_malloc((n + 1) * sizeof(int))
+    cdef arb_ptr d = _arb_vec_init(n + 1)
+    cdef arb_ptr e = _arb_vec_init(n + 1)
+    cdef arb_ptr logdu = _arb_vec_init(n + 1)
+    cdef arb_ptr c = _arb_vec_init(TERMS)
+    cdef arb_ptr b = _arb_vec_init(TERMS)
+    cdef arb_ptr L = _arb_vec_init(TERMS)
+    cdef arb_ptr rev = _arb_vec_init(TERMS)
+    cdef arb_ptr out = _arb_vec_init(TERMS)
+    cdef arb_ptr sums = _arb_vec_init(COUNT)
+    cdef arb_t scale, t
+    arb_init(scale); arb_init(t)
+    try:
+        for j, (dd, ee, ll, unit) in enumerate(parts):
+            exact(d + j, dd, p)
+            exact(e + j, ee, p)
+            exact(logdu + j, dd / unit, p)
+            lg[j] = ll
+        with nogil:
+            arb_one(c)
+            arb_one(scale)
+            for j in range(n):
+                arb_log(logdu + j, logdu + j, p)
+                expansion(b, L, rev, out, d + j, e + j, logdu + j, lg[j], p)
+                product(c, b, rev, out, p)
+                arb_log(t, d + j, p)
+                arb_mul(t, t, e + j, p)
+                arb_exp(t, t, p)
+                arb_mul(scale, scale, t, p)
+            arb_mul_si(scale, scale, sg, p)
+            for i in range(COUNT):
+                found[i] = cut_sum(sums + i, c + lead, v + i + lead, TERMS - lead, bits, p)
+                arb_mul(sums + i, sums + i, scale, p)
+                nearest(sums + i, bits)
+        return [pair(sums + i) if found[i] else None for i in range(COUNT)]
+    finally:
+        flint_free(lg)
+        _arb_vec_clear(d, n + 1); _arb_vec_clear(e, n + 1); _arb_vec_clear(logdu, n + 1)
+        _arb_vec_clear(c, TERMS); _arb_vec_clear(b, TERMS); _arb_vec_clear(L, TERMS); _arb_vec_clear(rev, TERMS)
+        _arb_vec_clear(out, TERMS); _arb_vec_clear(sums, COUNT)
+        arb_clear(scale); arb_clear(t)

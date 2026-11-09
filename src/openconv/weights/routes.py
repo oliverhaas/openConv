@@ -43,9 +43,11 @@ def num(x: Fraction | int) -> Mp:
 
 
 def fraction(x: Mp) -> Fraction:
-    """The exact value of a number of the context."""
-    man, exp = CTX.mpf(x).man_exp
-    return Fraction(man) * Fraction(2) ** exp
+    """The exact value of a number of the context; man_exp holds its magnitude."""
+    x = CTX.mpf(x)
+    man, exp = x.man_exp
+    magnitude = Fraction(man) * Fraction(2) ** exp
+    return -magnitude if x < 0 else magnitude
 
 
 def extra_digits(gap: Fraction | int) -> int:
@@ -149,7 +151,13 @@ def expansion(f: Factor, d: Mp, count: int = SERIES_TERMS) -> list[Mp]:
 
 def series(own: Factor, far: Sequence[tuple[Fraction, Factor]], a: Fraction, sgn: int) -> list[Mp | None]:
     """T_l, l < COUNT, of sgn x^alpha (log x)^logs prod F_d(x) x^l from the Taylor series of the far factors at 0, None
-    where cut_sum finds no sum."""
+    where cut_sum finds no sum; from moments.series in C on the axis, within its limits, where it finds the digits."""
+    on_axis = not any(f.lift for _, f in far)
+    if COMPILED and on_axis and CTX.prec <= moments.MAX_PREC and len(far) <= moments.MAX_PARTS and 0 < a <= 1:
+        parts = [(d, f.alpha, f.logs, f.unit) for d, f in far]
+        with contextlib.suppress(ArithmeticError):
+            found = moments.series(parts, a, own.alpha, own.logs, sgn, CTX.prec)
+            return [None if x is None else CTX.mpf(x) for x in found]
     c = [CTX.one] + [CTX.zero] * (SERIES_TERMS - 1)
     scale = CTX.one
     for d, f in far:

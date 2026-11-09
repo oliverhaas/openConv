@@ -466,3 +466,125 @@ def test_the_compiled_hurwitz_values_hold_their_bits(name, prec):
 def test_the_compiled_hurwitz_values_reject_inputs_outside_their_rule(change):
     with pytest.raises(ValueError):
         moments.hurwitz(**({"alpha": F(0), "a": F(1), "logs": 0, "prec": 136} | change))
+
+
+SERIES = {
+    "one far power": (Factor(0), [(F(61, 2), Factor(HALF))], HALF, 1),
+    "own power at a half": (Factor(1), [(F(63, 2), Factor(HALF))], HALF, 1),
+    "far log at its unit": (Factor(HALF), [(F(31), Factor(0, logs=1, unit=31))], F(3, 4), 1),
+    "alpha -1 with a log": (Factor(-1, logs=1), [(F(35), Factor(F(-3, 10)))], F(1), -1),
+    "two far factors with logs": (Factor(-HALF), [(F(40), Factor(-HALF, logs=2)), (F(61), Factor(1))], F(3, 10), 1),
+    "own logs, small a": (Factor(THIRD, logs=2), [(F(45), Factor(-2))], F(1, 10), -1),
+}
+
+
+def nones(values):
+    return [i for i, x in enumerate(values) if x is None]
+
+
+def kept(values, rows):
+    return [values[i] for i in rows]
+
+
+@pytest.mark.parametrize(("own", "far", "a", "sgn"), both(*SERIES.values(), default=4), ids=list(SERIES))
+def test_the_compiled_series_is_as_accurate_as_mpmath(own, far, a, sgn):
+    got = routes.series(own, far, a, sgn)
+    with routes.reference():
+        want = routes.series(own, far, a, sgn)
+        with CTX.workprec(CTX.prec + 64):
+            exact = routes.series(own, far, a, sgn)
+    assert nones(got) == nones(want)
+    rows = [i for i in range(COUNT) if None not in {got[i], want[i], exact[i]}]
+    bound = max(4 * worst(kept(want, rows), kept(exact, rows)), 2.0 ** (10 - CTX.prec))
+    assert worst(kept(got, rows), kept(exact, rows)) <= bound
+
+
+@pytest.mark.parametrize(
+    ("own", "far", "a", "sgn", "bits"),
+    [
+        (Factor(1), [(F(61, 2), Factor(HALF))], HALF, 1, 299),
+        (Factor(0), [(F(93, 2), Factor(-HALF))], F(1), 1, 312),
+    ],
+)
+def test_the_compiled_series_finds_no_sum_where_mpmath_finds_none(own, far, a, sgn, bits):
+    with CTX.workprec(bits):
+        got = nones(routes.series(own, far, a, sgn))
+        with routes.reference():
+            want = nones(routes.series(own, far, a, sgn))
+    assert got == want
+    assert got
+
+
+@pytest.mark.skipif(os.environ.get("OPENCONV_PURE") == "1", reason="the Python reference computes every moment")
+def test_series_comes_from_c(monkeypatch):
+    calls = []
+
+    def spy(*args):
+        calls.append(args)
+        return compiled(*args)
+
+    compiled = moments.series
+    monkeypatch.setattr(moments, "series", spy)
+    got = routes.series(*SERIES["one far power"])
+    with routes.reference():
+        want = routes.series(*SERIES["one far power"])
+    assert len(calls) == 1
+    assert got != want
+    assert worst(got, want) < 2.0 ** (10 - CTX.prec)
+
+
+def compiled_series(prec):
+    own, far, a, sgn = SERIES["two far factors with logs"]
+    parts = [(d, f.alpha, f.logs, f.unit) for d, f in far]
+    return moments.series(parts, a, own.alpha, own.logs, sgn, prec)
+
+
+def test_the_compiled_series_gives_the_same_bits_from_threads():
+    precs = [136, 170, 203, 236] * 2
+    alone = {p: compiled_series(p) for p in precs}
+    with ThreadPoolExecutor(4) as pool:
+        found = list(pool.map(compiled_series, precs))
+    assert found == [alone[p] for p in precs]
+
+
+def fail(*_):
+    raise ArithmeticError("no digits")
+
+
+@pytest.mark.parametrize("change", ["parts", "a", "error"])
+def test_series_takes_mpmath_past_the_limits(change, monkeypatch):
+    own, far, a, sgn = SERIES["one far power"]
+    if change == "parts":
+        monkeypatch.setattr(moments, "MAX_PARTS", 0)
+    if change == "a":
+        a = F(3, 2)
+    if change == "error":
+        monkeypatch.setattr(moments, "series", fail, raising=False)
+    got = routes.series(own, far, a, sgn)
+    with routes.reference():
+        assert got == routes.series(own, far, a, sgn)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        pytest.param({"alpha": F(-3, 2)}, id="alpha"),
+        pytest.param({"a": F(0)}, id="a 0"),
+        pytest.param({"a": F(3, 2)}, id="a 3/2"),
+        pytest.param({"logs": moments.MAX_LOGS + 1}, id="logs"),
+        pytest.param({"parts": [(F(40), -HALF, moments.MAX_LOGS + 1, F(1))]}, id="far logs"),
+        pytest.param({"parts": [(F(0), -HALF, 0, F(1))]}, id="d"),
+        pytest.param({"parts": [(F(40), -HALF, 0, F(0))]}, id="unit"),
+        pytest.param({"parts": [(F(40), -HALF, 0, F(1))] * (moments.MAX_PARTS + 1)}, id="parts"),
+        pytest.param({"sgn": 2}, id="sgn"),
+        pytest.param({"prec": moments.MAX_PREC + 1}, id="prec"),
+    ],
+)
+def test_the_compiled_series_rejects_inputs_outside_its_rule(change):
+    args = {"parts": [(F(40), -HALF, 0, F(1))], "a": HALF, "alpha": F(0), "logs": 0, "sgn": 1, "prec": 136}
+    with pytest.raises(ValueError):
+        moments.series(**(args | change))
+
+
+def test_fraction_keeps_the_sign():
+    assert routes.fraction(CTX.mpf(-0.75)) == F(-3, 4)

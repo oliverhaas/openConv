@@ -30,3 +30,11 @@ def head(
     degrees: int,
 ) -> list[tuple[int, int]]: ...
 def hurwitz(alpha: Fraction | int, a: Fraction | int, logs: int, prec: int) -> list[tuple[int, int]]: ...
+def series(
+    parts: Sequence[tuple[Fraction | int, Fraction | int, int, Fraction | int]],
+    a: Fraction | int,
+    alpha: Fraction | int,
+    logs: int,
+    sgn: int,
+    prec: int,
+) -> list[tuple[int, int] | None]: ...
