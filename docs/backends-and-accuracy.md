@@ -168,8 +168,9 @@ that are not affine in $y$, complex points within reach of the grid, real points
 of several terms, kernels with a value, `Sampled` kernels, principal values, jumps, log factors, data and result forms,
 extra families of a data form or of the kernel, points off the lattice, output shifts such as 1/1024 or 0.7071, exact
 numbers past int64, kinks that a range end carries, plans of order 0 and parity on every grid among them, else
-`planner: Python` and the reason the core left the plan, such as "a record the store lacks" for a first plan whose
-weights the store does not hold yet.
+`planner: Python` and the reason the core left the plan, such as "a record the store lacks" where the store keeps no
+more solved weights. A first plan whose weights the store lacks stays in the core: the Python planner solves them for
+the few outputs that need them.
 
 ## Memory and threads
 

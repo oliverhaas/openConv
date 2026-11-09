@@ -166,6 +166,11 @@
   of 0.3 went from 0.63 to 0.51 s, the Abel transform on data with |x - 0.5 - h/4|^(-1/2) from 5.7 to 4.7 s and
   `logarithmic()` on data with x^(1/2) at 0 from 4.8 to 3.8 s. The core now shares its quadrature nodes between
   precisions within 64 bits and forms the moments of the tails by a real recurrence. No action is needed.
+- A first plan of a kernel whose weights the cache folder did not hold yet left the compiled core, and the Python
+  planner walked every output: `riesz(0.3)` on a Uniform grid of 100,000 nodes took 19.6 s, a later plan 0.44 s. Such
+  plans now stay in the core, and the first one takes 0.90 s (4.30 to 0.55 s at 20,000 nodes, 0.98 to 0.46 s at
+  2000). The Python planner now solves the weights only for the outputs that need them, and the core reads them from
+  the cache. No action is needed.
 
 ### Kernels
 
