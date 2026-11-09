@@ -7,6 +7,8 @@ MAX_DEGREES: int
 MAX_LOGS: int
 MAX_NODE_SETS: int
 MAX_POINTS: int
+MAX_ZETA_SETS: int
+ZETAS: int
 
 def abel_plana(
     parts: Sequence[tuple[Fraction | int, Fraction | int, int, Fraction | int]],
@@ -27,3 +29,4 @@ def head(
     prec: int,
     degrees: int,
 ) -> list[tuple[int, int]]: ...
+def hurwitz(alpha: Fraction | int, a: Fraction | int, logs: int, prec: int) -> list[tuple[int, int]]: ...

@@ -1,12 +1,12 @@
 # cython: boundscheck=False, wraparound=False, initializedcheck=False, cdivision=True
-"""The sums of Abel-Plana of routes.abel_plana and the integrals of routes.head on FLINT's Arb, with mpmath's tanh-sinh
-rule (core design 8.25 and 8.26)."""
+"""The sums of Abel-Plana of routes.abel_plana, the integrals of routes.head and the series of routes.series on FLINT's
+Arb, with mpmath's tanh-sinh rule (core design 8.25 to 8.27)."""
 
 import threading
 from fractions import Fraction
 from itertools import pairwise
 
-from libc.math cimport log10
+from libc.math cimport ceil, log, log2, log10, pow
 
 cdef extern from "flint/flint.h" nogil:
     ctypedef long slong
@@ -22,6 +22,20 @@ cdef extern from "flint/fmpz.h" nogil:
     void fmpz_clear(fmpz_t)
     int fmpz_set_str(fmpz_t, const char *, int)
     char *fmpz_get_str(char *, int, const fmpz_t)
+    void fmpz_set(fmpz_t, const fmpz_t)
+    void fmpz_set_ui(fmpz_t, ulong)
+    void fmpz_add(fmpz_t, const fmpz_t, const fmpz_t)
+    void fmpz_sub(fmpz_t, const fmpz_t, const fmpz_t)
+    void fmpz_mul(fmpz_t, const fmpz_t, const fmpz_t)
+    void fmpz_mul_ui(fmpz_t, const fmpz_t, ulong)
+    void fmpz_fdiv_r(fmpz_t, const fmpz_t, const fmpz_t)
+    int fmpz_is_zero(const fmpz_t)
+    int fmpz_cmp(const fmpz_t, const fmpz_t)
+
+cdef extern from "flint/mag.h" nogil:
+    ctypedef struct mag_struct:
+        pass
+    ctypedef mag_struct mag_t[1]
 
 cdef extern from "flint/arf.h" nogil:
     ctypedef struct arf_struct:
@@ -36,6 +50,12 @@ cdef extern from "flint/arf.h" nogil:
     int arf_is_finite(const arf_t)
     int arf_cmp(const arf_t, const arf_t)
     int arf_set_round(arf_t, const arf_t, slong, arf_rnd_t)
+    void arf_init(arf_t)
+    void arf_clear(arf_t)
+    void arf_abs(arf_t, const arf_t)
+    void arf_set_mag(arf_t, const mag_t)
+    void arf_mul_2exp_si(arf_t, const arf_t, slong)
+    int arf_cmpabs(const arf_t, const arf_t)
 
 cdef extern from "flint/arb.h" nogil:
     ctypedef struct arb_struct:
@@ -43,6 +63,7 @@ cdef extern from "flint/arb.h" nogil:
     ctypedef arb_struct arb_t[1]
     ctypedef arb_struct *arb_ptr
     arf_struct *arb_midref(const arb_t)
+    mag_struct *arb_radref(const arb_t)
     void arb_init(arb_t)
     void arb_clear(arb_t)
     arb_ptr _arb_vec_init(slong)
@@ -71,12 +92,28 @@ cdef extern from "flint/arb.h" nogil:
     void arb_get_mid_arb(arb_t, const arb_t)
     void arb_addmul(arb_t, const arb_t, const arb_t, slong)
     int arb_is_zero(const arb_t)
+    void arb_add_error(arb_t, const arb_t)
+    void arb_gamma(arb_t, const arb_t, slong)
+    void arb_fac_ui(arb_t, ulong, slong)
+    void arb_sin_cos_pi(arb_t, arb_t, const arb_t, slong)
+    void arb_hurwitz_zeta(arb_t, const arb_t, const arb_t, slong)
+    void arb_dot(arb_t, const arb_t, int, arb_ptr, slong, arb_ptr, slong, slong, slong)
+
+cdef extern from "flint/arb_poly.h" nogil:
+    void _arb_poly_zeta_series(arb_ptr, arb_ptr, slong, const arb_t, int, slong, slong)
+    void _arb_poly_gamma_series(arb_ptr, arb_ptr, slong, slong, slong)
 
 cdef extern from "flint/acb.h" nogil:
     ctypedef struct acb_struct:
         arb_struct real
         arb_struct imag
     ctypedef acb_struct acb_t[1]
+    ctypedef acb_struct *acb_ptr
+    acb_ptr _acb_vec_init(slong)
+    void _acb_vec_clear(acb_ptr, slong)
+    void acb_set(acb_t, const acb_t)
+    void acb_mul_onei(acb_t, const acb_t)
+    void acb_div_ui(acb_t, const acb_t, ulong, slong)
     arb_ptr acb_realref(const acb_t)
     arb_ptr acb_imagref(const acb_t)
     void acb_init(acb_t)
@@ -95,12 +132,19 @@ cdef extern from "flint/acb.h" nogil:
     void acb_log(acb_t, const acb_t, slong)
     void acb_exp(acb_t, const acb_t, slong)
 
+cdef extern from "flint/acb_dirichlet.h" nogil:
+    void acb_dirichlet_stieltjes(acb_t, const fmpz_t, const acb_t, slong)
+
 cdef enum:
     COUNT = 20  # moments m < 20, as routes.COUNT
     GUARD = 20  # the extra bits of routes.quad, mpmath's extraprec(20)
     TOP = 64  # the last octave of routes.TAIL, past which the tail runs in u = 64 / t
     OCTAVES = 10  # the points 0 and 2^-2 .. 2^6 of routes.TAIL
     DEGREES = 16  # tanh-sinh degrees: guess_degree(2048) + 2 is 12
+    TERMS = 200  # the terms of the large-gap series, routes.SERIES_TERMS
+    VALUES = TERMS + COUNT - 1  # the zeta values one series takes
+    FORMULA = 4096  # the most terms of Hurwitz's formula
+    EXTRA = 4096  # the most extra bits of a zeta value from Arb
 
 cdef enum:  # the kinds of a factor of head
     LIFTED = 1
@@ -114,9 +158,12 @@ MAX_DEGREES = DEGREES
 MAX_LOGS = 64  # the power of one log
 MAX_POINTS = 4096  # the cuts of one head integral
 MAX_NODE_SETS = 16  # node sets kept, one per precision and degree
+MAX_ZETA_SETS = 64  # zeta sets kept, one per exponent, first node, logs and precision
+ZETAS = VALUES
 
 _LOCK = threading.Lock()
 _NODES = {}  # (degrees, prec): Nodes, built under _LOCK and never changed after
+_ZETAS = {}  # (alpha, a, logs, P): ZetaSet, stored under _LOCK and never changed after
 
 
 cdef class Nodes:
@@ -639,7 +686,7 @@ cdef object pair(const arb_t x):
     cdef char *sm
     cdef char *se
     if not arf_is_finite(arb_midref(x)):
-        raise ArithmeticError("a sum of Abel-Plana is not finite")
+        raise ArithmeticError("a value of the moments is not finite")
     fmpz_init(man); fmpz_init(exp)
     arf_get_fmpz_2exp(man, exp, arb_midref(x))
     sm = fmpz_get_str(NULL, 16, man)
@@ -919,3 +966,312 @@ def head(own, rest, points, sgn, prec, degrees):
         flint_free(S.logs); flint_free(S.kind)
         arb_clear(&S.alpha); arb_clear(&S.origin); arb_clear(&S.q); arb_clear(&S.qa); arb_clear(&S.ownlog)
         arb_clear(&S.g0); arb_clear(part); arb_clear(tmp)
+
+
+cdef class ZetaSet:
+    """The zeta values hurwitz(-alpha - m, a, logs), m < VALUES, of one key, as midpoints rounded to P bits."""
+
+    cdef arb_ptr v
+
+    def __cinit__(self):
+        self.v = _arb_vec_init(VALUES)
+
+    def __dealloc__(self):
+        if self.v != NULL:
+            _arb_vec_clear(self.v, VALUES)
+
+
+cdef bint small_radius(const arb_t v, const arb_t size, slong P) noexcept nogil:
+    """The radius of v at most 2^(10 - P) times the larger of |mid v| and |mid size|."""
+    cdef arf_t r, b
+    cdef bint ok
+    arf_init(r); arf_init(b)
+    arf_set_mag(r, arb_radref(v))
+    if arf_cmpabs(arb_midref(v), arb_midref(size)) >= 0:
+        arf_abs(b, arb_midref(v))
+    else:
+        arf_abs(b, arb_midref(size))
+    arf_mul_2exp_si(b, b, 10 - P)
+    ok = arf_is_finite(arb_midref(v)) and arf_cmp(r, b) <= 0
+    arf_clear(r); arf_clear(b)
+    return ok
+
+
+cdef slong formula_terms(double sigma, int logs, slong W) noexcept nogil:
+    """The least N >= 2 with 2 N^-sigma (ln N + 2)^logs / sigma at most 2^-W, or FORMULA + 1 past FORMULA."""
+    cdef double guess
+    cdef slong N
+    if sigma <= 0:
+        return FORMULA + 1
+    guess = (W + 1 - log2(sigma)) / sigma
+    if guess > 13:
+        return FORMULA + 1
+    N = max(2, <slong>ceil(pow(2.0, guess)))
+    while 1 - sigma * log2(<double>N) + logs * log2(log(<double>N) + 2) - log2(sigma) > -W:
+        N += 1 + N // 16
+        if N > FORMULA:
+            return FORMULA + 1
+    return N
+
+
+cdef void zeta_size(arb_t size, const fmpz_t sn, const fmpz_t pd, slong prec) noexcept nogil:
+    """2 Gamma(s) (2 pi)^-s for s = sn / pd > 1, else 1."""
+    cdef arb_t s, t
+    if fmpz_cmp(sn, pd) <= 0:
+        arb_one(size)
+        return
+    arb_init(s); arb_init(t)
+    arb_fmpz_div_fmpz(s, sn, pd, prec)
+    arb_gamma(size, s, prec)
+    arb_const_pi(t, prec)
+    arb_mul_2exp_si(t, t, 1)
+    arb_log(t, t, prec)
+    arb_mul(t, t, s, prec)
+    arb_neg(t, t)
+    arb_exp(t, t, prec)
+    arb_mul(size, size, t, prec)
+    arb_mul_2exp_si(size, size, 1)
+    arb_clear(s); arb_clear(t)
+
+
+cdef void arb_value(arb_t v, const fmpz_t spn, const fmpz_t pd, const fmpz_t an, const fmpz_t ad, int logs,
+                    slong prec) noexcept nogil:
+    """hurwitz(s', a, logs) from Arb at prec bits, s' = spn / pd, its inputs exact at prec: Stieltjes's constant
+    at s' = 1, else (-1)^logs zeta^(logs)(s', a)."""
+    cdef arb_t a
+    cdef arb_ptr h
+    cdef acb_t z, za
+    cdef fmpz_t n
+    arb_init(a)
+    arb_fmpz_div_fmpz(a, an, ad, prec)
+    if fmpz_cmp(spn, pd) == 0:
+        acb_init(z); acb_init(za); fmpz_init(n)
+        fmpz_set_ui(n, logs)
+        arb_set(acb_realref(za), a)
+        acb_dirichlet_stieltjes(z, n, za, prec)
+        arb_set(v, acb_realref(z))
+        acb_clear(z); acb_clear(za); fmpz_clear(n)
+    elif logs == 0:
+        h = _arb_vec_init(1)
+        arb_fmpz_div_fmpz(h, spn, pd, prec)
+        arb_hurwitz_zeta(v, h, a, prec)
+        _arb_vec_clear(h, 1)
+    else:
+        h = _arb_vec_init(2 + logs + 1)
+        arb_fmpz_div_fmpz(h, spn, pd, prec)
+        arb_one(h + 1)
+        _arb_poly_zeta_series(h + 2, h, 2, a, 0, logs + 1, prec)
+        arb_fac_ui(a, logs, prec)
+        arb_mul(v, h + 2 + logs, a, prec)
+        if logs % 2:
+            arb_neg(v, v)
+        _arb_vec_clear(h, 2 + logs + 1)
+    arb_clear(a)
+
+
+cdef slong zetas(arb_ptr out, const fmpz_t pn, const fmpz_t pd, const fmpz_t an, const fmpz_t ad, double alpha,
+                 int logs, slong P) noexcept nogil:
+    """hurwitz(-alpha - m, a, logs), m < VALUES, as midpoints rounded to P bits (core design 8.27): Arb below
+    sigma = alpha + m = max(P / 8, logs), Hurwitz's formula past it; -1, or the m whose value misses its radius."""
+    cdef slong W = P + 32, extra = 32, m = 0, N, top, n, j, k
+    cdef fmpz_t sn, spn, t, den, span, r
+    cdef arb_t v, size, s, sigma, tmp, pi, lntwopi
+    cdef arb_ptr G, S, logn, gam
+    cdef acb_ptr u
+    cdef acb_t cur, w, term
+    cdef double sig
+    fmpz_init(sn); fmpz_init(spn); fmpz_init(t); fmpz_init(den); fmpz_init(span); fmpz_init(r)
+    arb_init(v); arb_init(size); arb_init(s); arb_init(sigma); arb_init(tmp); arb_init(pi); arb_init(lntwopi)
+    try:
+        while m < VALUES:
+            fmpz_mul_ui(sn, pd, 1 + m)
+            fmpz_add(sn, sn, pn)
+            fmpz_sub(spn, pd, sn)
+            sig = alpha + m
+            if not fmpz_is_zero(sn) and sig >= max(P / 8.0, <double>logs) and formula_terms(sig, logs, W) <= FORMULA:
+                break
+            zeta_size(size, sn, pd, P + 64)
+            while True:
+                arb_value(v, spn, pd, an, ad, logs, P + extra)
+                if small_radius(v, size, P):
+                    break
+                extra *= 2
+                if extra > EXTRA:
+                    return m
+            arb_set(out + m, v)
+            nearest(out + m, P)
+            m += 1
+        if m == VALUES:
+            return -1
+        N = top = formula_terms(alpha + m, logs, W)
+        G = _arb_vec_init(logs + 1)
+        S = _arb_vec_init(logs + 1)
+        gam = _arb_vec_init(2 + logs + 1)
+        logn = _arb_vec_init(top + 1)
+        u = _acb_vec_init(top + 1)
+        acb_init(cur); acb_init(w); acb_init(term)
+        try:
+            arb_const_pi(pi, W)
+            arb_mul_2exp_si(lntwopi, pi, 1)
+            arb_log(lntwopi, lntwopi, W)
+            arb_fmpz_div_fmpz(s, sn, pd, W)
+            fmpz_mul(spn, sn, ad)
+            fmpz_mul(t, an, pd)
+            fmpz_mul_ui(t, t, 4)
+            fmpz_mul(den, pd, ad)
+            fmpz_mul_ui(span, den, 4)
+            fmpz_mul_ui(den, den, 2)
+            for n in range(1, N + 1):
+                arb_log_ui(logn + n, n, W)
+                fmpz_sub(spn, spn, t)
+                fmpz_fdiv_r(r, spn, span)
+                arb_fmpz_div_fmpz(tmp, r, den, W)
+                arb_sin_cos_pi(acb_imagref(cur), acb_realref(cur), tmp, W)
+                arb_mul(tmp, logn + n, s, W)
+                arb_neg(tmp, tmp)
+                arb_exp(tmp, tmp, W)
+                acb_mul_arb(u + n, cur, tmp, W)
+            arb_set(gam, s)
+            arb_one(gam + 1)
+            _arb_poly_gamma_series(gam + 2, gam, 2, logs + 1, W)
+            arb_mul(tmp, lntwopi, s, W)
+            arb_neg(tmp, tmp)
+            arb_exp(tmp, tmp, W)
+            arb_mul_2exp_si(tmp, tmp, 1)
+            for j in range(logs + 1):
+                arb_zero(G + j)
+                arb_one(v)
+                for k in range(j + 1):
+                    arb_addmul(G + j, gam + 2 + j - k, v, W)
+                    arb_mul(v, v, lntwopi, W)
+                    arb_div_ui(v, v, k + 1, W)
+                    arb_neg(v, v)
+                arb_mul(G + j, G + j, tmp, W)
+            while m < VALUES:
+                for j in range(logs + 1):
+                    arb_zero(S + j)
+                arb_mul_2exp_si(acb_imagref(w), pi, -1)
+                for n in range(1, N + 1):
+                    acb_set(term, u + n)
+                    arb_neg(acb_realref(w), logn + n)
+                    for j in range(logs + 1):
+                        arb_add(S + j, S + j, acb_realref(term), W)
+                        if j < logs:
+                            acb_mul(term, term, w, W)
+                fmpz_mul_ui(sn, pd, 1 + m)
+                fmpz_add(sn, sn, pn)
+                fmpz_sub(t, sn, pd)
+                arb_fmpz_div_fmpz(sigma, t, pd, W)
+                arb_log_ui(size, N, W)
+                arb_mul(tmp, size, sigma, W)
+                arb_neg(tmp, tmp)
+                arb_exp(tmp, tmp, W)
+                arb_div(tmp, tmp, sigma, W)
+                arb_mul_2exp_si(tmp, tmp, 1)
+                arb_set_si(v, 2)
+                arb_add(size, size, v, W)
+                arb_zero(v)
+                for j in range(logs + 1):
+                    if j:
+                        arb_mul(tmp, tmp, size, W)
+                        arb_div_ui(tmp, tmp, j, W)
+                        arb_fac_ui(sigma, j, W)
+                        arb_div(S + j, S + j, sigma, W)
+                    arb_add_error(S + j, tmp)
+                    arb_addmul(v, G + logs - j, S + j, W)
+                arb_fac_ui(tmp, logs, W)
+                arb_mul(v, v, tmp, W)
+                if not small_radius(v, G, P):
+                    return m
+                arb_set(out + m, v)
+                nearest(out + m, P)
+                m += 1
+                if m == VALUES:
+                    break
+                N = min(N, formula_terms(alpha + m, logs, W))
+                for n in range(1, N + 1):
+                    acb_mul_onei(u + n, u + n)
+                    acb_div_ui(u + n, u + n, n, W)
+                for j in range(logs, -1, -1):
+                    arb_mul(G + j, G + j, s, W)
+                    if j:
+                        arb_add(G + j, G + j, G + j - 1, W)
+                    arb_mul_2exp_si(tmp, pi, 1)
+                    arb_div(G + j, G + j, tmp, W)
+                fmpz_mul_ui(sn, pd, 1 + m)
+                fmpz_add(sn, sn, pn)
+                arb_fmpz_div_fmpz(s, sn, pd, W)
+            return -1
+        finally:
+            _arb_vec_clear(G, logs + 1); _arb_vec_clear(S, logs + 1); _arb_vec_clear(gam, 2 + logs + 1)
+            _arb_vec_clear(logn, top + 1); _acb_vec_clear(u, top + 1)
+            acb_clear(cur); acb_clear(w); acb_clear(term)
+    finally:
+        fmpz_clear(sn); fmpz_clear(spn); fmpz_clear(t); fmpz_clear(den); fmpz_clear(span); fmpz_clear(r)
+        arb_clear(v); arb_clear(size); arb_clear(s); arb_clear(sigma); arb_clear(tmp); arb_clear(pi)
+        arb_clear(lntwopi)
+
+
+cdef ZetaSet zeta_set(alpha, a, int logs, slong P):
+    """The zeta set of (alpha, a, logs, P), built once outside the lock; past MAX_ZETA_SETS the oldest goes."""
+    key = (alpha, a, logs, P)
+    with _LOCK:
+        found = _ZETAS.get(key)
+    if found is not None:
+        return found
+    cdef ZetaSet out = ZetaSet()
+    cdef fmpz_t pn, pd, an, ad
+    cdef double al = float(alpha)
+    cdef slong failed
+    fmpz_init(pn); fmpz_init(pd); fmpz_init(an); fmpz_init(ad)
+    try:
+        fmpz_set_str(pn, str(alpha.numerator).encode(), 10)
+        fmpz_set_str(pd, str(alpha.denominator).encode(), 10)
+        fmpz_set_str(an, str(a.numerator).encode(), 10)
+        fmpz_set_str(ad, str(a.denominator).encode(), 10)
+        with nogil:
+            failed = zetas(out.v, pn, pd, an, ad, al, logs, P)
+    finally:
+        fmpz_clear(pn); fmpz_clear(pd); fmpz_clear(an); fmpz_clear(ad)
+    if failed >= 0:
+        raise ArithmeticError(
+            f"the zeta value at {-alpha - failed} from {a} with {logs} logs has no digits at {P} bits"
+        )
+    with _LOCK:
+        found = _ZETAS.get(key)
+        if found is not None:
+            return found
+        if len(_ZETAS) >= MAX_ZETA_SETS:
+            del _ZETAS[next(iter(_ZETAS))]
+        _ZETAS[key] = out
+    return out
+
+
+cdef tuple checked_zeta(alpha, a, logs, prec):
+    """The inputs as Fractions and ints, or ValueError where they leave the rule."""
+    alpha, a, logs, prec = Fraction(alpha), Fraction(a), int(logs), int(prec)
+    if not 2 <= prec <= MAX_PREC:
+        raise ValueError(f"precision {prec} bits outside 2 to {MAX_PREC}")
+    if not 0 <= logs <= MAX_LOGS:
+        raise ValueError(f"a power of a log outside 0 to {MAX_LOGS}")
+    if alpha < -1 or not 0 < a <= 1:
+        raise ValueError(f"the zeta values of x^{alpha} from {a} need alpha >= -1 and 0 < a <= 1")
+    return alpha, a, logs, prec
+
+
+def hurwitz(alpha, a, logs, prec):
+    """hurwitz(-alpha - m, a, logs), m < ZETAS, rounded to prec bits, as (mantissa, exponent) pairs."""
+    alpha, a, logs, prec = checked_zeta(alpha, a, logs, prec)
+    cdef ZetaSet z = zeta_set(alpha, a, logs, ((prec + GUARD + 63) // 64) * 64)
+    cdef arb_t x
+    cdef int m
+    arb_init(x)
+    try:
+        out = []
+        for m in range(VALUES):
+            arb_set(x, z.v + m)
+            nearest(x, prec)
+            out.append(pair(x))
+        return out
+    finally:
+        arb_clear(x)

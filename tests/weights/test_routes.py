@@ -422,3 +422,47 @@ def test_head_takes_mpmath_past_the_limits(monkeypatch):
 def test_the_compiled_head_rejects_inputs_outside_its_rule(change):
     with pytest.raises(ValueError):
         compiled_head(**change)
+
+
+HURWITZ = {
+    "riesz own": (F(0), F(1), 0),
+    "data power at a half": (F(1), HALF, 0),
+    "float exponent": (F(-0.3), F(3, 4), 0),
+    "own log": (F(0), F(3, 4), 1),
+    "alpha -1 with a log": (F(-1), F(1), 1),
+    "two logs, small a": (THIRD, F(1, 10), 2),
+}
+
+
+def zeta_size(s):
+    return 2 * CTX.gamma(s) / (2 * CTX.pi) ** s if s > 1 else CTX.one
+
+
+@pytest.mark.parametrize("prec", [136, 299])
+@pytest.mark.parametrize("name", HURWITZ)
+def test_the_compiled_hurwitz_values_hold_their_bits(name, prec):
+    alpha, a, logs = HURWITZ[name]
+    got = moments.hurwitz(alpha, a, logs, prec)
+    with CTX.workprec(prec + 64):
+        for m in range(0, moments.ZETAS, 9):
+            want = hurwitz(-num(alpha) - m, num(a), logs)
+            bound = 2.0 ** (10 - prec) * max(abs(want), zeta_size(1 + num(alpha) + m))
+            assert abs(CTX.mpf(got[m]) - want) <= bound, m
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"alpha": F(-3, 2)},
+        {"a": F(0)},
+        {"a": F(3, 2)},
+        {"logs": -1},
+        {"logs": moments.MAX_LOGS + 1},
+        {"prec": 1},
+        {"prec": moments.MAX_PREC + 1},
+    ],
+    ids=lambda c: next(iter(c)) + " " + str(c[next(iter(c))]),
+)
+def test_the_compiled_hurwitz_values_reject_inputs_outside_their_rule(change):
+    with pytest.raises(ValueError):
+        moments.hurwitz(**({"alpha": F(0), "a": F(1), "logs": 0, "prec": 136} | change))
