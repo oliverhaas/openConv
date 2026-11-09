@@ -346,6 +346,22 @@ def test_the_compiled_abel_plana_gives_the_same_bits_from_threads(monkeypatch):
     assert {rule for rule, _, _ in built} == {0, 1}
 
 
+@pytest.mark.parametrize(
+    "call",
+    [
+        lambda prec: compiled(*PLANA["riesz far point"], prec=prec, degrees=8),
+        lambda prec: compiled_head(prec, degrees=8),
+    ],
+    ids=["abel_plana", "head"],
+)
+def test_the_compiled_quadratures_share_tanh_sinh_nodes_within_64_bits(monkeypatch, call):
+    built = {}
+    monkeypatch.setattr(moments, "_NODES", built)
+    for prec in range(193, 257, 9):
+        call(prec)
+    assert len([key for key in built if key[0] == 0]) == 1
+
+
 def changed(**change):
     parts, a, alpha, logs, origin, s, sgn = PLANA["one far factor"]
     return {"parts": parts, "a": a, "alpha": alpha, "logs": logs, "origin": origin, "s": s, "sgn": sgn} | change

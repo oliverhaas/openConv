@@ -199,7 +199,7 @@ MAX_PREC = 2048  # bits: 616 digits, far past the 40 of the moments and the guar
 MAX_PARTS = 256  # far factors of one sum
 MAX_DEGREES = DEGREES
 MAX_LEGENDRE = 9  # Gauss-Legendre degrees: 768 nodes, mpmath's guess_degree of 309 bits
-ROOT_BITS = 64  # Gauss-Legendre node sets are built at prec rounded up to this, so nearby precisions share one
+ROOT_BITS = 64  # node sets of both rules are built at prec rounded up to this, so nearby precisions share one
 MAX_GRADES = 64  # the tail's first point 2^-m, m <= 64, for first nodes a down to 2^-65
 MAX_LOGS = 64  # the power of one log
 MAX_POINTS = 4096  # the cuts of one head integral
@@ -1019,7 +1019,7 @@ def abel_plana(parts, a, alpha, logs, origin, s, sgn, prec, degrees, legendre):
     parts, a, alpha, logs, origin, s, sgn, prec, degrees, legendre = checked(
         parts, a, alpha, logs, origin, s, sgn, prec, degrees, legendre
     )
-    cdef Nodes nodes = node_set(TANH_SINH, degrees, prec)
+    cdef Nodes nodes = node_set(TANH_SINH, degrees, -(-prec // ROOT_BITS) * ROOT_BITS)
     cdef Nodes roots = node_set(LEGENDRE, legendre, -(-prec // ROOT_BITS) * ROOT_BITS)
     cdef Rule rule, gl
     cdef Sum S
@@ -1240,7 +1240,7 @@ def head(own, rest, points, sgn, prec, degrees):
     odd) of the others.
     """
     own, rest, points, sgn, prec, degrees = checked_head(own, rest, points, sgn, prec, degrees)
-    cdef Nodes nodes = node_set(TANH_SINH, degrees, prec)
+    cdef Nodes nodes = node_set(TANH_SINH, degrees, -(-prec // ROOT_BITS) * ROOT_BITS)
     cdef Rule rule
     cdef Sum S
     cdef slong p = prec + GUARD, bits = prec
