@@ -134,6 +134,10 @@
   transform on data with |x - 0.5 - h/4|^(-1/2) 72 s and `exponential(1.0)` on data with x^(-0.3) at 0 37 s. They now
   take 40, 18 and 11 s, as the core computes these series and the Hurwitz zeta values they take in C on Arb. No
   action is needed.
+- First plans of kernels on data with a power at a grid end spent much of their time on the Hurwitz zeta values of
+  the moments there: at n = 200 with an empty cache folder, 31 of 50 s for `logarithmic()` on data with x^(1/2) at 0
+  and 5 of 14 s for `exponential(1.0)` on data with x^(-0.3) at 0, timed on a busy machine. They now take 18 and 9 s
+  there, as these values come from the core's Hurwitz zeta sets in C on Arb. No action is needed.
 
 ### Kernels
 
