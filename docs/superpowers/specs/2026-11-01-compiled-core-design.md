@@ -677,12 +677,34 @@ Cold plans at $n = 200$, empty cache folder, interleaved, on cores 35 % busy (`3
 
 Next leads, from cProfile of the first row (32 s): `routes.plana` 11.3 s, `kinds.powers` on mpmath 5.0 s, solves 3.2 s.
 
+### 8.29 The tails of Abel-Plana at M7e5 (2026-11-09)
+
+`routes.plana` takes 1.8 of 2.2 s of a cold plan of `riesz(0.3)` at $n = 200$, 1.7 of 2.2 s of `logarithmic()`, 4.4 of 7.1 s of `exponential(1.0)` on data $x^{-0.3}$, 7.4 of 18.7 s of `abel()` with an extra family and 8.5 of 14.6 s of `logarithmic()` on data $x^{1/2}$. 36 of 60 gdb samples of a call fall in the complex logs and exps of the tail. Evaluations per call:
+
+| rule | head | tail | far tail |
+|---|---|---|---|
+| tanh-sinh, 136 bits | 267 | 2939 | 535 |
+| tanh-sinh, 309 bits | 633 | 6331 | 1267 |
+| Gauss-Legendre prototype, 136 bits | | 669 to 861 | 21 |
+| Gauss-Legendre prototype, 309 bits | | 1509 to 1893 | 21 |
+
+The tail's integrand has its singularities on the imaginary axis of $t$, at $\pm i a$, $\pm i (a + d_j)$ and the poles $\pm i k$, so Gauss-Legendre converges geometrically on it. The prototype's errors against `prec + 64` bits lie within a factor of 2 of tanh-sinh's on the rows of `PLANA`. Up to about 500 bits the far tail lies below the mass of the tail by more than the precision. For $a < 1/8$ the singularity at $i a$ nears $[0, 1/4]$: at $a = 1/1000$ and 136 bits Gauss-Legendre does not converge there by 384 nodes, tanh-sinh takes 11 217 evaluations on the tail, and graded points take 1608.
+
+M7e5:
+
+- `moments.abel_plana(..., degrees, legendre)` integrates the tail and the far tail with Gauss-Legendre: the degrees 1 to `legendre` of mpmath's `GaussLegendre`, nodes from Arb's `arb_hypgeom_legendre_p_ui_root` at `prec + 40` bits, rounded to `prec + 20`. An interval stops at the first degree past 2 where `routes.converged` holds for every moment against the mass of the earlier intervals of both tails plus its own. An interval where no degree converges takes tanh-sinh as before; `legendre = 0` gives tanh-sinh on every interval. It raises `ValueError` for `legendre` outside 0 to `MAX_LEGENDRE = 9` (768 nodes; Arb builds degrees 1 to 9 in 0.1 s at 349 bits). The head keeps tanh-sinh, since its integrand has a branch point at an end.
+- `routes.plana` passes `legendre = min(GAUSS_LEGENDRE.guess_degree(prec), MAX_LEGENDRE)`: 8 at 136 bits, 9 at 309.
+- The tail runs on 0, $2^{-m}, \dots, 2^{-3}$ and the octaves of `TAIL`, with $m$ the least integer $\ge 2$ with $2^{-m} \le 2a$, at most `MAX_GRADES = 64`; past it tanh-sinh takes the first interval.
+- Node sets are kept per rule, degree count and precision, at most `MAX_NODE_SETS = 16` in all.
+- `routes.abel_plana`, the Python reference, keeps tanh-sinh on the octaves; the shipped archive stays mpmath's.
+- `test_routes.py` holds the values within 4 times mpmath's error against `prec + 64` bits, or $2^{10 - \text{prec}}$, on the rows of `PLANA`, on first nodes 1/10 and 1/1000, on one row at 700 bits, and with `legendre = 3`, where every interval falls back. It times the tails against `legendre = 0`, and the first node 1/1000 against 1.
+
 ## 9. Stages
 
 - **M7b, the slice.** The core's modules and data, exact numbers, the caches and the shipped core table, the analysis of the sites, the assembly of C, the C FMM and dense backends, the built-ins' C kernels and `execute`, with the gates of Section 8. M7b can take several plans. M7b1 to M7b4 leave goal 1 open at $n = 2000$ and for first plans, and M7b closed with M7b4 (Section 8.1).
 - **M7c, the rest of the real line on Uniform grids**, in ten plans: M7c1, difference kernels, with the FMM's shared operators and rates of their own (Section 8.2); M7c2, kernels of several terms and kernels with a value (4, 14 at $m \ge 2$, 18 and 19; Section 8.3); M7c3a, principal values, jumps and later problems (10, 11 and 17; Section 8.4); M7c3b, logs (9 and 20; Section 8.5); M7c4a, data factors, result forms and limit rows (Section 8.6); M7c4b, extra families, absorbers, mixed weights and void nodes (Section 8.7); M7c5a, points off the lattice and output shifts that do not snap, wherever their ratios fit int64 (Section 8.8); M7c5b, range ends that carry (Section 8.9); M7c5c, order 0 and the C value of kernel 19, the one built-in whose value dominated a plan (Sections 8.3 and 8.10); M7c5d, parity on Uniform grids (Section 8.11). M7c closes with M7c5d.
 - **M7d, everything else**, in thirteen plans: M7d1, mapped grids with real points, and points that are not affine in $y$ (Section 8.12); M7d2 in two plans, M7d2a, complex points beyond the range, the kernel at complex points and the complex offsets of the Toeplitz form (Section 8.13), and M7d2b in two plans, M7d2b1, pairs within the range and the folded class (Section 8.14), and M7d2b2, complex points on mapped grids (Section 8.15); M7d3 in four plans, M7d3a, far points whose point is real (Section 8.16), M7d3b, distant points, the complex far points that range ends hold within end reach (Section 8.18), M7d3c, every "a number past int64" fallback, with the exact numbers past int64 in GMP (Section 8.17), and M7d3d, complex points within the range of a term next to extra families, whose absorbers carry the lifted pairs of the usual sites, and complex far points with no finite position (Section 8.19); M7d4, the parity fold (Section 8.20); M7d5 in four plans, M7d5a, `Sampled` and `Bound` kernels, the extra families of a kernel and the FMM's warning on its interpolation of `Sampled` kernels (Section 8.21), M7d5b, split kernels (Section 8.22), M7d5c, the near blocks of the Toeplitz form in one pass (Section 8.23), and M7d5d, the interpolation of `Sampled` kernels in C (Section 8.24); `Fitted` kernels reach the core as kernels with `Piece` coefficients (Section 7). After M7d the core plans every plan, and the Python planner runs only under `OPENCONV_PURE=1` and in the tests.
-- **M7e, the cold path.** Moments and solves in C, with a C library such as FLINT/Arb if a measurement favors it over series in double-double, so that a first plan of a new kernel or order costs little. mpmath stays for the Python reference and for building the shipped tables. M7e1, the quadratures of Abel-Plana in C with Arb (Section 8.25); M7e2, the integrals of `routes.head` in C (Section 8.26); M7e3, the series of `routes.series` in C (Section 8.27); M7e4, the zeta values of `side` with no far factor in C (Section 8.28).
+- **M7e, the cold path.** Moments and solves in C, with a C library such as FLINT/Arb if a measurement favors it over series in double-double, so that a first plan of a new kernel or order costs little. mpmath stays for the Python reference and for building the shipped tables. M7e1, the quadratures of Abel-Plana in C with Arb (Section 8.25); M7e2, the integrals of `routes.head` in C (Section 8.26); M7e3, the series of `routes.series` in C (Section 8.27); M7e4, the zeta values of `side` with no far factor in C (Section 8.28); M7e5, the tails of Abel-Plana by Gauss-Legendre (Section 8.29).
 - **M7f, threads.** Outputs in parallel under free-threaded Python, if a measurement after M7e shows a need.
 
 ## 10. Who decided what
