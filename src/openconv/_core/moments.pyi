@@ -4,6 +4,8 @@ from fractions import Fraction
 MAX_PREC: int
 MAX_PARTS: int
 MAX_DEGREES: int
+MAX_LEGENDRE: int
+MAX_GRADES: int
 MAX_LOGS: int
 MAX_NODE_SETS: int
 MAX_POINTS: int
@@ -20,6 +22,7 @@ def abel_plana(
     sgn: int,
     prec: int,
     degrees: int,
+    legendre: int,
 ) -> list[tuple[int, int]]: ...
 def head(
     own: tuple[Fraction | int, int, Fraction | int] | None,
