@@ -609,12 +609,43 @@ The stop of `quad`, which `head` and `abel_plana` share, takes log10 of the midp
 
 After M7e2 the series of `routes.series` lead: 185.6 of 230.9 s in the Abel plan, of which Hurwitz zeta 137.4 s in 37825 calls and the cut sums 154.7 s, and 6.5 of 10.2 s for `riesz(0.3)`. The running integral spends 10.3 of 19.7 s in `segment`, 4.1 s of it in `integral`; `lorentzian` spends 2.2 of 6.4 s in `expansion`.
 
+### 8.27 The series at M7e3 (2026-11-09)
+
+After M7e2, `routes.series` takes most of a cold plan whose far points lie 30 steps or more from a site. Cold plans on `3269112` at $n = 200$ with an empty cache folder, the calls of `series` timed by a wrapper, at nice 19 on 16 threads:
+
+| plan | cold plan (s) | `series` (s, calls) | bits |
+|---|---|---|---|
+| `riesz(0.3)`, Uniform, order 6, output shift 0.3 | 4.9 | 2.0 (72) | 136 |
+| `logarithmic()`, Uniform, order 8, output shift 0.3 | 3.2 | 0.1 (4) | 136 |
+| `exponential(1.0)`, data $x^{1/2}$ at 0, Uniform, order 6, output shift 0.5 | 22.2 | 7.8 (203) | 136 to 352 |
+| `exponential(1.0)`, data $x^{-0.3}$ at 0, Uniform, order 6, output shift 0.25 | 45.4 | 31.5 (203) | 136 to 352 |
+| `abel()`, family $\lvert x - 0.5 - h/4 \rvert^{-1/2}$, Uniform, order 6, output shift 0.5 | 91.3 | 68.1 (338) | 213 to 349 |
+| `logarithmic()`, data $x^{1/2}$ at 0, Uniform, order 6, output shift 0.25 | 618.5 | 568.0 (340) | 136 to 352 |
+
+Every call has one or two far factors at $d \ge 30.1$, an own factor $x^\alpha (\log x)^\text{logs}$ with $\alpha \in \{-1/2, 0, 1\}$ and logs 0 or 1, and $a \in \{1/2, 3/4, 1\}$. A call takes the 219 values $\text{hurwitz}(-\alpha - m, a, \text{logs})$, $m < 219$, in mpmath, kept for that call only, and 20 cut sums of up to 200 terms in Python. 3 to 6 % of the sums find none, and `side` takes Abel-Plana for those.
+
+Arb's Hurwitz zeta loses digits at negative arguments: at $s' = 0.7 - m$, $a = 1/4$, it keeps 91 of 156 bits at $m = 10$, none at $m = 50$ below 412 bits and none at $m = 100$ below 668 bits. Hurwitz's formula, for $0 < a \le 1$ and $s > 1$,
+
+$$\zeta(1 - s, a) = \frac{2 \Gamma(s)}{(2 \pi)^s} \sum_{n \ge 1} \frac{\cos(\pi s / 2 - 2 \pi n a)}{n^s},$$
+
+has terms that fall as $n^{-s}$: from $s - 1 = P / 8$ on, about $2^8$ terms or fewer reach $P$ bits. The logs come from the same formula at $s + x$ as a series in $x$, $\text{hurwitz}(1 - s, a, \text{logs}) = \text{logs}! \, [x^\text{logs}] \, \zeta(1 - s - x, a)$, with $n^{-x} e^{i \pi x / 2} = e^{x (i \pi / 2 - \log n)}$. From $s$ to $s + 1$ the terms take a factor $i / n$, and $2 \Gamma(s + x) (2 \pi)^{-s - x}$ a factor $(s + x) / (2 \pi)$.
+
+A prototype in python-flint takes Arb's zeta below $s - 1 = P / 8$, with extra bits until the radius is small, Hurwitz's formula above, and the cut sums on the midpoints. Against mpmath at `prec + 64` bits, on 25 calls of each plan above and 8 calls with own logs up to 3, $a$ from 1/10 to 1 and the Stieltjes constants, it misses by at most $4.8 \times 10^{-42}$ where mpmath misses by $1.7 \times 10^{-39}$, and by $1.3 \times 10^{-94}$ against $3.6 \times 10^{-93}$ at 299 to 400 bits. Both find no sum in the same calls. The values $s$ and $a$ enter Arb exactly at each precision: rounded once to the working precision, they cap the bits a value reaches, whatever the extra bits.
+
+M7e3, the series in C:
+
+- `openconv._core.moments.series(parts, a, alpha, logs, sgn, prec)` returns the 20 values of `routes.series(own, far, a, sgn)` for the own factor $x^\alpha (\log x)^\text{logs}$, as (mantissa, exponent) pairs rounded to `prec` bits, or None where the cut sum finds none; `parts` holds $(d, e, \text{logs}, \text{unit})$ of each far factor, as for `abel_plana`. The Taylor coefficients of the far factors come at `prec + 20` bits: the binomials of $e$, times the series of $\log(d / \text{unit}) + \log(1 + x / d)$ to the power logs, over $d^r$, multiplied to 200 terms. They start at $x^\text{lead}$, lead the sum of the logs of the far factors whose $d$ equals their unit. The scale is $\prod d^e$.
+- The zeta values $\text{hurwitz}(-\alpha - m, a, \text{logs})$, $m < 219$, at $P$ = `prec + 20` rounded up to a multiple of 64 bits, with $s = 1 + \alpha + m$: the Stieltjes constant $\gamma_\text{logs}(a)$ at $s = 0$; for $s - 1 < \max(P / 8, \text{logs})$, Arb's Hurwitz zeta and its series in $s'$, with extra bits from 32, doubling to 4096, until the radius is at most $2^{10 - P}$ times the larger of the value and $2 \Gamma(s) (2 \pi)^{-s}$ (1 for $s \le 1$); above, Hurwitz's formula at $P + 32$ bits with the bound of its tail in the radius, under the same test. A set of 219 values is kept per $(\alpha, a, \text{logs}, P)$, at most `MAX_ZETA_SETS = 64` sets.
+- The cut sums of `routes.cut_sum` on the midpoints of Arb's terms: $\epsilon = 2^{1 - \text{prec}}$, `MIN_TERMS` 4, `CANCEL` 4, the sums at `prec + 20` bits. It releases the GIL around the zeta values and the sums. It raises `ValueError` for `prec` outside 2 to `MAX_PREC`, more than `MAX_PARTS` far factors, a power of a log outside 0 to `MAX_LOGS`, $a$ outside $(0, 1]$, $d \le 0$ or a unit $\le 0$ and sgn not 1 or -1, and `ArithmeticError` where a zeta value misses its test at 4096 extra bits or a value is not finite.
+- `routes.series` calls it unless `COMPILED` is off, `CTX.prec` exceeds `MAX_PREC` or the far factors exceed `MAX_PARTS`, and takes mpmath's path on `ArithmeticError`; `side` fills a None from `plana` as now. `test_routes.py` holds C within 4 times mpmath's error against `prec + 64` bits, or $2^{10 - \text{prec}}$, with None in the same places.
+- `routes.fraction` keeps the sign of a negative number. It dropped it, which the cuts of `head`, from 0 up, never showed.
+
 ## 9. Stages
 
 - **M7b, the slice.** The core's modules and data, exact numbers, the caches and the shipped core table, the analysis of the sites, the assembly of C, the C FMM and dense backends, the built-ins' C kernels and `execute`, with the gates of Section 8. M7b can take several plans. M7b1 to M7b4 leave goal 1 open at $n = 2000$ and for first plans, and M7b closed with M7b4 (Section 8.1).
 - **M7c, the rest of the real line on Uniform grids**, in ten plans: M7c1, difference kernels, with the FMM's shared operators and rates of their own (Section 8.2); M7c2, kernels of several terms and kernels with a value (4, 14 at $m \ge 2$, 18 and 19; Section 8.3); M7c3a, principal values, jumps and later problems (10, 11 and 17; Section 8.4); M7c3b, logs (9 and 20; Section 8.5); M7c4a, data factors, result forms and limit rows (Section 8.6); M7c4b, extra families, absorbers, mixed weights and void nodes (Section 8.7); M7c5a, points off the lattice and output shifts that do not snap, wherever their ratios fit int64 (Section 8.8); M7c5b, range ends that carry (Section 8.9); M7c5c, order 0 and the C value of kernel 19, the one built-in whose value dominated a plan (Sections 8.3 and 8.10); M7c5d, parity on Uniform grids (Section 8.11). M7c closes with M7c5d.
 - **M7d, everything else**, in thirteen plans: M7d1, mapped grids with real points, and points that are not affine in $y$ (Section 8.12); M7d2 in two plans, M7d2a, complex points beyond the range, the kernel at complex points and the complex offsets of the Toeplitz form (Section 8.13), and M7d2b in two plans, M7d2b1, pairs within the range and the folded class (Section 8.14), and M7d2b2, complex points on mapped grids (Section 8.15); M7d3 in four plans, M7d3a, far points whose point is real (Section 8.16), M7d3b, distant points, the complex far points that range ends hold within end reach (Section 8.18), M7d3c, every "a number past int64" fallback, with the exact numbers past int64 in GMP (Section 8.17), and M7d3d, complex points within the range of a term next to extra families, whose absorbers carry the lifted pairs of the usual sites, and complex far points with no finite position (Section 8.19); M7d4, the parity fold (Section 8.20); M7d5 in four plans, M7d5a, `Sampled` and `Bound` kernels, the extra families of a kernel and the FMM's warning on its interpolation of `Sampled` kernels (Section 8.21), M7d5b, split kernels (Section 8.22), M7d5c, the near blocks of the Toeplitz form in one pass (Section 8.23), and M7d5d, the interpolation of `Sampled` kernels in C (Section 8.24); `Fitted` kernels reach the core as kernels with `Piece` coefficients (Section 7). After M7d the core plans every plan, and the Python planner runs only under `OPENCONV_PURE=1` and in the tests.
-- **M7e, the cold path.** Moments and solves in C, with a C library such as FLINT/Arb if a measurement favors it over series in double-double, so that a first plan of a new kernel or order costs little. mpmath stays for the Python reference and for building the shipped tables. M7e1, the quadratures of Abel-Plana in C with Arb (Section 8.25); M7e2, the integrals of `routes.head` in C (Section 8.26).
+- **M7e, the cold path.** Moments and solves in C, with a C library such as FLINT/Arb if a measurement favors it over series in double-double, so that a first plan of a new kernel or order costs little. mpmath stays for the Python reference and for building the shipped tables. M7e1, the quadratures of Abel-Plana in C with Arb (Section 8.25); M7e2, the integrals of `routes.head` in C (Section 8.26); M7e3, the series of `routes.series` in C (Section 8.27).
 - **M7f, threads.** Outputs in parallel under free-threaded Python, if a measurement after M7e shows a need.
 
 ## 10. Who decided what
@@ -643,6 +674,7 @@ Calls in this document that the author has not seen yet:
 - One thread in M7b, with loops that release the GIL.
 - FLINT 3.0 or later is a build dependency from M7e1, and the Linux wheels build it with GMP and MPFR from source.
 - The moments of the compiled path are not mpmath's bit for bit but as accurate, within 4 times mpmath's error on the tested rows; the shipped archive stays mpmath's.
+- The zeta values of the series come from Hurwitz's formula where Arb's Hurwitz zeta loses digits; a set is kept per $(\alpha, a, \text{logs}, P)$, and a value Arb cannot reach sends the series to mpmath.
 
 ## 11. Left to the builder
 
