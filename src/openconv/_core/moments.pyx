@@ -350,7 +350,7 @@ cdef struct Sum:
     arb_struct g0  # G(0) of the finite part, rounded to prec
 
 
-ctypedef void (*Integrand)(Sum *, const arb_t, arb_ptr) noexcept nogil
+ctypedef void (*Integrand)(Sum *, const arb_t, arb_struct *, arb_ptr) noexcept nogil  # x, the node's weight, out
 
 
 cdef inline void root(arb_t x, int d, slong p) noexcept nogil:
@@ -424,21 +424,24 @@ cdef void far(Sum *S, const arb_t x, arb_t g) noexcept nogil:
     arb_clear(z); arb_clear(L); arb_clear(P); arb_clear(top); arb_clear(bot); arb_clear(t)
 
 
-cdef void powers(Sum *S, arb_t y, const arb_t x, arb_ptr out) noexcept nogil:
-    """out[l] = y (origin + s x)^l; y is spent."""
+cdef void powers(Sum *S, const arb_t y, const arb_t x, arb_struct *w, arb_ptr out) noexcept nogil:
+    """out[l] = y w (origin + s x)^l, w NULL for 1."""
     cdef arb_t z
     cdef int l
     arb_init(z)
     arb_mul_si(z, x, S.s, S.prec)
     arb_add(z, z, &S.origin, S.prec)
-    for l in range(COUNT):
-        arb_set(out + l, y)
-        arb_mul(y, y, z, S.prec)
+    if w != NULL:
+        arb_mul(out, y, w, S.prec)
+    else:
+        arb_set(out, y)
+    for l in range(1, COUNT):
+        arb_mul(out + l, out + l - 1, z, S.prec)
     arb_clear(z)
 
 
-cdef void tail(Sum *S, const arb_t t, arb_ptr out) noexcept nogil:
-    """Im of (origin + s x)^l x^alpha (log x)^own G(x) / expm1(2 pi t) at x = a + i t, with one complex exp."""
+cdef void tail(Sum *S, const arb_t t, arb_struct *w, arb_ptr out) noexcept nogil:
+    """w Im of (origin + s x)^l x^alpha (log x)^own G(x) / expm1(2 pi t) at x = a + i t, with one complex exp."""
     cdef acb_t x, L, P, z, lz
     cdef arb_t r, q
     cdef slong p = S.prec
@@ -470,6 +473,8 @@ cdef void tail(Sum *S, const arb_t t, arb_ptr out) noexcept nogil:
     acb_div_arb(L, L, q, p)
     if S.sgn < 0:
         acb_neg(L, L)
+    if w != NULL:
+        acb_mul_arb(L, L, w, p)
     acb_mul_si(x, x, S.s, p)
     acb_add_arb(x, x, &S.origin, p)
     for l in range(COUNT):
@@ -478,24 +483,23 @@ cdef void tail(Sum *S, const arb_t t, arb_ptr out) noexcept nogil:
     acb_clear(x); acb_clear(L); acb_clear(P); acb_clear(z); acb_clear(lz); arb_clear(r); arb_clear(q)
 
 
-cdef void far_tail(Sum *S, const arb_t u, arb_ptr out) noexcept nogil:
+cdef void far_tail(Sum *S, const arb_t u, arb_struct *w, arb_ptr out) noexcept nogil:
     """64 / u^2 times the tail at t = 64 / u."""
     cdef arb_t t, f
-    cdef int l
     arb_init(t); arb_init(f)
     arb_set_si(t, TOP)
     arb_div(t, t, u, S.prec)
     arb_get_mid_arb(t, t)
-    tail(S, t, out)
     arb_set_si(f, TOP)
     arb_div(f, f, u, S.prec)
     arb_div(f, f, u, S.prec)
-    for l in range(COUNT):
-        arb_mul(out + l, out + l, f, S.prec)
+    if w != NULL:
+        arb_mul(f, f, w, S.prec)
+    tail(S, t, f, out)
     arb_clear(t); arb_clear(f)
 
 
-cdef void head_power(Sum *S, const arb_t v, arb_ptr out) noexcept nogil:
+cdef void head_power(Sum *S, const arb_t v, arb_struct *w, arb_ptr out) noexcept nogil:
     """(origin + s X)^l q (q log v)^own G(X) at X = v^q, the head for alpha > -1."""
     cdef arb_t lv, X, y, z
     cdef slong p = S.prec
@@ -513,26 +517,29 @@ cdef void head_power(Sum *S, const arb_t v, arb_ptr out) noexcept nogil:
     if S.own:
         arb_pow_ui(z, lv, S.own, p)
         arb_mul(y, y, z, p)
-    powers(S, y, X, out)
+    powers(S, y, X, w, out)
     arb_clear(lv); arb_clear(X); arb_clear(y); arb_clear(z)
 
 
-cdef void head_finite(Sum *S, const arb_t x, arb_ptr out) noexcept nogil:
-    """(log x)^own ((origin + s x)^l G(x) - lead[l]) / x, the finite part of the head at alpha = -1."""
+cdef void head_finite(Sum *S, const arb_t x, arb_struct *w, arb_ptr out) noexcept nogil:
+    """w (log x)^own ((origin + s x)^l G(x) - lead[l]) / x, the finite part of the head at alpha = -1."""
     cdef arb_t y, lg
     cdef slong p = S.prec
     cdef int l
     arb_init(y); arb_init(lg)
     far(S, x, y)
-    powers(S, y, x, out)
+    powers(S, y, x, NULL, out)
     if S.own:
         arb_log(lg, x, p)
         arb_pow_ui(lg, lg, S.own, p)
+        arb_div(lg, lg, x, p)
+    else:
+        arb_inv(lg, x, p)
+    if w != NULL:
+        arb_mul(lg, lg, w, p)
     for l in range(COUNT):
         arb_sub(out + l, out + l, S.lead + l, p)
-        if S.own:
-            arb_mul(out + l, out + l, lg, p)
-        arb_div(out + l, out + l, x, p)
+        arb_mul(out + l, out + l, lg, p)
     arb_clear(y); arb_clear(lg)
 
 
@@ -619,7 +626,7 @@ cdef void own_log(Sum *S, const arb_t lx, arb_t y) noexcept nogil:
         arb_clear(z)
 
 
-cdef void whole(Sum *S, const arb_t x, arb_ptr out) noexcept nogil:
+cdef void whole(Sum *S, const arb_t x, arb_struct *w, arb_ptr out) noexcept nogil:
     """x^l G(x), times x^alpha (log x - log unit)^logs where head's own factor is not trivial."""
     cdef arb_t y, lx, z
     cdef slong p = S.prec
@@ -637,11 +644,11 @@ cdef void whole(Sum *S, const arb_t x, arb_ptr out) noexcept nogil:
         arb_mul(z, lx, &S.alpha, p)
         arb_exp(z, z, p)
         arb_mul(y, y, z, p)
-    powers(S, y, x, out)
+    powers(S, y, x, w, out)
     arb_clear(y); arb_clear(lx); arb_clear(z)
 
 
-cdef void near_power(Sum *S, const arb_t v, arb_ptr out) noexcept nogil:
+cdef void near_power(Sum *S, const arb_t v, arb_struct *w, arb_ptr out) noexcept nogil:
     """X^l q v^qa G(X) (q log v - log unit)^logs at X = v^q: head's own factor near 0 for alpha > -1."""
     cdef arb_t lv, X, y, z
     cdef slong p = S.prec
@@ -657,7 +664,7 @@ cdef void near_power(Sum *S, const arb_t v, arb_ptr out) noexcept nogil:
             rational_power(z, v, S.qan, S.qad, p)
             arb_mul(y, y, z, p)
         own_log(S, lv, y)
-        powers(S, y, X, out)
+        powers(S, y, X, w, out)
         arb_clear(lv); arb_clear(X); arb_clear(y); arb_clear(z)
         return
     arb_log(lv, v, p)
@@ -674,12 +681,12 @@ cdef void near_power(Sum *S, const arb_t v, arb_ptr out) noexcept nogil:
         arb_exp(z, z, p)
         arb_mul(y, y, z, p)
     own_log(S, lv, y)
-    powers(S, y, X, out)
+    powers(S, y, X, w, out)
     arb_clear(lv); arb_clear(X); arb_clear(y); arb_clear(z)
 
 
-cdef void near_finite(Sum *S, const arb_t x, arb_ptr out) noexcept nogil:
-    """(log x - log unit)^logs (G(x) - g0) / x, then x^l (log x - log unit)^logs G(x): head's own 1 / x near 0."""
+cdef void near_finite(Sum *S, const arb_t x, arb_struct *w, arb_ptr out) noexcept nogil:
+    """w (log x - log unit)^logs (G(x) - g0) / x, then w x^l (log x - log unit)^logs G(x): head's own 1 / x near 0."""
     cdef arb_t y, lg, z
     cdef slong p = S.prec
     cdef int l
@@ -689,6 +696,8 @@ cdef void near_finite(Sum *S, const arb_t x, arb_ptr out) noexcept nogil:
     if S.own:
         arb_log(z, x, p)
         own_log(S, z, lg)
+    if w != NULL:
+        arb_mul(lg, lg, w, p)
     arb_sub(z, y, &S.g0, p)
     arb_mul(z, z, lg, p)
     arb_div(out, z, x, p)
@@ -770,14 +779,14 @@ cdef void ts_interval(
             arb_mul(at, half, rule.x + j, p)
             arb_add(at, mid, at, p)
             arb_get_mid_arb(at, at)
-            f(S, at, y)
-            gather(raw, mass, y, rule.w + j, p)
+            f(S, at, rule.w + j, y)
+            gather(raw, mass, y, p)
             if not arb_is_zero(rule.x + j):
                 arb_mul(at, half, rule.x + j, p)
                 arb_sub(at, mid, at, p)
                 arb_get_mid_arb(at, at)
-                f(S, at, y)
-                gather(raw, mass, y, rule.w + j, p)
+                f(S, at, rule.w + j, y)
+                gather(raw, mass, y, p)
         arb_mul_2exp_si(step, half, -degree)
         last = degree - 1
         for k in range(COUNT):
@@ -849,14 +858,14 @@ cdef void gauss(
                 arb_mul(at, half, gl.x + j, p)
                 arb_add(at, mid, at, p)
                 arb_get_mid_arb(at, at)
-                f(S, at, y)
-                gather(raw, mass, y, gl.w + j, p)
+                f(S, at, gl.w + j, y)
+                gather(raw, mass, y, p)
                 if not arb_is_zero(gl.x + j):
                     arb_mul(at, half, gl.x + j, p)
                     arb_sub(at, mid, at, p)
                     arb_get_mid_arb(at, at)
-                    f(S, at, y)
-                    gather(raw, mass, y, gl.w + j, p)
+                    f(S, at, gl.w + j, y)
+                    gather(raw, mass, y, p)
             last = (degree - 1) % 3
             for k in range(COUNT):
                 arb_mul(res + COUNT * last + k, half, raw + k, p)
@@ -891,17 +900,13 @@ cdef void gauss(
     arb_clear(half); arb_clear(mid); arb_clear(at); arb_clear(tmp)
 
 
-cdef inline void gather(arb_ptr raw, arb_ptr mass, arb_ptr y, const arb_t w, slong p) noexcept nogil:
-    """raw[l] += w y[l] and mass[l] += |w y[l]|."""
-    cdef arb_t tmp
+cdef inline void gather(arb_ptr raw, arb_ptr mass, arb_ptr y, slong p) noexcept nogil:
+    """raw[l] += y[l] and mass[l] += |y[l]|, y already weighted by the node; y is spent."""
     cdef int k
-    arb_init(tmp)
     for k in range(COUNT):
-        arb_mul(tmp, w, y + k, p)
-        arb_add(raw + k, raw + k, tmp, p)
-        arb_abs(tmp, tmp)
-        arb_add(mass + k, mass + k, tmp, p)
-    arb_clear(tmp)
+        arb_add(raw + k, raw + k, y + k, p)
+        arb_abs(y + k, y + k)
+        arb_add(mass + k, mass + k, y + k, p)
 
 
 cdef inline void nearest(arb_t x, slong prec) noexcept nogil:
@@ -1078,7 +1083,7 @@ def abel_plana(parts, a, alpha, logs, origin, s, sgn, prec, degrees, legendre):
         arb_mul(tmp, tmp, &S.alpha, p)
         arb_exp(tmp, tmp, p)
         arb_mul(g, g, tmp, p)
-        powers(&S, g, &S.a, ends)
+        powers(&S, g, &S.a, NULL, ends)
         out = []
         for l in range(COUNT):
             nearest(ends + l, bits)
