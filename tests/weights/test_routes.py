@@ -3,6 +3,7 @@ the Lorentzian's closed form and Abel-Plana, and 80 digits."""
 
 import math
 import os
+import time
 from concurrent.futures import ThreadPoolExecutor
 from fractions import Fraction
 from typing import Any
@@ -240,10 +241,12 @@ PLANA = {
 }
 
 
-def compiled(parts, a, alpha, logs, origin, s, sgn, prec=None, degrees=None):  # noqa: PLR0913, PLR0917
+def compiled(parts, a, alpha, logs, origin, s, sgn, prec=None, degrees=None, legendre=None):  # noqa: PLR0913, PLR0917
     prec = CTX.prec if prec is None else prec
     degrees = routes.TANH_SINH.guess_degree(prec) + 2 if degrees is None else degrees
-    return moments.abel_plana(parts, a, alpha, logs, origin, s, sgn, prec, degrees)
+    if legendre is None:
+        legendre = min(routes.GAUSS_LEGENDRE.guess_degree(prec), moments.MAX_LEGENDRE)
+    return moments.abel_plana(parts, a, alpha, logs, origin, s, sgn, prec, degrees, legendre)
 
 
 def reference(parts, a, alpha, logs, origin, s, sgn):  # noqa: PLR0913, PLR0917
@@ -251,13 +254,40 @@ def reference(parts, a, alpha, logs, origin, s, sgn):  # noqa: PLR0913, PLR0917
     return abel_plana(far_product(far, sgn), a, alpha, logs, origin, s)
 
 
+def as_accurate_as_mpmath(row, legendre=None):
+    got = [CTX.mpf(x) for x in compiled(*row, legendre=legendre)]
+    want = reference(*row)
+    with CTX.workprec(CTX.prec + 64):
+        exact = reference(*row)
+    return worst(got, exact) <= max(4 * worst(want, exact), 2.0 ** (10 - CTX.prec))
+
+
 @pytest.mark.parametrize("name", PLANA)
 def test_the_compiled_abel_plana_is_as_accurate_as_mpmath(name):
-    got = [CTX.mpf(x) for x in compiled(*PLANA[name])]
-    want = reference(*PLANA[name])
-    with CTX.workprec(CTX.prec + 64):
-        exact = reference(*PLANA[name])
-    assert worst(got, exact) <= max(4 * worst(want, exact), 2.0 ** (10 - CTX.prec))
+    assert as_accurate_as_mpmath(PLANA[name])
+
+
+@pytest.mark.parametrize("name", PLANA)
+def test_the_compiled_abel_plana_falls_back_to_tanh_sinh(name):
+    assert as_accurate_as_mpmath(PLANA[name], legendre=3)
+
+
+@pytest.mark.slow
+def test_the_compiled_abel_plana_holds_at_700_bits():
+    with CTX.workprec(700):
+        assert as_accurate_as_mpmath(PLANA["logs"])
+
+
+def tails(legendre):
+    start = time.perf_counter()
+    compiled(*PLANA["logs"], prec=136, legendre=legendre)
+    return time.perf_counter() - start
+
+
+def test_the_compiled_abel_plana_takes_gauss_legendre_on_the_tails():
+    tails(None)
+    tails(0)
+    assert min(tails(None) for _ in range(3)) < min(tails(0) for _ in range(3)) / 2
 
 
 def test_the_compiled_abel_plana_matches_mpmath_at_80_digits():
@@ -290,6 +320,8 @@ def changed(**change):
         {"parts": [(40, F(-7, 10), 0, 1)] * (moments.MAX_PARTS + 1)},
         {"degrees": 0},
         {"degrees": moments.MAX_DEGREES + 1},
+        {"legendre": -1},
+        {"legendre": moments.MAX_LEGENDRE + 1},
         {"logs": -1},
         {"logs": moments.MAX_LOGS + 1},
         {"parts": [(40, F(-7, 10), moments.MAX_LOGS + 1, 1)]},

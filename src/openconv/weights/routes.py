@@ -9,7 +9,7 @@ from fractions import Fraction
 from itertools import pairwise
 from typing import TYPE_CHECKING, Any
 
-from mpmath.calculus.quadrature import TanhSinh
+from mpmath.calculus.quadrature import GaussLegendre, TanhSinh
 from mpmath.ctx_mp import MPContext
 
 from openconv._core import moments
@@ -25,6 +25,7 @@ DPS = 40
 CTX: Any = MPContext()
 CTX.dps = DPS
 TANH_SINH = TanhSinh(CTX)  # the public class of mpmath's tanh-sinh rule, whose nodes it caches per degree
+GAUSS_LEGENDRE = GaussLegendre(CTX)  # its guess_degree sets the Gauss-Legendre degrees of moments.abel_plana
 LOCK = threading.RLock()  # held by whatever sets CTX's precision, which all threads share
 COUNT = 20  # moments m < 20 serve every k <= 19
 SERIES_GAP = 30  # the large-gap series serves when every other point lies on the axis at least this many steps away
@@ -211,7 +212,9 @@ def plana(  # noqa: PLR0913, PLR0917
         return abel_plana(far_product(far, sgn), a, alpha, logs, origin, s)
     parts = [(d, f.alpha, f.logs, f.unit) for d, f in far]
     degrees = TANH_SINH.guess_degree(CTX.prec) + 2
-    return [CTX.mpf(x) for x in moments.abel_plana(parts, a, alpha, logs, origin, s, sgn, CTX.prec, degrees)]
+    legendre = min(GAUSS_LEGENDRE.guess_degree(CTX.prec), moments.MAX_LEGENDRE)
+    values = moments.abel_plana(parts, a, alpha, logs, origin, s, sgn, CTX.prec, degrees, legendre)
+    return [CTX.mpf(x) for x in values]
 
 
 def far_product(far: Sequence[tuple[Fraction, Factor]], sgn: int) -> Callable[[Mp], Mp]:

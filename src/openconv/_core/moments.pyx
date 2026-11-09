@@ -140,6 +140,9 @@ cdef extern from "flint/acb.h" nogil:
     void acb_log(acb_t, const acb_t, slong)
     void acb_exp(acb_t, const acb_t, slong)
 
+cdef extern from "flint/arb_hypgeom.h" nogil:
+    void arb_hypgeom_legendre_p_ui_root(arb_t, arb_t, ulong, ulong, slong)
+
 cdef extern from "flint/acb_dirichlet.h" nogil:
     void acb_dirichlet_stieltjes(acb_t, const fmpz_t, const acb_t, slong)
 
@@ -156,6 +159,10 @@ cdef enum:
     MIN_TERMS = 4  # routes.MIN_TERMS
     HUMP = 10000  # 10^routes.CANCEL: the hump of a cut sum may cancel this much
 
+cdef enum:  # the rules of Nodes
+    TANH_SINH = 0
+    LEGENDRE = 1
+
 cdef enum:  # the kinds of a factor of head
     LIFTED = 1
     ODD = 2
@@ -165,6 +172,7 @@ cdef enum:  # the kinds of a factor of head
 MAX_PREC = 2048  # bits: 616 digits, far past the 40 of the moments and the guard digits of later problems
 MAX_PARTS = 256  # far factors of one sum
 MAX_DEGREES = DEGREES
+MAX_LEGENDRE = 9  # Gauss-Legendre degrees: 768 nodes, mpmath's guess_degree of 309 bits
 MAX_LOGS = 64  # the power of one log
 MAX_POINTS = 4096  # the cuts of one head integral
 MAX_NODE_SETS = 16  # node sets kept, one per precision and degree
@@ -172,12 +180,13 @@ MAX_ZETA_SETS = 64  # zeta sets kept, one per exponent, first node, logs and pre
 ZETAS = VALUES
 
 _LOCK = threading.Lock()
-_NODES = {}  # (degrees, prec): Nodes, built under _LOCK and never changed after
+_NODES = {}  # (rule, degrees, prec): Nodes, built under _LOCK and never changed after
 _ZETAS = {}  # (alpha, a, logs, P): ZetaSet, stored under _LOCK and never changed after
 
 
 cdef class Nodes:
-    """The nodes x >= 0 and weights of mpmath's TanhSinh.calc_nodes per degree, as midpoints rounded to prec + 20."""
+    """The nodes x >= 0 and weights per degree of mpmath's TanhSinh.calc_nodes (TANH_SINH) or of Gauss-Legendre with
+    3 2^(d - 1) nodes at degree d, as mpmath's GaussLegendre (LEGENDRE), as midpoints rounded to prec + 20."""
 
     cdef arb_ptr x
     cdef arb_ptr w
@@ -186,11 +195,38 @@ cdef class Nodes:
     cdef slong start[DEGREES + 2]  # degree d holds the nodes start[d] to start[d + 1]
     cdef int degrees
 
-    def __cinit__(self, int degrees, slong prec):
+    def __cinit__(self, int rule, int degrees, slong prec):
+        self.degrees = degrees
+        if rule == LEGENDRE:
+            self.legendre(degrees, prec)
+        else:
+            self.tanh_sinh(degrees, prec)
+        self.start[degrees + 1] = self.count
+
+    cdef int legendre(self, int degrees, slong prec) except -1:
+        """The roots x >= 0 of P_n, n = 3 2^(d - 1), and their weights from Arb at prec + 40 bits."""
+        cdef arb_t x, w
+        cdef ulong n, k
+        cdef int d
+        arb_init(x); arb_init(w)
+        try:
+            for d in range(1, degrees + 1):
+                self.start[d] = self.count
+                n = 3 << (d - 1)
+                for k in range((n + 1) // 2):
+                    arb_hypgeom_legendre_p_ui_root(x, w, n, k, prec + 2 * GUARD)
+                    if 2 * k + 1 == n:
+                        arb_zero(x)
+                    self.push(x, w, prec)
+        finally:
+            arb_clear(x); arb_clear(w)
+        return 0
+
+    cdef int tanh_sinh(self, int degrees, slong prec) except -1:
+        """mpmath's TanhSinh.calc_nodes at prec + 40 bits."""
         cdef slong wp = prec + 2 * GUARD, k
         cdef int d
         cdef arb_t pi4, t0, h, a, b, ud, urd, c, ic, co, si, x, tmp, tol
-        self.degrees = degrees
         arb_init(pi4); arb_init(t0); arb_init(h); arb_init(a); arb_init(b); arb_init(ud); arb_init(urd)
         arb_init(c); arb_init(ic); arb_init(co); arb_init(si); arb_init(x); arb_init(tmp); arb_init(tol)
         try:
@@ -234,10 +270,10 @@ cdef class Nodes:
                     self.push(x, tmp, prec)
                     arb_mul(a, a, ud, wp)
                     arb_mul(b, b, urd, wp)
-            self.start[degrees + 1] = self.count
         finally:
             arb_clear(pi4); arb_clear(t0); arb_clear(h); arb_clear(a); arb_clear(b); arb_clear(ud); arb_clear(urd)
             arb_clear(c); arb_clear(ic); arb_clear(co); arb_clear(si); arb_clear(x); arb_clear(tmp); arb_clear(tol)
+        return 0
 
     cdef int push(self, const arb_t x, const arb_t w, slong prec) except -1:
         """Appends a node and its weight as midpoints rounded to prec + 20 bits, doubling the arrays when full."""
@@ -603,10 +639,12 @@ cdef struct Rule:
     int degrees
 
 
-cdef void quad(Sum *S, Integrand f, Rule *rule, arb_ptr points, int npoints, slong prec, arb_ptr total) noexcept nogil:
-    """routes.quad: tanh-sinh on each interval between points, at p = prec + 20, the sum rounded to prec."""
+cdef void ts_interval(
+    Sum *S, Integrand f, Rule *rule, const arb_t lo, const arb_t hi, arb_ptr out, arb_ptr cum
+) noexcept nogil:
+    """routes.quad's tanh-sinh on [lo, hi] at p = prec + 20 into out; with cum, adds the mass of its last degree there."""
     cdef slong p = S.prec, j
-    cdef int i, k, degree, last = 0
+    cdef int k, degree, last = 0
     cdef bint ok
     cdef arb_ptr raw = _arb_vec_init(COUNT)
     cdef arb_ptr mass = _arb_vec_init(COUNT)
@@ -614,6 +652,78 @@ cdef void quad(Sum *S, Integrand f, Rule *rule, arb_ptr points, int npoints, slo
     cdef arb_ptr res = _arb_vec_init(COUNT * rule.degrees)
     cdef arb_t half, mid, at, step, tmp
     arb_init(half); arb_init(mid); arb_init(at); arb_init(step); arb_init(tmp)
+    arb_sub(half, hi, lo, p)
+    arb_mul_2exp_si(half, half, -1)
+    arb_add(mid, hi, lo, p)
+    arb_mul_2exp_si(mid, mid, -1)
+    for degree in range(1, rule.degrees + 1):
+        for j in range(rule.start[degree], rule.start[degree + 1]):
+            arb_mul(at, half, rule.x + j, p)
+            arb_add(at, mid, at, p)
+            arb_get_mid_arb(at, at)
+            f(S, at, y)
+            gather(raw, mass, y, rule.w + j, p)
+            if not arb_is_zero(rule.x + j):
+                arb_mul(at, half, rule.x + j, p)
+                arb_sub(at, mid, at, p)
+                arb_get_mid_arb(at, at)
+                f(S, at, y)
+                gather(raw, mass, y, rule.w + j, p)
+        arb_mul_2exp_si(step, half, -degree)
+        last = degree - 1
+        for k in range(COUNT):
+            arb_mul(res + COUNT * last + k, step, raw + k, p)
+        if degree > 2:
+            ok = True
+            for k in range(COUNT):
+                arb_mul(tmp, step, mass + k, p)
+                if not converged(
+                    res + COUNT * last + k, res + COUNT * (last - 1) + k, res + COUNT * (last - 2) + k, tmp, p
+                ):
+                    ok = False
+                    break
+            if ok:
+                break
+    for k in range(COUNT):
+        arb_set(out + k, res + COUNT * last + k)
+        if cum != NULL:
+            arb_mul(tmp, step, mass + k, p)
+            arb_add(cum + k, cum + k, tmp, p)
+    _arb_vec_clear(raw, COUNT); _arb_vec_clear(mass, COUNT); _arb_vec_clear(y, COUNT)
+    _arb_vec_clear(res, COUNT * rule.degrees)
+    arb_clear(half); arb_clear(mid); arb_clear(at); arb_clear(step); arb_clear(tmp)
+
+
+cdef void quad(Sum *S, Integrand f, Rule *rule, arb_ptr points, int npoints, slong prec, arb_ptr total) noexcept nogil:
+    """routes.quad: tanh-sinh on each interval between points, at p = prec + 20, the sum rounded to prec."""
+    cdef int i, k
+    cdef arb_ptr part = _arb_vec_init(COUNT)
+    for k in range(COUNT):
+        arb_zero(total + k)
+    for i in range(npoints - 1):
+        ts_interval(S, f, rule, points + i, points + i + 1, part, NULL)
+        for k in range(COUNT):
+            arb_add(total + k, total + k, part + k, S.prec)
+    for k in range(COUNT):
+        nearest(total + k, prec)
+    _arb_vec_clear(part, COUNT)
+
+
+cdef void gauss(
+    Sum *S, Integrand f, Rule *gl, Rule *ts, arb_ptr points, int npoints, slong prec, arb_ptr total, arb_ptr cum
+) noexcept nogil:
+    """quad with Gauss-Legendre: each interval takes degrees of gl until converged holds for every moment against cum
+    plus its own mass, which cum then takes, or else the tanh-sinh of ts; the sum rounded to prec."""
+    cdef slong p = S.prec, j
+    cdef int i, k, degree, last = 0
+    cdef bint ok
+    cdef arb_ptr raw = _arb_vec_init(COUNT)
+    cdef arb_ptr mass = _arb_vec_init(COUNT)
+    cdef arb_ptr y = _arb_vec_init(COUNT)
+    cdef arb_ptr own = _arb_vec_init(COUNT)
+    cdef arb_ptr res = _arb_vec_init(3 * COUNT)  # the last three degrees, degree d at (d - 1) % 3
+    cdef arb_t half, mid, at, tmp
+    arb_init(half); arb_init(mid); arb_init(at); arb_init(tmp)
     for k in range(COUNT):
         arb_zero(total + k)
     for i in range(npoints - 1):
@@ -621,44 +731,55 @@ cdef void quad(Sum *S, Integrand f, Rule *rule, arb_ptr points, int npoints, slo
         arb_mul_2exp_si(half, half, -1)
         arb_add(mid, points + i + 1, points + i, p)
         arb_mul_2exp_si(mid, mid, -1)
-        for k in range(COUNT):
-            arb_zero(raw + k)
-            arb_zero(mass + k)
-        for degree in range(1, rule.degrees + 1):
-            for j in range(rule.start[degree], rule.start[degree + 1]):
-                arb_mul(at, half, rule.x + j, p)
+        ok = False
+        for degree in range(1, gl.degrees + 1):
+            for k in range(COUNT):
+                arb_zero(raw + k)
+                arb_zero(mass + k)
+            for j in range(gl.start[degree], gl.start[degree + 1]):
+                arb_mul(at, half, gl.x + j, p)
                 arb_add(at, mid, at, p)
                 arb_get_mid_arb(at, at)
                 f(S, at, y)
-                gather(raw, mass, y, rule.w + j, p)
-                if not arb_is_zero(rule.x + j):
-                    arb_mul(at, half, rule.x + j, p)
+                gather(raw, mass, y, gl.w + j, p)
+                if not arb_is_zero(gl.x + j):
+                    arb_mul(at, half, gl.x + j, p)
                     arb_sub(at, mid, at, p)
                     arb_get_mid_arb(at, at)
                     f(S, at, y)
-                    gather(raw, mass, y, rule.w + j, p)
-            arb_mul_2exp_si(step, half, -degree)
-            last = degree - 1
+                    gather(raw, mass, y, gl.w + j, p)
+            last = (degree - 1) % 3
             for k in range(COUNT):
-                arb_mul(res + COUNT * last + k, step, raw + k, p)
+                arb_mul(res + COUNT * last + k, half, raw + k, p)
+                arb_mul(own + k, half, mass + k, p)
             if degree > 2:
                 ok = True
                 for k in range(COUNT):
-                    arb_mul(tmp, step, mass + k, p)
+                    arb_add(tmp, cum + k, own + k, p)
                     if not converged(
-                        res + COUNT * last + k, res + COUNT * (last - 1) + k, res + COUNT * (last - 2) + k, tmp, p
+                        res + COUNT * last + k,
+                        res + COUNT * ((degree - 2) % 3) + k,
+                        res + COUNT * ((degree - 3) % 3) + k,
+                        tmp,
+                        p,
                     ):
                         ok = False
                         break
                 if ok:
                     break
-        for k in range(COUNT):
-            arb_add(total + k, total + k, res + COUNT * last + k, p)
+        if ok:
+            for k in range(COUNT):
+                arb_add(total + k, total + k, res + COUNT * last + k, p)
+                arb_add(cum + k, cum + k, own + k, p)
+        else:
+            ts_interval(S, f, ts, points + i, points + i + 1, own, cum)
+            for k in range(COUNT):
+                arb_add(total + k, total + k, own + k, p)
     for k in range(COUNT):
         nearest(total + k, prec)
-    _arb_vec_clear(raw, COUNT); _arb_vec_clear(mass, COUNT); _arb_vec_clear(y, COUNT)
-    _arb_vec_clear(res, COUNT * rule.degrees)
-    arb_clear(half); arb_clear(mid); arb_clear(at); arb_clear(step); arb_clear(tmp)
+    _arb_vec_clear(raw, COUNT); _arb_vec_clear(mass, COUNT); _arb_vec_clear(y, COUNT); _arb_vec_clear(own, COUNT)
+    _arb_vec_clear(res, 3 * COUNT)
+    arb_clear(half); arb_clear(mid); arb_clear(at); arb_clear(tmp)
 
 
 cdef inline void gather(arb_ptr raw, arb_ptr mass, arb_ptr y, const arb_t w, slong p) noexcept nogil:
@@ -716,20 +837,20 @@ cdef object pair(const arb_t x):
     return out
 
 
-cdef Nodes node_set(int degrees, slong prec):
-    """The node set of (degrees, prec), built once; past MAX_NODE_SETS the oldest goes."""
-    key = (degrees, prec)
+cdef Nodes node_set(int rule, int degrees, slong prec):
+    """The node set of (rule, degrees, prec), built once; past MAX_NODE_SETS the oldest goes."""
+    key = (rule, degrees, prec)
     with _LOCK:
         nodes = _NODES.get(key)
         if nodes is None:
-            nodes = Nodes(degrees, prec)
+            nodes = Nodes(rule, degrees, prec)
             if len(_NODES) >= MAX_NODE_SETS:
                 del _NODES[next(iter(_NODES))]
             _NODES[key] = nodes
     return nodes
 
 
-cdef tuple checked(parts, a, alpha, logs, origin, s, sgn, prec, degrees):
+cdef tuple checked(parts, a, alpha, logs, origin, s, sgn, prec, degrees, legendre):
     """The inputs as Fractions and ints, or ValueError where they leave the rule."""
     parts = [(Fraction(d), Fraction(e), int(lg), Fraction(unit)) for d, e, lg, unit in parts]
     a, alpha, origin = Fraction(a), Fraction(alpha), Fraction(origin)
@@ -737,6 +858,8 @@ cdef tuple checked(parts, a, alpha, logs, origin, s, sgn, prec, degrees):
         raise ValueError(f"precision {prec} bits outside 2 to {MAX_PREC}")
     if not 1 <= degrees <= MAX_DEGREES:
         raise ValueError(f"{degrees} tanh-sinh degrees outside 1 to {MAX_DEGREES}")
+    if not 0 <= legendre <= MAX_LEGENDRE:
+        raise ValueError(f"{legendre} Gauss-Legendre degrees outside 0 to {MAX_LEGENDRE}")
     if len(parts) > MAX_PARTS:
         raise ValueError(f"{len(parts)} far factors, past MAX_PARTS = {MAX_PARTS}")
     if not all(0 <= lg <= MAX_LOGS for lg in (logs, *(part[2] for part in parts))):
@@ -747,19 +870,20 @@ cdef tuple checked(parts, a, alpha, logs, origin, s, sgn, prec, degrees):
         raise ValueError(f"the sum of x^{alpha} from {a} needs alpha >= -1 and a > 0")
     if any(d <= 0 or unit <= 0 for d, _, _, unit in parts):
         raise ValueError("a far factor needs d > 0 and unit > 0")
-    return parts, a, alpha, int(logs), origin, int(s), int(sgn), int(prec), int(degrees)
+    return parts, a, alpha, int(logs), origin, int(s), int(sgn), int(prec), int(degrees), int(legendre)
 
 
-def abel_plana(parts, a, alpha, logs, origin, s, sgn, prec, degrees):
+def abel_plana(parts, a, alpha, logs, origin, s, sgn, prec, degrees, legendre):
     """reg[sum_{i >= 0} F(a + i) - int_0^inf F], m < 20, as routes.abel_plana, as (mantissa, exponent) pairs.
 
     F = x^alpha (log x)^logs G(x) (origin + s x)^m, G the far factors (d, e, logs, unit) times sgn.
     """
-    parts, a, alpha, logs, origin, s, sgn, prec, degrees = checked(
-        parts, a, alpha, logs, origin, s, sgn, prec, degrees
+    parts, a, alpha, logs, origin, s, sgn, prec, degrees, legendre = checked(
+        parts, a, alpha, logs, origin, s, sgn, prec, degrees, legendre
     )
-    cdef Nodes nodes = node_set(degrees, prec)
-    cdef Rule rule
+    cdef Nodes nodes = node_set(TANH_SINH, degrees, prec)
+    cdef Nodes roots = node_set(LEGENDRE, legendre, prec)
+    cdef Rule rule, gl
     cdef Sum S
     cdef slong p = prec + GUARD, bits = prec
     cdef int j, l, n = len(parts)
@@ -771,9 +895,11 @@ def abel_plana(parts, a, alpha, logs, origin, s, sgn, prec, degrees):
     cdef arb_ptr octaves = _arb_vec_init(OCTAVES)
     cdef arb_ptr unit = _arb_vec_init(2)
     cdef arb_ptr span = _arb_vec_init(2)
+    cdef arb_ptr cum = _arb_vec_init(COUNT)
     cdef arb_t g, part, tmp
     cdef bint finite = alpha == -1
     rule.x, rule.w, rule.start, rule.degrees = nodes.x, nodes.w, nodes.start, nodes.degrees
+    gl.x, gl.w, gl.start, gl.degrees = roots.x, roots.w, roots.start, roots.degrees
     S.prec, S.nparts, S.own, S.s, S.sgn, S.lead = p, n, logs, s, sgn, lead
     S.d = _arb_vec_init(n)
     S.e = _arb_vec_init(n)
@@ -816,8 +942,8 @@ def abel_plana(parts, a, alpha, logs, origin, s, sgn, prec, degrees):
             arb_exp(span + 1, tmp, p)
             nearest(span + 1, bits)
         with nogil:
-            quad(&S, tail, &rule, octaves, OCTAVES, bits, near)
-            quad(&S, far_tail, &rule, unit, 2, bits, tails)
+            gauss(&S, tail, &gl, &rule, octaves, OCTAVES, bits, near, cum)
+            gauss(&S, far_tail, &gl, &rule, unit, 2, bits, tails, cum)
             quad(&S, head_finite if finite else head_power, &rule, span, 2, bits, head)
         if finite:
             arb_log(part, &S.a, p)
@@ -849,7 +975,7 @@ def abel_plana(parts, a, alpha, logs, origin, s, sgn, prec, degrees):
     finally:
         _arb_vec_clear(near, COUNT); _arb_vec_clear(tails, COUNT); _arb_vec_clear(head, COUNT)
         _arb_vec_clear(ends, COUNT); _arb_vec_clear(lead, COUNT); _arb_vec_clear(octaves, OCTAVES)
-        _arb_vec_clear(unit, 2); _arb_vec_clear(span, 2)
+        _arb_vec_clear(unit, 2); _arb_vec_clear(span, 2); _arb_vec_clear(cum, COUNT)
         _arb_vec_clear(S.d, n); _arb_vec_clear(S.e, n); _arb_vec_clear(S.logunit, n)
         flint_free(S.logs)
         arb_clear(&S.a); arb_clear(&S.alpha); arb_clear(&S.origin); arb_clear(&S.q); arb_clear(&S.twopi)
@@ -898,7 +1024,7 @@ def head(own, rest, points, sgn, prec, degrees):
     odd) of the others.
     """
     own, rest, points, sgn, prec, degrees = checked_head(own, rest, points, sgn, prec, degrees)
-    cdef Nodes nodes = node_set(degrees, prec)
+    cdef Nodes nodes = node_set(TANH_SINH, degrees, prec)
     cdef Rule rule
     cdef Sum S
     cdef slong p = prec + GUARD, bits = prec
