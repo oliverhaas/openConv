@@ -598,6 +598,7 @@ def spent(pure):
     return time.perf_counter() - start
 
 
+@pytest.mark.skipif(os.environ.get("OPENCONV_PURE") == "1", reason="the Python reference computes every sum")
 def test_the_compiled_node_sums_are_faster_than_the_loop():
     assert min(spent(pure=False) for _ in range(3)) < min(spent(pure=True) for _ in range(3)) / 4
 
