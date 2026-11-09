@@ -693,11 +693,24 @@ The tail's integrand has its singularities on the imaginary axis of $t$, at $\pm
 M7e5:
 
 - `moments.abel_plana(..., degrees, legendre)` integrates the tail and the far tail with Gauss-Legendre: the degrees 1 to `legendre` of mpmath's `GaussLegendre`, nodes from Arb's `arb_hypgeom_legendre_p_ui_root` at `prec + 40` bits, rounded to `prec + 20`. An interval stops at the first degree past 2 where `routes.converged` holds for every moment against the mass of the earlier intervals of both tails plus its own. An interval where no degree converges takes tanh-sinh as before; `legendre = 0` gives tanh-sinh on every interval. It raises `ValueError` for `legendre` outside 0 to `MAX_LEGENDRE = 9` (768 nodes; Arb builds degrees 1 to 9 in 0.1 s at 349 bits). The head keeps tanh-sinh, since its integrand has a branch point at an end.
-- `routes.plana` passes `legendre = min(GAUSS_LEGENDRE.guess_degree(prec), MAX_LEGENDRE)`: 8 at 136 bits, 9 at 309.
+- `routes.plana` passes `legendre = min(GAUSS_LEGENDRE.guess_degree(prec) - 2, MAX_LEGENDRE)`: 6 at 136 bits, 7 at 309, 8 at 700. That is mpmath's expected degree without its margin of 2, which the fallback covers; on the 52 calls of a cold plan of `exponential(1.0)` on data $x^{1/2}$ the degrees of `guess_degree` take 1.97 s, 2 fewer 1.60 s, 3 fewer 1.83 s.
 - The tail runs on 0, $2^{-m}, \dots, 2^{-3}$ and the octaves of `TAIL`, with $m$ the least integer $\ge 2$ with $2^{-m} \le 2a$, at most `MAX_GRADES = 64`; past it tanh-sinh takes the first interval.
-- Node sets are kept per rule, degree count and precision, at most `MAX_NODE_SETS = 16` in all.
+- Node sets are kept per rule, degree count and precision, at most `MAX_NODE_SETS = 16` in all. Gauss-Legendre sets are built at the precision rounded up to `ROOT_BITS = 64`: a plan on data calls Abel-Plana at about 15 precisions from 213 to 320 bits, and a set of 9 degrees costs 70 to 130 ms.
 - `routes.abel_plana`, the Python reference, keeps tanh-sinh on the octaves; the shipped archive stays mpmath's.
 - `test_routes.py` holds the values within 4 times mpmath's error against `prec + 64` bits, or $2^{10 - \text{prec}}$, on the rows of `PLANA`, on first nodes 1/10 and 1/1000, on one row at 700 bits, and with `legendre = 3`, where every interval falls back. It times the tails against `legendre = 0`, and the first node 1/1000 against 1.
+
+Cold plans at $n = 200$ with an empty cache, `eb18ed0` and M7e5 interleaved in one run while two renders took 14 cores; seconds, with the share of `routes.plana` in brackets:
+
+| plan | `eb18ed0` | M7e5 |
+|---|---|---|
+| `riesz(0.3)` | 2.75 (2.31) | 1.01 (0.60) |
+| `logarithmic()` | 3.04 (2.37) | 1.86 (0.91) |
+| `exponential(1.0)`, data $x^{1/2}$ | 10.55 (6.77) | 4.73 (1.69) |
+| `exponential(1.0)`, data $x^{-0.3}$ | 8.91 (5.48) | 5.05 (1.64) |
+| `abel()`, an extra family | 23.11 (9.07) | 16.82 (2.71) |
+| `logarithmic()`, data $x^{1/2}$ | 20.77 (11.08) | 12.05 (3.74) |
+
+`routes.plana` takes 2.6 to 4 times less. What leads after it: the rest of `abel()` with an extra family (14 s), `kinds.powers` on mpmath in `logarithmic()` on data (about 5 s), and the solves.
 
 ## 9. Stages
 
