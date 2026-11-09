@@ -806,6 +806,19 @@ M7e9:
 - The quadratures keep the mass of their error estimate as upper bounds (`mag_t`), not as balls.
 - Tests: the bound of Section 8.25 on the rows of `PLANA`, the small first nodes and the threads, as at M7e5; calls of `abel_plana` and of `head` at eight precisions from 193 to 256 bits leave one tanh-sinh node set.
 
+Cold plans at $n = 200$, empty cache, master (`90a5953`) against M7e9 on a quiet machine:
+
+| plan | master | M7e9 |
+|---|---|---|
+| `riesz(0.3)`, shift 0.3 | 0.63 s | 0.51 s |
+| `logarithmic()`, shift 0.3 | 0.57 s | 0.45 s |
+| `exponential(1.0)`, data $x^{1/2}$ | 1.97 s | 1.54 s |
+| `abel()`, an extra family | 5.66 s | 4.65 s |
+| `logarithmic()`, data $x^{1/2}$ | 4.75 s | 3.78 s |
+| `exponential(1.0)`, data $x^{-0.3}$ | 2.22 s | 1.80 s |
+
+At $n = 10^5$ on a Uniform grid, a first plan of `riesz(0.3)` takes 19.7 s and a later one 0.43 s. The store lacks its records, so the core hands the whole plan to the Python planner, whose walk over the outputs takes 46 of its 47 s under cProfile.
+
 ## 9. Stages
 
 - **M7b, the slice.** The core's modules and data, exact numbers, the caches and the shipped core table, the analysis of the sites, the assembly of C, the C FMM and dense backends, the built-ins' C kernels and `execute`, with the gates of Section 8. M7b can take several plans. M7b1 to M7b4 leave goal 1 open at $n = 2000$ and for first plans, and M7b closed with M7b4 (Section 8.1).

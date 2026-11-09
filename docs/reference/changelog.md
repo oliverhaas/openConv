@@ -161,6 +161,11 @@
   from 5.4 to 4.8 s and `logarithmic()` with a shift of 0.3 from 0.89 to 0.57 s. The core now builds, factors and
   solves these systems in C on Arb's arf numbers, as mpmath does. A system of mixed weights with a row of zeros now
   raises the `ValueError` of a singular system instead of `ZeroDivisionError`. No action is needed.
+- First plans of kernels without shipped weights spent most of their time in the sums of Abel-Plana. At n = 200 with
+  an empty cache folder, timed before and after this change in one run on a quiet machine, `riesz(0.3)` with a shift
+  of 0.3 went from 0.63 to 0.51 s, the Abel transform on data with |x - 0.5 - h/4|^(-1/2) from 5.7 to 4.7 s and
+  `logarithmic()` on data with x^(1/2) at 0 from 4.8 to 3.8 s. The core now shares its quadrature nodes between
+  precisions within 64 bits and forms the moments of the tails by a real recurrence. No action is needed.
 
 ### Kernels
 
