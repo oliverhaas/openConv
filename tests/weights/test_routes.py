@@ -244,8 +244,7 @@ PLANA = {
 def compiled(parts, a, alpha, logs, origin, s, sgn, prec=None, degrees=None, legendre=None):  # noqa: PLR0913, PLR0917
     prec = CTX.prec if prec is None else prec
     degrees = routes.TANH_SINH.guess_degree(prec) + 2 if degrees is None else degrees
-    if legendre is None:
-        legendre = min(routes.GAUSS_LEGENDRE.guess_degree(prec), moments.MAX_LEGENDRE)
+    legendre = routes.legendre_degrees(prec) if legendre is None else legendre
     return moments.abel_plana(parts, a, alpha, logs, origin, s, sgn, prec, degrees, legendre)
 
 
@@ -276,6 +275,17 @@ def test_the_compiled_abel_plana_falls_back_to_tanh_sinh(name):
 def test_the_compiled_abel_plana_holds_at_700_bits():
     with CTX.workprec(700):
         assert as_accurate_as_mpmath(PLANA["logs"])
+
+
+def cold(precs, legendre):
+    start = time.perf_counter()
+    for prec in precs:
+        compiled(*PLANA["riesz far point"], prec=prec, legendre=legendre)
+    return time.perf_counter() - start
+
+
+def test_the_compiled_abel_plana_is_fast_at_fresh_precisions():
+    assert cold(range(241, 247), None) < 0.75 * cold(range(247, 253), 0)
 
 
 SMALL = {

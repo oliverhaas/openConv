@@ -212,9 +212,14 @@ def plana(  # noqa: PLR0913, PLR0917
         return abel_plana(far_product(far, sgn), a, alpha, logs, origin, s)
     parts = [(d, f.alpha, f.logs, f.unit) for d, f in far]
     degrees = TANH_SINH.guess_degree(CTX.prec) + 2
-    legendre = min(GAUSS_LEGENDRE.guess_degree(CTX.prec), moments.MAX_LEGENDRE)
-    values = moments.abel_plana(parts, a, alpha, logs, origin, s, sgn, CTX.prec, degrees, legendre)
+    values = moments.abel_plana(parts, a, alpha, logs, origin, s, sgn, CTX.prec, degrees, legendre_degrees(CTX.prec))
     return [CTX.mpf(x) for x in values]
+
+
+def legendre_degrees(prec: int) -> int:
+    """The Gauss-Legendre degrees of moments.abel_plana at prec bits: mpmath's guess less its margin of 2, which the
+    fallback to tanh-sinh covers."""
+    return min(GAUSS_LEGENDRE.guess_degree(prec) - 2, moments.MAX_LEGENDRE)
 
 
 def far_product(far: Sequence[tuple[Fraction, Factor]], sgn: int) -> Callable[[Mp], Mp]:
