@@ -319,6 +319,26 @@ cdef int fetch(Store store, group_t *g, int j, record_t *out) except -1:
     return origin
 
 
+def wanting(Analysis analysis):
+    """The first output of each group with a record that the store lacks, sorted and each once: a group's records
+    follow from its first site."""
+    cdef Store store = stored.store()
+    cdef result_t *r = &analysis.r
+    cdef group_t *group
+    cdef record_t found
+    cdef size_t g
+    cdef int j
+    out = set()
+    for g in range(r.ngroups):
+        group = &r.groups[g]
+        for j in range(group.nrecords):
+            if store.fetch(group.records[j], group.record_length[j], &found) == 0:
+                out.add(int(group.values[1]))
+                break
+            record_free(&found)
+    return sorted(out)
+
+
 cdef tuple left_out(Analysis analysis, Py_ssize_t outputs, double[::1] weights):
     """Sites.left_out: the nodes that every output leaves out weigh 0 and leave the pairs."""
     cdef result_t *r = &analysis.r

@@ -20,6 +20,7 @@ from openconv._core import sites as core_sites
 from openconv._core.kernel import describe
 from openconv._core.keys import encode
 from openconv._core.sites import analyse
+from openconv._core.store import Store
 from openconv.backends import fmm
 from openconv.backends.dense import Dense
 from openconv.kernels import builtin
@@ -722,7 +723,7 @@ def test_a_result_form_with_extra_families_plans_in_the_core():
 
 @pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
 @pytest.mark.filterwarnings("ignore:the accuracy tests of")
-def test_a_store_miss_of_a_later_problem_hands_the_next_plan_to_the_core(tmp_path, monkeypatch):
+def test_a_first_plan_of_a_later_problem_stays_in_the_core(tmp_path, monkeypatch):
     monkeypatch.setenv("OPENCONV_CACHE_DIR", str(tmp_path))
     monkeypatch.setattr(stored, "shipped", lambda: None)
     grid = U(h=1 / 64, n=3)
@@ -732,7 +733,7 @@ def test_a_store_miss_of_a_later_problem_hands_the_next_plan_to_the_core(tmp_pat
     assert any(g.problem.kind == "later" for g in Sites(kernel(), grid, order=1, theta=0.5).groups.values())
     first = oc.Conv(kernel(), grid, order=1, output_shift=0.5)
     second = oc.Conv(kernel(), grid, order=1, output_shift=0.5)
-    assert (planner(first), planner(second)) == ("planner: Python (a record the store lacks)", "planner: core")
+    assert (planner(first), planner(second)) == ("planner: core", "planner: core")
     same_matrix(second._corrections, first._corrections)  # noqa: SLF001
 
 
@@ -787,13 +788,13 @@ def test_a_log_kernel_plans_in_the_core(name, n):
 
 @pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
 @pytest.mark.filterwarnings("ignore:the accuracy tests of")
-def test_a_store_miss_of_a_log_kernel_hands_the_next_plan_to_the_core(tmp_path, monkeypatch):
+def test_a_first_plan_of_a_log_kernel_stays_in_the_core(tmp_path, monkeypatch):
     monkeypatch.setenv("OPENCONV_CACHE_DIR", str(tmp_path))
     monkeypatch.setattr(stored, "shipped", lambda: None)
     grid = U(h=1 / 64, n=3)
     first = oc.Conv(LOGS["log-out"](), grid, order=1, output_shift=0.5)
     second = oc.Conv(LOGS["log-out"](), grid, order=1, output_shift=0.5)
-    assert (planner(first), planner(second)) == ("planner: Python (a record the store lacks)", "planner: core")
+    assert (planner(first), planner(second)) == ("planner: core", "planner: core")
     same_matrix(second._corrections, first._corrections)  # noqa: SLF001
 
 
@@ -1836,6 +1837,15 @@ def test_a_store_miss_hands_the_plan_to_python_and_the_next_one_to_the_core(tmp_
     second = oc.Conv(K.abel(), GRID, order=7)
     assert (planner(first), planner(second)) == ("planner: Python (a record the store lacks)", "planner: core")
     same_matrix(second._corrections, first._corrections)  # noqa: SLF001
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+@pytest.mark.filterwarnings("ignore:openconv .* no more solved weights")
+def test_a_store_that_keeps_no_records_hands_the_plan_to_python(tmp_path, monkeypatch):
+    full = Store(None, tmp_path, limit=1)
+    monkeypatch.setattr(stored, "store", lambda: full)
+    conv = oc.Conv(K.abel(), GRID, order=7)
+    assert planner(conv) == "planner: Python (a record the store lacks)"
 
 
 @pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")

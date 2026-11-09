@@ -7,7 +7,7 @@ import numpy as np
 
 from openconv import limits
 from openconv._core import dense, fmm
-from openconv._core.assemble import assemble
+from openconv._core.assemble import assemble, wanting
 from openconv._core.kernel import describe
 from openconv._core.sites import analyse
 from openconv.backends.dense import Dense
@@ -20,6 +20,8 @@ if TYPE_CHECKING:
     from openconv._core.kernel import Kern
     from openconv.backends import Points
     from openconv.backends.fmm import Own
+    from openconv.grids import Grid
+    from openconv.kernels.terms import Kernel
 
 CANDIDATES = 2**20  # pairs of output and node at a time in CoreSites.kept_pair
 CORE_DENSE_LIMIT = 400  # "auto" takes the core's dense backend up to 400 sources, where it builds and runs faster
@@ -34,13 +36,53 @@ def reason(options: dict[str, Any]) -> str | None:
     return next((why for applies, why in rows if applies()), None)
 
 
+class Primer(Sites):
+    """The Python sites of the outputs whose records the store lacks, which put those records into the store (core
+    design 6.5, step 4)."""
+
+    def analyse(self) -> None:
+        self.walked: set[int] = set()
+        self.solved: dict[tuple[object, ...], tuple[dict[tuple[int, ...], np.ndarray], int, float]] = {}
+        self.done: set[tuple[object, ...]] = set()
+
+    def prime(self, outputs: list[int], void: set[int]) -> None:
+        """Walks the outputs not walked yet with the void nodes of the core so far, then solves the weights of each
+        group not solved yet."""
+        self.void = set(void)
+        for i in outputs:
+            if i not in self.walked:
+                self.walked.add(i)
+                self.output(i)
+        for key, group in self.groups.items():
+            if key not in self.done:
+                self.done.add(key)
+                for chunk in group.chunks():
+                    self.weights(group, chunk, self.solved)
+
+
 class CoreSites(Sites):
     """The sites of a plan of the slice, found and assembled by the core, which raises Fallback where it cannot."""
 
     planner = "core"
+    primer: Primer | None = None
+
+    def __init__(self, kernel: Kernel, grid: Grid, **arguments: object) -> None:
+        self.arguments: tuple[Kernel, Grid, dict[str, Any]] = (kernel, grid, arguments)
+        super().__init__(kernel, grid, **self.arguments[2])
+
+    def prime(self, outputs: list[int], void: np.ndarray) -> None:
+        """Puts the records of the given outputs into the store, by a walk of the Python planner; void holds the void
+        nodes of the core so far."""
+        if not outputs:
+            return
+        if self.primer is None:
+            kernel, grid, arguments = self.arguments
+            self.primer = Primer(kernel, grid, **arguments)
+        self.primer.prime(outputs, set(np.flatnonzero(void).tolist()))
 
     def analyse(self) -> None:
         analysis = analyse(self)
+        self.prime(wanting(analysis), analysis.void())
         self.void = set(np.flatnonzero(analysis.void()).tolist())
         self.limited = limits.rows(self)  # after the errors of the other outputs, as Sites.analyse
         self.assembly = assemble(self, analysis)
