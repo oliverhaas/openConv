@@ -139,12 +139,12 @@
   machine: `logarithmic()` on data with x^(1/2) at 0 went from 50 to 18 s, and `exponential(1.0)` on data with
   x^(-0.3) at 0 from 14 to 9 s. These values now come from the core's Hurwitz zeta sets in C on Arb. No action is
   needed.
-- First plans of kernels with a power or a log at a point spent most of their time in the Abel-Plana integrals of the
-  moments. At n = 200 with an empty cache folder, timed before and after this change in one run on a busy machine,
-  `riesz(0.3)` went from 2.8 to 1.0 s, `exponential(1.0)` on data with x^(1/2) at 0 from 10.6 to 4.7 s, the Abel
-  transform on data with |x - 0.5 - h/4|^(-1/2) from 23 to 17 s and `logarithmic()` on data with x^(1/2) at 0 from 21
-  to 12 s. The core now integrates the tails of these integrals by Gauss-Legendre, with tanh-sinh where that does not
-  converge. No action is needed.
+- First plans of kernels whose moments take sums of Abel-Plana, alone or on data with a power at a point, spent much
+  of their time in the integrals of these sums. At n = 200 with an empty cache folder, timed before and after this
+  change in one run on a busy machine, `riesz(0.3)` went from 2.8 to 1.0 s, `exponential(1.0)` on data with x^(1/2)
+  at 0 from 10.6 to 4.7 s, the Abel transform on data with |x - 0.5 - h/4|^(-1/2) from 23 to 17 s and
+  `logarithmic()` on data with x^(1/2) at 0 from 21 to 12 s. The core now integrates the tails of these integrals by
+  Gauss-Legendre, with tanh-sinh where that does not converge. No action is needed.
 
 ### Kernels
 
