@@ -1849,6 +1849,70 @@ def test_a_store_that_keeps_no_records_hands_the_plan_to_python(tmp_path, monkey
 
 
 @pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+@pytest.mark.filterwarnings("ignore:openconv .* no more solved weights")
+def test_a_full_store_walks_each_output_once(tmp_path, monkeypatch):
+    full = Store(stored.shipped(), tmp_path, limit=1)
+    monkeypatch.setattr(stored, "store", lambda: full)
+    walked = []
+    output = Sites.output
+    monkeypatch.setattr(Sites, "output", lambda self, i: walked.append(i) or output(self, i))
+    conv = oc.Conv(K.logarithmic(), U(h=1 / 199, n=200), data=oc.Form(oc.power(0.5, at=0.0)))
+    assert planner(conv) == "planner: Python (a record the store lacks)"
+    assert len(walked) <= 200 + 1
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+def test_a_first_plan_with_two_errors_raises_the_first_of_the_python_planner(tmp_path, monkeypatch):
+    monkeypatch.setenv("OPENCONV_CACHE_DIR", str(tmp_path))
+    h = 2.5 / 80
+    data = oc.Form(oc.power(-0.6, at=60 * h), extra=[oc.power(0.5, at=0.0, logs=1)])
+    for _ in range(2):  # a first plan, then one with the records of the first
+        with pytest.raises(ValueError, match=r"the integral diverges at y = 1\.875"):
+            oc.Conv(K.riesz(0.6), U(h=h, n=81), order=18, data=data)
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+def test_a_first_plan_steps_through_each_group_once(tmp_path, monkeypatch):
+    class Steps(dict):
+        count = 0
+
+        def __iter__(self):
+            for key in super().__iter__():
+                Steps.count += 1
+                yield key
+
+        def __reversed__(self):
+            for key in super().__reversed__():
+                Steps.count += 1
+                yield key
+
+        def items(self):
+            for item in super().items():
+                Steps.count += 1
+                yield item
+
+        def values(self):
+            for value in super().values():
+                Steps.count += 1
+                yield value
+
+    monkeypatch.setenv("OPENCONV_CACHE_DIR", str(tmp_path))
+    primers = []
+    analyse = core.Primer.analyse
+
+    def counted(self):
+        analyse(self)
+        self.groups = Steps()
+        primers.append(self)
+
+    monkeypatch.setattr(core.Primer, "analyse", counted)
+    h = 1 / 199
+    conv = oc.Conv(K.abel(), U(h=h, n=200), data=oc.Form(oc.power(-0.5, at=0.5 + h / 4)))
+    assert planner(conv) == "planner: core"
+    assert Steps.count <= 2 * len(primers[0].groups)
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
 def test_a_first_plan_whose_stencil_checks_the_store_lacks_stays_in_the_core(tmp_path, monkeypatch):
     monkeypatch.setenv("OPENCONV_CACHE_DIR", str(tmp_path))
     monkeypatch.setattr(stored, "shipped", lambda: None)
@@ -1875,7 +1939,7 @@ def test_a_first_plan_walks_few_outputs(tmp_path, monkeypatch):
 def test_a_first_plan_with_parity_stays_in_the_core(tmp_path, monkeypatch):
     monkeypatch.setenv("OPENCONV_CACHE_DIR", str(tmp_path))
     monkeypatch.setattr(stored, "shipped", lambda: None)
-    options = {"order": 7, "output_shift": 0.5, "parity": "odd"}
+    options: dict[str, Any] = {"order": 7, "output_shift": 0.5, "parity": "odd"}
     conv = oc.Conv(K.hilbert(), GRID, **options)
     assert planner(conv) == "planner: core"
     with monkeypatch.context() as m:

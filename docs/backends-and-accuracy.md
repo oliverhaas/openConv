@@ -170,7 +170,7 @@ extra families of a data form or of the kernel, points off the lattice, output s
 numbers past int64, kinks that a range end carries, plans of order 0 and parity on every grid among them, else
 `planner: Python` and the reason the core left the plan, such as "a record the store lacks" where the store keeps no
 more solved weights. A first plan whose weights the store lacks stays in the core: the Python planner solves them for
-the few outputs that need them.
+the outputs that need them: few for a kernel alone, every output with a data form or extra families.
 
 ## Memory and threads
 

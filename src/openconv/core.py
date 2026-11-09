@@ -1,12 +1,13 @@
 """Which plans the compiled core takes (core design of 2026-11-01, Section 7), and the sites and T of a core plan."""
 
 from dataclasses import dataclass
+from itertools import islice
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
 from openconv import limits
-from openconv._core import dense, fmm
+from openconv._core import Fallback, dense, fmm
 from openconv._core.assemble import assemble, wanting
 from openconv._core.kernel import describe
 from openconv._core.sites import analyse
@@ -43,21 +44,25 @@ class Primer(Sites):
     def analyse(self) -> None:
         self.walked: set[int] = set()
         self.solved: dict[tuple[object, ...], tuple[dict[tuple[int, ...], np.ndarray], int, float]] = {}
-        self.done: set[tuple[object, ...]] = set()
+        self.seen = 0  # the groups solved, the first of self.groups, which only grows
 
-    def prime(self, outputs: list[int], void: set[int]) -> None:
-        """Walks the outputs not walked yet with the void nodes of the core so far, then solves the weights of each
-        group not solved yet."""
-        self.void = set(void)
-        for i in outputs:
-            if i not in self.walked:
-                self.walked.add(i)
-                self.output(i)
-        for key, group in self.groups.items():
-            if key not in self.done:
-                self.done.add(key)
+    def walk(self, i: int, void: set[int]) -> None:
+        """Walks output i, unless walked, with the void nodes of the core so far, then solves the weights of the groups
+        the walk added, as a group's records follow from its first site. Fallback at an error, so that the Python
+        planner raises its own first error (core design 6.9)."""
+        if i in self.walked:
+            return
+        self.walked.add(i)
+        self.void = void
+        try:
+            self.output(i)
+            fresh, self.seen = len(self.groups) - self.seen, len(self.groups)
+            for key in reversed(list(islice(reversed(self.groups), fresh))):
+                group = self.groups[key]
                 for chunk in group.chunks():
                     self.weights(group, chunk, self.solved)
+        except Exception as error:
+            raise Fallback("an error in a walk of the Python planner") from error
 
 
 class CoreSites(Sites):
@@ -72,13 +77,18 @@ class CoreSites(Sites):
 
     def prime(self, outputs: list[int], void: np.ndarray) -> None:
         """Puts the records of the given outputs into the store, by a walk of the Python planner; void holds the void
-        nodes of the core so far."""
-        if not outputs:
+        nodes of the core so far. Fallback before a walk once the store keeps no more records."""
+        store = stored.store()
+        if not outputs or store is None:
             return
         if self.primer is None:
             kernel, grid, arguments = self.arguments
             self.primer = Primer(kernel, grid, **arguments)
-        self.primer.prime(outputs, set(np.flatnonzero(void).tolist()))
+        nodes = set(np.flatnonzero(void).tolist())
+        for i in outputs:
+            if store.full:
+                raise Fallback("a record the store lacks")
+            self.primer.walk(i, nodes)
 
     def analyse(self) -> None:
         analysis = analyse(self)

@@ -170,7 +170,8 @@
   planner walked every output: `riesz(0.3)` on a Uniform grid of 100,000 nodes took 19.6 s, a later plan 0.44 s. Such
   plans now stay in the core, and the first one takes 0.90 s (4.30 to 0.55 s at 20,000 nodes, 0.98 to 0.46 s at
   2000). The Python planner now solves the weights only for the outputs that need them, and the core reads them from
-  the cache. No action is needed.
+  the cache. Plans with a data form or extra families need new weights at every output and take as long as before.
+  No action is needed.
 
 ### Kernels
 

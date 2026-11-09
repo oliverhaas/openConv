@@ -821,14 +821,14 @@ At $n = 10^5$ on a Uniform grid, a first plan of `riesz(0.3)` takes 19.7 s and a
 
 ### 8.34 First plans in the core at M7e10 (2026-11-09)
 
-A plan of the slice whose records the store lacks goes whole to the Python planner, whose walk takes about 0.2 ms per output. At $n = 10^5$ on a Uniform grid, a first plan of `riesz(0.3)` takes 19.7 s and a later one 0.43 s; the walk takes 46 of 47 s under cProfile, the records it solves 0.7 s. Few outputs need a new record.
+A plan of the slice whose records the store lacks goes whole to the Python planner, whose walk takes about 0.2 ms per output. At $n = 10^5$ on a Uniform grid, a first plan of `riesz(0.3)` takes 19.7 s and a later one 0.43 s; the walk takes 46 of 47 s under cProfile, the records it solves 0.7 s. For a kernel alone, few outputs need a new record; with a data form or extra families, each output has a problem of its own, and every output needs one.
 
 M7e10 (step 4 of Section 6.5):
 
-- `CoreSites.prime(outputs, void)` walks the given outputs with a `Primer`, a `Sites` of the same arguments whose `analyse` walks none, its void nodes those of the core so far. It then solves the weights of each group it has not solved yet with `Sites.weights`. Each record the walk and the weights read goes into the store.
+- `CoreSites.prime(outputs, void)` walks the given outputs one at a time with a `Primer`, a `Sites` of the same arguments whose `analyse` walks none, its void nodes those of the core so far. After each output it solves the weights of the groups that output added with `Sites.weights`. Each record the walk and the weights read goes into the store.
 - At a spacing record or a stencil check that the store lacks, `sites.fetch` primes the output in planning and reads again.
 - After the analysis, `assemble.wanting` lists the first output of each group with a record that the store lacks, and `CoreSites.analyse` primes them before `assemble`. A group's records follow from its first site (`list_records`).
-- A record that the store still lacks after the walk (a store at its limit, or a key that the core writes otherwise) hands the plan to the Python planner with the reason "a record the store lacks", as before. The walk only fills the store: the sites and $C$ stay the core's (Section 6.8). An error that the walk raises is the Python planner's error (Section 6.9).
+- A record that the store still lacks after the walk (a store at its limit, or a key that the core writes otherwise) hands the plan to the Python planner with the reason "a record the store lacks", as before. The walk only fills the store: the sites and $C$ stay the core's (Section 6.8). Once the store refused a record (`Store.full`), the core raises Fallback before a walk, and at an error of the walk it raises Fallback too: the Python planner then takes the plan and raises its own first error (Section 6.9).
 
 Gate: a first plan of `riesz(0.3)` at $n = 10^5$ on a Uniform grid stays in the core and takes less than 3 times a later plan.
 
@@ -840,7 +840,7 @@ Plans of `riesz(0.3)` on a Uniform grid with no output shift, from an empty cach
 | 20000 | 4.30 s | 0.55 s | 0.10 s |
 | $10^5$ | 19.6 s | 0.90 s | 0.44 s |
 
-The gate holds: 0.90 s against 0.44 s at $10^5$. A first plan walks 66 outputs, at 2000 nodes as at $10^5$.
+The gate holds: 0.90 s against 0.44 s at $10^5$. A first plan walks 66 outputs, at 2000 nodes as at $10^5$. Plans with a data form or extra families walk every output and take as long as on master: 87.7 s against 86.6 s for the Abel transform on data with $|x - 0.5 - h/4|^{-1/2}$ at $n = 2000$.
 
 ## 9. Stages
 

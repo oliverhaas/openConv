@@ -374,6 +374,12 @@ cdef class Store:
         with self.lock:
             return self.count
 
+    @property
+    def full(self):
+        """Whether the memory reached its limit and the store refuses records."""
+        with self.lock:
+            return bool(self.warned_memory)
+
 
 def write(path, records):
     """A table of records sorted by key, written to a temporary file that replaces path."""
