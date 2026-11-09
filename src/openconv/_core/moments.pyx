@@ -98,6 +98,7 @@ cdef extern from "flint/arb.h" nogil:
     void arb_get_mid_arb(arb_t, const arb_t)
     void arb_addmul(arb_t, const arb_t, const arb_t, slong)
     int arb_is_zero(const arb_t)
+    int arb_contains_zero(const arb_t)
     void arb_add_error(arb_t, const arb_t)
     void arb_gamma(arb_t, const arb_t, slong)
     void arb_fac_ui(arb_t, ulong, slong)
@@ -679,6 +680,15 @@ cdef inline void nearest(arb_t x, slong prec) noexcept nogil:
     arf_set_round(arb_midref(x), arb_midref(x), prec, ARF_RND_NEAR)
 
 
+cdef inline void store(arb_t out, const arb_t v, slong prec) noexcept nogil:
+    """v rounded to nearest at prec bits, or 0 where its ball holds 0, as mpmath gives exact zeros."""
+    if arb_contains_zero(v):
+        arb_zero(out)
+    else:
+        arb_set(out, v)
+        nearest(out, prec)
+
+
 cdef void exact(arb_t out, x, slong prec) except *:
     """A Fraction as the quotient of its numerator and denominator at prec bits."""
     cdef fmpz_t num, den
@@ -1107,8 +1117,7 @@ cdef slong zetas(arb_ptr out, const fmpz_t pn, const fmpz_t pd, const fmpz_t an,
                 extra *= 2
                 if extra > EXTRA:
                     return m
-            arb_set(out + m, v)
-            nearest(out + m, P)
+            store(out + m, v, P)
             m += 1
         if m == VALUES:
             return -1
@@ -1192,8 +1201,7 @@ cdef slong zetas(arb_ptr out, const fmpz_t pn, const fmpz_t pd, const fmpz_t an,
                 arb_mul(v, v, tmp, W)
                 if not small_radius(v, G, P):
                     return m
-                arb_set(out + m, v)
-                nearest(out + m, P)
+                store(out + m, v, P)
                 m += 1
                 if m == VALUES:
                     break

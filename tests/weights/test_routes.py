@@ -588,3 +588,80 @@ def test_the_compiled_series_rejects_inputs_outside_its_rule(change):
 
 def test_fraction_keeps_the_sign():
     assert routes.fraction(CTX.mpf(-0.75)) == F(-3, 4)
+
+
+SIDES = {
+    "plain power": (Factor(-HALF), HALF, 1, F(0)),
+    "log at a quarter": (Factor(0, logs=1), F(1, 4), -1, F(0)),
+    "Stieltjes": (Factor(-1, logs=1), F(1), 1, F(0)),
+    "integer power at a half": (Factor(2), HALF, 1, F(0)),
+    "odd with an origin": (Factor(F(-3, 10), odd=True), F(3, 4), -1, F(2)),
+    "two logs, small a": (Factor(THIRD, logs=2), F(1, 10), 1, F(0)),
+}
+
+
+def alone(own, a, s, origin):
+    return routes.side(origin, s, a, own, [])
+
+
+@pytest.mark.parametrize(
+    ("own", "a", "s", "origin", "bits"),
+    both(*((*row, bits) for bits in (136, 299) for row in SIDES.values()), default=4),
+    ids=[f"{name}-{bits}" for bits in (136, 299) for name in SIDES],
+)
+def test_side_without_far_factors_is_as_accurate_as_mpmath(own, a, s, origin, bits):
+    with CTX.workprec(bits):
+        got = alone(own, a, s, origin)
+        with routes.reference():
+            want = alone(own, a, s, origin)
+            with CTX.workprec(bits + 64):
+                exact = alone(own, a, s, origin)
+        assert worst(got, exact) <= max(4 * worst(want, exact), 2.0 ** (10 - bits))
+
+
+@pytest.mark.skipif(os.environ.get("OPENCONV_PURE") == "1", reason="the Python reference computes every moment")
+def test_side_without_far_factors_comes_from_c(monkeypatch):
+    calls = []
+
+    def spy(*args):
+        calls.append(args)
+        return compiled(*args)
+
+    compiled = moments.hurwitz
+    monkeypatch.setattr(moments, "hurwitz", spy)
+    got = alone(*SIDES["log at a quarter"])
+    with routes.reference():
+        want = alone(*SIDES["log at a quarter"])
+    assert len(calls) == 1
+    assert got != want
+    assert worst(got, want) < 2.0 ** (10 - CTX.prec)
+
+
+@pytest.mark.parametrize("change", ["alpha", "a", "prec", "error"])
+def test_side_without_far_factors_takes_mpmath_past_the_limits(change, monkeypatch):
+    own, a, s, origin = SIDES["plain power"]
+    if change == "alpha":
+        own = Factor(F(-3, 2))
+    if change == "a":
+        a = F(3, 2)
+    if change == "prec":
+        monkeypatch.setattr(moments, "MAX_PREC", 100)
+    if change == "error":
+        monkeypatch.setattr(moments, "hurwitz", fail)
+    got = alone(own, a, s, origin)
+    with routes.reference():
+        assert got == alone(own, a, s, origin)
+
+
+def compiled_zetas(prec):
+    return moments.hurwitz(F(-3, 10), F(1, 4), 1, prec)
+
+
+def test_the_zeta_sets_give_the_same_bits_from_threads(monkeypatch):
+    precs = [170, 136, 236, 203] * 2
+    monkeypatch.setattr(moments, "_ZETAS", {})
+    with ThreadPoolExecutor(4) as pool:
+        found = list(pool.map(compiled_zetas, precs))
+    monkeypatch.setattr(moments, "_ZETAS", {})
+    built = {p: compiled_zetas(p) for p in reversed(precs)}
+    assert found == [built[p] for p in precs]

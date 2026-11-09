@@ -69,6 +69,14 @@ def hurwitz(s: Mp, a: Mp, logs: int) -> Mp:
     return (-1) ** logs * CTX.zeta(s, a, logs)
 
 
+def zeta_values(alpha: Fraction, a: Fraction, logs: int) -> list[Mp]:
+    """hurwitz(-alpha - i, a, logs), i < COUNT; from moments.hurwitz in C within its limits, where it finds the digits."""
+    if COMPILED and CTX.prec <= moments.MAX_PREC and alpha >= -1 and 0 < a <= 1:
+        with contextlib.suppress(ArithmeticError):
+            return [CTX.mpf(x) for x in moments.hurwitz(alpha, a, logs, CTX.prec)[:COUNT]]
+    return [hurwitz(-num(alpha) - i, num(a), logs) for i in range(COUNT)]
+
+
 def value(factors: Sequence[Factor], x: Mp) -> Mp:
     """The product of the factors at x, with their logs; a factor with a positive exponent is 0 at its point."""
     v = CTX.one
@@ -447,7 +455,7 @@ def side(origin: Fraction, s: int, a: Fraction, own: Factor, others: Sequence[Fa
         raise ValueError("a point lies in the summed range: it is a site of its own")
     sgn = s ** (own.odd + sum(f.odd for _, f in far))
     if not far:
-        t = [sgn * s**i * hurwitz(-num(own.alpha) - i, num(a), own.logs) for i in range(COUNT)]
+        t = [sgn * s**i * x for i, x in enumerate(zeta_values(own.alpha, a, own.logs))]
         return shifted(t, origin)
     if min(d for d, _ in far) >= SERIES_GAP and not any(f.lift for _, f in far):
         t = series(own, far, a, sgn)
