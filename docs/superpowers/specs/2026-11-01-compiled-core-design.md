@@ -640,6 +640,21 @@ M7e3, the series in C:
 - `routes.series` calls it unless `COMPILED` is off, `CTX.prec` exceeds `MAX_PREC` or the far factors exceed `MAX_PARTS`, and takes mpmath's path on `ArithmeticError`; `side` fills a None from `plana` as now. `test_routes.py` holds C within 4 times mpmath's error against `prec + 64` bits, or $2^{10 - \text{prec}}$, with None in the same places.
 - `routes.fraction` keeps the sign of a negative number. It dropped it, which the cuts of `head`, from 0 up, never showed.
 
+The plans of the table above at M7e3 (`3a0c950`), interleaved with `3269112`:
+
+| plan | cold plan (s), `3269112` | cold plan (s), M7e3 | `series` (s), `3269112` | `series` (s), M7e3 |
+|---|---|---|---|---|
+| `riesz(0.3)` | 3.9 | 2.2 | 1.65 | 0.016 |
+| `logarithmic()` | 2.4 | 2.3 | 0.099 | 0.002 |
+| `exponential(1.0)`, data $x^{1/2}$ | 15.7 | 10.3 | 5.47 | 0.076 |
+| `exponential(1.0)`, data $x^{-0.3}$ | 36.6 | 10.9 | 25.3 | 0.082 |
+| `abel()`, family | 72.4 | 18.4 | 54.4 | 0.18 |
+| `logarithmic()`, data $x^{1/2}$ | 486.6 | 39.5 | 447.9 | 0.20 |
+
+`series` is 42 to 2300 times faster. None falls in the same places, and the values agree within $2^{9 - \text{prec}}$ in magnitude.
+
+Under cProfile at M7e3, `side` with no far factor takes three quarters of `logarithmic()` on data $x^{1/2}$. It takes 20 values of mpmath's `zeta` per call, which `moments.hurwitz` holds in C. Abel-Plana, where the cut sum finds none, takes 8 % of that plan and 21 % of the family plan.
+
 ## 9. Stages
 
 - **M7b, the slice.** The core's modules and data, exact numbers, the caches and the shipped core table, the analysis of the sites, the assembly of C, the C FMM and dense backends, the built-ins' C kernels and `execute`, with the gates of Section 8. M7b can take several plans. M7b1 to M7b4 leave goal 1 open at $n = 2000$ and for first plans, and M7b closed with M7b4 (Section 8.1).

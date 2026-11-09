@@ -129,6 +129,11 @@
   Abel transform on data with |x - 0.5 - h/4|^(-1/2) 599 s, and `lorentzian(0.3)` on a Sinh grid 16 s. They now take
   20, 231 and 6 s, as the core computes the integrals near the points of the data and of the kernel in C. No action
   is needed.
+- First plans of kernels and data with points 30 steps or more from an output spent most of their time in the series
+  of the moments: at n = 200 with an empty cache folder, `logarithmic()` on data with x^(1/2) at 0 took 487 s, the Abel
+  transform on data with |x - 0.5 - h/4|^(-1/2) 72 s and `exponential(1.0)` on data with x^(-0.3) at 0 37 s. They now
+  take 40, 18 and 11 s, as the core computes these series and the Hurwitz zeta values they take in C on Arb. No
+  action is needed.
 
 ### Kernels
 
