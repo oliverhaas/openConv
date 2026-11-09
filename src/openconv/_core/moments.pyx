@@ -43,6 +43,13 @@ cdef extern from "flint/mag.h" nogil:
     ctypedef struct mag_struct:
         pass
     ctypedef mag_struct mag_t[1]
+    ctypedef mag_struct *mag_ptr
+    mag_ptr _mag_vec_init(slong)
+    void _mag_vec_clear(mag_ptr, slong)
+    void mag_add(mag_t, const mag_t, const mag_t)
+    void mag_zero(mag_t)
+    void mag_init(mag_t)
+    void mag_clear(mag_t)
 
 cdef extern from "flint/arf.h" nogil:
     ctypedef struct arf_struct:
@@ -123,6 +130,8 @@ cdef extern from "flint/arb.h" nogil:
     void arb_fmpz_div_fmpz(arb_t, const fmpz_t, const fmpz_t, slong)
     void arb_get_mid_arb(arb_t, const arb_t)
     void arb_addmul(arb_t, const arb_t, const arb_t, slong)
+    void arb_submul(arb_t, const arb_t, const arb_t, slong)
+    void arb_get_mag(mag_t, const arb_t)
     int arb_is_zero(const arb_t)
     int arb_contains_zero(const arb_t)
     void arb_add_error(arb_t, const arb_t)
@@ -154,6 +163,7 @@ cdef extern from "flint/acb.h" nogil:
     void acb_clear(acb_t)
     void acb_set_arb_arb(acb_t, const arb_t, const arb_t)
     void acb_one(acb_t)
+    void acb_zero(acb_t)
     void acb_neg(acb_t, const acb_t)
     void acb_add_arb(acb_t, const acb_t, const arb_t, slong)
     void acb_sub_arb(acb_t, const acb_t, const arb_t, slong)
@@ -367,6 +377,8 @@ cdef struct Sum:
     arb_struct ownlog  # the log of its unit
     arb_struct qa  # q (1 + alpha) - 1
     arb_struct g0  # G(0) of the finite part, rounded to prec
+    acb_ptr cz  # scratch of tail: 5 complex
+    arb_ptr rz  # scratch of tail: 3 real, then u = origin + s a, 2 u and u^2
 
 
 ctypedef void (*Integrand)(Sum *, const arb_t, arb_struct *, arb_ptr) noexcept nogil  # x, the node's weight, out
@@ -461,18 +473,26 @@ cdef void powers(Sum *S, const arb_t y, const arb_t x, arb_struct *w, arb_ptr ou
 
 cdef void tail(Sum *S, const arb_t t, arb_struct *w, arb_ptr out) noexcept nogil:
     """w Im of (origin + s x)^l x^alpha (log x)^own G(x) / expm1(2 pi t) at x = a + i t, with one complex exp."""
-    cdef acb_t x, L, P, z, lz
-    cdef arb_t r, q
+    cdef acb_ptr x = S.cz
+    cdef acb_ptr L = S.cz + 1
+    cdef acb_ptr P = S.cz + 2
+    cdef acb_ptr z = S.cz + 3
+    cdef acb_ptr lz = S.cz + 4
+    cdef arb_ptr r = S.rz
+    cdef arb_ptr q = S.rz + 1
+    cdef arb_ptr n2 = S.rz + 2
     cdef slong p = S.prec
     cdef int j, l
-    acb_init(x); acb_init(L); acb_init(P); acb_init(z); acb_init(lz); arb_init(r); arb_init(q)
+    cdef bint more = False
     acb_set_arb_arb(x, &S.a, t)
-    acb_log(lz, x, p)
-    acb_mul_arb(L, lz, &S.alpha, p)
-    acb_one(P)
-    if S.own:
-        acb_pow_ui(z, lz, S.own, p)
-        acb_mul(P, P, z, p)
+    if S.own or not arb_is_zero(&S.alpha):
+        acb_log(lz, x, p)
+        acb_mul_arb(L, lz, &S.alpha, p)
+        if S.own:
+            acb_pow_ui(P, lz, S.own, p)
+            more = True
+    else:
+        acb_zero(L)
     for j in range(S.nparts):
         acb_add_arb(z, x, S.d + j, p)
         acb_log(lz, z, p)
@@ -480,26 +500,35 @@ cdef void tail(Sum *S, const arb_t t, arb_struct *w, arb_ptr out) noexcept nogil
         if S.logs[j]:
             acb_sub_arb(lz, lz, S.logunit + j, p)
             acb_pow_ui(lz, lz, S.logs[j], p)
-            acb_mul(P, P, lz, p)
+            if more:
+                acb_mul(P, P, lz, p)
+            else:
+                acb_set(P, lz)
+                more = True
     arb_mul(r, &S.twopi, t, p)
     arb_get_mid_arb(r, r)
     arb_sub(acb_realref(L), acb_realref(L), r, p)
     acb_exp(L, L, p)
-    acb_mul(L, L, P, p)
+    if more:
+        acb_mul(L, L, P, p)
     arb_neg(r, r)
     arb_expm1(q, r, p)
-    arb_neg(q, q)
-    acb_div_arb(L, L, q, p)
-    if S.sgn < 0:
-        acb_neg(L, L)
     if w != NULL:
-        acb_mul_arb(L, L, w, p)
-    acb_mul_si(x, x, S.s, p)
-    acb_add_arb(x, x, &S.origin, p)
-    for l in range(COUNT):
-        arb_set(out + l, acb_imagref(L))
-        acb_mul(L, L, x, p)
-    acb_clear(x); acb_clear(L); acb_clear(P); acb_clear(z); acb_clear(lz); arb_clear(r); arb_clear(q)
+        arb_div(q, w, q, p)
+    else:
+        arb_inv(q, q, p)
+    if S.sgn > 0:
+        arb_neg(q, q)
+    acb_mul_arb(L, L, q, p)
+    arb_set(out, acb_imagref(L))
+    arb_mul_si(r, t, S.s, p)
+    arb_mul(out + 1, acb_realref(L), r, p)
+    arb_addmul(out + 1, acb_imagref(L), S.rz + 3, p)
+    arb_mul(n2, t, t, p)
+    arb_add(n2, n2, S.rz + 5, p)
+    for l in range(2, COUNT):
+        arb_mul(out + l, out + l - 1, S.rz + 4, p)
+        arb_submul(out + l, out + l - 2, n2, p)
 
 
 cdef void far_tail(Sum *S, const arb_t u, arb_struct *w, arb_ptr out) noexcept nogil:
@@ -784,7 +813,7 @@ cdef void ts_interval(
     cdef int k, degree, last = 0
     cdef bint ok
     cdef arb_ptr raw = _arb_vec_init(COUNT)
-    cdef arb_ptr mass = _arb_vec_init(COUNT)
+    cdef mag_ptr mass = _mag_vec_init(COUNT)
     cdef arb_ptr y = _arb_vec_init(COUNT)
     cdef arb_ptr res = _arb_vec_init(COUNT * rule.degrees)
     cdef arb_t half, mid, at, step, tmp
@@ -813,7 +842,7 @@ cdef void ts_interval(
         if degree > 2:
             ok = True
             for k in range(COUNT):
-                arb_mul(tmp, step, mass + k, p)
+                mass_arb(tmp, step, mass + k, p)
                 if not converged(
                     res + COUNT * last + k, res + COUNT * (last - 1) + k, res + COUNT * (last - 2) + k, tmp, p
                 ):
@@ -824,9 +853,9 @@ cdef void ts_interval(
     for k in range(COUNT):
         arb_set(out + k, res + COUNT * last + k)
         if cum != NULL:
-            arb_mul(tmp, step, mass + k, p)
+            mass_arb(tmp, step, mass + k, p)
             arb_add(cum + k, cum + k, tmp, p)
-    _arb_vec_clear(raw, COUNT); _arb_vec_clear(mass, COUNT); _arb_vec_clear(y, COUNT)
+    _arb_vec_clear(raw, COUNT); _mag_vec_clear(mass, COUNT); _arb_vec_clear(y, COUNT)
     _arb_vec_clear(res, COUNT * rule.degrees)
     arb_clear(half); arb_clear(mid); arb_clear(at); arb_clear(step); arb_clear(tmp)
 
@@ -855,7 +884,7 @@ cdef void gauss(
     cdef int i, k, degree, last = 0
     cdef bint ok
     cdef arb_ptr raw = _arb_vec_init(COUNT)
-    cdef arb_ptr mass = _arb_vec_init(COUNT)
+    cdef mag_ptr mass = _mag_vec_init(COUNT)
     cdef arb_ptr y = _arb_vec_init(COUNT)
     cdef arb_ptr own = _arb_vec_init(COUNT)
     cdef arb_ptr res = _arb_vec_init(3 * COUNT)  # the last three degrees, degree d at (d - 1) % 3
@@ -872,7 +901,7 @@ cdef void gauss(
         for degree in range(1, gl.degrees + 1):
             for k in range(COUNT):
                 arb_zero(raw + k)
-                arb_zero(mass + k)
+                mag_zero(mass + k)
             for j in range(gl.start[degree], gl.start[degree + 1]):
                 arb_mul(at, half, gl.x + j, p)
                 arb_add(at, mid, at, p)
@@ -888,7 +917,7 @@ cdef void gauss(
             last = (degree - 1) % 3
             for k in range(COUNT):
                 arb_mul(res + COUNT * last + k, half, raw + k, p)
-                arb_mul(own + k, half, mass + k, p)
+                mass_arb(own + k, half, mass + k, p)
             if degree > 2:
                 ok = True
                 for k in range(COUNT):
@@ -914,18 +943,28 @@ cdef void gauss(
                 arb_add(total + k, total + k, own + k, p)
     for k in range(COUNT):
         nearest(total + k, prec)
-    _arb_vec_clear(raw, COUNT); _arb_vec_clear(mass, COUNT); _arb_vec_clear(y, COUNT); _arb_vec_clear(own, COUNT)
+    _arb_vec_clear(raw, COUNT); _mag_vec_clear(mass, COUNT); _arb_vec_clear(y, COUNT); _arb_vec_clear(own, COUNT)
     _arb_vec_clear(res, 3 * COUNT)
     arb_clear(half); arb_clear(mid); arb_clear(at); arb_clear(tmp)
 
 
-cdef inline void gather(arb_ptr raw, arb_ptr mass, arb_ptr y, slong p) noexcept nogil:
-    """raw[l] += y[l] and mass[l] += |y[l]|, y already weighted by the node; y is spent."""
+cdef inline void gather(arb_ptr raw, mag_ptr mass, arb_ptr y, slong p) noexcept nogil:
+    """raw[l] += y[l] and mass[l] += |y[l]|, y already weighted by the node."""
     cdef int k
+    cdef mag_t m
+    mag_init(m)
     for k in range(COUNT):
         arb_add(raw + k, raw + k, y + k, p)
-        arb_abs(y + k, y + k)
-        arb_add(mass + k, mass + k, y + k, p)
+        arb_get_mag(m, y + k)
+        mag_add(mass + k, mass + k, m)
+    mag_clear(m)
+
+
+cdef inline void mass_arb(arb_t out, const arb_t h, mag_ptr m, slong p) noexcept nogil:
+    """out = h m."""
+    arb_zero(out)
+    arf_set_mag(arb_midref(out), m)
+    arb_mul(out, out, h, p)
 
 
 cdef inline void nearest(arb_t x, slong prec) noexcept nogil:
@@ -1051,6 +1090,8 @@ def abel_plana(parts, a, alpha, logs, origin, s, sgn, prec, degrees, legendre):
     S.pw = <int *>flint_malloc(max(1, n) * sizeof(int))
     S.qn = S.qd = S.an = S.ad = S.qan = S.qad = 0
     arb_init(&S.a); arb_init(&S.alpha); arb_init(&S.origin); arb_init(&S.q); arb_init(&S.twopi)
+    S.cz = _acb_vec_init(5)
+    S.rz = _arb_vec_init(6)
     arb_init(g); arb_init(part); arb_init(tmp)
     try:
         for j, (d, e, lg, u) in enumerate(parts):
@@ -1067,6 +1108,10 @@ def abel_plana(parts, a, alpha, logs, origin, s, sgn, prec, degrees, legendre):
         S.qn, S.qd = (0, 0) if finite else small(1 / (1 + alpha))
         arb_const_pi(&S.twopi, p)
         arb_mul_2exp_si(&S.twopi, &S.twopi, 1)
+        arb_mul_si(S.rz + 3, &S.a, s, p)
+        arb_add(S.rz + 3, S.rz + 3, &S.origin, p)
+        arb_mul_2exp_si(S.rz + 4, S.rz + 3, 1)
+        arb_mul(S.rz + 5, S.rz + 3, S.rz + 3, p)
         for j in range(1, npoints):
             arb_one(octaves + j)
             arb_mul_2exp_si(octaves + j, octaves + j, j - 1 - grades)
@@ -1127,6 +1172,7 @@ def abel_plana(parts, a, alpha, logs, origin, s, sgn, prec, degrees, legendre):
         flint_free(S.logs); flint_free(S.pw)
         arb_clear(&S.a); arb_clear(&S.alpha); arb_clear(&S.origin); arb_clear(&S.q); arb_clear(&S.twopi)
         arb_clear(g); arb_clear(part); arb_clear(tmp)
+        _acb_vec_clear(S.cz, 5); _arb_vec_clear(S.rz, 6)
 
 
 cdef tuple small(x):
@@ -1172,8 +1218,10 @@ cdef list checked_rest(rest):
 
 
 cdef void open_rest(Sum *S, int n) noexcept:
-    """The arrays of n factors in S."""
+    """The arrays of n factors in S, without the scratch of tail, which only abel_plana allocates."""
     S.nparts = n
+    S.cz = NULL
+    S.rz = NULL
     S.at = _arb_vec_init(n)
     S.d = _arb_vec_init(n)
     S.e = _arb_vec_init(n)

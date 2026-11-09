@@ -243,6 +243,7 @@ PLANA = {
     "exponents over 4 and 8": ([(40, F(-3, 4), 0, 1), (45, F(3, 8), 0, 1)], HALF, -THIRD, 0, F(1, 4), 1, -1),
     "exponent over 7": ([(38, F(5, 7), 0, 1)], F(2, 3), -HALF, 1, F(0), -1, 1),
     "denominator past 8": ([(40, F(1, 9), 0, 1)], HALF, F(1, 10), 0, F(0), 1, 1),
+    "origin at -a": ([(F(5, 2), -HALF, 0, 1)], F(1), F(0), 0, F(-1), 1, 1),
 }
 
 
