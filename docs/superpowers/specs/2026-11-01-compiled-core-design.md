@@ -731,6 +731,18 @@ M7e6:
 - `routes.node_sums(factors, theta, j0, j1)` takes these sums unless `COMPILED` is off or a limit is passed, else the loop of `routes.value` and `routes.powers`, which moves there from `kinds`. `kinds.segment` calls it; `kinds.correction` keeps its loop.
 - `test_routes.py` holds the sums within 4 times mpmath's error against `prec + 64` bits, or $2^{10 - \text{prec}}$, on rows of powers, logs with units, odd factors, lifted factors with logs, a node on a positive exponent, a point between nodes and nodes far from 0; checks the `ValueError` on a singular node on both paths, the rejections and the same bits from threads; and times the C sums against the loop.
 
+Cold plans at $n = 200$ with an empty cache, master (`c9f9db1`) and the branch interleaved in one run on a machine under load:
+
+| plan | master | M7e6 | `kinds.segment`, master | M7e6 |
+|---|---|---|---|---|
+| `riesz(0.3)`, shift 0.3 | 0.78 s | 0.78 s | none | none |
+| `logarithmic()`, shift 0.3 | 0.95 s | 0.95 s | none | none |
+| `exponential(1.0)`, data $x^{1/2}$ | 3.55 s | 2.43 s | 1.42 s | 0.32 s |
+| `abel()`, an extra family | 13.0 s | 9.9 s | 7.5 s | 4.4 s |
+| `logarithmic()`, data $x^{1/2}$ | 8.3 s | 6.1 s | 4.2 s | 2.0 s |
+
+On 200 nodes with three factors and logs, the C sums take 0.6 ms against 21 ms for the loop. What `kinds.segment` keeps is its integral, `routes.head` in C. The leads after M7e6 are that integral (about 4 s of the plan of `abel()` with a family), the weights of earlier sites (2.6 s), `side` (2.3 s) and the solves.
+
 ## 9. Stages
 
 - **M7b, the slice.** The core's modules and data, exact numbers, the caches and the shipped core table, the analysis of the sites, the assembly of C, the C FMM and dense backends, the built-ins' C kernels and `execute`, with the gates of Section 8. M7b can take several plans. M7b1 to M7b4 leave goal 1 open at $n = 2000$ and for first plans, and M7b closed with M7b4 (Section 8.1).

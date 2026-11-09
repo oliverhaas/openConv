@@ -145,6 +145,11 @@
   at 0 from 10.6 to 4.7 s, the Abel transform on data with |x - 0.5 - h/4|^(-1/2) from 23 to 17 s and
   `logarithmic()` on data with x^(1/2) at 0 from 21 to 12 s. The core now integrates the tails of these integrals by
   Gauss-Legendre, with tanh-sinh where that does not converge. No action is needed.
+- First plans of kernels on data with a power at a point or with extra families spent seconds on the sums over the
+  nodes between the points. At n = 200 with an empty cache folder, timed before and after this change in one run on a
+  busy machine, `exponential(1.0)` on data with x^(1/2) at 0 went from 3.6 to 2.4 s, the Abel transform on data with
+  |x - 0.5 - h/4|^(-1/2) from 13.0 to 9.9 s and `logarithmic()` on data with x^(1/2) at 0 from 8.3 to 6.1 s. The core
+  now computes these sums in C on Arb. No action is needed.
 
 ### Kernels
 
