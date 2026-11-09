@@ -11,6 +11,7 @@ MAX_NODE_SETS: int
 MAX_NODES: int
 MAX_POINTS: int
 MAX_ZETA_SETS: int
+MAX_SYSTEM: int
 ZETAS: int
 
 def abel_plana(
@@ -49,3 +50,16 @@ def series(
     sgn: int,
     prec: int,
 ) -> list[tuple[int, int] | None]: ...
+
+class System:
+    @property
+    def scales(self) -> list[tuple[int, int]]: ...
+    def solve(self, z: Sequence[tuple[int, int]]) -> list[tuple[int, int]]: ...
+
+def system(
+    rows: Sequence[tuple[tuple[Fraction | int, Fraction | int, int, Fraction | int, Fraction | int, bool] | None, int]],
+    nodes: Sequence[Fraction | int],
+    prec: int,
+    check: int,
+    moved: float,
+) -> System | None: ...

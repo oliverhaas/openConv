@@ -1,6 +1,7 @@
 # cython: boundscheck=False, wraparound=False, initializedcheck=False, cdivision=True
 """The sums of Abel-Plana of routes.abel_plana, the integrals of routes.head and the series of routes.series on FLINT's
-Arb, with mpmath's tanh-sinh rule (core design 8.25 to 8.27)."""
+Arb, with mpmath's tanh-sinh rule (core design 8.25 to 8.27), and the linear systems of solve.solve and solve.solver
+on its arf numbers (8.32)."""
 
 import math
 import threading
@@ -32,6 +33,7 @@ cdef extern from "flint/fmpz.h" nogil:
     void fmpz_fdiv_r(fmpz_t, const fmpz_t, const fmpz_t)
     int fmpz_is_zero(const fmpz_t)
     int fmpz_cmp(const fmpz_t, const fmpz_t)
+    void fmpz_pow_ui(fmpz_t, const fmpz_t, ulong)
 
 cdef extern from "flint/fmpz_vec.h" nogil:
     fmpz *_fmpz_vec_init(slong)
@@ -46,6 +48,8 @@ cdef extern from "flint/arf.h" nogil:
     ctypedef struct arf_struct:
         pass
     ctypedef arf_struct arf_t[1]
+    ctypedef arf_struct *arf_ptr
+    ctypedef const arf_struct *arf_srcptr
     ctypedef enum arf_rnd_t:
         ARF_RND_DOWN
         ARF_RND_NEAR
@@ -66,6 +70,20 @@ cdef extern from "flint/arf.h" nogil:
     void arf_set(arf_t, const arf_t)
     void arf_pos_inf(arf_t)
     int arf_mul_ui(arf_t, const arf_t, ulong, slong, arf_rnd_t)
+    arf_ptr _arf_vec_init(slong)
+    void _arf_vec_clear(arf_ptr, slong)
+    void arf_zero(arf_t)
+    void arf_one(arf_t)
+    void arf_swap(arf_t, arf_t)
+    void arf_neg(arf_t, const arf_t)
+    void arf_set_d(arf_t, double)
+    void arf_set_fmpz_2exp(arf_t, const fmpz_t, const fmpz_t)
+    int arf_sub(arf_t, const arf_t, const arf_t, slong, arf_rnd_t)
+    int arf_mul(arf_t, const arf_t, const arf_t, slong, arf_rnd_t)
+    int arf_div(arf_t, const arf_t, const arf_t, slong, arf_rnd_t)
+    int arf_ui_div(arf_t, ulong, const arf_t, slong, arf_rnd_t)
+    int arf_fmpz_div_fmpz(arf_t, const fmpz_t, const fmpz_t, slong, arf_rnd_t)
+    int arf_sum(arf_t, arf_srcptr, slong, slong, arf_rnd_t)
 
 cdef extern from "flint/arb.h" nogil:
     ctypedef struct arb_struct:
@@ -190,6 +208,7 @@ MAX_ROOT = 8  # the largest common denominator of the exponents whose weight tak
 MAX_ROOT_POWERS = 64  # the largest sum of their numerators, past which the products cost more than logs
 MAX_NODE_SETS = 16  # node sets kept, one per precision and degree
 MAX_ZETA_SETS = 64  # zeta sets kept, one per exponent, first node, logs and precision
+MAX_SYSTEM = 2048  # rows or nodes of one linear system of weights
 ZETAS = VALUES
 
 _LOCK = threading.Lock()
@@ -936,13 +955,18 @@ cdef void exact(arb_t out, x, slong prec) except *:
 
 cdef object pair(const arb_t x):
     """The midpoint of x as (mantissa, exponent)."""
+    if not arf_is_finite(arb_midref(x)):
+        raise ArithmeticError("a value of the moments is not finite")
+    return arf_pair(arb_midref(x))
+
+
+cdef object arf_pair(const arf_t x):
+    """x as (mantissa, exponent)."""
     cdef fmpz_t man, exp
     cdef char *sm
     cdef char *se
-    if not arf_is_finite(arb_midref(x)):
-        raise ArithmeticError("a value of the moments is not finite")
     fmpz_init(man); fmpz_init(exp)
-    arf_get_fmpz_2exp(man, exp, arb_midref(x))
+    arf_get_fmpz_2exp(man, exp, x)
     sm = fmpz_get_str(NULL, 16, man)
     se = fmpz_get_str(NULL, 10, exp)
     out = (int(sm.decode(), 16), int(se.decode()))
@@ -1826,3 +1850,372 @@ def series(parts, a, alpha, logs, sgn, prec):
         _arb_vec_clear(c, TERMS); _arb_vec_clear(b, TERMS); _arb_vec_clear(L, TERMS); _arb_vec_clear(rev, TERMS)
         _arb_vec_clear(out, TERMS); _arb_vec_clear(sums, COUNT)
         arb_clear(scale); arb_clear(t)
+
+
+cdef void set_pair(arf_t out, z) except *:
+    """A (mantissa, exponent) pair into an arf, exactly."""
+    cdef fmpz_t man, exp
+    fmpz_init(man); fmpz_init(exp)
+    try:
+        set_int(man, int(z[0]))
+        set_int(exp, int(z[1]))
+        arf_set_fmpz_2exp(out, man, exp)
+    finally:
+        fmpz_clear(man); fmpz_clear(exp)
+
+
+cdef bint lu(arf_ptr a, slong n, slong *piv, slong p) noexcept nogil:
+    """mpmath's LU_decomp of the n by n matrix a in place at p bits, rounded to nearest: its tolerance, the first of
+    the largest scaled pivots, False where mpmath calls it numerically singular, and the last pivot checked for every n.
+    """
+    cdef arf_ptr t = _arf_vec_init(n)
+    cdef arf_t tol, s, cur, best, f
+    cdef slong i, j, k, l, at
+    cdef bint ok = True
+    arf_init(tol); arf_init(s); arf_init(cur); arf_init(best); arf_init(f)
+    arf_zero(tol)
+    for j in range(n):  # mnorm(A, 1) eps
+        for i in range(n):
+            arf_abs(t + i, a + i * n + j)
+        arf_sum(s, t, n, p, ARF_RND_NEAR)
+        if arf_cmp(s, tol) > 0:
+            arf_set(tol, s)
+    arf_mul_2exp_si(tol, tol, 1 - p)
+    for j in range(n - 1):
+        arf_zero(best)
+        at = -1
+        for k in range(j, n):
+            for l in range(j, n):
+                arf_abs(t + l - j, a + k * n + l)
+            arf_sum(s, t, n - j, p, ARF_RND_NEAR)
+            if arf_cmp(s, tol) <= 0:
+                ok = False
+                break
+            arf_ui_div(cur, 1, s, p, ARF_RND_NEAR)
+            arf_abs(f, a + k * n + j)
+            arf_mul(cur, cur, f, p, ARF_RND_NEAR)
+            if arf_cmp(cur, best) > 0:
+                arf_set(best, cur)
+                at = k
+        if not ok or at < 0:
+            ok = False
+            break
+        piv[j] = at
+        if at != j:
+            for l in range(n):
+                arf_swap(a + j * n + l, a + at * n + l)
+        arf_abs(f, a + j * n + j)
+        if arf_cmp(f, tol) <= 0:
+            ok = False
+            break
+        for i in range(j + 1, n):
+            arf_div(a + i * n + j, a + i * n + j, a + j * n + j, p, ARF_RND_NEAR)
+            for k in range(j + 1, n):
+                arf_mul(f, a + i * n + j, a + j * n + k, p, ARF_RND_NEAR)
+                arf_sub(a + i * n + k, a + i * n + k, f, p, ARF_RND_NEAR)
+    if ok:
+        arf_abs(f, a + n * n - 1)
+        ok = arf_cmp(f, tol) > 0
+    _arf_vec_clear(t, n)
+    arf_clear(tol); arf_clear(s); arf_clear(cur); arf_clear(best); arf_clear(f)
+    return ok
+
+
+cdef void determinant(arf_t out, arf_ptr a, slong n, slong p) noexcept nogil:
+    """|prod a_ii| of LU factors, each product rounded to nearest at p bits, as fprod."""
+    cdef slong i
+    arf_one(out)
+    for i in range(n):
+        arf_mul(out, out, a + i * n + i, p, ARF_RND_NEAR)
+    arf_abs(out, out)
+
+
+cdef void forward(arf_ptr b, arf_ptr a, slong *piv, slong n, slong p) noexcept nogil:
+    """mpmath's L_solve: b swapped by the pivots, then b_i -= L_ij b_j at p bits."""
+    cdef arf_t t
+    cdef slong i, j
+    arf_init(t)
+    for i in range(n - 1):
+        if piv[i] != i:
+            arf_swap(b + i, b + piv[i])
+    for i in range(1, n):
+        for j in range(i):
+            arf_mul(t, a + i * n + j, b + j, p, ARF_RND_NEAR)
+            arf_sub(b + i, b + i, t, p, ARF_RND_NEAR)
+    arf_clear(t)
+
+
+cdef void backward(arf_ptr x, arf_ptr a, slong n, slong p) noexcept nogil:
+    """mpmath's U_solve: x_i -= U_ij x_j, then x_i /= U_ii, at p bits."""
+    cdef arf_t t
+    cdef slong i, j
+    arf_init(t)
+    for i in range(n - 1, -1, -1):
+        for j in range(i + 1, n):
+            arf_mul(t, a + i * n + j, x + j, p, ARF_RND_NEAR)
+            arf_sub(x + i, x + i, t, p, ARF_RND_NEAR)
+        arf_div(x + i, x + i, a + i * n + i, p, ARF_RND_NEAR)
+    arf_clear(t)
+
+
+cdef void gram(arf_ptr g, arf_ptr a, slong r, slong c, slong p) noexcept nogil:
+    """A A^T of the r by c matrix a, each entry an exact dot product rounded once to nearest at p bits, as fdot."""
+    cdef arf_ptr t = _arf_vec_init(c)
+    cdef slong i, j, k
+    for i in range(r):
+        for k in range(i, r):
+            for j in range(c):
+                arf_mul(t + j, a + i * c + j, a + k * c + j, ARF_PREC_EXACT, ARF_RND_DOWN)
+            arf_sum(g + i * r + k, t, c, p, ARF_RND_NEAR)
+            if k != i:
+                arf_set(g + k * r + i, g + i * r + k)
+    _arf_vec_clear(t, c)
+
+
+cdef void transposed(arf_ptr out, arf_ptr a, arf_ptr y, slong r, slong c, slong p) noexcept nogil:
+    """A^T y of the r by c matrix a, each an exact dot product rounded once to nearest at p bits."""
+    cdef arf_ptr t = _arf_vec_init(r)
+    cdef slong i, j
+    for j in range(c):
+        for i in range(r):
+            arf_mul(t + i, a + i * c + j, y + i, ARF_PREC_EXACT, ARF_RND_DOWN)
+        arf_sum(out + j, t, r, p, ARF_RND_NEAR)
+    _arf_vec_clear(t, r)
+
+
+cdef bint scale(arf_ptr a, arf_ptr s, slong r, slong c, slong p) noexcept nogil:
+    """Each row of a divided by its largest absolute entry, which s keeps, rounded to nearest at p bits; False where a
+    row is zero."""
+    cdef slong i, j
+    for i in range(r):
+        arf_zero(s + i)
+        for j in range(c):
+            if arf_cmpabs(a + i * c + j, s + i) > 0:
+                arf_abs(s + i, a + i * c + j)
+        if arf_is_zero(s + i):
+            return False
+        for j in range(c):
+            arf_div(a + i * c + j, a + i * c + j, s + i, p, ARF_RND_NEAR)
+    return True
+
+
+cdef void entries(arf_ptr a, list rows, list nodes, list kinds, slong bits) except *:
+    """x^m times routes.value of the row's factor at each node x, each rounded once to nearest at bits, for rows
+    (index into kinds or -1, m); the factors' weights run at bits + 20 from the exact gaps x - at."""
+    cdef slong r = len(rows), c = len(nodes), i, j, k, hit = -1, p = bits + GUARD
+    cdef Sum S
+    cdef fmpz *xn = _fmpz_vec_init(c)
+    cdef fmpz *xd = _fmpz_vec_init(c)
+    cdef fmpz *gn = _fmpz_vec_init(c)
+    cdef fmpz *gd = _fmpz_vec_init(c)
+    cdef arb_ptr w = _arb_vec_init(max(1, len(kinds) * c))  # each factor's weight at each node
+    cdef slong *which = <slong *>flint_malloc(r * sizeof(slong))
+    cdef ulong *power = <ulong *>flint_malloc(r * sizeof(ulong))
+    cdef fmpz_t tn, td
+    cdef arb_t v
+    fmpz_init(tn); fmpz_init(td); arb_init(v)
+    try:
+        for j, x in enumerate(nodes):
+            set_int(xn + j, x.numerator)
+            set_int(xd + j, x.denominator)
+        for i, (kind, m) in enumerate(rows):
+            which[i], power[i] = kind, m
+        for k, part in enumerate(kinds):
+            S.prec, S.sgn, S.hit = p, 1, 0
+            open_rest(&S, 1)
+            try:
+                fill_rest(&S, [part], p)
+                for j, x in enumerate(nodes):
+                    g = x - part[0]
+                    set_int(gn + j, g.numerator)
+                    set_int(gd + j, g.denominator)
+                with nogil:
+                    for j in range(c):
+                        if fmpz_is_zero(gn + j):
+                            arb_zero(S.gap)
+                        else:
+                            arb_fmpz_div_fmpz(S.gap, gn + j, gd + j, p)
+                            arb_get_mid_arb(S.gap, S.gap)
+                        if not gap_weight(&S, S.gap, w + k * c + j):
+                            hit = j
+                            break
+            finally:
+                clear_rest(&S)
+            if hit >= 0:
+                raise ValueError(
+                    f"a node at {nodes[hit]} lies on a point with exponent {part[1]}, where the weight is infinite",
+                )
+        with nogil:
+            for i in range(r):
+                for j in range(c):
+                    fmpz_pow_ui(tn, xn + j, power[i])
+                    fmpz_pow_ui(td, xd + j, power[i])
+                    if which[i] < 0:
+                        arf_fmpz_div_fmpz(a + i * c + j, tn, td, bits, ARF_RND_NEAR)
+                        continue
+                    arb_fmpz_div_fmpz(v, tn, td, p)
+                    arb_mul(v, v, w + which[i] * c + j, p)
+                    nearest(v, bits)
+                    arf_set(a + i * c + j, arb_midref(v))
+    finally:
+        _fmpz_vec_clear(xn, c); _fmpz_vec_clear(xd, c); _fmpz_vec_clear(gn, c); _fmpz_vec_clear(gd, c)
+        _arb_vec_clear(w, max(1, len(kinds) * c))
+        flint_free(which); flint_free(power)
+        fmpz_clear(tn); fmpz_clear(td); arb_clear(v)
+
+
+cdef class System:
+    """A linear system of weights from system, factored: its entries at prec bits, scaled or not, the LU factors of
+    the square system or of its Gram matrix at prec + 10 bits, and the scales of its rows."""
+
+    cdef slong r, c, prec
+    cdef bint scaled
+    cdef arf_ptr a
+    cdef arf_ptr lu
+    cdef arf_ptr s
+    cdef slong *piv
+
+    def __dealloc__(self):
+        if self.a != NULL:
+            _arf_vec_clear(self.a, self.r * self.c)
+        if self.lu != NULL:
+            _arf_vec_clear(self.lu, self.r * self.r)
+        if self.s != NULL:
+            _arf_vec_clear(self.s, self.r)
+        if self.piv != NULL:
+            flint_free(self.piv)
+
+    @property
+    def scales(self):
+        """The largest absolute entry of each row as (mantissa, exponent) pairs, 1 where the rows are not scaled."""
+        return [arf_pair(self.s + i) if self.scaled else (1, 0) for i in range(self.r)]
+
+    def solve(self, z):
+        """The weights for the moments z of each row as (mantissa, exponent) pairs: at prec + 10 bits for a square
+        system and at prec for others, as mpmath's lu_solve and its minimum-norm product."""
+        z = list(z)
+        if len(z) != self.r:
+            raise ValueError(f"{len(z)} pairs for {self.r} rows")
+        cdef slong n = self.r, i, q = self.prec + 10
+        cdef arf_ptr b = _arf_vec_init(n)
+        cdef arf_ptr out = NULL
+        try:
+            for i in range(n):
+                set_pair(b + i, z[i])
+            with nogil:
+                for i in range(n):
+                    arf_neg(b + i, b + i)
+                    if self.scaled:
+                        arf_set_round(b + i, b + i, q, ARF_RND_NEAR)
+                        arf_div(b + i, b + i, self.s + i, q, ARF_RND_NEAR)
+                    else:
+                        arf_set_round(b + i, b + i, self.prec, ARF_RND_NEAR)
+                forward(b, self.lu, self.piv, n, q)
+                backward(b, self.lu, n, q)
+            if self.r == self.c:
+                return [arf_pair(b + i) for i in range(n)]
+            out = _arf_vec_init(self.c)
+            with nogil:
+                transposed(out, self.a, b, self.r, self.c, self.prec)
+            return [arf_pair(out + i) for i in range(self.c)]
+        finally:
+            _arf_vec_clear(b, n)
+            if out != NULL:
+                _arf_vec_clear(out, self.c)
+
+
+cdef tuple checked_system(rows, nodes, prec, check, moved):
+    """The inputs of system: rows as (index of their factor or -1, m), the nodes as Fractions, the distinct factors as
+    checked_rest gives them, or ValueError where they leave the rule."""
+    if not 2 <= prec <= MAX_PREC:
+        raise ValueError(f"precision {prec} bits outside 2 to {MAX_PREC}")
+    if not 0 <= check <= MAX_PREC:
+        raise ValueError(f"a check of {check} bits outside 0 to {MAX_PREC}")
+    moved = float(moved)
+    if not 0 <= moved < math.inf:
+        raise ValueError(f"a relative move of {moved} outside 0 to inf")
+    nodes = [Fraction(x) for x in nodes]
+    if not 1 <= len(nodes) <= MAX_SYSTEM:
+        raise ValueError(f"{len(nodes)} nodes outside 1 to MAX_SYSTEM = {MAX_SYSTEM}")
+    rows = list(rows)
+    if not 1 <= len(rows) <= len(nodes):
+        raise ValueError(f"{len(rows)} rows outside 1 to the {len(nodes)} nodes")
+    kinds, index, out = [], {}, []
+    for part, m in rows:
+        m = int(m)
+        if not 0 <= m <= MAX_SYSTEM:
+            raise ValueError(f"a power {m} outside 0 to {MAX_SYSTEM}")
+        if part is None:
+            out.append((-1, m))
+            continue
+        key = tuple(part)
+        if key not in index:
+            index[key] = len(kinds)
+            kinds.append(checked_rest([key])[0])
+        out.append((index[key], m))
+    return out, nodes, kinds, int(prec), int(check), moved
+
+
+def system(rows, nodes, prec, check, moved):
+    """The linear system of the rows (part, m) on the nodes, factored, or None where it is singular: x^m, times
+    routes.value of part where not None, a tuple (at, alpha, logs, unit, lift, odd) of head.
+
+    With check > 0 the rows are scaled by their largest entry, and a square system whose determinant moves by more
+    than moved relative at prec + check bits is singular, as solve.solver; with check 0 they are not, as solve.solve.
+    """
+    rows, nodes, kinds, prec, check, moved = checked_system(rows, nodes, prec, check, moved)
+    cdef slong r = len(rows), c = len(nodes), i, P = prec, C = check
+    cdef double mv = moved
+    cdef bint ok
+    cdef System out = System.__new__(System)
+    out.r, out.c, out.prec, out.scaled = r, c, P, C > 0
+    out.a = _arf_vec_init(r * c)
+    out.lu = _arf_vec_init(r * r)
+    out.s = _arf_vec_init(r)
+    out.piv = <slong *>flint_malloc(r * sizeof(slong))
+    entries(out.a, rows, nodes, kinds, P)
+    with nogil:
+        ok = C == 0 or scale(out.a, out.s, r, c, P)
+        if ok:
+            if r == c:
+                for i in range(r * r):
+                    arf_set(out.lu + i, out.a + i)
+            else:
+                gram(out.lu, out.a, r, c, P)
+            ok = lu(out.lu, r, out.piv, P + 10)
+    if ok and r == c and C > 0:
+        ok = moves_little(out, rows, nodes, kinds, C, mv)
+    return out if ok else None
+
+
+cdef bint moves_little(System out, list rows, list nodes, list kinds, slong C, double mv) except -1:
+    """Whether the determinant of a square scaled system moves by at most mv relative at C more bits (spec 9.4)."""
+    cdef slong n = out.r, P = out.prec, i
+    cdef arf_ptr fine_a = _arf_vec_init(n * n)
+    cdef arf_ptr coarse_a = _arf_vec_init(n * n)
+    cdef arf_ptr s = _arf_vec_init(n)
+    cdef slong *piv = <slong *>flint_malloc(n * sizeof(slong))
+    cdef arf_t fine, coarse, bound
+    cdef bint ok
+    arf_init(fine); arf_init(coarse); arf_init(bound)
+    try:
+        entries(fine_a, rows, nodes, kinds, P + C)
+        with nogil:
+            ok = scale(fine_a, s, n, n, P + C) and lu(fine_a, n, piv, P + C)
+            if ok:
+                determinant(fine, fine_a, n, P + C)
+                for i in range(n * n):
+                    arf_set(coarse_a + i, out.a + i)
+                ok = lu(coarse_a, n, piv, P)
+            if ok:
+                determinant(coarse, coarse_a, n, P)
+                arf_sub(coarse, coarse, fine, P, ARF_RND_NEAR)
+                arf_abs(coarse, coarse)
+                arf_set_d(bound, mv)
+                arf_mul(bound, bound, fine, P, ARF_RND_NEAR)
+                ok = arf_cmp(coarse, bound) <= 0
+        return ok
+    finally:
+        _arf_vec_clear(fine_a, n * n); _arf_vec_clear(coarse_a, n * n); _arf_vec_clear(s, n)
+        flint_free(piv)
+        arf_clear(fine); arf_clear(coarse); arf_clear(bound)
