@@ -1830,12 +1830,12 @@ def test_summary_names_the_core_for_a_plan_of_the_slice():
 
 
 @pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
-def test_a_store_miss_hands_the_plan_to_python_and_the_next_one_to_the_core(tmp_path, monkeypatch):
+def test_a_first_plan_whose_weights_the_store_lacks_stays_in_the_core(tmp_path, monkeypatch):
     monkeypatch.setenv("OPENCONV_CACHE_DIR", str(tmp_path))
     monkeypatch.setattr(stored, "shipped", lambda: None)
     first = oc.Conv(K.abel(), GRID, order=7)
     second = oc.Conv(K.abel(), GRID, order=7)
-    assert (planner(first), planner(second)) == ("planner: Python (a record the store lacks)", "planner: core")
+    assert (planner(first), planner(second)) == ("planner: core", "planner: core")
     same_matrix(second._corrections, first._corrections)  # noqa: SLF001
 
 
@@ -1849,14 +1849,50 @@ def test_a_store_that_keeps_no_records_hands_the_plan_to_python(tmp_path, monkey
 
 
 @pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
-def test_a_plan_whose_stencil_checks_the_store_lacks_falls_back_and_stores_them(tmp_path, monkeypatch):
+def test_a_first_plan_whose_stencil_checks_the_store_lacks_stays_in_the_core(tmp_path, monkeypatch):
     monkeypatch.setenv("OPENCONV_CACHE_DIR", str(tmp_path))
     monkeypatch.setattr(stored, "shipped", lambda: None)
     kernel, options = case("6+fam")
     first = oc.Conv(kernel, U(h=1 / 64, n=24), order=2, **options)
     second = oc.Conv(kernel, U(h=1 / 64, n=24), order=2, **options)
-    assert (planner(first), planner(second)) == ("planner: Python (a record the store lacks)", "planner: core")
+    assert (planner(first), planner(second)) == ("planner: core", "planner: core")
     same_matrix(second._corrections, first._corrections)  # noqa: SLF001
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+def test_a_first_plan_walks_few_outputs(tmp_path, monkeypatch):
+    monkeypatch.setenv("OPENCONV_CACHE_DIR", str(tmp_path))
+    monkeypatch.setattr(stored, "shipped", lambda: None)
+    walked = []
+    output = Sites.output
+    monkeypatch.setattr(Sites, "output", lambda self, i: walked.append(i) or output(self, i))
+    conv = oc.Conv(K.riesz(0.3), U(h=1 / 1999, n=2000))
+    assert planner(conv) == "planner: core"
+    assert len(walked) <= 100
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+def test_a_first_plan_with_parity_stays_in_the_core(tmp_path, monkeypatch):
+    monkeypatch.setenv("OPENCONV_CACHE_DIR", str(tmp_path))
+    monkeypatch.setattr(stored, "shipped", lambda: None)
+    options = {"order": 7, "output_shift": 0.5, "parity": "odd"}
+    conv = oc.Conv(K.hilbert(), GRID, **options)
+    assert planner(conv) == "planner: core"
+    with monkeypatch.context() as m:
+        m.setattr(core, "reason", lambda *_, **__: "forced")
+        python = oc.Conv(K.hilbert(), GRID, **options)
+    same_matrix(conv._corrections, python._corrections)  # noqa: SLF001
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+def test_first_plans_from_threads_stay_in_the_core(tmp_path, monkeypatch):
+    monkeypatch.setenv("OPENCONV_CACHE_DIR", str(tmp_path))
+    monkeypatch.setattr(stored, "shipped", lambda: None)
+    with ThreadPoolExecutor(4) as pool:
+        convs = list(pool.map(lambda _: oc.Conv(K.abel(), GRID, order=7), range(4)))
+    assert {planner(conv) for conv in convs} == {"planner: core"}
+    for conv in convs[1:]:
+        same_matrix(conv._corrections, convs[0]._corrections)  # noqa: SLF001
 
 
 @pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")

@@ -242,6 +242,7 @@ ctypedef struct plan_t:
     result_t *r
     Py_ssize_t n  # nodes
     Py_ssize_t nout  # outputs, at nodes first to n - 1
+    Py_ssize_t now  # the output in planning
     int64_t first
     int k
     int64_t lattice
@@ -2774,11 +2775,17 @@ cdef int write_far(buf_t *b, const fac_t *far, size_t count, q_t shape) except -
 
 
 cdef int64_t fetch(plan_t *P, const uint8_t *key, size_t length) except -1 with gil:
-    """The c of a spacing record from the store."""
+    """The c of a spacing record or stencil check from the store, which a walk of the output in planning by the Python
+    planner fills where it lacks the record (core design 6.5, step 4)."""
     cdef record_t found
     cdef int64_t c = 0
-    if (<Store><object>P.store).fetch(key, length, &found) == 0:
-        fail(b"a record the store lacks")
+    cdef Store store = <Store><object>P.store
+    if store.fetch(key, length, &found) == 0:
+        prime = getattr(<object>P.sites, "prime", None)
+        if prime is not None:
+            prime([P.now], np.array(<uint8_t[:P.r.n]>P.r.voids))
+        if store.fetch(key, length, &found) == 0:
+            fail(b"a record the store lacks")
     try:
         if found.ints < 1:
             fail(b"a record the store lacks")
@@ -3411,6 +3418,7 @@ cdef int run(plan_t *P) except -1 nogil:
     q_clear()
     for i in range(P.nout):
         q_arena_output()  # the big values of the last output are gone: only the prelude's stay
+        P.now = i
         output(P, i)
         if q_overflowed():
             fail(b"a number past int64")
