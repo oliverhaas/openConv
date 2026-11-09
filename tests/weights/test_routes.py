@@ -278,6 +278,30 @@ def test_the_compiled_abel_plana_holds_at_700_bits():
         assert as_accurate_as_mpmath(PLANA["logs"])
 
 
+SMALL = {
+    "first node 1/10": ([(F(1, 4), -HALF, 0, 1)], F(1, 10), -HALF, 0, F(0), 1, 1),
+    "first node 1/1000": ([(5, -HALF, 0, 1)], F(1, 1000), -HALF, 0, F(0), 1, 1),
+}
+
+
+@pytest.mark.parametrize("row", both(*([r] for r in SMALL.values()), default=1), ids=list(SMALL))
+def test_the_compiled_abel_plana_holds_small_first_nodes(row):
+    assert as_accurate_as_mpmath(row)
+
+
+def from_first_node(a):
+    parts, _, *rest = SMALL["first node 1/1000"]
+    start = time.perf_counter()
+    compiled(parts, a, *rest, prec=136)
+    return time.perf_counter() - start
+
+
+def test_the_compiled_abel_plana_grades_small_first_nodes():
+    from_first_node(F(1, 1000))
+    from_first_node(F(1))
+    assert min(from_first_node(F(1, 1000)) for _ in range(3)) < 4 * min(from_first_node(F(1)) for _ in range(3))
+
+
 def tails(legendre):
     start = time.perf_counter()
     compiled(*PLANA["logs"], prec=136, legendre=legendre)

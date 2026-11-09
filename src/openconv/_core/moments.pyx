@@ -173,6 +173,7 @@ MAX_PREC = 2048  # bits: 616 digits, far past the 40 of the moments and the guar
 MAX_PARTS = 256  # far factors of one sum
 MAX_DEGREES = DEGREES
 MAX_LEGENDRE = 9  # Gauss-Legendre degrees: 768 nodes, mpmath's guess_degree of 309 bits
+MAX_GRADES = 64  # the tail's first point 2^-m, m <= 64, for first nodes a down to 2^-65
 MAX_LOGS = 64  # the power of one log
 MAX_POINTS = 4096  # the cuts of one head integral
 MAX_NODE_SETS = 16  # node sets kept, one per precision and degree
@@ -892,7 +893,12 @@ def abel_plana(parts, a, alpha, logs, origin, s, sgn, prec, degrees, legendre):
     cdef arb_ptr head = _arb_vec_init(COUNT)
     cdef arb_ptr ends = _arb_vec_init(COUNT)
     cdef arb_ptr lead = _arb_vec_init(COUNT)
-    cdef arb_ptr octaves = _arb_vec_init(OCTAVES)
+    m = 2
+    while m < MAX_GRADES and Fraction(1, 2**m) > 2 * a:
+        m += 1
+    cdef int grades = m
+    cdef int npoints = OCTAVES + grades - 2
+    cdef arb_ptr octaves = _arb_vec_init(npoints)
     cdef arb_ptr unit = _arb_vec_init(2)
     cdef arb_ptr span = _arb_vec_init(2)
     cdef arb_ptr cum = _arb_vec_init(COUNT)
@@ -920,9 +926,9 @@ def abel_plana(parts, a, alpha, logs, origin, s, sgn, prec, degrees, legendre):
         exact(&S.q, 1 / (1 + alpha) if not finite else Fraction(0), p)
         arb_const_pi(&S.twopi, p)
         arb_mul_2exp_si(&S.twopi, &S.twopi, 1)
-        for j in range(1, OCTAVES):
+        for j in range(1, npoints):
             arb_one(octaves + j)
-            arb_mul_2exp_si(octaves + j, octaves + j, j - 3)
+            arb_mul_2exp_si(octaves + j, octaves + j, j - 1 - grades)
         arb_one(unit + 1)
         if finite:
             arb_zero(tmp)
@@ -942,7 +948,7 @@ def abel_plana(parts, a, alpha, logs, origin, s, sgn, prec, degrees, legendre):
             arb_exp(span + 1, tmp, p)
             nearest(span + 1, bits)
         with nogil:
-            gauss(&S, tail, &gl, &rule, octaves, OCTAVES, bits, near, cum)
+            gauss(&S, tail, &gl, &rule, octaves, npoints, bits, near, cum)
             gauss(&S, far_tail, &gl, &rule, unit, 2, bits, tails, cum)
             quad(&S, head_finite if finite else head_power, &rule, span, 2, bits, head)
         if finite:
@@ -974,7 +980,7 @@ def abel_plana(parts, a, alpha, logs, origin, s, sgn, prec, degrees, legendre):
         return out
     finally:
         _arb_vec_clear(near, COUNT); _arb_vec_clear(tails, COUNT); _arb_vec_clear(head, COUNT)
-        _arb_vec_clear(ends, COUNT); _arb_vec_clear(lead, COUNT); _arb_vec_clear(octaves, OCTAVES)
+        _arb_vec_clear(ends, COUNT); _arb_vec_clear(lead, COUNT); _arb_vec_clear(octaves, npoints)
         _arb_vec_clear(unit, 2); _arb_vec_clear(span, 2); _arb_vec_clear(cum, COUNT)
         _arb_vec_clear(S.d, n); _arb_vec_clear(S.e, n); _arb_vec_clear(S.logunit, n)
         flint_free(S.logs)
