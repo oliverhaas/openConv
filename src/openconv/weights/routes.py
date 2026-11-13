@@ -121,10 +121,22 @@ def node_sums(factors: Sequence[Factor], theta: Fraction, j0: int, j1: int) -> l
     return total
 
 
+def pair(z: Mp) -> tuple[int, int]:
+    """A number as (mantissa, exponent), exactly; ArithmeticError where it is not finite."""
+    sign, man, exp, _ = CTX.convert(z)._mpf_
+    if not man and exp:
+        raise ArithmeticError("a number is not finite")
+    return -man if sign else man, exp
+
+
 def shifted(t: Sequence[Mp], origin: Fraction) -> list[Mp]:
-    """Moments about origin moved to 0: sum_l binom(m, l) origin^(m - l) t_l."""
+    """Moments about origin moved to 0: sum_l binom(m, l) origin^(m - l) t_l; from moments.shifted in C within its
+    limits, where the values are finite (spec 8.36)."""
     if origin == 0:
         return list(t)
+    if COMPILED and CTX.prec <= moments.MAX_PREC and len(t) <= COUNT:
+        with contextlib.suppress(ArithmeticError):
+            return [CTX.mpf(x) for x in moments.shifted([pair(x) for x in t], origin, CTX.prec)]
     o = num(origin)
     return [CTX.fsum(math.comb(m, i) * o ** (m - i) * t[i] for i in range(m + 1)) for m in range(len(t))]
 

@@ -1443,6 +1443,45 @@ def node_sums(rest, theta, j0, j1, prec):
         arb_clear(x); arb_clear(w)
 
 
+def shifted(values, origin, prec):
+    """sum_{i <= m} binom(m, i) origin^(m - i) t_i, m < len(values), of the (mantissa, exponent) pairs t_i, as pairs
+    rounded to prec bits: routes.shifted at prec + 20 bits, the powers of the origin taken once."""
+    if not 2 <= prec <= MAX_PREC:
+        raise ValueError(f"precision {prec} bits outside 2 to {MAX_PREC}")
+    if len(values) > COUNT:
+        raise ValueError(f"{len(values)} values, past {COUNT}")
+    cdef slong p = prec + GUARD, bits = prec, c
+    cdef int n = len(values), m, i
+    cdef arb_ptr t = _arb_vec_init(max(1, n))
+    cdef arb_ptr o = _arb_vec_init(max(1, n))  # origin^k
+    cdef arb_ptr out = _arb_vec_init(max(1, n))
+    cdef arb_t y
+    arb_init(y)
+    try:
+        for i, z in enumerate(values):
+            set_pair(arb_midref(t + i), z)
+        if n > 1:
+            exact(o + 1, Fraction(origin), p)
+        with nogil:
+            arb_one(o)
+            for i in range(2, n):
+                arb_mul(o + i, o + i - 1, o + 1, p)
+            for m in range(n):
+                c = 1
+                for i in range(m + 1):
+                    arb_mul_si(y, o + m - i, c, p)
+                    arb_addmul(out + m, y, t + i, p)
+                    c = c * (m - i) // (i + 1)
+        found = []
+        for m in range(n):
+            nearest(out + m, bits)
+            found.append(pair(out + m))
+        return found
+    finally:
+        _arb_vec_clear(t, max(1, n)); _arb_vec_clear(o, max(1, n)); _arb_vec_clear(out, max(1, n))
+        arb_clear(y)
+
+
 cdef class ZetaSet:
     """The zeta values hurwitz(-alpha - m, a, logs), m < VALUES, of one key, as midpoints rounded to P bits."""
 

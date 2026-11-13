@@ -1,5 +1,6 @@
 """Later sites (spec Section 9.1): a data point after a kernel point, and a grid end after a kernel point."""
 
+import hashlib
 import math
 import threading
 import time
@@ -7,8 +8,8 @@ from fractions import Fraction
 
 import pytest
 
-from openconv.weights import Earlier, Factor, Problem, cache, compute, moments, prefetch, routes, solve
-from openconv.weights.routes import CTX, value
+from openconv.weights import Earlier, Factor, Problem, cache, compute, kinds, moments, prefetch, routes, solve
+from openconv.weights.routes import COUNT, CTX, num, value
 
 HALF = Fraction(1, 2)
 K = 6
@@ -336,3 +337,40 @@ def test_another_thread_leaves_a_later_site_its_digits(tmp_path, monkeypatch, bu
         stop.set()
         thread.join()
     assert together == [alone] * 3
+
+
+F = Fraction
+GOLDEN = {
+    "shifted": (
+        lambda: routes.shifted([(-1) ** i * num(F(1, i + 1)) for i in range(COUNT)], F(-250, 3)),
+        "6940458b8a3a1a72",
+    ),
+    "beta": (
+        lambda: kinds.integral([Factor(-HALF, F(-40)), Factor(F(-1, 3), F(0), odd=True)], F(-40), F(0)),
+        "9acb38443d2c5e47",
+    ),
+    "head": (
+        lambda: kinds.integral([Factor(-HALF, F(-40), logs=1), Factor(HALF, F(0))], F(-40), F(0)),
+        "5dce6dee85d6be59",
+    ),
+    "correction": (
+        lambda: kinds.correction(
+            Problem(Factor(HALF), F(1, 3), (1, -1), earlier=(Earlier(Factor(-HALF, F(-40)), (1, -1), s_plus(6)),)),
+            0,
+        ),
+        "7f92541b8d8bcb42",
+    ),
+    "expansion": (
+        lambda: routes.expansion(Factor(F(-1, 3), logs=1, unit=F(7, 2)), num(F(7, 2)), 8),
+        "dff1fe8df1fd6bd9",
+    ),
+}
+
+
+@pytest.mark.parametrize("name", GOLDEN)
+def test_the_mpmath_sums_of_later_problems_keep_their_bits(name):
+    """Pure mode and the shipped archive take these sums in mpmath, with the bits of 7b22674."""
+    found, want = GOLDEN[name]
+    with routes.reference(), CTX.workprec(359):
+        bits = repr([CTX.mpf(x)._mpf_ for x in found()])
+    assert hashlib.sha256(bits.encode()).hexdigest()[:16] == want

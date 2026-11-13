@@ -13,7 +13,7 @@ from mpmath.libmp import from_man_exp
 from openconv._core.moments import MAX_PREC, MAX_SYSTEM, System, system
 from openconv.weights import routes
 from openconv.weights.problem import Factor, Number, exact
-from openconv.weights.routes import CTX, LOCK, Mp, num, value
+from openconv.weights.routes import CTX, LOCK, Mp, num, pair, value
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -100,14 +100,6 @@ class Solver:
         if self.scaled.rows == self.scaled.cols:
             return list(y)
         return list(self.scaled.T * y)
-
-
-def pair(z: Mp) -> tuple[int, int]:
-    """A number as (mantissa, exponent), exactly; ArithmeticError where it is not finite."""
-    sign, man, exp, _ = CTX.convert(z)._mpf_
-    if not man and exp:
-        raise ArithmeticError("a moment of the solve is not finite")
-    return -man if sign else man, exp
 
 
 def number(found: tuple[int, int]) -> Mp:

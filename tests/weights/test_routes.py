@@ -883,3 +883,88 @@ def test_the_zeta_sets_give_the_same_bits_from_threads(monkeypatch):
     monkeypatch.setattr(moments, "_ZETAS", {})
     built = {p: compiled_zetas(p) for p in reversed(precs)}
     assert found == [built[p] for p in precs]
+
+
+def refuse(*_):
+    raise AssertionError("C was called past its limits")
+
+
+SHIFTS = {
+    "positive": (lambda: [num(F(1, i + 1)) for i in range(COUNT)], F(7, 3)),
+    "cancelling": (lambda: [(-1) ** i / CTX.factorial(i) for i in range(COUNT)], F(-250)),
+    "large denominator": (lambda: [CTX.sqrt(i + 2) for i in range(COUNT)], F(123456789, 2**20)),
+    "zeros": (lambda: [CTX.zero if i % 3 else num(i + 1) for i in range(COUNT)], F(-5, 7)),
+    "short": (lambda: [num(3), num(-2)], F(9, 4)),
+}
+
+
+@pytest.mark.parametrize("name", SHIFTS)
+@pytest.mark.parametrize("prec", [136, 359])
+def test_the_compiled_shifts_are_as_accurate_as_mpmath(name, prec):
+    values, origin = SHIFTS[name]
+    with CTX.workprec(prec + 64):
+        t = values()
+    with CTX.workprec(prec):
+        got = routes.shifted(t, origin)
+        with routes.reference():
+            want = routes.shifted(t, origin)
+    with CTX.workprec(prec + 64):
+        exact = routes.shifted(t, origin)
+    assert worst(got, exact) <= max(4 * worst(want, exact), 2.0 ** (10 - prec))
+
+
+@pytest.mark.skipif(os.environ.get("OPENCONV_PURE") == "1", reason="the Python reference computes every sum")
+def test_shifts_come_from_c(monkeypatch):
+    calls = []
+
+    def spy(*args):
+        calls.append(args)
+        return compiled(*args)
+
+    compiled = moments.shifted
+    monkeypatch.setattr(moments, "shifted", spy)
+    values, origin = SHIFTS["positive"]
+    routes.shifted(values(), origin)
+    assert len(calls) == 1
+
+
+def test_shifts_take_mpmath_past_the_limits(monkeypatch):
+    values, origin = SHIFTS["positive"]
+    monkeypatch.setattr(moments, "MAX_PREC", 100)
+    monkeypatch.setattr(moments, "shifted", refuse, raising=False)
+    got = routes.shifted(values(), origin)
+    with routes.reference():
+        assert got == routes.shifted(values(), origin)
+
+
+def test_shifts_of_values_that_are_not_finite_take_mpmath():
+    t = [CTX.inf, *[num(1)] * (COUNT - 1)]
+    got = routes.shifted(t, F(-1, 3))
+    with routes.reference():
+        assert got == routes.shifted(t, F(-1, 3))
+    assert all(CTX.isinf(x) for x in got)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [{"prec": 1}, {"prec": moments.MAX_PREC + 1}, {"values": [(1, 0)] * (COUNT + 1)}],
+    ids=["prec 1", "prec past MAX_PREC", "21 values"],
+)
+def test_the_compiled_shifts_reject_inputs_outside_their_rule(change):
+    args = {"values": [(1, 0)] * COUNT, "origin": THIRD, "prec": 136} | change
+    with pytest.raises(ValueError):
+        moments.shifted(**args)
+
+
+def shift_time(pure):
+    values, origin = SHIFTS["cancelling"]
+    with CTX.workprec(359), routes.reference() if pure else contextlib.nullcontext():
+        t = values()
+        start = time.perf_counter()
+        routes.shifted(t, origin)
+    return time.perf_counter() - start
+
+
+@pytest.mark.skipif(os.environ.get("OPENCONV_PURE") == "1", reason="the Python reference computes every sum")
+def test_the_compiled_shifts_are_faster_than_mpmath():
+    assert min(shift_time(pure=False) for _ in range(3)) < min(shift_time(pure=True) for _ in range(3)) / 4
