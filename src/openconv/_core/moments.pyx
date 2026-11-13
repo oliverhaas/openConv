@@ -138,6 +138,7 @@ cdef extern from "flint/arb.h" nogil:
     void arb_addmul(arb_t, const arb_t, const arb_t, slong)
     void arb_submul(arb_t, const arb_t, const arb_t, slong)
     void arb_get_mag(mag_t, const arb_t)
+    void arb_get_mag_lower(mag_t, const arb_t)
     int arb_is_zero(const arb_t)
     int arb_contains_zero(const arb_t)
     void arb_add_error(arb_t, const arb_t)
@@ -203,7 +204,6 @@ cdef enum:
     EXTRA = 4096  # the most extra bits of a zeta value from Arb
     MIN_TERMS = 4  # routes.MIN_TERMS
     HUMP = 10000  # 10^routes.CANCEL: the hump of a cut sum may cancel this much
-    MASS = 30  # bits of the sum of absolute terms of a head series, which only bounds its errors
 
 cdef enum:  # the rules of Nodes
     TANH_SINH = 0
@@ -230,6 +230,7 @@ MAX_NODE_SETS = 16  # node sets kept, one per precision and degree
 MAX_ZETA_SETS = 64  # zeta sets kept, one per exponent, first node, logs and precision
 MAX_SYSTEM = 2048  # rows or nodes of one linear system of weights
 MAX_HEAD_TERMS = 1024  # terms of the Taylor series of one head integral, past which tanh-sinh takes it
+MAX_HEAD_WORK = 4  # products of full-length series times (terms / (prec + 32))^2 in one head; tanh-sinh is faster past it
 ZETAS = VALUES
 
 _LOCK = threading.Lock()
@@ -1409,8 +1410,9 @@ cdef void recurrence(arb_ptr R, arb_ptr d, arb_ptr e, slong K, slong N, slong w,
 def head_series(own, rest, end, sgn, prec):
     """head's int_0^end W x^l, l < 20, from the Taylor series of the factors of rest about 0, as (mantissa, exponent)
     pairs rounded to prec bits (spec 8.37); None where the series does not serve: a factor with a lift, a polynomial
-    or a sign within end, the nearest other point within end, more than MAX_HEAD_TERMS terms, last terms past
-    2^-(prec + 20) of the sum of absolute terms or a radius past 2^-(prec + 4) of it. Two or more powers that are not
+    or a sign within end, the nearest other point within end, more than MAX_HEAD_TERMS terms, more full-length
+    products than MAX_HEAD_WORK (prec + 32)^2 / terms^2, last terms past 2^-(prec + 20) of the value or a radius past
+    2^-(prec + 4) of it. Two or more powers that are not
     polynomials multiply by their recurrence, run twice, at w and w / 2 bits, whose difference sets the radii."""
     own, rest, points, sgn, prec, _ = checked_head(own, rest, [0, end], sgn, prec, 1)
     h = points[1]
@@ -1432,6 +1434,10 @@ def head_series(own, rest, end, sgn, prec):
         return None
     factors = [*polynomial, *singular]
     chain = [bool(f[1]) and not (f[1].denominator == 1 and f[1] > 0) for f in factors]
+    full = (1 if sum(chain) >= 2 else sum(chain)) + sum(f[2] for f in factors)  # the first is a copy into P = 1
+    first = sum(chain) >= 2 or not any(f[1] for f in polynomial)
+    if (full - (first and full > 0)) * terms * terms > MAX_HEAD_WORK * (prec + 32) ** 2:
+        return None
     cdef slong N = terms, M = terms + COUNT - 1, bits_out = prec, k, n
     cdef slong p = prec + GUARD + <slong>math.ceil(math.log2(M))
     cdef slong K = sum(chain) if sum(chain) >= 2 else 0, w = p + 16, w_lo = max(64, (p + 16) // 2), kk = 0
@@ -1452,15 +1458,13 @@ def head_series(own, rest, end, sgn, prec):
     cdef arb_ptr P = _arb_vec_init(N)
     cdef arb_ptr Q = _arb_vec_init(N)
     cdef arb_ptr B = _arb_vec_init(N)
-    cdef arb_ptr absP = _arb_vec_init(N)
     cdef arb_ptr I = _arb_vec_init(M)
-    cdef arb_ptr absI = _arb_vec_init(M)
     cdef arb_ptr c = _arb_vec_init(l + 1)
     cdef arb_ptr out = _arb_vec_init(COUNT)
-    cdef arb_t ta, tb, sc, hh, hp, lam, own_e, beta, inv, z, acc, total, mass
+    cdef arb_t ta, tb, sc, hh, hp, lam, own_e, beta, inv, z, acc, total
     cdef mag_t bound, lim, t1, t2
     arb_init(ta); arb_init(tb); arb_init(sc); arb_init(hh); arb_init(hp); arb_init(lam); arb_init(own_e)
-    arb_init(beta); arb_init(inv); arb_init(z); arb_init(acc); arb_init(total); arb_init(mass)
+    arb_init(beta); arb_init(inv); arb_init(z); arb_init(acc); arb_init(total)
     mag_init(bound); mag_init(lim); mag_init(t1); mag_init(t2)
     try:
         arb_set_si(sc, sgn)
@@ -1565,15 +1569,10 @@ def head_series(own, rest, end, sgn, prec):
                     arb_mul(acc, acc, z, p)
                     arb_add(acc, acc, c + i, p)
                 arb_mul(I + n, acc, inv, p)
-            for k in range(N):
-                arb_abs(absP + k, P + k)
-            for n in range(M):
-                arb_abs(absI + n, I + n)
             arb_mul(sc, sc, hp, p)
             for m in range(COUNT):
                 arb_dot(total, NULL, 0, P, 1, I + m, 1, N, p)
-                arb_dot(mass, NULL, 0, absP, 1, absI + m, 1, N, MASS)
-                arb_get_mag(bound, mass)
+                arb_get_mag_lower(bound, total)
                 mag_mul_2exp_si(lim, bound, -bits_out - 4)
                 if mag_cmp(arb_radref(total), lim) > 0:
                     declined = 1
@@ -1599,10 +1598,10 @@ def head_series(own, rest, end, sgn, prec):
         flint_free(lens); flint_free(lgs); flint_free(joined)
         _arb_vec_clear(dp, K + 1); _arb_vec_clear(ep, max(1, K)); _arb_vec_clear(Lp, max(1, K))
         _arb_vec_clear(cf, max(1, K)); _arb_vec_clear(RH, N if K else 1); _arb_vec_clear(RL, N if K else 1)
-        _arb_vec_clear(P, N); _arb_vec_clear(Q, N); _arb_vec_clear(B, N); _arb_vec_clear(absP, N)
-        _arb_vec_clear(I, M); _arb_vec_clear(absI, M); _arb_vec_clear(c, l + 1); _arb_vec_clear(out, COUNT)
+        _arb_vec_clear(P, N); _arb_vec_clear(Q, N); _arb_vec_clear(B, N)
+        _arb_vec_clear(I, M); _arb_vec_clear(c, l + 1); _arb_vec_clear(out, COUNT)
         arb_clear(ta); arb_clear(tb); arb_clear(sc); arb_clear(hh); arb_clear(hp); arb_clear(lam); arb_clear(own_e)
-        arb_clear(beta); arb_clear(inv); arb_clear(z); arb_clear(acc); arb_clear(total); arb_clear(mass)
+        arb_clear(beta); arb_clear(inv); arb_clear(z); arb_clear(acc); arb_clear(total)
         mag_clear(bound); mag_clear(lim); mag_clear(t1); mag_clear(t2)
 
 

@@ -603,6 +603,15 @@ TAYLOR_DECLINED = {  # (own, rest, end, sgn, prec)
     "polynomial within the head": (Factor(0), [Factor(1, HALF), Factor(-HALF, 3)], F(1), 1, None),
     "growth past the terms": (Factor(-1), [Factor(-100, -3)], F(2), 1, None),
     "precision past the terms": (Factor(HALF), [Factor(0, 2, logs=1)], F(1), 1, 2000),
+    "terms that alternate past the guard": (Factor(0), [Factor(-80, -3)], F(1), 1, None),
+    "two alternating powers": (Factor(0), [Factor(F(-79, 2), -3), Factor(F(-81, 2), F(-31, 10))], F(1), 1, None),
+    "log powers past the products": (
+        Factor(0, logs=3),
+        [Factor(-HALF, F(7, 5), logs=3), Factor(-HALF, F(-7, 5), logs=3)],
+        F(1),
+        1,
+        None,
+    ),
 }
 
 
