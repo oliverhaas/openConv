@@ -1445,6 +1445,56 @@ def node_sums(rest, theta, j0, j1, prec):
         arb_clear(x); arb_clear(w)
 
 
+def weighted_sums(rest, xs, weights, prec):
+    """sum_k w_k W(x_k) x_k^m, m < 20, with W as in node_sums at the nodes xs and the weights w_k given as (mantissa,
+    exponent) pairs, as pairs rounded to prec bits. The gaps x_k - at are exact Fractions rounded once."""
+    if not 2 <= prec <= MAX_PREC:
+        raise ValueError(f"precision {prec} bits outside 2 to {MAX_PREC}")
+    rest = checked_rest(rest)
+    xs = [Fraction(z) for z in xs]
+    if len(xs) != len(weights):
+        raise ValueError(f"{len(xs)} nodes and {len(weights)} weights")
+    if len(xs) > MAX_NODES:
+        raise ValueError(f"{len(xs)} nodes, past MAX_NODES = {MAX_NODES}")
+    cdef Sum S
+    cdef slong p = prec + GUARD, bits = prec
+    cdef int i, l, n = len(rest)
+    cdef bint ok
+    cdef arb_ptr sums = _arb_vec_init(COUNT)
+    cdef arb_t x, w, v
+    S.prec, S.sgn, S.hit = p, 1, 0
+    open_rest(&S, n)
+    arb_init(x); arb_init(w); arb_init(v)
+    try:
+        fill_rest(&S, rest, p)
+        for xk, wk in zip(xs, weights, strict=True):
+            for i, part in enumerate(rest):
+                exact(S.gap + i, xk - part[0], p)
+                arb_get_mid_arb(S.gap + i, S.gap + i)
+            exact(x, xk, p)
+            set_pair(arb_midref(v), wk)
+            with nogil:
+                arb_get_mid_arb(x, x)
+                ok = gap_weight(&S, S.gap, w)
+                if ok:
+                    arb_mul(w, w, v, p)
+                    for l in range(COUNT):
+                        arb_add(sums + l, sums + l, w, p)
+                        arb_mul(w, w, x, p)
+            if not ok:
+                e = rest[S.hit - 1][1]
+                raise ValueError(f"a node at {xk} lies on a point with exponent {e}, where the weight is infinite")
+        out = []
+        for l in range(COUNT):
+            nearest(sums + l, bits)
+            out.append(pair(sums + l))
+        return out
+    finally:
+        clear_rest(&S)
+        _arb_vec_clear(sums, COUNT)
+        arb_clear(x); arb_clear(w); arb_clear(v)
+
+
 def shifted(values, origin, prec):
     """sum_{i <= m} binom(m, i) origin^(m - i) t_i, m < len(values), of the (mantissa, exponent) pairs t_i, as pairs
     rounded to prec bits: routes.shifted at prec + 20 bits, the powers of the origin taken once."""

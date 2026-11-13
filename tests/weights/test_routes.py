@@ -1020,3 +1020,114 @@ def test_the_compiled_beta_rejects_inputs_outside_its_rule(change):
     args = {"a0": -HALF, "a1": THIRD, "length": F(7), "prec": 136} | change
     with pytest.raises(ValueError):
         moments.beta(**args)
+
+
+WEIGHTED = {
+    "powers": ([Factor(-HALF), Factor(HALF, 7)], [F(1, 3) + j for j in range(-2, 4)]),
+    "logs and odd": (
+        [Factor(-HALF, logs=1, unit=THIRD), Factor(F(-3, 10), 9, odd=True)],
+        [F(2, 5) + j for j in range(1, 7)],
+    ),
+    "lifted": ([Factor(-2, F(1, 4), logs=1, lift=F(3, 10))], [THIRD + j for j in range(6)]),
+    "positive exponent hit": ([Factor(HALF, 2), Factor(-HALF, -1)], [F(j) for j in range(6)]),
+    "far nodes": ([Factor(-HALF, F(1, 2)), Factor(-HALF, 10**6 + F(2, 5))], [10**6 + THIRD - j for j in range(6)]),
+}
+
+
+def weights_of(xs):
+    return [(-1) ** k * CTX.sqrt(k + 2) for k in range(len(xs))]
+
+
+@pytest.mark.parametrize("name", WEIGHTED)
+def test_the_compiled_weighted_sums_are_as_accurate_as_mpmath(name):
+    factors, xs = WEIGHTED[name]
+    with CTX.workprec(359):
+        w = weights_of(xs)
+        got = routes.weighted_sums(factors, xs, w)
+        with routes.reference():
+            want = routes.weighted_sums(factors, xs, w)
+            with CTX.workprec(359 + 64):
+                exact = routes.weighted_sums(factors, xs, w)
+    assert worst(got, exact) <= max(4 * worst(want, exact), 2.0 ** (10 - 359))
+
+
+@pytest.mark.skipif(os.environ.get("OPENCONV_PURE") == "1", reason="the Python reference computes every sum")
+def test_weighted_sums_come_from_c(monkeypatch):
+    calls = []
+
+    def spy(*args):
+        calls.append(args)
+        return compiled(*args)
+
+    compiled = moments.weighted_sums
+    monkeypatch.setattr(moments, "weighted_sums", spy)
+    factors, xs = WEIGHTED["powers"]
+    routes.weighted_sums(factors, xs, weights_of(xs))
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize("on", [True, False])
+def test_weighted_sums_refuse_a_node_on_a_singular_point(on, monkeypatch):
+    monkeypatch.setattr(routes, "COMPILED", on)
+    with pytest.raises(ValueError, match="where the weight is infinite"):
+        routes.weighted_sums([Factor(-HALF, F(2, 3))], [F(-1, 3), F(2, 3)], [CTX.one] * 2)
+
+
+@pytest.mark.parametrize(("limit", "value"), [("MAX_NODES", 4), ("MAX_PARTS", 1), ("MAX_PREC", 100)])
+def test_weighted_sums_take_mpmath_past_the_limits(limit, value, monkeypatch):
+    factors, xs = WEIGHTED["powers"]
+    monkeypatch.setattr(moments, limit, value)
+    monkeypatch.setattr(moments, "weighted_sums", refuse, raising=False)
+    got = routes.weighted_sums(factors, xs, weights_of(xs))
+    with routes.reference():
+        assert got == routes.weighted_sums(factors, xs, weights_of(xs))
+
+
+def compiled_weighted(prec=136, **change):
+    args: dict[str, Any] = {
+        "rest": [(F(-4), F(-3, 10), 2, F(1), F(0), False), (F(0), -HALF, 0, F(1), HALF, False)],
+        "xs": [THIRD + j for j in range(-3, 3)],
+        "weights": [(3 * k + 1, -k) for k in range(6)],
+        "prec": prec,
+    }
+    return moments.weighted_sums(**(args | change))
+
+
+def test_the_compiled_weighted_sums_give_the_same_bits_from_threads():
+    precs = [136, 170, 203, 236] * 2
+    alone = {p: compiled_weighted(p) for p in precs}
+    with ThreadPoolExecutor(4) as pool:
+        found = list(pool.map(compiled_weighted, precs))
+    assert found == [alone[p] for p in precs]
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"rest": [(F(-4), HALF, 1, F(0), F(0), False)]},
+        {"rest": [(F(-4), HALF, 0, F(1), F(0), False)] * (moments.MAX_PARTS + 1)},
+        {"xs": [THIRD, F(4, 3)], "weights": [(1, 0)]},
+        {"prec": 1},
+        {"prec": moments.MAX_PREC + 1},
+    ],
+    ids=["unit 0", "too many factors", "a weight short", "prec 1", "prec past MAX_PREC"],
+)
+def test_the_compiled_weighted_sums_reject_inputs_outside_their_rule(change):
+    with pytest.raises(ValueError):
+        compiled_weighted(**change)
+
+
+def test_expansion_takes_the_binomials_of_an_exponent_once(monkeypatch):
+    calls = []
+    binomial = CTX.binomial
+
+    def counted(*args):
+        calls.append(args)
+        return binomial(*args)
+
+    monkeypatch.setattr(CTX, "binomial", counted)
+    routes.binomials.cache_clear()
+    first = routes.expansion(Factor(F(-2, 7)), num(3), 8)
+    routes.expansion(Factor(F(-2, 7), 5), num(5), 8)
+    assert len(calls) == 8
+    assert first == [binomial(num(F(-2, 7)), r) / 3**r for r in range(8)]

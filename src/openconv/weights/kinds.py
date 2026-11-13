@@ -19,10 +19,10 @@ from openconv.weights.routes import (
     head,
     node_sums,
     num,
-    powers,
     shifted,
     side,
     value,
+    weighted_sums,
 )
 from openconv.weights.solve import mixed, quiet, rows, solve, targets
 
@@ -116,12 +116,7 @@ def correction(problem: Problem, idx: int) -> list[Mp]:
         found = earlier_weights(Problem(e.factor.moved(p), theta, e.sides, earlier, outside, lifted=lifted), e.moved(p))
     else:
         found = stored_weights(e.moved(p), CTX.prec)
-    rest = problem.rest(idx)
-    total = [CTX.zero] * COUNT
-    for d, j in zip(found, e.stencil, strict=True):
-        x = num(p + j + theta)
-        powers(total, d * value(rest, x), x)
-    return total
+    return weighted_sums(problem.rest(idx), [p + j + theta for j in e.stencil], found)
 
 
 @functools.lru_cache(maxsize=MAX_STORED)

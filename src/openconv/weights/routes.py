@@ -1,6 +1,7 @@
 """Routes to the regularized moments (spec Sections 4.1 and 9.2) in a private mpmath context of 40 digits."""
 
 import contextlib
+import functools
 import math
 import os
 import threading
@@ -34,6 +35,7 @@ MIN_TERMS = 4
 CANCEL = 4  # digits the hump of an asymptotic series may cancel before Abel-Plana takes the moment
 EM_GAP = 20  # the Euler-Maclaurin route sums about 2 dps / 5 steps past every point, which costs extra_digits of that
 TAIL = [CTX.ldexp(1, k) for k in range(-2, 7)]  # Abel-Plana's tail in octaves of t: all of [0, inf] keeps 32 digits
+MAX_BINOMIALS = 256  # binomial rows kept, one per exponent, count and precision
 COMPILED = os.environ.get("OPENCONV_PURE") != "1"  # Abel-Plana's sums in C (spec 8.25); reference() turns it off
 
 
@@ -121,6 +123,21 @@ def node_sums(factors: Sequence[Factor], theta: Fraction, j0: int, j1: int) -> l
     return total
 
 
+def weighted_sums(factors: Sequence[Factor], xs: Sequence[Fraction], weights: Sequence[Mp]) -> list[Mp]:
+    """sum_k w_k W(x_k) x_k^m, m < COUNT, W the product of the factors; from moments.weighted_sums in C within the
+    limits of node_sums, where the weights are finite (spec 8.36)."""
+    if COMPILED and CTX.prec <= moments.MAX_PREC and len(factors) <= moments.MAX_PARTS and len(xs) <= moments.MAX_NODES:
+        parts = [(f.at, f.alpha, f.logs, f.unit, f.lift, f.odd) for f in factors]
+        with contextlib.suppress(ArithmeticError):
+            found = moments.weighted_sums(parts, xs, [pair(w) for w in weights], CTX.prec)
+            return [CTX.mpf(x) for x in found]
+    total = [CTX.zero] * COUNT
+    for x, w in zip(xs, weights, strict=True):
+        y = num(x)
+        powers(total, w * value(factors, y), y)
+    return total
+
+
 def pair(z: Mp) -> tuple[int, int]:
     """A number as (mantissa, exponent), exactly; ArithmeticError where it is not finite."""
     sign, man, exp, _ = CTX.convert(z)._mpf_
@@ -179,13 +196,21 @@ def size(f: Factor, d: Mp) -> Mp:
     return (d * d + num(f.lift) ** 2) ** (num(f.alpha) / 2)
 
 
+@functools.lru_cache(maxsize=MAX_BINOMIALS)
+def binomials(alpha: Fraction, count: int, prec: int) -> tuple[Mp, ...]:
+    """binom(alpha, r), r < count, at prec bits: expansion takes them once per exponent."""
+    with LOCK, CTX.workprec(prec):
+        al = num(alpha)
+        return tuple(CTX.binomial(al, r) for r in range(count))
+
+
 def expansion(f: Factor, d: Mp, count: int = SERIES_TERMS) -> list[Mp]:
     """The Taylor coefficients in x of |x + d + i lift|^alpha (log(|x + d + i lift| / unit))^logs / |d + i lift|^alpha,
     d > 0 on the axis: binomials there, off it Gegenbauer polynomials C_r^(-alpha/2)(cos phi), phi = arg(d + i lift)."""
     dd, al = d, num(f.alpha)
     rho = CTX.hypot(dd, num(f.lift))
     if not f.lift:
-        c = [CTX.binomial(al, r) for r in range(count)]
+        c = list(binomials(f.alpha, count, CTX.prec))
         log = [CTX.mpf((-1) ** (r + 1)) / r for r in range(1, count)]
     else:
         cos, mu, phi = dd / rho, -al / 2, CTX.atan2(num(f.lift), dd)
