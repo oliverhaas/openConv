@@ -915,6 +915,18 @@ M7e13:
 
 Gate: a cold first plan of the logarithmic kernel with data $x^{1/2}$ at 0 at $n = 500$ takes at most 0.75 of master's, and of the Abel transform with data $|x - 0.5 - h/4|^{-1/2}$ at $n = 2000$ at most 0.9.
 
+Cold first plans from an empty cache folder on a Uniform grid, master (`f8f9ef9`) against M7e13, two interleaved rounds on a quiet machine (load 1.2 to 2.2), all in the core:
+
+| case | $n$ | master | M7e13 | ratio |
+|---|---|---|---|---|
+| `logarithmic()`, data $x^{1/2}$ at 0 | 500 | 5.46 s, 5.46 s | 3.98 s, 3.97 s | 0.73 |
+| `riesz(0.3)`, data $x^{1/2}$ at 0 | 500 | 2.19 s, 2.18 s | 2.20 s, 2.21 s | 1.01 |
+| `exponential(1.0)`, data $x^{1/2}$ at 0 | 500 | 2.10 s, 2.10 s | 2.09 s, 2.10 s | 1.00 |
+| Abel, data $\lvert x - 0.5 - h/4\rvert^{-1/2}$ | 500 | 4.20 s, 4.21 s | 3.76 s, 3.76 s | 0.89 |
+| Abel, data $\lvert x - 0.5 - h/4\rvert^{-1/2}$ | 2000 | 12.64 s, 12.72 s | 10.80 s, 10.82 s | 0.85 |
+
+The gate holds at 0.73 and 0.85. With the products alone the Abel transform at $n = 2000$ took 12.66 s; the recurrence for $K \ge 2$ powers brought it to 10.81 s. The series takes all 998 heads of the first plan, and 415 of the 498 heads of the Abel transform at $n = 500$ and 1665 of 1998 at 2000; in the others a point of the other factors lies nearer to 0 than the length of the head. The `riesz(0.3)` and `exponential(1.0)` plans hold no heads. The matrices of the four plans at $n = 500$ equal master's bit for bit.
+
 ## 9. Stages
 
 - **M7b, the slice.** The core's modules and data, exact numbers, the caches and the shipped core table, the analysis of the sites, the assembly of C, the C FMM and dense backends, the built-ins' C kernels and `execute`, with the gates of Section 8. M7b can take several plans. M7b1 to M7b4 leave goal 1 open at $n = 2000$ and for first plans, and M7b closed with M7b4 (Section 8.1).
