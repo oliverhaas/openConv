@@ -520,6 +520,8 @@ def records_of(group, order):
     if group.families:
         return [mixed.key(group.problem, group.families, group.offsets, order, group.settled, extra=group.extra)]
     s = (group.offsets, len(group.offsets))
+    if group.direct:
+        return [tables.direct_key(group.problem, *s)]
     if not group.rows:
         return [tables.weights_key(group.problem, *s)]
     return [
@@ -1837,6 +1839,44 @@ def test_a_first_plan_whose_weights_the_store_lacks_stays_in_the_core(tmp_path, 
     second = oc.Conv(K.abel(), GRID, order=7)
     assert (planner(first), planner(second)) == ("planner: core", "planner: core")
     same_matrix(second._corrections, first._corrections)  # noqa: SLF001
+
+
+LONE_H = 1 / 100
+LONE = (K.abel(), U(h=LONE_H, n=101))
+LONE_DATA = oc.Form(oc.power(-0.5, at=0.5 + LONE_H / 4))  # 18 families of one site whose rows do not ship
+
+
+def lone_keys(sites):
+    """The direct records of the families of one site, and the rows records they no longer read."""
+    lone = [g for g in sites.groups.values() if g.direct]
+    direct = {tables.direct_key(g.problem, g.offsets, len(g.offsets)) for g in lone}
+    rows = {tables.rows_key(q, g.offsets, len(g.offsets)) for g in lone for q in tables.far_reduced(g.problem)}
+    return direct, rows
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+def test_the_core_takes_a_family_of_one_site_from_its_own_problem():
+    sites = Sites(*LONE, data=LONE_DATA)
+    same_sites(sites)
+    direct, _ = lone_keys(sites)
+    assert len(direct) == 18
+    assert analyse(sites).direct() == direct
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+def test_a_first_plan_with_families_of_one_site_stays_in_the_core(tmp_path, monkeypatch):
+    monkeypatch.setenv("OPENCONV_CACHE_DIR", str(tmp_path))
+    first = oc.Conv(*LONE, data=LONE_DATA)
+    assert planner(first) == "planner: core"
+    python = Sites(*LONE, data=LONE_DATA)
+    direct, rows = lone_keys(python)
+    into = stored.store()
+    assert all(into.origin(key) == "computed" for key in direct)
+    assert not any(into.origin(key) for key in rows)  # no rows solved
+    same_matrix(first._corrections, python.rule().corrections)  # noqa: SLF001
+    sites = core.CoreSites(*LONE, data=LONE_DATA)
+    sites.rule()
+    assert sites.classes() == python.classes()
 
 
 @pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")

@@ -142,6 +142,15 @@ cdef class Store:
         cdef Py_ssize_t i = self.slot(key, length)
         return NULL if i < 0 else self.arena + self.table[i].offset
 
+    cdef bint ships(self, const uint8_t *key, size_t length) noexcept:
+        """Whether the table that ships holds the record under key, as stored.ships."""
+        cdef Py_ssize_t i
+        if length > C_MAX_KEY:
+            return False
+        with self.lock:
+            i = self.slot(key, length)
+            return i >= 0 and self.table[i].origin == 1
+
     cdef int index(self, uint64_t offset, uint8_t origin) noexcept nogil:
         """Enter the record at offset of the arena in the index; -1 when memory runs out."""
         cdef uint64_t h[2]

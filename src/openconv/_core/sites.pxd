@@ -21,6 +21,7 @@ ctypedef struct group_t:
     uint8_t *canon  # encode(problem.canon()) of the group's first site
     size_t canon_length
     bint rows
+    bint direct  # a family of one site whose rows do not ship, from its own problem: lone()
     uint8_t *key  # the rows key of a group with rows, else the weights key
     size_t key_length
     int kind  # 0 universal, 1 outside, 2 boundary, 3 later

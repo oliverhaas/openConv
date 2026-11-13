@@ -13,7 +13,7 @@ from openconv._core.kernel import describe
 from openconv._core.sites import analyse
 from openconv.backends.dense import Dense
 from openconv.trapezoid import Sites
-from openconv.weights import stored
+from openconv.weights import stored, tables
 
 if TYPE_CHECKING:
     from scipy import sparse
@@ -47,18 +47,26 @@ class Primer(Sites):
         self.seen = 0  # the groups solved, the first of self.groups, which only grows
 
     def walk(self, i: int, void: set[int]) -> None:
-        """Walks output i, unless walked, with the void nodes of the core so far, then solves the weights of the groups
-        the walk added, as a group's records follow from its first site. Fallback at an error, so that the Python
-        planner raises its own first error (core design 6.9)."""
+        """Walks output i, unless walked, with the void nodes of the core so far. Fallback at an error, so that the
+        Python planner raises its own first error (core design 6.9)."""
         if i in self.walked:
             return
         self.walked.add(i)
         self.void = void
         try:
             self.output(i)
-            fresh, self.seen = len(self.groups) - self.seen, len(self.groups)
+        except Exception as error:
+            raise Fallback("an error in a walk of the Python planner") from error
+
+    def solve(self, direct: frozenset[bytes]) -> None:
+        """Solves the weights of the groups walked since the last solve, as a group's records follow from its first
+        site: a family of one site whose direct record the core lists takes the weights of its own problem first."""
+        fresh, self.seen = len(self.groups) - self.seen, len(self.groups)
+        try:
             for key in reversed(list(islice(reversed(self.groups), fresh))):
                 group = self.groups[key]
+                if group.rows and tables.direct_key(group.problem, group.offsets, len(group.offsets)) in direct:
+                    group.rows, group.direct = False, True
                 for chunk in group.chunks():
                     self.weights(group, chunk, self.solved)
         except Exception as error:
@@ -75,24 +83,29 @@ class CoreSites(Sites):
         self.arguments: tuple[Kernel, Grid, dict[str, Any]] = (kernel, grid, arguments)
         super().__init__(kernel, grid, **self.arguments[2])
 
-    def prime(self, outputs: list[int], void: np.ndarray) -> None:
-        """Puts the records of the given outputs into the store, by a walk of the Python planner; void holds the void
-        nodes of the core so far. Fallback before a walk once the store keeps no more records."""
+    def prime(self, outputs: list[int], void: np.ndarray, direct: frozenset[bytes] | None = None) -> None:
+        """Walks the given outputs by the Python planner, which puts the spacing records into the store; void holds the
+        void nodes of the core so far. With the direct records of the core, also puts the weights of the groups walked
+        into the store, after each walk. Fallback before a walk once the store keeps no more records."""
         store = stored.store()
-        if not outputs or store is None:
+        if store is None or (not outputs and self.primer is None):
             return
         if self.primer is None:
             kernel, grid, arguments = self.arguments
             self.primer = Primer(kernel, grid, **arguments)
         nodes = set(np.flatnonzero(void).tolist())
+        if direct is not None:
+            self.primer.solve(direct)  # the groups of the walks during the analysis
         for i in outputs:
             if store.full:
                 raise Fallback("a record the store lacks")
             self.primer.walk(i, nodes)
+            if direct is not None:
+                self.primer.solve(direct)
 
     def analyse(self) -> None:
         analysis = analyse(self)
-        self.prime(wanting(analysis), analysis.void())
+        self.prime(wanting(analysis), analysis.void(), analysis.direct())
         self.void = set(np.flatnonzero(analysis.void()).tolist())
         self.limited = limits.rows(self)  # after the errors of the other outputs, as Sites.analyse
         self.assembly = assemble(self, analysis)

@@ -33,6 +33,7 @@ cdef class Store:
     cdef int reserve(self, size_t extra) noexcept nogil
     cdef Py_ssize_t slot(self, const uint8_t *key, size_t length) noexcept nogil
     cdef const uint8_t *find(self, const uint8_t *key, uint32_t length) noexcept nogil
+    cdef bint ships(self, const uint8_t *key, size_t length) noexcept
     cdef int index(self, uint64_t offset, uint8_t origin) noexcept nogil
     cdef int append(self, const uint8_t *record, size_t size, uint8_t origin) noexcept nogil
     cdef keep(self, bytes record)

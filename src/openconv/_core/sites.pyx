@@ -3413,6 +3413,45 @@ cdef void free_plan(plan_t *P) noexcept nogil:
     buf_free(&P.single)
 
 
+cdef int lone(result_t *r, Store store) except -1:
+    """Sites.lone: a family of one site whose rows records do not all ship takes the weights of its own problem, under
+    one direct record (M7e11)."""
+    cdef group_t *g
+    cdef size_t i
+    cdef int j
+    cdef bint shipped
+    cdef buf_t b
+    memset(&b, 0, sizeof(buf_t))
+    try:
+        for i in range(r.ngroups):
+            g = &r.groups[i]
+            if not g.rows or g.count != 1:
+                continue
+            shipped = True
+            for j in range(g.nrecords):
+                if g.record_rows[j] and not store.ships(g.records[j], g.record_length[j]):
+                    shipped = False
+                    break
+            if shipped:
+                continue
+            b.used = 0  # tables.direct_key
+            write_head(&b, b"direct", 6)
+            buf_raw(&b, g.canon, g.canon_length)
+            buf_tuple(&b, g.k)
+            for j in range(g.k):
+                buf_int(&b, g.offsets[j])
+            buf_int(&b, g.k)
+            for j in range(g.nrecords):
+                free(g.records[j])
+                g.records[j] = NULL
+            g.records[0], g.record_length[0] = copied(b.data, b.used), b.used
+            g.record_rows[0], g.record_ratio[0], g.record_sets[0] = 0, 0.0, g.nsets
+            g.nrecords, g.rows, g.direct, g.weight_class = 1, False, True, 2
+    finally:
+        buf_free(&b)
+    return 0
+
+
 cdef int run(plan_t *P) except -1 nogil:
     cdef Py_ssize_t i
     q_clear()
@@ -3506,6 +3545,15 @@ cdef class Analysis:
         if not self.r.nplain:
             return np.zeros((0, 4))
         return np.array(<double[:4 * self.r.nplain]>self.r.plain).reshape(-1, 4)
+
+    def direct(self):
+        """The direct record of each family of one site that takes the weights of its own problem."""
+        cdef size_t g
+        out = []
+        for g in range(self.r.ngroups):
+            if self.r.groups[g].direct:
+                out.append(PyBytes_FromStringAndSize(<char *>self.r.groups[g].records[0], self.r.groups[g].record_length[0]))
+        return frozenset(out)
 
     def void(self):
         """Per node: 1 where the plan zeroes the sample, as Sites.void."""
@@ -3723,6 +3771,7 @@ def analyse(sites):
             P.mix_own[m] = power in sites.own
         with nogil:
             run(&P)
+        lone(&out.r, <Store>store)
     finally:
         free_plan(&P)
         q_arena_close(previous)
