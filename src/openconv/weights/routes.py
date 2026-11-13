@@ -395,7 +395,9 @@ def head(own: Factor, rest: Sequence[Factor], end: Mp, sgn: int) -> list[Mp]:
 
     One factor off the axis alone takes its closed form where its point lies over [0, end]; else tanh-sinh, graded
     towards the points off the axis, and x = v^q or the finite part at alpha = -1 near 0 as in abel_plana. The
-    tanh-sinh sums come from moments.head in C unless COMPILED is off or a limit of it is passed (spec 8.26).
+    tanh-sinh sums come from moments.head in C unless COMPILED is off or a limit of it is passed (spec 8.26); in C,
+    moments.head_series takes the head first where no factor is lifted and the Taylor series of the rest reaches end
+    (spec 8.37).
     """
     if own.trivial and len(rest) == 1 and rest[0].lift and not rest[0].logs and 0 <= num(rest[0].at) <= end:
         return [sgn * x for x in lifted_integral(rest[0], end)]
@@ -412,6 +414,11 @@ def head(own: Factor, rest: Sequence[Factor], end: Mp, sgn: int) -> list[Mp]:
     ):
         mine = None if own.trivial else (own.alpha, own.logs, own.unit)
         parts = [(f.at, f.alpha, f.logs, f.unit, f.lift, f.odd) for f in rest]
+        if not any(f.lift for f in rest):
+            with contextlib.suppress(ArithmeticError):
+                series = moments.head_series(mine, parts, fraction(end), sgn, CTX.prec)
+                if series is not None:
+                    return [CTX.mpf(x) for x in series]
         degrees = TANH_SINH.guess_degree(CTX.prec) + 2
         found = moments.head(mine, parts, [fraction(x) for x in points], sgn, CTX.prec, degrees)
         return [CTX.mpf(x) for x in found]

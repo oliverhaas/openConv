@@ -449,7 +449,27 @@ def test_head_comes_from_c(monkeypatch):
     assert worst(got, want) < 2.0 ** (10 - CTX.prec)
 
 
-def test_the_compiled_head_stops_at_the_degree_of_mpmath():
+@pytest.mark.skipif(os.environ.get("OPENCONV_PURE") == "1", reason="the Python reference takes tanh-sinh")
+def test_head_takes_its_series_in_c(monkeypatch):
+    calls = {"series": 0, "tanh-sinh": 0}
+    series, tanh_sinh = moments.head_series, moments.head
+
+    def spy(name, f):
+        def call(*args):
+            calls[name] += 1
+            return f(*args)
+
+        return call
+
+    monkeypatch.setattr(moments, "head_series", spy("series", series))
+    monkeypatch.setattr(moments, "head", spy("tanh-sinh", tanh_sinh))
+    got = head(*HEAD["one real factor ahead"])
+    assert calls == {"series": 1, "tanh-sinh": 0}
+    assert got == taylor_head(*HEAD["one real factor ahead"])
+
+
+def test_the_compiled_head_stops_at_the_degree_of_mpmath(monkeypatch):
+    monkeypatch.setattr(moments, "head_series", lambda *_: None)
     with CTX.workprec(249):
         got = head(Factor(0), [Factor(HALF, 167)], F(9, 4), 1)
         with routes.reference():
