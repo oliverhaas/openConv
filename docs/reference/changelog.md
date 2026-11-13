@@ -178,6 +178,12 @@
   at n = 500 instead of 27 to 33 s, and 19 to 24 s at 2000 instead of 117 to 122 s. Such outputs now take the
   weights of their own problem with one solve. Results agree with the weights of rows to 1e-13. Built-in kernels whose rows
   ship keep them. No action is needed.
+- First plans with a data point spent part of their time in the moments of later problems: shifts to an origin, Beta
+  integrals and the corrections of earlier sites, in mpmath at about 359 bits. With an empty cache folder at n = 500,
+  timed before and after this change in interleaved runs on a quiet machine, `logarithmic()` on data with x^(1/2) at 0
+  went from 7.2 to 5.5 s, `riesz(0.3)` from 3.5 to 2.2 s and `exponential(1.0)` from 2.8 to 2.1 s; the Abel transform on
+  data with |x - 0.5 - h/4|^(-1/2) went from 14.2 to 12.7 s at n = 2000. The core now takes these sums in C on Arb. The
+  matrices of these plans are the same bit for bit. No action is needed.
 
 ### Kernels
 

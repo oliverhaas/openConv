@@ -887,6 +887,18 @@ The three sums run in C where `COMPILED` is on and within the limits of `moments
 
 Gate: a cold first plan of the logarithmic kernel with data $x^{1/2}$ at 0 at $n = 500$ takes at most 0.65 of master's, and of the Abel transform with data $|x - 0.5 - h/4|^{-1/2}$ at $n = 2000$ at most 0.85.
 
+Cold first plans from an empty cache folder on a Uniform grid, master (`7b22674`) against M7e12, two interleaved rounds on a quiet machine (load 1.5 to 4.3), all in the core:
+
+| case | $n$ | master | M7e12 | ratio |
+|---|---|---|---|---|
+| `logarithmic()`, data $x^{1/2}$ at 0 | 500 | 7.16 s, 7.14 s | 5.48 s, 5.49 s | 0.77 |
+| `riesz(0.3)`, data $x^{1/2}$ at 0 | 500 | 3.53 s, 3.53 s | 2.20 s, 2.19 s | 0.62 |
+| `exponential(1.0)`, data $x^{1/2}$ at 0 | 500 | 2.80 s, 2.79 s | 2.10 s, 2.09 s | 0.75 |
+| Abel, data $\lvert x - 0.5 - h/4\rvert^{-1/2}$ | 500 | 4.57 s, 4.57 s | 4.22 s, 4.22 s | 0.92 |
+| Abel, data $\lvert x - 0.5 - h/4\rvert^{-1/2}$ | 2000 | 14.15 s, 14.15 s | 12.73 s, 12.76 s | 0.90 |
+
+The gate misses at 0.77 and 0.90. The matrices of the four plans at $n = 500$ equal master's bit for bit.
+
 ## 9. Stages
 
 - **M7b, the slice.** The core's modules and data, exact numbers, the caches and the shipped core table, the analysis of the sites, the assembly of C, the C FMM and dense backends, the built-ins' C kernels and `execute`, with the gates of Section 8. M7b can take several plans. M7b1 to M7b4 leave goal 1 open at $n = 2000$ and for first plans, and M7b closed with M7b4 (Section 8.1).
