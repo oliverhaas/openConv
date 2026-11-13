@@ -855,6 +855,17 @@ M7e11:
 
 Gate: a cold first plan of the Abel transform on data with $|x - 0.5 - h/4|^{-1/2}$ on a Uniform grid takes at most a third of master's at $n = 500$ and $2000$.
 
+Cold first plans from an empty cache folder on a Uniform grid, master (`16fd8b6`) against M7e11, two interleaved rounds on a busy machine (load about 25), all in the core:
+
+| case | $n$ | master | M7e11 |
+|---|---|---|---|
+| Abel, data $\lvert x - 0.5 - h/4\rvert^{-1/2}$ | 500 | 27.0 s, 33.1 s | 6.4 s, 6.0 s |
+| Abel, data $\lvert x - 0.5 - h/4\rvert^{-1/2}$ | 2000 | 122.0 s, 116.9 s | 18.5 s, 23.6 s |
+| `logarithmic()`, data $x^{1/2}$ at 0 | 500 | 9.3 s, 10.9 s | 9.3 s, 9.3 s |
+| `riesz(0.3)`, data $x^{1/2}$ at 0 | 500 | 4.6 s, 4.5 s | 4.6 s, 4.5 s |
+
+The gate holds: 4.2 to 5.5 times less at 500, 5.0 to 6.6 times less at 2000. Data at 0 is on the lattice and has no family of one site.
+
 ## 9. Stages
 
 - **M7b, the slice.** The core's modules and data, exact numbers, the caches and the shipped core table, the analysis of the sites, the assembly of C, the C FMM and dense backends, the built-ins' C kernels and `execute`, with the gates of Section 8. M7b can take several plans. M7b1 to M7b4 leave goal 1 open at $n = 2000$ and for first plans, and M7b closed with M7b4 (Section 8.1).

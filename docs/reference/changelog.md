@@ -172,6 +172,11 @@
   2000). The Python planner now solves the weights only for the outputs that need them, and the core reads them from
   the cache. Plans with a data form or extra families need new weights at every output and take as long as before.
   No action is needed.
+- First plans with a data point off the lattice of the outputs solved 34 or 35 problems of rows at each output near
+  it. With an empty cache folder, the Abel transform on data with |x - 0.5 - h/4|^(-1/2) now takes about 6 s at
+  n = 500 instead of 27 to 33 s, and 19 to 24 s at 2000 instead of 117 to 122 s. Such outputs now take the weights
+  of their own problem with one solve. Results agree with the weights of rows to 1e-13. Built-in kernels whose rows
+  ship keep them. No action is needed.
 
 ### Kernels
 
