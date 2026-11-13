@@ -549,6 +549,14 @@ TAYLOR = {  # (own, rest, end, sgn), each within the reach of the series
         1,
     ),
     "finite part with a log": (Factor(-1, logs=1), [Factor(-HALF, -3)], F(1), -1),
+    "three roots near twice the head": (
+        Factor(-HALF),
+        [Factor(-HALF, 2), Factor(-HALF, F(-11, 5)), Factor(-HALF, F(21, 10))],
+        F(1),
+        1,
+    ),
+    "two powers with logs": (Factor(0, logs=1), [Factor(-HALF, 3, logs=1), Factor(F(-3, 2), F(-5, 2))], F(1), -1),
+    "a root next to a steeper pole": (Factor(HALF), [Factor(HALF, F(9, 4)), Factor(F(-5, 2), F(-5, 2))], F(1), 1),
     "own logs over a unit": (
         Factor(F(-1, 3), logs=2, unit=THIRD),
         [Factor(F(-3, 10), -4, logs=2), Factor(F(2, 3), 3, odd=True)],

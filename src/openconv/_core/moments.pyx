@@ -133,6 +133,8 @@ cdef extern from "flint/arb.h" nogil:
     void arb_const_pi(arb_t, slong)
     void arb_fmpz_div_fmpz(arb_t, const fmpz_t, const fmpz_t, slong)
     void arb_get_mid_arb(arb_t, const arb_t)
+    void arb_set_round(arb_t, const arb_t, slong)
+    void arb_add_error_mag(arb_t, const mag_t)
     void arb_addmul(arb_t, const arb_t, const arb_t, slong)
     void arb_submul(arb_t, const arb_t, const arb_t, slong)
     void arb_get_mag(mag_t, const arb_t)
@@ -1388,11 +1390,28 @@ cdef void times(arb_ptr *P, arb_ptr *Q, arb_ptr B, slong length, slong n, bint *
     Q[0] = swap
 
 
+cdef void recurrence(arb_ptr R, arb_ptr d, arb_ptr e, slong K, slong N, slong w, arb_ptr cf) noexcept nogil:
+    """R = the first N coefficients of the product of K powers (1 - a t)^alpha from D P' = E P, D = sum d_i t^i with
+    d_0 = 1 and E = sum e_i t^i, m P_m = sum_(i <= K) (e_(i-1) - (m - i) d_i) P_(m-i), in midpoint arithmetic at w bits:
+    Arb's radii would grow through the recurrence like its absolute values (spec 8.37)."""
+    cdef slong m, i, k
+    arb_one(R)
+    for m in range(1, N):
+        k = min(K, m)
+        for i in range(1, k + 1):
+            arb_mul_si(cf + i - 1, d + i, m - i, w)
+            arb_sub(cf + i - 1, e + i - 1, cf + i - 1, w)
+        arb_dot(R + m, NULL, 0, cf, 1, R + m - 1, -1, k, w)
+        arb_div_ui(R + m, R + m, m, w)
+        mag_zero(arb_radref(R + m))
+
+
 def head_series(own, rest, end, sgn, prec):
     """head's int_0^end W x^l, l < 20, from the Taylor series of the factors of rest about 0, as (mantissa, exponent)
     pairs rounded to prec bits (spec 8.37); None where the series does not serve: a factor with a lift, a polynomial
     or a sign within end, the nearest other point within end, more than MAX_HEAD_TERMS terms, last terms past
-    2^-(prec + 20) of the sum of absolute terms or a radius past 2^-(prec + 4) of it."""
+    2^-(prec + 20) of the sum of absolute terms or a radius past 2^-(prec + 4) of it. Two or more powers that are not
+    polynomials multiply by their recurrence, run twice, at w and w / 2 bits, whose difference sets the radii."""
     own, rest, points, sgn, prec, _ = checked_head(own, rest, [0, end], sgn, prec, 1)
     h = points[1]
     alpha, logs, unit = own if own is not None else (Fraction(0), 0, Fraction(1))
@@ -1412,8 +1431,10 @@ def head_series(own, rest, end, sgn, prec):
     if terms > MAX_HEAD_TERMS:
         return None
     factors = [*polynomial, *singular]
+    chain = [bool(f[1]) and not (f[1].denominator == 1 and f[1] > 0) for f in factors]
     cdef slong N = terms, M = terms + COUNT - 1, bits_out = prec, k, n
     cdef slong p = prec + GUARD + <slong>math.ceil(math.log2(M))
+    cdef slong K = sum(chain) if sum(chain) >= 2 else 0, w = p + 16, w_lo = max(64, (p + 16) // 2), kk = 0
     cdef int nf = len(factors), j, i, m, l = logs, declined = 0
     cdef bint one = True, finite = alpha == -1, cut = bool(singular)
     cdef arb_ptr av = _arb_vec_init(max(1, nf))
@@ -1421,6 +1442,13 @@ def head_series(own, rest, end, sgn, prec):
     cdef arb_ptr lv = _arb_vec_init(max(1, nf))
     cdef slong *lens = <slong *>flint_malloc(max(1, nf) * sizeof(slong))
     cdef int *lgs = <int *>flint_malloc(max(1, nf) * sizeof(int))
+    cdef int *joined = <int *>flint_malloc(max(1, nf) * sizeof(int))
+    cdef arb_ptr dp = _arb_vec_init(K + 1)
+    cdef arb_ptr ep = _arb_vec_init(max(1, K))
+    cdef arb_ptr Lp = _arb_vec_init(max(1, K))
+    cdef arb_ptr cf = _arb_vec_init(max(1, K))
+    cdef arb_ptr RH = _arb_vec_init(N if K else 1)
+    cdef arb_ptr RL = _arb_vec_init(N if K else 1)
     cdef arb_ptr P = _arb_vec_init(N)
     cdef arb_ptr Q = _arb_vec_init(N)
     cdef arb_ptr B = _arb_vec_init(N)
@@ -1437,10 +1465,11 @@ def head_series(own, rest, end, sgn, prec):
     try:
         arb_set_si(sc, sgn)
         for j, (at, e, lg, u, _, odd) in enumerate(factors):
-            exact(av + j, h / at, p)
-            exact(ev + j, e, p)
-            lens[j] = min(N, int(e) + 1) if j < len(polynomial) else N
+            exact(av + j, h / at, w)
+            exact(ev + j, e, w)
+            lens[j] = min(N, int(e) + 1) if e.denominator == 1 and e >= 0 else N
             lgs[j] = lg
+            joined[j] = K > 0 and chain[j]
             if lg:
                 exact(ta, abs(at) / u, p)
                 arb_log(lv + j, ta, p)
@@ -1462,8 +1491,44 @@ def head_series(own, rest, end, sgn, prec):
             exact(ta, h / unit, p)
             arb_log(lam, ta, p)
         with nogil:
+            if K:  # D = prod (1 - a_j t), E = D sum -e_j a_j / (1 - a_j t) = sum_k t^k sum_(i <= k) d_i L_(k-i)
+                arb_one(dp)
+                for j in range(nf):
+                    if joined[j]:
+                        kk += 1
+                        for i in range(kk, 0, -1):
+                            arb_submul(dp + i, av + j, dp + i - 1, w)
+                        arb_set(ta, av + j)
+                        for n in range(K):  # L_n = -sum_j e_j a_j^(n + 1)
+                            arb_mul(tb, ev + j, ta, w)
+                            arb_sub(Lp + n, Lp + n, tb, w)
+                            arb_mul(ta, ta, av + j, w)
+                for k in range(K):
+                    for i in range(k + 1):
+                        arb_addmul(ep + k, dp + i, Lp + k - i, w)
+                for i in range(K + 1):
+                    arb_get_mid_arb(dp + i, dp + i)
+                for i in range(K):
+                    arb_get_mid_arb(ep + i, ep + i)
+                recurrence(RH, dp, ep, K, N, w, cf)
+                for i in range(K + 1):
+                    arb_set_round(dp + i, dp + i, w_lo)
+                    arb_get_mid_arb(dp + i, dp + i)
+                for i in range(K):
+                    arb_set_round(ep + i, ep + i, w_lo)
+                    arb_get_mid_arb(ep + i, ep + i)
+                recurrence(RL, dp, ep, K, N, w_lo, cf)
+                for n in range(N):  # the error of RH is about 2^(w_lo - w) that of RL, which their difference shows
+                    arb_sub(ta, RH + n, RL + n, w)
+                    arb_get_mag(t1, ta)
+                    arb_get_mag(t2, RH + n)
+                    mag_mul_2exp_si(t2, t2, -w_lo)
+                    mag_add(t1, t1, t2)
+                    mag_mul_2exp_si(t1, t1, w_lo - w + 8)
+                    arb_add_error_mag(RH + n, t1)
+                times(&P, &Q, RH, N, N, &one, p)
             for j in range(nf):  # the coefficients of the rest in t = x / end
-                if not arb_is_zero(ev + j):  # (1 - a t)^e
+                if not arb_is_zero(ev + j) and not joined[j]:  # (1 - a t)^e
                     arb_one(B)
                     for n in range(1, lens[j]):
                         arb_sub_ui(ta, ev + j, n - 1, p)
@@ -1531,7 +1596,9 @@ def head_series(own, rest, end, sgn, prec):
         return [pair(out + m) for m in range(COUNT)]
     finally:
         _arb_vec_clear(av, max(1, nf)); _arb_vec_clear(ev, max(1, nf)); _arb_vec_clear(lv, max(1, nf))
-        flint_free(lens); flint_free(lgs)
+        flint_free(lens); flint_free(lgs); flint_free(joined)
+        _arb_vec_clear(dp, K + 1); _arb_vec_clear(ep, max(1, K)); _arb_vec_clear(Lp, max(1, K))
+        _arb_vec_clear(cf, max(1, K)); _arb_vec_clear(RH, N if K else 1); _arb_vec_clear(RL, N if K else 1)
         _arb_vec_clear(P, N); _arb_vec_clear(Q, N); _arb_vec_clear(B, N); _arb_vec_clear(absP, N)
         _arb_vec_clear(I, M); _arb_vec_clear(absI, M); _arb_vec_clear(c, l + 1); _arb_vec_clear(out, COUNT)
         arb_clear(ta); arb_clear(tb); arb_clear(sc); arb_clear(hh); arb_clear(hp); arb_clear(lam); arb_clear(own_e)
