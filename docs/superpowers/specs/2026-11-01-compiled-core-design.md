@@ -866,6 +866,27 @@ Cold first plans from an empty cache folder on a Uniform grid, master (`16fd8b6`
 
 The gate holds: 4.2 to 5.5 times less at 500, 5.0 to 6.6 times less at 2000. Data at 0 is on the lattice and has no family of one site.
 
+### 8.36 The sums of later problems at M7e12 (2026-11-13)
+
+A later problem (spec 9.1) runs at `extra_digits` of its largest gap, about 359 bits at a gap of 250 steps, and takes three sums in mpmath. Measured at 359 bits on `7b22674`:
+
+- `routes.shifted` moves 20 moments to an origin: 210 terms, each with its own power of the origin, 0.77 ms per call. `side` calls it for each side of a site, and `kinds.integral` for each end of a segment.
+- The plain path of `kinds.integral` takes 20 values of `CTX.beta`, 0.38 ms, then the same sum as `shifted`.
+- `kinds.correction` takes the weights of an earlier site times `routes.value` of the other factors at its stencil nodes, 0.38 ms for 6 nodes.
+
+`routes.expansion` also takes `CTX.binomial` afresh for each far factor of `tables.taylor` and of the series, 0.23 ms for 8 terms. On the logarithmic kernel with data $x^{1/2}$ at 0, at $n = 500$, these sums take about 4.5 of 9.3 s of a cold first plan, and about 4.9 of 19 s on the Abel transform with data $|x - 0.5 - h/4|^{-1/2}$ at $n = 2000$.
+
+M7e12:
+
+- `moments.shifted(values, origin, prec)` takes the 20 (mantissa, exponent) pairs and the origin as a Fraction, sums at prec + 20 bits with the powers of the origin taken once, and rounds each moment to nearest at prec.
+- `moments.beta(a0, a1, length, prec)` gives $t_i = L^{a_0 + a_1 + 1 + i} B(a_0 + 1 + i, a_1 + 1)$, $i < 20$: $B_0$ from Arb's gamma and reciprocal gamma, then $B_i = B_{i-1} (a_0 + i) / (a_0 + a_1 + 1 + i)$. The plain path of `kinds.integral` is then `shifted` of $\pm t_i$ about $b_0$.
+- `moments.weighted_sums(rest, xs, weights, prec)` gives $\sum_k w_k W(x_k) x_k^m$ for the factors of `node_sums` at exact nodes $x_k$, with the same error where a node lies on a singular point. `kinds.correction` takes it.
+- `routes.expansion` keeps the values of `CTX.binomial` per exponent and precision.
+
+The three sums run in C where `COMPILED` is on and within the limits of `moments`, else, or where C gives `ArithmeticError`, in mpmath as before, so pure mode and the shipped archive do not change.
+
+Gate: a cold first plan of the logarithmic kernel with data $x^{1/2}$ at 0 at $n = 500$ takes at most 0.65 of master's, and of the Abel transform with data $|x - 0.5 - h/4|^{-1/2}$ at $n = 2000$ at most 0.85.
+
 ## 9. Stages
 
 - **M7b, the slice.** The core's modules and data, exact numbers, the caches and the shipped core table, the analysis of the sites, the assembly of C, the C FMM and dense backends, the built-ins' C kernels and `execute`, with the gates of Section 8. M7b can take several plans. M7b1 to M7b4 leave goal 1 open at $n = 2000$ and for first plans, and M7b closed with M7b4 (Section 8.1).
