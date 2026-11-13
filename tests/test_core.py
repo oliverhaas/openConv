@@ -1871,6 +1871,7 @@ def test_a_first_plan_with_families_of_one_site_stays_in_the_core(tmp_path, monk
     python = Sites(*LONE, data=LONE_DATA)
     direct, rows = lone_keys(python)
     into = stored.store()
+    assert into is not None
     assert all(into.origin(key) == "computed" for key in direct)
     assert not any(into.origin(key) for key in rows)  # no rows solved
     same_matrix(first._corrections, python.rule().corrections)  # noqa: SLF001
