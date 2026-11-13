@@ -10,6 +10,7 @@ MAX_LOGS: int
 MAX_NODE_SETS: int
 MAX_NODES: int
 MAX_POINTS: int
+MAX_HEAD_TERMS: int
 MAX_ZETA_SETS: int
 MAX_SYSTEM: int
 ZETAS: int
@@ -34,6 +35,13 @@ def head(
     prec: int,
     degrees: int,
 ) -> list[tuple[int, int]]: ...
+def head_series(
+    own: tuple[Fraction | int, int, Fraction | int] | None,
+    rest: Sequence[tuple[Fraction | int, Fraction | int, int, Fraction | int, Fraction | int, bool]],
+    end: Fraction | int,
+    sgn: int,
+    prec: int,
+) -> list[tuple[int, int]] | None: ...
 def node_sums(
     rest: Sequence[tuple[Fraction | int, Fraction | int, int, Fraction | int, Fraction | int, bool]],
     theta: Fraction | int,

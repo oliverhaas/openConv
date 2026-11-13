@@ -518,6 +518,86 @@ def test_the_compiled_head_rejects_inputs_outside_its_rule(change):
         compiled_head(**change)
 
 
+A = F(4389250418081793, 35184372088832)  # an Abel site at 124.75 in binary, as a mapped grid gives it
+TAYLOR = {  # (own, rest, end, sgn), each within the reach of the series
+    "data end, log ahead": (Factor(HALF), [Factor(0, 2, logs=1)], F(1), 1),
+    "log end, power ahead": (Factor(0, logs=1), [Factor(HALF, 2)], F(1), 1),
+    "two points at one distance": (
+        Factor(-HALF),
+        [Factor(-HALF, 2), Factor(-HALF, -2), Factor(1, F(-5, 2))],
+        F(1),
+        1,
+    ),
+    "finite part with a log": (Factor(-1, logs=1), [Factor(-HALF, -3)], F(1), -1),
+    "own logs over a unit": (
+        Factor(F(-1, 3), logs=2, unit=THIRD),
+        [Factor(F(-3, 10), -4, logs=2), Factor(F(2, 3), 3, odd=True)],
+        F(3, 2),
+        -1,
+    ),
+    "steep pole ahead": (Factor(0), [Factor(F(-7, 2), F(5, 2))], F(1), 1),
+    "polynomials only": (Factor(HALF), [Factor(2, 3), Factor(1, -2, odd=True)], F(1), 1),
+    "large denominators": (Factor(-HALF), [Factor(-HALF, A), Factor(-HALF, -3 * A), Factor(1, -2 * A)], A / 2, 1),
+}
+
+
+def taylor_head(own, rest, end, sgn, prec=None):
+    mine = None if own.trivial else (own.alpha, own.logs, own.unit)
+    parts = [(f.at, f.alpha, f.logs, f.unit, f.lift, f.odd) for f in rest]
+    found = moments.head_series(mine, parts, end, sgn, prec or CTX.prec)
+    return None if found is None else [CTX.mpf(x) for x in found]
+
+
+@pytest.mark.parametrize("name", TAYLOR)
+def test_the_series_head_is_exact_to_its_precision(name):
+    got = taylor_head(*TAYLOR[name])
+    with routes.reference(), CTX.workprec(CTX.prec + 64):
+        exact = head(*TAYLOR[name])
+    assert got is not None
+    assert worst(got, exact) <= 2.0 ** (2 - CTX.prec)
+
+
+def test_the_series_head_is_as_accurate_as_mpmath_where_moments_cancel():
+    case = (Factor(0, logs=1, unit=HALF), [Factor(-HALF, 3)], F(1), 1)  # the own log changes sign at 1/2
+    got = taylor_head(*case)
+    with routes.reference():
+        want = head(*case)
+        with CTX.workprec(CTX.prec + 64):
+            exact = head(*case)
+    assert got is not None
+    assert worst(got, exact) <= max(4 * worst(want, exact), 2.0 ** (10 - CTX.prec))
+
+
+TAYLOR_DECLINED = {  # (own, rest, end, sgn, prec)
+    "lifted factor": (Factor(0), [Factor(-2, F(5, 2), lift=F(3, 10))], F(1), 1, None),
+    "point within the head": (Factor(0), [Factor(-HALF, HALF)], F(1), 1, None),
+    "point at the head's length": (Factor(0), [Factor(-HALF, 1)], F(1), 1, None),
+    "polynomial within the head": (Factor(0), [Factor(1, HALF), Factor(-HALF, 3)], F(1), 1, None),
+    "growth past the terms": (Factor(-1), [Factor(-100, -3)], F(2), 1, None),
+    "precision past the terms": (Factor(HALF), [Factor(0, 2, logs=1)], F(1), 1, 2000),
+}
+
+
+@pytest.mark.parametrize("name", TAYLOR_DECLINED)
+def test_the_series_head_declines_where_its_series_does_not_reach(name):
+    assert taylor_head(*TAYLOR_DECLINED[name]) is None
+
+
+@pytest.mark.parametrize(
+    ("change", "match"),
+    [
+        ({"prec": 1}, "precision"),
+        ({"sgn": 0}, "sgn"),
+        ({"own": (-2, 0, 1)}, "alpha >= -1"),
+        ({"end": 0}, "rise from 0"),
+    ],
+)
+def test_the_series_head_checks_its_inputs(change, match):
+    args = {"own": None, "rest": [(F(2), HALF, 0, F(1), F(0), False)], "end": F(1), "sgn": 1, "prec": 136}
+    with pytest.raises(ValueError, match=match):
+        moments.head_series(**(args | change))
+
+
 NODES = {
     "powers": ([Factor(-HALF), Factor(HALF, 7)], HALF, 1, 7),
     "logs with units": ([Factor(-HALF, logs=1, unit=THIRD), Factor(F(-3, 10), 9, logs=2)], F(1, 4), 1, 9),

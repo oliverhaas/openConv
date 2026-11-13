@@ -47,6 +47,9 @@ cdef extern from "flint/mag.h" nogil:
     mag_ptr _mag_vec_init(slong)
     void _mag_vec_clear(mag_ptr, slong)
     void mag_add(mag_t, const mag_t, const mag_t)
+    void mag_mul(mag_t, const mag_t, const mag_t)
+    void mag_mul_2exp_si(mag_t, const mag_t, slong)
+    int mag_cmp(const mag_t, const mag_t)
     void mag_zero(mag_t)
     void mag_init(mag_t)
     void mag_clear(mag_t)
@@ -110,6 +113,7 @@ cdef extern from "flint/arb.h" nogil:
     void arb_neg(arb_t, const arb_t)
     void arb_add(arb_t, const arb_t, const arb_t, slong)
     void arb_sub(arb_t, const arb_t, const arb_t, slong)
+    void arb_add_ui(arb_t, const arb_t, ulong, slong)
     void arb_sub_ui(arb_t, const arb_t, ulong, slong)
     void arb_mul(arb_t, const arb_t, const arb_t, slong)
     void arb_mul_si(arb_t, const arb_t, slong, slong)
@@ -147,6 +151,7 @@ cdef extern from "flint/arb.h" nogil:
 cdef extern from "flint/arb_poly.h" nogil:
     void _arb_poly_zeta_series(arb_ptr, arb_ptr, slong, const arb_t, int, slong, slong)
     void _arb_poly_gamma_series(arb_ptr, arb_ptr, slong, slong, slong)
+    void _arb_poly_mullow(arb_ptr, arb_ptr, slong, arb_ptr, slong, slong, slong)
 
 cdef extern from "flint/acb.h" nogil:
     ctypedef struct acb_struct:
@@ -196,6 +201,7 @@ cdef enum:
     EXTRA = 4096  # the most extra bits of a zeta value from Arb
     MIN_TERMS = 4  # routes.MIN_TERMS
     HUMP = 10000  # 10^routes.CANCEL: the hump of a cut sum may cancel this much
+    MASS = 30  # bits of the sum of absolute terms of a head series, which only bounds its errors
 
 cdef enum:  # the rules of Nodes
     TANH_SINH = 0
@@ -221,6 +227,7 @@ MAX_ROOT_POWERS = 64  # the largest sum of their numerators, past which the prod
 MAX_NODE_SETS = 16  # node sets kept, one per precision and degree
 MAX_ZETA_SETS = 64  # zeta sets kept, one per exponent, first node, logs and precision
 MAX_SYSTEM = 2048  # rows or nodes of one linear system of weights
+MAX_HEAD_TERMS = 1024  # terms of the Taylor series of one head integral, past which tanh-sinh takes it
 ZETAS = VALUES
 
 _LOCK = threading.Lock()
@@ -1366,6 +1373,170 @@ def head(own, rest, points, sgn, prec, degrees):
         clear_rest(&S)
         arb_clear(&S.alpha); arb_clear(&S.origin); arb_clear(&S.q); arb_clear(&S.qa); arb_clear(&S.ownlog)
         arb_clear(&S.g0); arb_clear(part); arb_clear(tmp)
+
+
+cdef void times(arb_ptr *P, arb_ptr *Q, arb_ptr B, slong length, slong n, bint *one, slong p) noexcept nogil:
+    """*P = *P B to n terms, B of length terms, by Arb's product into *Q and a swap; a copy where *P is still 1."""
+    cdef arb_ptr swap
+    if one[0]:
+        _arb_vec_set(P[0], B, length)
+        one[0] = False
+        return
+    _arb_poly_mullow(Q[0], P[0], n, B, length, n, p)
+    swap = P[0]
+    P[0] = Q[0]
+    Q[0] = swap
+
+
+def head_series(own, rest, end, sgn, prec):
+    """head's int_0^end W x^l, l < 20, from the Taylor series of the factors of rest about 0, as (mantissa, exponent)
+    pairs rounded to prec bits (spec 8.37); None where the series does not serve: a factor with a lift, a polynomial
+    or a sign within end, the nearest other point within end, more than MAX_HEAD_TERMS terms, last terms past
+    2^-(prec + 20) of the sum of absolute terms or a radius past 2^-(prec + 4) of it."""
+    own, rest, points, sgn, prec, _ = checked_head(own, rest, [0, end], sgn, prec, 1)
+    h = points[1]
+    alpha, logs, unit = own if own is not None else (Fraction(0), 0, Fraction(1))
+    polynomial = [f for f in rest if f[1].denominator == 1 and f[1] >= 0 and not f[2] and (f[1] or f[5])]
+    singular = [f for f in rest if f[1].denominator != 1 or f[1] < 0 or f[2]]
+    if any(f[4] for f in rest) or any(abs(f[0]) <= h for f in polynomial):
+        return None
+    degree = sum(int(f[1]) for f in polynomial)
+    terms = degree + 1
+    if singular:
+        ratio = min(abs(f[0]) for f in singular) / h
+        bits = math.log2(ratio.numerator) - math.log2(ratio.denominator) if ratio > 1 else 0.0
+        if bits * MAX_HEAD_TERMS <= prec + 32:
+            return None
+        growth = float(sum(max(0, -f[1] - 1) + f[2] for f in singular))
+        terms += math.ceil((prec + 32 + growth * math.log2(max(2.0, (prec + 32) / bits))) / bits) + 15
+    if terms > MAX_HEAD_TERMS:
+        return None
+    factors = [*polynomial, *singular]
+    cdef slong N = terms, M = terms + COUNT - 1, bits_out = prec, k, n
+    cdef slong p = prec + GUARD + <slong>math.ceil(math.log2(M))
+    cdef int nf = len(factors), j, i, m, l = logs, declined = 0
+    cdef bint one = True, finite = alpha == -1, cut = bool(singular)
+    cdef arb_ptr av = _arb_vec_init(max(1, nf))
+    cdef arb_ptr ev = _arb_vec_init(max(1, nf))
+    cdef arb_ptr lv = _arb_vec_init(max(1, nf))
+    cdef slong *lens = <slong *>flint_malloc(max(1, nf) * sizeof(slong))
+    cdef int *lgs = <int *>flint_malloc(max(1, nf) * sizeof(int))
+    cdef arb_ptr P = _arb_vec_init(N)
+    cdef arb_ptr Q = _arb_vec_init(N)
+    cdef arb_ptr B = _arb_vec_init(N)
+    cdef arb_ptr absP = _arb_vec_init(N)
+    cdef arb_ptr I = _arb_vec_init(M)
+    cdef arb_ptr absI = _arb_vec_init(M)
+    cdef arb_ptr c = _arb_vec_init(l + 1)
+    cdef arb_ptr out = _arb_vec_init(COUNT)
+    cdef arb_t ta, tb, sc, hh, hp, lam, own_e, beta, inv, z, acc, total, mass
+    cdef mag_t bound, lim, t1, t2
+    arb_init(ta); arb_init(tb); arb_init(sc); arb_init(hh); arb_init(hp); arb_init(lam); arb_init(own_e)
+    arb_init(beta); arb_init(inv); arb_init(z); arb_init(acc); arb_init(total); arb_init(mass)
+    mag_init(bound); mag_init(lim); mag_init(t1); mag_init(t2)
+    try:
+        arb_set_si(sc, sgn)
+        for j, (at, e, lg, u, _, odd) in enumerate(factors):
+            exact(av + j, h / at, p)
+            exact(ev + j, e, p)
+            lens[j] = min(N, int(e) + 1) if j < len(polynomial) else N
+            lgs[j] = lg
+            if lg:
+                exact(ta, abs(at) / u, p)
+                arb_log(lv + j, ta, p)
+            if e:
+                exact(ta, abs(at), p)
+                exact(tb, e, p)
+                arb_pow(ta, ta, tb, p)
+                arb_mul(sc, sc, ta, p)
+            if odd and at > 0:
+                arb_neg(sc, sc)
+        exact(hh, h, p)
+        exact(own_e, alpha, p)
+        if finite:
+            arb_one(hp)
+        else:
+            exact(tb, alpha + 1, p)
+            arb_pow(hp, hh, tb, p)
+        if l or finite:
+            exact(ta, h / unit, p)
+            arb_log(lam, ta, p)
+        with nogil:
+            for j in range(nf):  # the coefficients of the rest in t = x / end
+                if not arb_is_zero(ev + j):  # (1 - a t)^e
+                    arb_one(B)
+                    for n in range(1, lens[j]):
+                        arb_sub_ui(ta, ev + j, n - 1, p)
+                        arb_mul(B + n, B + n - 1, ta, p)
+                        arb_mul(B + n, B + n, av + j, p)
+                        arb_div_ui(B + n, B + n, n, p)
+                        arb_neg(B + n, B + n)
+                    times(&P, &Q, B, lens[j], N, &one, p)
+                if lgs[j]:  # log(|at| / unit) + log(1 - a t)
+                    arb_set(B, lv + j)
+                    arb_set(tb, av + j)
+                    for n in range(1, N):
+                        arb_div_ui(B + n, tb, n, p)
+                        arb_neg(B + n, B + n)
+                        arb_mul(tb, tb, av + j, p)
+                    for i in range(lgs[j]):
+                        times(&P, &Q, B, N, N, &one, p)
+            if one:
+                arb_one(P)
+            arb_fac_ui(c + l, l, p)  # c_i = l! / (l - i)! lam^(l - i)
+            for i in range(l - 1, -1, -1):
+                arb_mul(c + i, c + i + 1, lam, p)
+                arb_div_ui(c + i, c + i, l - i, p)
+            for n in range(M):  # I_n = int_0^1 t^(alpha + n) (lam + log t)^l, its finite part at alpha + n = -1
+                if finite and n == 0:
+                    arb_pow_ui(I, lam, l + 1, p)
+                    arb_div_ui(I, I, l + 1, p)
+                    continue
+                arb_add_ui(beta, own_e, n + 1, p)
+                arb_inv(inv, beta, p)
+                arb_neg(z, inv)
+                arb_set(acc, c + l)
+                for i in range(l - 1, -1, -1):
+                    arb_mul(acc, acc, z, p)
+                    arb_add(acc, acc, c + i, p)
+                arb_mul(I + n, acc, inv, p)
+            for k in range(N):
+                arb_abs(absP + k, P + k)
+            for n in range(M):
+                arb_abs(absI + n, I + n)
+            arb_mul(sc, sc, hp, p)
+            for m in range(COUNT):
+                arb_dot(total, NULL, 0, P, 1, I + m, 1, N, p)
+                arb_dot(mass, NULL, 0, absP, 1, absI + m, 1, N, MASS)
+                arb_get_mag(bound, mass)
+                mag_mul_2exp_si(lim, bound, -bits_out - 4)
+                if mag_cmp(arb_radref(total), lim) > 0:
+                    declined = 1
+                    break
+                if cut:
+                    mag_mul_2exp_si(lim, bound, -bits_out - 20)
+                    for k in range(N - 4, N):
+                        arb_get_mag(t1, P + k)
+                        arb_get_mag(t2, I + k + m)
+                        mag_mul(t1, t1, t2)
+                        if mag_cmp(t1, lim) > 0:
+                            declined = 1
+                    if declined:
+                        break
+                arb_mul(out + m, total, sc, p)
+                nearest(out + m, bits_out)
+                arb_mul(sc, sc, hh, p)
+        if declined:
+            return None
+        return [pair(out + m) for m in range(COUNT)]
+    finally:
+        _arb_vec_clear(av, max(1, nf)); _arb_vec_clear(ev, max(1, nf)); _arb_vec_clear(lv, max(1, nf))
+        flint_free(lens); flint_free(lgs)
+        _arb_vec_clear(P, N); _arb_vec_clear(Q, N); _arb_vec_clear(B, N); _arb_vec_clear(absP, N)
+        _arb_vec_clear(I, M); _arb_vec_clear(absI, M); _arb_vec_clear(c, l + 1); _arb_vec_clear(out, COUNT)
+        arb_clear(ta); arb_clear(tb); arb_clear(sc); arb_clear(hh); arb_clear(hp); arb_clear(lam); arb_clear(own_e)
+        arb_clear(beta); arb_clear(inv); arb_clear(z); arb_clear(acc); arb_clear(total); arb_clear(mass)
+        mag_clear(bound); mag_clear(lim); mag_clear(t1); mag_clear(t2)
 
 
 cdef tuple checked_nodes(rest, theta, j0, j1, prec):
