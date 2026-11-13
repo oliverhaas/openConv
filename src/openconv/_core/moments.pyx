@@ -136,6 +136,8 @@ cdef extern from "flint/arb.h" nogil:
     int arb_contains_zero(const arb_t)
     void arb_add_error(arb_t, const arb_t)
     void arb_gamma(arb_t, const arb_t, slong)
+    void arb_rgamma(arb_t, const arb_t, slong)
+    void arb_pow(arb_t, const arb_t, const arb_t, slong)
     void arb_fac_ui(arb_t, ulong, slong)
     void arb_sin_cos_pi(arb_t, arb_t, const arb_t, slong)
     void arb_hurwitz_zeta(arb_t, const arb_t, const arb_t, slong)
@@ -1480,6 +1482,51 @@ def shifted(values, origin, prec):
     finally:
         _arb_vec_clear(t, max(1, n)); _arb_vec_clear(o, max(1, n)); _arb_vec_clear(out, max(1, n))
         arb_clear(y)
+
+
+def beta(a0, a1, length, prec):
+    """L^(a0 + a1 + 1 + i) B(a0 + 1 + i, a1 + 1), i < 20, of a segment of length L, as pairs rounded to prec bits:
+    B(a0 + 1, a1 + 1) from gamma functions, then B(x + 1, y) = B(x, y) x / (x + y). ArithmeticError where a value is
+    not finite, as at a pole of a gamma function or past one of the recurrence."""
+    a0, a1, length = Fraction(a0), Fraction(a1), Fraction(length)
+    if not 2 <= prec <= MAX_PREC:
+        raise ValueError(f"precision {prec} bits outside 2 to {MAX_PREC}")
+    if length <= 0:
+        raise ValueError(f"a segment of length {length}, where it must be above 0")
+    cdef slong p = prec + GUARD, bits = prec
+    cdef int i
+    cdef arb_ptr out = _arb_vec_init(COUNT)
+    cdef arb_t A0, S, B, L, P, g
+    arb_init(A0); arb_init(S); arb_init(B); arb_init(L); arb_init(P); arb_init(g)
+    try:
+        exact(A0, a0 + 1, p)
+        exact(S, a0 + a1 + 2, p)
+        exact(L, length, p)
+        exact(P, a0 + a1 + 1, p)
+        exact(g, a1 + 1, p)
+        with nogil:
+            arb_gamma(g, g, p)
+            arb_gamma(B, A0, p)
+            arb_mul(B, B, g, p)
+            arb_rgamma(g, S, p)
+            arb_mul(B, B, g, p)
+            arb_pow(P, L, P, p)
+            for i in range(COUNT):
+                arb_mul(out + i, P, B, p)
+                arb_mul(P, P, L, p)
+                arb_mul(B, B, A0, p)
+                arb_div(B, B, S, p)
+                arb_one(g)
+                arb_add(A0, A0, g, p)
+                arb_add(S, S, g, p)
+        found = []
+        for i in range(COUNT):
+            nearest(out + i, bits)
+            found.append(pair(out + i))
+        return found
+    finally:
+        _arb_vec_clear(out, COUNT)
+        arb_clear(A0); arb_clear(S); arb_clear(B); arb_clear(L); arb_clear(P); arb_clear(g)
 
 
 cdef class ZetaSet:

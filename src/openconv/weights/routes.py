@@ -141,6 +141,15 @@ def shifted(t: Sequence[Mp], origin: Fraction) -> list[Mp]:
     return [CTX.fsum(math.comb(m, i) * o ** (m - i) * t[i] for i in range(m + 1)) for m in range(len(t))]
 
 
+def beta_moments(a0: Fraction, a1: Fraction, length: Fraction) -> list[Mp] | None:
+    """L^(a0 + a1 + 1 + i) B(a0 + 1 + i, a1 + 1), i < COUNT, of a segment of length L from moments.beta in C; None in
+    pure mode, past its limits or where it finds a value that is not finite (spec 8.36)."""
+    if COMPILED and CTX.prec <= moments.MAX_PREC:
+        with contextlib.suppress(ArithmeticError):
+            return [CTX.mpf(x) for x in moments.beta(a0, a1, length, CTX.prec)]
+    return None
+
+
 def cut_sum(terms: Callable[[int], Mp], length: int = SERIES_TERMS) -> Mp | None:
     """Sum of an asymptotic series past the hump of its first terms, stopped where the envelope of term pairs falls
     below eps of the sum; None where the envelope grows again before, or the hump cancels more than CANCEL digits."""

@@ -12,7 +12,7 @@ from typing import Any
 import pytest
 
 from openconv._core import moments
-from openconv.weights import Earlier, Factor, Problem, compute, routes
+from openconv.weights import Earlier, Factor, Problem, compute, kinds, routes
 from openconv.weights.routes import COUNT, CTX, abel_plana, far_product, first_node, hurwitz, num
 
 HALF, THIRD = Fraction(1, 2), Fraction(1, 3)
@@ -968,3 +968,55 @@ def shift_time(pure):
 @pytest.mark.skipif(os.environ.get("OPENCONV_PURE") == "1", reason="the Python reference computes every sum")
 def test_the_compiled_shifts_are_faster_than_mpmath():
     assert min(shift_time(pure=False) for _ in range(3)) < min(shift_time(pure=True) for _ in range(3)) / 4
+
+
+INTEGRALS = {
+    "constant": ([], F(-3), F(5, 2)),
+    "abel ends": ([Factor(-HALF, F(0)), Factor(-HALF, F(7))], F(0), F(7)),
+    "odd end": ([Factor(-THIRD, F(-2)), Factor(-HALF, F(3), odd=True)], F(-2), F(3)),
+    "far": ([Factor(F(3, 2), F(1, 4)), Factor(F(-2, 3), F(250))], F(1, 4), F(250)),
+}
+
+
+@pytest.mark.parametrize("name", INTEGRALS)
+def test_the_compiled_beta_integrals_are_as_accurate_as_mpmath(name):
+    with CTX.workprec(359):
+        got = kinds.integral(*INTEGRALS[name])
+        with routes.reference():
+            want = kinds.integral(*INTEGRALS[name])
+            with CTX.workprec(359 + 64):
+                exact = kinds.integral(*INTEGRALS[name])
+    assert worst(got, exact) <= max(4 * worst(want, exact), 2.0 ** (10 - 359))
+
+
+@pytest.mark.skipif(os.environ.get("OPENCONV_PURE") == "1", reason="the Python reference computes every sum")
+def test_beta_moments_come_from_c(monkeypatch):
+    calls = []
+
+    def spy(*args):
+        calls.append(args)
+        return compiled(*args)
+
+    compiled = moments.beta
+    monkeypatch.setattr(moments, "beta", spy)
+    kinds.integral(*INTEGRALS["abel ends"])
+    assert len(calls) == 1
+
+
+def test_beta_moments_at_a_pole_take_mpmath():
+    """a0 + a1 + 2 = 0: B(1/2, -1/2) is 0 and the next value divides by 0."""
+    case = ([Factor(-HALF, F(0)), Factor(F(-3, 2), F(1))], F(0), F(1))
+    got = kinds.integral(*case)
+    with routes.reference():
+        assert got == kinds.integral(*case)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [{"length": F(0)}, {"length": F(-1)}, {"prec": 1}, {"prec": moments.MAX_PREC + 1}],
+    ids=["length 0", "length -1", "prec 1", "prec past MAX_PREC"],
+)
+def test_the_compiled_beta_rejects_inputs_outside_its_rule(change):
+    args = {"a0": -HALF, "a1": THIRD, "length": F(7), "prec": 136} | change
+    with pytest.raises(ValueError):
+        moments.beta(**args)

@@ -13,6 +13,7 @@ from openconv.weights.routes import (
     DPS,
     LOCK,
     Mp,
+    beta_moments,
     extra_digits,
     first_node,
     head,
@@ -87,6 +88,9 @@ def integral(factors: list[Factor], b0: Fraction, b1: Fraction) -> list[Mp]:
     ends = [next((f for f in factors if f.point == (b, 0)), Factor(0, b)) for b in (b0, b1)]
     plain = all(f.point in ((b0, 0), (b1, 0)) for f in factors)
     if plain and not any(f.logs or f.alpha == -1 for f in ends):
+        t = beta_moments(ends[0].alpha, ends[1].alpha, b1 - b0)
+        if t is not None:
+            return shifted([-x if ends[1].odd else x for x in t], b0)
         a0, a1 = num(ends[0].alpha), num(ends[1].alpha)
         ln, o = num(b1 - b0), num(b0)
         c = (-1 if ends[1].odd else 1) * ln ** (a0 + a1 + 1)
