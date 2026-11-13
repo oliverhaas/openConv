@@ -17,7 +17,7 @@ from openconv.backends.dense import Dense
 from openconv.forms import Form
 from openconv.kernels import Kernel, Term, builtin, log, power
 from openconv.trapezoid import EPS, KINK_REACH, MAX_FAMILIES, Sites, end_reach
-from openconv.weights import cache, prefetch, tables
+from openconv.weights import cache, prefetch, shipped, tables
 
 K = 6
 GRID = grids.Uniform(h=0.05, n=21)
@@ -1371,6 +1371,43 @@ def test_the_sites_of_a_family_with_rows_take_their_weights_at_once(monkeypatch)
     monkeypatch.setattr(tables, "interpolated", fail)
     planned(builtin.abel(), grids.Log(r0=0.01, h=1 / 16, n=100))
     assert calls == [100 - 32]
+
+
+LONE = grids.Uniform(h=1 / 100, n=101)  # each output 32 steps or more from the data point has a family of its own
+
+
+@pytest.mark.parametrize(("logs", "count"), [(0, 18), (1, 19)])  # without logs, one family's rows ship
+def test_a_family_of_one_site_takes_the_weights_of_its_own_problem(monkeypatch, logs, count):
+    """A family of one site whose rows do not ship solves its own problem, one solve in place of 35 rows, to the
+    same C (spec 9.3)."""
+    data = Form(power(-0.5, at=0.5 + LONE.h / 4, logs=logs))
+    sites = Sites(builtin.abel(), LONE, data=data)
+    lone = [g for g in sites.groups.values() if g.direct]
+    assert len(lone) == count
+    assert all(len(g) == 1 and not g.rows for g in lone)
+    keys = set(sites.records())
+    assert all(tables.direct_key(g.problem, g.offsets, len(g.offsets)) in keys for g in lone)
+    direct = sites.rule().corrections.toarray()
+    monkeypatch.setattr(tables, "ships", lambda *_: True)
+    with_rows = Sites(builtin.abel(), LONE, data=data)
+    assert sites.classes()["per site"] - with_rows.classes()["per site"] == count
+    rows = with_rows.rule().corrections.toarray()
+    assert np.any(direct != rows)
+    np.testing.assert_allclose(direct, rows, rtol=1e-13, atol=1e-13 * np.abs(rows).max())
+
+
+def test_a_family_of_one_site_loads_the_moments_of_its_own_problem():
+    sites = Sites(builtin.abel(), LONE, data=Form(power(-0.5, at=0.5 + LONE.h / 4, logs=1)))
+    needed = {q.key for q in sites.needed()}
+    lone = [g for g in sites.groups.values() if g.direct]
+    assert all(q.key in needed for g in lone for q in map(g.problem.reduced, tables.powers(g.problem)))
+    assert not any(r.key in needed for g in lone for r in tables.row_problems(g.problem))
+
+
+def test_a_family_of_one_site_whose_rows_ship_keeps_them():
+    sites = Sites(builtin.abel(), shipped.GRIDS["uniform"](shipped.N, shipped.STEP), order=shipped.ORDER)
+    assert any(g.rows and len(g) == 1 for g in sites.groups.values())
+    assert not any(g.direct for g in sites.groups.values())
 
 
 def test_sites_in_chunks_of_any_size_give_the_same_rule(monkeypatch):

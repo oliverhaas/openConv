@@ -11,7 +11,7 @@ import pytest
 import openconv as oc
 from openconv._core.store import Store
 from openconv.trapezoid import Sites
-from openconv.weights import Factor, Problem, cache, compute, moments, prefetch, shipped, solved, stored
+from openconv.weights import Factor, Problem, cache, compute, moments, prefetch, shipped, solved, stored, tables
 
 ABEL = Problem(Factor(Fraction(-1, 2)), Fraction(1, 2), (1,))  # the point of Abel's kernel at y
 
@@ -155,3 +155,16 @@ def test_the_shipped_weights_are_those_solved_afresh():
         assert found is not None
         assert found[0] == ints
         assert found[1].tobytes() == np.asarray(doubles, float).tobytes()
+
+
+def test_the_table_lists_the_rows_of_a_family_of_one_site():
+    """A family of one site takes the weights of its own problem, but the table ships its rows, which serve every
+    grid (spec 9.3)."""
+    h = 1 / 100
+    sites = Sites(oc.kernels.abel(), oc.grids.Uniform(h=h, n=101), data=oc.Form(oc.power(-0.5, at=0.5 + h / 4)))
+    found = solved.records(sites)
+    lone = [g for g in sites.groups.values() if g.direct]
+    assert lone
+    for g in lone:
+        assert all(tables.rows_key(q, g.offsets, len(g.offsets)) in found for q in tables.far_reduced(g.problem))
+        assert tables.direct_key(g.problem, g.offsets, len(g.offsets)) not in found

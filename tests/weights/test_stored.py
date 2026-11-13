@@ -138,6 +138,16 @@ def test_a_file_written_again_under_the_same_inode_keeps_the_records_of_others(t
     assert all(store.get(record(i)[0]) is not None for i in [*range(10, 20), 30])
 
 
+def test_what_ships_is_read_in_pure_mode_too(monkeypatch):
+    sites = Sites(oc.kernels.abel(), shipped.GRIDS["uniform"](shipped.N, shipped.STEP), order=shipped.ORDER)
+    g = next(g for g in sites.groups.values() if g.rows)
+    key = tables.rows_key(tables.far_reduced(g.problem)[0], g.offsets, len(g.offsets))
+    monkeypatch.setattr(stored, "PURE", True)
+    assert stored.store() is None
+    assert stored.ships(key)
+    assert not stored.ships(b"no such key")
+
+
 def test_shipped_records_win_over_the_file_and_over_put(tmp_path):
     key, ints, doubles = record(1)
     write(tmp_path / "solved.bin", [(key, ints, doubles)])

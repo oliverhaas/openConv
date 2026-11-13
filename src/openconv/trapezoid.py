@@ -176,8 +176,8 @@ def weight_class(group: Group) -> str:
     problem = group.problem
     if group.families:  # the absorbers of extra families of the data
         return "mixed"
-    if group.rows:
-        return "table in n"
+    if group.rows or group.direct:  # a direct group: a family of one site, from its own problem
+        return "per site" if group.direct else "table in n"
     if tables.folds(problem):
         return "folded"
     factors = (*problem.product, *problem.lifted)
@@ -204,6 +204,7 @@ class Group:
 
     def __init__(self, site: Site, *, rows: bool) -> None:
         self.term, self.offsets, self.problem, self.rows = site.term, site.offsets, site.problem, rows
+        self.direct = False  # a family of one site that takes the weights of its own problem: Sites.lone()
         self.families, self.settled, self.extra = site.families, site.settled, site.extra
         self.p = sum(float(q.factor.alpha) for q in site.held)
         self.held = tuple((float(q.factor.alpha), bool(q.factor.lift)) for q in site.held if q.factor.alpha)
@@ -304,7 +305,15 @@ class Sites:
     def analyse(self) -> None:
         """The sites of every output and their groups, the left-out nodes and the limit rows (spec 10, steps 1 to 7)."""
         self.left = [self.output(i) for i in range(self.grid.n - self.first)]
+        self.lone()
         self.limited = limits.rows(self)  # after the errors of the other outputs
+
+    def lone(self) -> None:
+        """A family of one site whose rows do not ship takes the weights of its own problem: one solve in place of 35
+        rows (spec 9.3)."""
+        for g in self.groups.values():
+            if g.rows and len(g) == 1 and not tables.ships(g.problem, g.offsets, len(g.offsets)):
+                g.rows, g.direct = False, True
 
     def locate(self, power: Power) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
         """The point in r and in t at every output, where it is far (at infinite t, or off the axis at order 0 or beyond
@@ -1222,7 +1231,12 @@ class Sites:
 
     def needed(self) -> list[Problem]:
         """The problems whose moments rule() loads, for prefetch (spec 9.5): absorbers take those of their rows."""
-        out = {q.key: q for g in self.groups.values() if not g.families for q in tables.needed(g.problem)}
+        out = {
+            q.key: q
+            for g in self.groups.values()
+            if not g.families
+            for q in tables.needed(g.problem, rows=not g.direct)
+        }
         for g in (g for g in self.groups.values() if g.families):
             out |= {q.key: q for q in mixed.needed(g.problem, g.families, g.offsets, self.order, g.settled)}
         return list(out.values())
@@ -1254,7 +1268,10 @@ class Sites:
             for g in rows.values()
             for q in map(g.problem.reduced, tables.powers(g.problem))
         }
-        keys |= {tables.weights_key(g.problem, g.offsets, len(g.offsets)): None for g in single.values()}
+        keys |= {
+            (tables.direct_key if g.direct else tables.weights_key)(g.problem, g.offsets, len(g.offsets)): None
+            for g in single.values()
+        }
         return [*keys, *absorbers]
 
     def smooth(self, group: Group, chunk: Chunk) -> np.ndarray:
@@ -1601,7 +1618,7 @@ class Sites:
                         " families or more nodes",
                     ) from error
             else:
-                solved[key] = (*tables.scaled(group.problem, group.offsets), 0.0)
+                solved[key] = (*tables.scaled(group.problem, group.offsets, direct=group.direct), 0.0)
         sets, twos, amplification = solved[key]
         if group.families:  # each chunk, also one whose weights an earlier chunk solved
             self.guard(group, chunk, amplification)

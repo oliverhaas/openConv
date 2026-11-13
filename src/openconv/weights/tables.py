@@ -138,7 +138,9 @@ def row_weights(problem: Problem, stencil: tuple[int, ...], k: int) -> list[list
     key = (row(problem, Fraction(1, REFERENCE * spacing(problem))).key, stencil, k)
     if key not in _ROWS:
         _ROWS[key] = [[CTX.zero] * len(stencil)] * first_row(problem) + [
-            solve([z / scale(p) for z in moments(p)], stencil, problem.theta, k) for p in row_problems(problem)
+            solve([z / size for z in moments(p)], stencil, problem.theta, k)
+            for p in row_problems(problem)
+            for size in [scale(p)]
         ]
     return _ROWS[key]
 
@@ -197,9 +199,25 @@ def rows_key(problem: Problem, stencil: tuple[int, ...], k: int) -> bytes:
     return encode(("rows", RULE, FORMAT, problem.kind, factor, str(problem.theta), problem.sides, far, stencil, k))
 
 
-def solved_weights(problem: Problem, stencil: tuple[int, ...], k: int) -> tuple[tuple[int], np.ndarray]:
+def direct_key(problem: Problem, stencil: tuple[int, ...], k: int) -> bytes:
+    """The key of the weight record of a family of one site, solved from its own problem in place of its rows."""
+    return encode(("direct", RULE, FORMAT, problem.canon(), stencil, k))
+
+
+def ships(problem: Problem, stencil: tuple[int, ...], k: int) -> bool:
+    """Whether the package ships every rows record of a problem with rows."""
+    return all(stored.ships(rows_key(q, stencil, k)) for q in far_reduced(problem))
+
+
+def solved_weights(
+    problem: Problem,
+    stencil: tuple[int, ...],
+    k: int,
+    *,
+    rows: bool = True,
+) -> tuple[tuple[int], np.ndarray]:
     """The weight record: twos, then the sets of rounded() one after another in the order of powers()."""
-    sets, twos = rounded(problem, by_powers(problem, stencil, k))
+    sets, twos = rounded(problem, by_powers(problem, stencil, k, rows=rows))
     return (twos,), np.concatenate([sets[p] for p in powers(problem)])
 
 
@@ -351,12 +369,12 @@ def by_rows(problem: Problem, reduced: Problem) -> bool:
     return has_rows(problem) and bool(far_points(reduced))
 
 
-def needed(problem: Problem) -> list[Problem]:
+def needed(problem: Problem, *, rows: bool = True) -> list[Problem]:
     """The problems whose moments weights() loads: the rows from 32 c steps on, else one per tuple of log powers that
-    does not fold."""
+    does not fold. Without rows, a problem with rows takes its own moments."""
     out = []
     for q in map(problem.reduced, powers(problem)):
-        if by_rows(problem, q):
+        if rows and by_rows(problem, q):
             out += row_problems(q)
         elif not folds(q):
             out.append(q)
@@ -380,16 +398,24 @@ def to_unit_one(problem: Problem, sets: dict[tuple[int, ...], list[Mp]]) -> dict
     return out
 
 
-def by_powers(problem: Problem, stencil: tuple[int, ...], k: int) -> dict[tuple[int, ...], list[Mp]]:
-    """The weights of the reduced problems, keyed by their log powers, with logs in unit 1: rows from 32 c steps on."""
+def by_powers(
+    problem: Problem,
+    stencil: tuple[int, ...],
+    k: int,
+    *,
+    rows: bool = True,
+) -> dict[tuple[int, ...], list[Mp]]:
+    """The weights of the reduced problems, keyed by their log powers, with logs in unit 1: rows from 32 c steps on,
+    unless rows is False."""
+    rows = rows and has_rows(problem)
     out = {}
     for p in powers(problem):
         q = problem.reduced(p)
-        if by_rows(problem, q):
+        if rows and far_points(q):
             out[p] = interpolated(q, stencil, k)
         else:
             out[p] = fold(q, stencil, k) if folds(q) else solve(moments(q), stencil, problem.theta, k)
-    return to_unit_one(problem, out) if has_rows(problem) else out
+    return to_unit_one(problem, out) if rows else out
 
 
 def rounded(problem: Problem, sets: dict[tuple[int, ...], list[Mp]]) -> tuple[dict[tuple[int, ...], np.ndarray], int]:
@@ -409,12 +435,15 @@ def scaled(
     problem: Problem,
     stencil: Sequence[int],
     k: int | None = None,
+    *,
+    direct: bool = False,
 ) -> tuple[dict[tuple[int, ...], np.ndarray], int]:
     """weights() as sets and a power of 2 apart: the weights are set 2^twos. They come from the store of solved
-    weights."""
+    weights. A direct problem with rows takes the weights of its own problem in place of its rows."""
     stencil = tuple(operator.index(j) for j in stencil)
     k = len(stencil) if k is None else k
-    (twos,), doubles = stored.solved(weights_key(problem, stencil, k), partial(solved_weights, problem, stencil, k))
+    key = (direct_key if direct else weights_key)(problem, stencil, k)
+    (twos,), doubles = stored.solved(key, partial(solved_weights, problem, stencil, k, rows=not direct))
     return dict(zip(powers(problem), doubles.reshape(-1, len(stencil)), strict=True)), twos
 
 

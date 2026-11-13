@@ -15,6 +15,7 @@ if TYPE_CHECKING:
 PURE = os.environ.get("OPENCONV_PURE") == "1"  # the Python reference: every weight solved afresh, nothing stored
 SOLVED = "solved.bin"
 _STORES: dict[Path, Store] = {}  # by cache folder
+_SHIPPED: dict[Path | None, Store] = {}  # the shipped table alone, for pure mode
 
 
 def shipped() -> Path | None:
@@ -30,6 +31,17 @@ def store() -> Store | None:
     if folder not in _STORES:
         _STORES[folder] = Store(shipped(), folder)
     return _STORES[folder]
+
+
+def ships(key: bytes) -> bool:
+    """Whether the table of solved weights in the package holds the record under key, in pure mode too."""
+    into = store()
+    if into is None:
+        path = shipped()
+        if path not in _SHIPPED:
+            _SHIPPED[path] = Store(path, None)
+        into = _SHIPPED[path]
+    return into.origin(key) == "shipped"
 
 
 def solved(
