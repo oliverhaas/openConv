@@ -71,10 +71,11 @@ class Interpolant:
         r: np.ndarray,
         t: np.ndarray | None = None,
         *,
-        logs: bool = False,
+        logs: bool | np.ndarray = False,
     ) -> np.ndarray:
         """The interpolant of the samples at r; with logs, a stencil whose samples share one sign and are not 0
-        interpolates log |v|, so that a tail that falls by orders keeps its relative digits (spec 6.2)."""
+        interpolates log |v|, so that a tail that falls by orders keeps its relative digits (spec 6.2). Logs as n - 1
+        booleans take log |v| only on the intervals between nodes where they are True."""
         r = np.asarray(r, float)
         shape = r.shape
         r = r.ravel()
@@ -87,11 +88,15 @@ class Interpolant:
         local = np.flatnonzero(where == STENCIL)
         for k in range(0, local.size, CHUNK):
             idx = local[k : k + CHUNK]
-            start, w = self._stencil(self._t(r[idx], None if tt is None else tt[idx]))
+            ti = self._t(r[idx], None if tt is None else tt[idx])
+            start, w = self._stencil(ti)
             v = samples[start[:, None] + np.arange(self.degree + 1)]
             plain = (w * v).sum(axis=1)
-            if logs and not np.iscomplexobj(samples):
+            if np.any(logs) and not np.iscomplexobj(samples):
                 one = np.all(v > 0, axis=1) | np.all(v < 0, axis=1)
+                if isinstance(logs, np.ndarray):
+                    grid = self.grid
+                    one &= logs[np.clip(np.floor((ti - grid.t0) / grid.h).astype(np.int64), 0, grid.n - 2)]
                 with np.errstate(divide="ignore"):
                     logged = np.sign(v[:, 0]) * np.exp((w * np.log(np.abs(np.where(one[:, None], v, 1.0)))).sum(axis=1))
                 plain = np.where(one, logged, plain)

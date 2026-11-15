@@ -79,11 +79,13 @@ class Lattice:
 @dataclass(frozen=True, init=False)
 class Sampled(Kernel):
     """A difference kernel on a Uniform grid, or a homogeneous one on a Log grid, from its samples at the offsets of
-    the plan (spec 6.4); the plan binds them to its grid, and form declares the kernel's own singular structure."""
+    the plan (spec 6.4); the plan binds them to its grid, and form declares the kernel's own singular structure. With
+    a grid of its own, a difference kernel from its samples at x = grid.r, for any data grid (spec M8, Section 6.1)."""
 
     values: np.ndarray
     parity: str | None
     form: Form
+    grid: Grid | None
 
     __eq__ = object.__eq__  # values are an array: two kernels are equal only as one object
     __hash__ = object.__hash__
@@ -97,7 +99,10 @@ class Sampled(Kernel):
         parity: str | None = None,
         support: str = "all",
         form: Form | None = None,
+        grid: Grid | None = None,
     ) -> None:
+        if grid is not None and not isinstance(grid, Grid):
+            raise TypeError(f"grid must be a grid from openconv.grids or None, got {grid!r}")
         if difference is None:
             difference = homogeneous is None
         form = Form() if form is None else form
@@ -123,6 +128,9 @@ class Sampled(Kernel):
                     f" ({'x = y - r' if self.difference else 'rho = r / y'}), but a factor or family lies at {p.at}",
                 )
         _families(form.extra, "x" if self.difference else "rho", point)
+        object.__setattr__(self, "grid", grid)
+        if grid is not None:
+            _own_grid(self, grid)
 
     def bind(  # noqa: PLR0913
         self,
@@ -138,6 +146,10 @@ class Sampled(Kernel):
         """The kernel on the plan's grid, whose outputs lie theta steps past the nodes from node first on: its samples
         must hold every offset between them (spec 6.4). Folded by parity, it would take K(y, -r) too. Without split,
         as next to data factors, its extra families keep the absorbers."""
+        if self.grid is not None:
+            raise TypeError(
+                "a Sampled kernel with a grid of its own binds to no plan grid: the plan takes it by the product route",
+            )
         if self.difference and not isinstance(grid, Uniform):
             raise ValueError(
                 f"a difference Sampled kernel needs a Uniform grid, got {type(grid).__name__}: the samples hold the"
@@ -432,6 +444,26 @@ def _families(extra: tuple[Power, ...], variable: str, point: float) -> None:
                 f"the extra family with exponent {p.alpha:g} at {variable} = {point:g} is a polynomial in"
                 f" {variable}, which the samples hold: leave it out",
             )
+
+
+def _own_grid(kernel: Sampled, grid: Grid) -> None:
+    """The checks of a kernel on a grid of its own (spec M8, Sections 5 and 6.2)."""
+    if kernel.homogeneous is not None:
+        raise NotImplementedError(
+            "a homogeneous Sampled kernel keeps the Log route of spec 6.4: a grid of its own takes difference kernels"
+            " only (spec M8, Section 5)",
+        )
+    if kernel.support != "all":
+        raise NotImplementedError(
+            f"a Sampled kernel on a grid of its own takes support='all' in M8a, got {kernel.support!r} (spec M8)",
+        )
+    if len(kernel.values) != grid.n:
+        raise ValueError(f"the Sampled kernel has {len(kernel.values)} samples, but its grid has n = {grid.n} nodes")
+    if kernel.parity is not None and grid.r[0] < 0:
+        raise ValueError(
+            f"a kernel with parity takes samples at x >= 0, but its grid starts at x = {grid.r[0]:.6g}: parity"
+            f" '{kernel.parity}' gives kappa at x < 0",
+        )
 
 
 def _factors(form: Form) -> list[Power]:
