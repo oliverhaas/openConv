@@ -73,17 +73,21 @@ def double_exponential_inverse(r):
 
 
 def test_double_exponential_inverse_at_the_edges():
-    """Spec 6.8: r = 0 at t = -inf, no overflow of e^-s for tiny r, W0 on the negative axis from its own half plane."""
+    """Spec 6.8: r = 0 at t = -inf, no overflow of e^-s for tiny r, W0 on the negative axis from its own half plane,
+    also between e r0 and e^2 r0, where scipy's omega takes W_-1."""
     m = grids.double_exponential(1.0)
     assert m.inverse(np.array([0.0]))[0] == -np.inf
     real = np.array([5e-324, 1e-300, 1e-12, 0.5, 1.0, 7.0, 1e5, 1e300])
-    z = np.array([-1e-15, -1e-6, -0.5, -10, 0.3 + 0.2j, -1.7 + 0.1j, -1.7 - 0.1j, 2.5 - 0.4j, 1e-12 + 1e-13j]) + 0j
+    z = np.array(
+        [-1e-15, -1e-6, -0.5, -3, -5, -7.38, -10, 0.3 + 0.2j, -1.7 + 0.1j, -1.7 - 0.1j, 2.5 - 0.4j, 1e-12 + 1e-13j],
+    )
+    z = z + 0j
     for points in (real, z):
         t = m.inverse(points)
         exact = np.array([double_exponential_inverse(complex(r)) for r in points])
         assert np.all(np.abs(t - exact) <= 1e-14 * np.maximum(1, np.abs(exact)))
     assert abs(m.inverse(np.array([-10 + 0j]))[0] - (2.1907525338 + np.pi * 1j)) < 1e-9
-    assert np.array_equal(m.inverse(np.array([-10.0, -1e-6])), m.inverse(np.array([-10.0, -1e-6]) + 0j))
+    assert np.array_equal(m.inverse(np.array([-10.0, -5.0, -1e-6])), m.inverse(np.array([-10.0, -5.0, -1e-6]) + 0j))
     off = z[z.imag != 0]
     assert np.array_equal(m.inverse(np.conj(off)), np.conj(m.inverse(off)))
 

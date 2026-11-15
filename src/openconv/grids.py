@@ -7,7 +7,7 @@ from functools import cached_property
 from typing import TYPE_CHECKING, Any, ClassVar, Self
 
 import numpy as np
-from scipy.special import exprel, wrightomega
+from scipy.special import exprel, lambertw, wrightomega
 
 from openconv.checks import count, finite, positive
 
@@ -152,6 +152,11 @@ def double_exponential(r0: float) -> Map:
         flip = np.imag(s) > 0
         w = wrightomega(np.where(flip, -np.conj(s), -s))
         w = np.where(flip, np.conj(w), w)  # e^-t
+        # on the negative axis past e r0 e^-s is real in (-1/e, 0), where scipy's omega takes W_-1 up to e^2 r0
+        with np.errstate(divide="ignore", over="ignore"):
+            q = r0 / np.abs(r)
+        axis = (np.imag(r) == 0) & (np.real(r) < 0) & (q < math.exp(-1))
+        w = np.where(axis, np.real(lambertw(np.where(axis, -q, 0.0))), w)
         with np.errstate(invalid="ignore"):
             t = s + w
         big = np.abs(w) > 1  # where t < 0 the sum cancels, and -log|w| keeps the digits of its real part
