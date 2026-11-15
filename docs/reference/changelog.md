@@ -209,8 +209,9 @@
   or odd about $r = 0$, on the full line or folded onto the grid.
 - `oc.grids.DoubleExp(r0, h, n, t0)`, a grid with $r = r_0 \exp(t - e^{-t})$ for data that decay like $e^{-r}$: no end
   corrections near $r = 0$, parity as on Log grids, and the built-ins that the kernel catalogue lists for it plan on it
-  without the coverage warning. Abel's kernel needs steps below about 0.03 near $r = 10^{-8} r_0$, and the error of the
-  plan gives the bound.
+  without the coverage warning. Kernels 12 to 17 have a point at $r = -y$ and need steps below a bound that the error
+  of the plan gives, 0.027 on the default grid, and `estimate_error` needs steps below a quarter of it. Kernels 18 and
+  19 warn where $l$ times the first step in $\log r$, about $21 h$ from $t_0 = -3$, passes 0.3.
 
 ### Forms and chains
 
