@@ -1,6 +1,7 @@
 """Diagnostics (spec Section 13): the warnings where a grid does not suit a kernel, the report of summary and the
 error estimate of estimate_error."""
 
+import math
 import time
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, NamedTuple, cast
@@ -75,7 +76,15 @@ def resolution(kernel: Kernel, grid: Grid) -> list[str]:
         return []
     out = []
     for scale in kernel.scales:
-        if scale.axis == "t" and isinstance(grid, (Log, DoubleExp, Atomic)) and grid.h > scale.width * (1 + SLACK):
+        if scale.axis == "t" and isinstance(grid, DoubleExp):
+            step = grid.h - math.exp(-grid.t0) * math.expm1(-grid.h)  # the first step in log r, the largest
+            if step > scale.width * (1 + SLACK):
+                out.append(
+                    f"{kernel.name} needs steps in log r of at most {scale.rule} = {scale.width:.3g}, which keep its"
+                    f" errors near 1e-3 or below at order 6, but the grid steps by {step:.3g} in log r at"
+                    f" r = {grid.r[0]:.3g}: refine the grid (spec 13)",
+                )
+        elif scale.axis == "t" and isinstance(grid, (Log, Atomic)) and grid.h > scale.width * (1 + SLACK):
             out.append(
                 f"{kernel.name} needs steps h of at most {scale.rule} = {scale.width:.3g} on {type(grid).__name__}"
                 f" grids, which keep its errors near 1e-3 or below at order 6, but the grid has h = {grid.h:.3g}:"

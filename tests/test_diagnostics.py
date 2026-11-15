@@ -228,18 +228,17 @@ def test_multipoles_warn_past_l_h_of_0_3(name):
         oc.Conv(oc.kernels.multipole(10), MULTIPOLE[name](0.0306))
 
 
-def test_multipoles_warn_past_l_h_of_0_3_on_doubleexp_grids():
-    """As on Log grids. Only the warnings of the step count here, whatever the coverage of the grid."""
-
-    def steps(h):
-        with warnings.catch_warnings(record=True) as record:
-            warnings.simplefilter("always")
-            oc.Conv(oc.kernels.multipole(10), oc.grids.DoubleExp(r0=1.0, h=h, n=9))
-        return [str(w.message) for w in record if "needs steps h" in str(w.message)]
-
-    assert steps(0.03) == []
-    (message,) = steps(0.0306)
-    assert re.search(r"multipole\(10\) needs steps h of at most 0.3 / l = 0.03 on DoubleExp .* h = 0.0306", message)
+@pytest.mark.parametrize(
+    ("kernel", "h", "match"),
+    [(2, 0.075, r"0\.15, .* by 1\.53"), (10, 0.03, r"0\.03, .* by 0\.624")],
+)
+def test_multipoles_warn_past_l_steps_of_0_3_in_log_r_on_doubleexp_grids(kernel, h, match):
+    """From t0 = -3 the first step in log r is h (1 + e^-t0), 21 h: at h = 0.075 multipole(2) missed data that do not
+    vanish at r = 0 by 8e2 at its first output."""
+    quiet(oc.kernels.multipole(kernel), oc.grids.DoubleExp(r0=1.0, h=0.001, n=9, t0=-3.0))
+    pattern = rf"multipole\({kernel}\) needs steps in log r of at most 0.3 / l = {match} in log r at r = 9.42e-11"
+    with pytest.warns(UserWarning, match=pattern):
+        oc.Conv(oc.kernels.multipole(kernel), oc.grids.DoubleExp(r0=1.0, h=h, n=9, t0=-3.0))
 
 
 @pytest.mark.parametrize(("n", "fine", "coarse", "span"), CORMACK)

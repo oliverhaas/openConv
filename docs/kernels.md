@@ -329,9 +329,12 @@ $1 / \lvert \mathbf{x} - \mathbf{x}' \rvert$. For a charge density $\rho(r) P_l(
 $r^2 \rho(r)$ give the potential $\frac{4\pi}{2l + 1}\, g(y)\, P_l(\cos \theta)$. It has a kink at $y$, and is declared
 as two pieces with their own support: the piece for $r < y$ declares its zero $r^l$ at $r = 0$, and the piece for
 $r > y$ its pole $r^{-(l + 1)}$. It is homogeneous of degree $-1$ and supports Log and DoubleExp grids, and Atomic grids
-from $r = 0$ and from half a step. The steps need $l h \le 0.3$ in $t$, since $(r/y)^l$ changes by $e^{l h}$ from step
-to step. [example018](examples/example018.md) applies it with $l = 2$ to $r^4 e^{-r^2}$ on a Log grid from $10^{-3}$ to
-8.1, the quadrupole potential of the density $r^2 e^{-r^2}$, against the closed form in the incomplete gamma function.
+from $r = 0$ and from half a step. The steps need $l h \le 0.3$ in $t$ on Log and Atomic grids, since $(r/y)^l$
+changes by $e^{l h}$ from step to step. On DoubleExp grids the first step in $\log r$ is the largest,
+$h + e^{-t_0} (1 - e^{-h})$ or about $21 h$ from $t_0 = -3$, and $l$ times it must stay below 0.3. Data that vanish like
+$r^{l + 2}$ at $r = 0$, as $r^2 \rho$ of a smooth density does, keep their accuracy past that bound, but the plan warns.
+[example018](examples/example018.md) applies it with $l = 2$ to $r^4 e^{-r^2}$ on a Log grid from $10^{-3}$ to 8.1, the
+quadrupole potential of the density $r^2 e^{-r^2}$, against the closed form in the incomplete gamma function.
 
 ![Kernel 18: the result against the reference, and the error.](examples/example018_multipole.png)
 
@@ -345,10 +348,10 @@ $$
 $e^{-\kappa \lvert \mathbf{x} - \mathbf{x}' \rvert} / \lvert \mathbf{x} - \mathbf{x}' \rvert$, and tends to kernel 18 as
 $\kappa \to 0$. It has a kink at $y$, and is declared as two pieces, with the zero and the pole at $r = 0$ of kernel 18.
 It has no structure, and supports Log and DoubleExp grids, and Atomic grids from $r = 0$ and from half a step. The steps
-need $l h \le 0.3$ in $t$, as for kernel 18, and $\kappa \Delta r \le 1/2$ for the largest step $\Delta r$, as for
-kernel 4. A first plan computes the moments of its powers at $r = 0$. [example019](examples/example019.md) applies it
-with $l = 0$ and $\kappa = 3$ to $r^2 e^{-r^2}$ on an Atomic grid from 0 to 5, the Yukawa potential of the density
-$e^{-r^2}$, with the factor $r^2$ in the data form, against the closed form in erf.
+need what kernel 18 needs for $l$, and $\kappa \Delta r \le 1/2$ for the largest step $\Delta r$, as for kernel 4. A
+first plan computes the moments of its powers at $r = 0$. [example019](examples/example019.md) applies it with $l = 0$
+and $\kappa = 3$ to $r^2 e^{-r^2}$ on an Atomic grid from 0 to 5, the Yukawa potential of the density $e^{-r^2}$, with
+the factor $r^2$ in the data form, against the closed form in erf.
 
 ![Kernel 19: the result against the reference, and the error.](examples/example019_screened_multipole.png)
 

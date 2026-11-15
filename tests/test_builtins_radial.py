@@ -340,13 +340,16 @@ def declared(case, grid):
 
 def runs():
     """Each case on each grid it supports at each output shift it takes: its natural grid in the fast job, the others in
-    the slow job."""
+    the slow job. The data vanish like r^(l + 2) at r = 0, where the steps in log r of DoubleExp grids grow wide past
+    the multipole warnings, which hold for data that do not."""
     out = []
     for grid in GRIDS:
         for natural in (True, False):
             for name, case in CASES.items():
                 if grid in case.steps and (next(iter(case.steps)) == grid) == natural:
-                    marks = () if natural else pytest.mark.slow
+                    marks = [] if natural else [pytest.mark.slow]
+                    if grid == "doubleexp":
+                        marks.append(pytest.mark.filterwarnings("ignore:.*needs steps in log r"))
                     out += [
                         pytest.param(name, (grid, natural), theta, marks=marks, id=f"{name}-{grid}-{theta}")
                         for theta in case.thetas
@@ -588,6 +591,17 @@ def test_multipole_errors_grow_with_l_h(h, bound):
     """The steps resolve (r / y)^l, which changes by e^(l h) per step on Log grids: l = 10 at l h = 0.31 and 0.16."""
     prefetch(Sites(oc.kernels.multipole(10), log_grid(h), order=6).needed())
     assert max(errors(multipole_case(10, {}, {}), "log", h, 6, 0.0)) < bound
+
+
+def test_multipole_on_doubleexp_keeps_data_that_do_not_vanish_at_r_0_where_quiet():
+    """At l times the first step in log r of 0.3 multipole(1) plans without a warning, and keeps e^-r from r = 9.4e-11
+    near 1e-3 or below: 1.7e-4 (at twice the step 3.7e-2)."""
+    grid = oc.grids.DoubleExp(r0=1.0, h=0.0143, n=451, t0=-3.0)
+    conv = oc.Conv(oc.kernels.multipole(1), grid, order=6)
+    with mp.workdps(30):
+        a, b = mp.mpf(grid.r[0]), mp.mpf(grid.r[-1])
+        exact = np.array([float(mp.gammainc(2, a, v) / v**2 + v * mp.gammainc(-1, v, b)) for v in map(mp.mpf, conv.y)])
+    assert np.max(np.abs(conv.execute(np.exp(-grid.r)) / exact - 1)) < 1e-3
 
 
 def test_multipole_plans_large_l_where_its_pieces_underflow():
