@@ -50,7 +50,7 @@ def test_version_is_a_release_or_dev_version():
 
 
 def test_public_api_holds_the_core():
-    assert openconv.__all__ == ["Conv", "Form", "Kernel", "Term", "grids", "kernels", "log", "power"]
+    assert openconv.__all__ == ["Conv", "Form", "Kernel", "Term", "grids", "interpolate", "kernels", "log", "power"]
     assert all(hasattr(openconv, name) for name in openconv.__all__)
 
 

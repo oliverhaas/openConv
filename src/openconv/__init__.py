@@ -4,8 +4,9 @@ from importlib.metadata import version
 
 from openconv import grids, kernels
 from openconv.forms import Form
+from openconv.interpolant import interpolate
 from openconv.kernels import Kernel, Term, log, power
 from openconv.plan import Conv
 
-__all__ = ["Conv", "Form", "Kernel", "Term", "grids", "kernels", "log", "power"]
+__all__ = ["Conv", "Form", "Kernel", "Term", "grids", "interpolate", "kernels", "log", "power"]
 __version__ = version("openconv")

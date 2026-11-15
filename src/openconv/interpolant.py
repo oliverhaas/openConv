@@ -1,0 +1,294 @@
+"""One local interpolant of samples on a grid, for kernels on a grid of their own, the windows of the product route and
+oc.interpolate (spec 2026-11-15, Section 6.2)."""
+
+import math
+from typing import NamedTuple
+
+import numpy as np
+from numpy.polynomial import chebyshev
+from numpy.typing import ArrayLike  # noqa: TC002
+from scipy import linalg, sparse
+
+from openconv.checks import count, positive
+from openconv.forms import Form
+from openconv.grids import Grid
+from openconv.trapezoid import EPS
+
+MAX_DEGREE = 15  # of the local polynomials: the Lebesgue constant of a one-sided stencil grows like 2^p / p
+FIT = 16  # nodes of a least-squares fit at r = 0 or below the first node, at least
+MAX_FIT = 64  # nodes of such a fit
+TAIL = 16  # samples at an end that show whether the samples have decayed there
+GROWTH = (
+    1e3  # the Chebyshev growth that a fit below the first node may reach where it extrapolates: 1000 times the rounding
+)
+FAMILY_DEGREE = 3  # of the polynomial that multiplies each family in a fit
+ZONE = 1  # steps past the degree p within which a point near r = 0 takes the fit of the families
+CHUNK = 2**16  # points per batch of rows, which bounds the memory of the stencils
+
+
+class Interpolant:
+    """Local Lagrange polynomials of degree p in t on the p + 1 nearest nodes, a fit with the form's families near
+    r = 0 on grids that hold it, and a fit in r below the first node on grids that start past r = 0."""
+
+    def __init__(self, grid: Grid, degree: int, form: Form | None = None) -> None:
+        if not 1 <= degree <= MAX_DEGREE:
+            raise ValueError(f"the degree of the interpolant must be from 1 to MAX_DEGREE = {MAX_DEGREE}, got {degree}")
+        if grid.n < degree + 1:
+            raise ValueError(
+                f"an interpolant of degree {degree} needs n >= {degree + 1} nodes, but the grid has {grid.n}",
+            )
+        form = Form() if form is None else form
+        for f in (*form.factors, *form.extra):
+            if f.at != 0:
+                raise NotImplementedError(
+                    f"the product route takes factors and families at r = 0 only (spec M8), but one lies at {f.at}",
+                )
+        self.grid, self.degree, self.families = grid, degree, form.extra
+        self.weights = np.array([(-1.0) ** k * math.comb(degree, k) for k in range(degree + 1)])
+        r = grid.r
+        self.low = 0.0 if r[0] > 0 else float(r[0])
+        self._tz = float(np.real(grid.map.inverse(np.array(0.0)))) if r[0] <= 0 <= r[-1] else math.nan
+        self._zone = self._zone_fit() if self.families and r[0] <= 0 <= r[-1] else None
+        self._gap = self._gap_fit() if r[0] > 0 else None
+
+    def rows(self, r: np.ndarray, t: np.ndarray | None = None) -> sparse.csr_array:
+        """The weights of the interpolant at the points r, as rows over the nodes; t of the grid's map where given.
+
+        Rows past the last node are zero: the caller applies the rule of the tail.
+        """
+        r = np.asarray(r, float).ravel()
+        tt = None if t is None else np.asarray(t, float).ravel()
+        parts = [
+            self._rows(r[k : k + CHUNK], None if tt is None else tt[k : k + CHUNK]) for k in range(0, r.size, CHUNK)
+        ]
+        if not parts:
+            return sparse.csr_array((0, self.grid.n))
+        return sparse.vstack(parts, format="csr")
+
+    def values(
+        self,
+        samples: np.ndarray,
+        r: np.ndarray,
+        t: np.ndarray | None = None,
+        *,
+        logs: bool = False,
+    ) -> np.ndarray:
+        """The interpolant of the samples at r; with logs, a stencil whose samples share one sign and are not 0
+        interpolates log |v|, so that a tail that falls by orders keeps its relative digits (spec 6.2)."""
+        r = np.asarray(r, float)
+        shape = r.shape
+        r = r.ravel()
+        tt = None if t is None else np.asarray(t, float).ravel()
+        out = np.zeros(r.size, dtype=np.result_type(samples, float))
+        where = self._classify(r)
+        fitted = (where == ZONE_FIT) | (where == GAP_FIT)
+        if fitted.any():
+            out[fitted] = self.rows(r[fitted], None if tt is None else tt[fitted]) @ samples
+        local = np.flatnonzero(where == STENCIL)
+        for k in range(0, local.size, CHUNK):
+            idx = local[k : k + CHUNK]
+            start, w = self._stencil(self._t(r[idx], None if tt is None else tt[idx]))
+            v = samples[start[:, None] + np.arange(self.degree + 1)]
+            plain = (w * v).sum(axis=1)
+            if logs and not np.iscomplexobj(samples):
+                one = np.all(v > 0, axis=1) | np.all(v < 0, axis=1)
+                with np.errstate(divide="ignore"):
+                    logged = np.sign(v[:, 0]) * np.exp((w * np.log(np.abs(np.where(one[:, None], v, 1.0)))).sum(axis=1))
+                plain = np.where(one, logged, plain)
+            out[idx] = plain
+        return out.reshape(shape)
+
+    def _classify(self, r: np.ndarray) -> np.ndarray:
+        grid = self.grid
+        below = r < self.low
+        if below.any():
+            raise ValueError(
+                f"the interpolant takes points from r = {self.low:.6g} on, but r = {r[below].min():.6g} lies below",
+            )
+        where = np.full(r.size, STENCIL)
+        where[r > grid.r[-1]] = PAST
+        if self._gap is not None:
+            where[r < grid.r[0]] = GAP_FIT
+        if self._zone is not None:
+            u0 = (self._tz - grid.t0) / grid.h
+            with np.errstate(invalid="ignore"):
+                u = (np.real(grid.map.inverse(np.where(where == STENCIL, r, grid.r[0]))) - grid.t0) / grid.h
+            where[(where == STENCIL) & (np.abs(u - u0) <= self.degree + ZONE)] = ZONE_FIT
+        return where
+
+    def _rows(self, r: np.ndarray, t: np.ndarray | None) -> sparse.csr_array:
+        n, p = self.grid.n, self.degree
+        where = self._classify(r)
+        rows, cols, vals = [], [], []
+        local = np.flatnonzero(where == STENCIL)
+        if local.size:
+            start, w = self._stencil(self._t(r[local], None if t is None else t[local]))
+            rows.append(np.repeat(local, p + 1))
+            cols.append((start[:, None] + np.arange(p + 1)).ravel())
+            vals.append(w.ravel())
+        for kind, fit in ((ZONE_FIT, self._zone), (GAP_FIT, self._gap)):
+            idx = np.flatnonzero(where == kind)
+            if not idx.size or fit is None:
+                continue
+            x = self._t(r[idx], None if t is None else t[idx]) if kind == ZONE_FIT else r[idx]
+            rows.append(np.repeat(idx, fit.nodes.size))
+            cols.append(np.tile(fit.nodes, idx.size))
+            vals.append(fit.at(self, x, r[idx]).ravel())
+        if not rows:
+            return sparse.csr_array((r.size, n))
+        return sparse.csr_array(
+            (np.concatenate(vals), (np.concatenate(rows), np.concatenate(cols))),
+            shape=(r.size, n),
+        )
+
+    def _t(self, r: np.ndarray, t: np.ndarray | None) -> np.ndarray:
+        if t is not None:
+            return t
+        with np.errstate(invalid="ignore", divide="ignore"):
+            return np.real(self.grid.map.inverse(r))
+
+    def _stencil(self, t: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """The first node of each point's stencil and the barycentric weights on its p + 1 nodes."""
+        grid, p = self.grid, self.degree
+        u = (t - grid.t0) / grid.h
+        start = np.clip(np.floor(u).astype(np.int64) - p // 2, 0, grid.n - p - 1)
+        d = (u - start)[:, None] - np.arange(p + 1)
+        on = d == 0
+        with np.errstate(divide="ignore", invalid="ignore"):
+            w = self.weights / d
+        w = np.where(on.any(axis=1)[:, None], on.astype(float), w)
+        return start, w / w.sum(axis=1, keepdims=True)
+
+    def _unknowns(self, degree: int, family_degree: int) -> int:
+        return degree + 1 + len(self.families) * (family_degree + 1)
+
+    def _size(self, unknowns: int, what: str) -> int:
+        m = max(FIT, unknowns + 2)
+        if m > MAX_FIT:
+            raise ValueError(f"the fit {what} needs {m} nodes, past MAX_FIT = {MAX_FIT}: declare fewer families")
+        if m > self.grid.n:
+            raise ValueError(f"the fit {what} needs {m} nodes, but the grid has n = {self.grid.n}")
+        return m
+
+    def _zone_fit(self) -> Fit:
+        """The least-squares fit near r = 0: a polynomial of degree p in t plus each family times a cubic in t."""
+        grid, p = self.grid, self.degree
+        m = self._size(self._unknowns(p, FAMILY_DEGREE), "near r = 0")
+        first = int(np.clip(round((self._tz - grid.t0) / grid.h) - m // 2, 0, grid.n - m))
+        nodes = np.arange(first, first + m)
+        scale = (float(grid.t[nodes[0]]), float(grid.t[nodes[-1]]))
+        return self._fit(nodes, grid.t[nodes], scale, p, FAMILY_DEGREE)
+
+    def _gap_fit(self) -> Fit:
+        """The least-squares fit in r below the first node: degree q <= p, the largest whose Chebyshev growth at r = 0
+        stays within GROWTH, plus each family times a polynomial of degree min(3, q)."""
+        grid, p = self.grid, self.degree
+        m = self._size(self._unknowns(p, FAMILY_DEGREE), "below the first node")
+        r = grid.r[:m]
+        x = 1 + 2 * r[0] / (r[-1] - r[0])
+        rho = x + math.sqrt(x * x - 1)
+        q = min(p, int(math.log(GROWTH) / math.log(rho))) if rho > 1 else p
+        return self._fit(np.arange(m), r, (float(r[0]), float(r[-1])), q, min(FAMILY_DEGREE, q))
+
+    def _fit(
+        self,
+        nodes: np.ndarray,
+        x: np.ndarray,
+        scale: tuple[float, float],
+        degree: int,
+        family_degree: int,
+    ) -> Fit:
+        """The QR factors of the fit's basis in x on the nodes; a family that is not finite at a node leaves it out."""
+        basis = self._basis(x, self.grid.r[nodes], scale, degree, family_degree)
+        keep = np.all(np.isfinite(basis), axis=1)
+        cols = np.ones(basis.shape[1], dtype=bool)
+        while True:
+            q, upper = np.linalg.qr(basis[keep][:, cols])
+            small = np.abs(np.diag(upper)) <= TINY * np.linalg.norm(basis[keep][:, cols], axis=0)
+            if not small.any():
+                break
+            cols[np.flatnonzero(cols)[small]] = False
+        qt = np.zeros((int(cols.sum()), x.size))
+        qt[:, keep] = q.T
+        return Fit(nodes, scale, degree, family_degree, cols, upper, qt)
+
+    def _basis(
+        self,
+        x: np.ndarray,
+        r: np.ndarray,
+        scale: tuple[float, float],
+        degree: int,
+        family_degree: int,
+    ) -> np.ndarray:
+        """Chebyshev polynomials in x mapped from scale onto [-1, 1], and each family at r times those of lower degree."""
+        z = (2 * np.asarray(x, float) - scale[0] - scale[1]) / (scale[1] - scale[0])
+        poly = chebyshev.chebvander(z, degree)
+        r = np.asarray(r, float)
+        return np.hstack([poly, *(f.of(r)[:, None] * poly[:, : family_degree + 1] for f in self.families)])
+
+
+STENCIL, ZONE_FIT, GAP_FIT, PAST = 0, 1, 2, 3
+TINY = (
+    1e-13  # a column of a fit whose part outside the earlier columns lies below this, relative to its norm, drops out
+)
+
+
+class Fit(NamedTuple):
+    """A least-squares fit as basis = Q R on its nodes: rows at points are basis(points) R^-1 Q^T, by a triangular
+    solve, since R^-1 Q^T alone holds weights near the inverse of the smallest singular value that cancel."""
+
+    nodes: np.ndarray
+    scale: tuple[float, float]
+    degree: int
+    family_degree: int
+    cols: np.ndarray
+    upper: np.ndarray
+    qt: np.ndarray
+
+    def at(self, owner: Interpolant, x: np.ndarray, r: np.ndarray) -> np.ndarray:
+        """The rows of the fit at the points x (r), over its nodes."""
+        basis = owner._basis(x, r, self.scale, self.degree, self.family_degree)[:, self.cols]  # noqa: SLF001
+        return linalg.solve_triangular(self.upper, basis.T, trans="T").T @ self.qt
+
+
+def interpolate(  # noqa: PLR0913
+    values: ArrayLike,
+    grid: Grid,
+    r: ArrayLike,
+    form: Form | None = None,
+    *,
+    order: int = 6,
+    eps: float = EPS,
+) -> np.ndarray:
+    """The samples on grid, (n,) or (n, m) as execute takes them under data=form, at r: the interpolant of spec 6.2.
+
+    Its degree is order + 3. Past the last node it is 0 where the last 16 samples lie below eps times the largest."""
+    if not isinstance(grid, Grid):
+        raise TypeError(f"grid must be a grid from openconv.grids, got {grid!r}")
+    if form is not None and not isinstance(form, Form):
+        raise TypeError(f"form must be a Form or None, got {form!r}")
+    order, eps = count("order", order, 0, MAX_DEGREE), positive("eps", eps)
+    v = np.asarray(values)
+    if v.dtype.kind not in "biufc":
+        raise TypeError(f"values must be a numeric array, got dtype {v.dtype}")
+    v = v.astype(complex if v.dtype.kind == "c" else float)
+    if v.ndim not in (1, 2) or v.shape[0] != grid.n:
+        raise ValueError(f"values must have shape (n,) or (n, m) with n = {grid.n}, got shape {v.shape}")
+    if not np.all(np.isfinite(v)):
+        raise ValueError("values must be finite")
+    points = np.asarray(r, float)
+    if not np.all(np.isfinite(points)):
+        raise ValueError("r must be finite")
+    if order + 3 > MAX_DEGREE:
+        raise ValueError(f"order {order} takes degree {order + 3}, past MAX_DEGREE = {MAX_DEGREE}")
+    interpolant = Interpolant(grid, order + 3, form)
+    past = points > grid.r[-1]
+    if past.any():
+        tail, largest = np.abs(v[-TAIL:]).max(), np.abs(v).max()
+        if tail > eps * largest:
+            raise ValueError(
+                f"interpolate needs the samples at r = {points[past].max():.6g}, past the last node at"
+                f" r = {grid.r[-1]:.6g}, where the last {TAIL} samples are not below eps times the largest",
+            )
+    out = interpolant.rows(points) @ v.reshape(grid.n, -1)
+    return out.reshape(points.shape + v.shape[1:])

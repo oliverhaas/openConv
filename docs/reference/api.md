@@ -1,7 +1,7 @@
 # API reference
 
 The public API of openConv is the plan `oc.Conv`, the declarations `oc.Kernel`, `oc.Term`, `oc.power`, `oc.log` and
-`oc.Form`, and the modules `oc.grids` and `oc.kernels`. Other modules are internal, and so are the methods that this
+`oc.Form`, the function `oc.interpolate`, and the modules `oc.grids` and `oc.kernels`. Other modules are internal, and so are the methods that this
 page does not list, such as `Kernel.by_terms`. The code blocks run in order, as one script.
 
 ```python
@@ -10,7 +10,7 @@ import numpy as np
 import openconv as oc
 
 oc.__version__  # "0.1.0.dev0"
-oc.__all__  # ["Conv", "Form", "Kernel", "Term", "grids", "kernels", "log", "power"]
+oc.__all__  # ["Conv", "Form", "Kernel", "Term", "grids", "interpolate", "kernels", "log", "power"]
 ```
 
 ## `openconv.Conv`
@@ -308,6 +308,20 @@ A kernel from its values at the offsets of one grid.
 | `form` | `Form` or `None` | The singular structure of the kernel in $x = y - r$, or in $\rho = r / y$, with up to 8 extra families. |
 
 A wrong count of values raises a `ValueError` that names the count and the offsets that the plan needs.
+
+## `openconv.interpolate`
+
+```python
+samples = np.exp(-log_grid.r)
+moved = oc.interpolate(samples, log_grid, uniform.r, None, order=6, eps=10 * np.finfo(float).eps)
+float(np.abs(moved - np.exp(-uniform.r)).max())  # 2.8e-14
+```
+
+`oc.interpolate(values, grid, r, form=None, *, order=6, eps=...)` gives the samples on `grid`, of shape `(n,)` or `(n, m)`
+and real or complex, at the points `r`: local polynomials of degree `order + 3` in $t$ on the nearest nodes. Near
+$r = 0$ it fits the families that `form` declares at $r = 0$, and below the first node of a grid that starts past
+$r = 0$ it fits a polynomial in $r$. Past the last node it gives 0 where the last 16 samples lie below `eps` times the
+largest, and raises `ValueError` elsewhere.
 
 ## Limits
 
