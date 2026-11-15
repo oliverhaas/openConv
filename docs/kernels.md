@@ -49,14 +49,15 @@ accuracy there is not known. No built-in supports Mapped grids. A grid "from $r 
 a grid "from half a step" has it half a step past $r = 0$ in $t$: `Uniform` with `start=0` or `start=h / 2`, and `Sinh`
 or `Atomic` with `t0=0` or `t0=h / 2` ([grids](grids.md)).
 
-| kernels | Uniform | Log | Sinh | Atomic |
-|---|---|---|---|---|
-| 1, 4 to 11 | any start | | | |
-| 2, 3 | any start | yes | any start | from $r = 0$ and from half a step |
-| 12 to 15 | from $r = 0$ and from half a step | yes | | from $r = 0$ and from half a step |
-| 16, 18, 19 | | yes | | from $r = 0$ and from half a step |
-| 17 | from $r = 0$ | yes | from $r = 0$ and from half a step | |
-| 20 | | yes | | |
+| kernels | Uniform | Log | DoubleExp | Sinh | Atomic |
+|---|---|---|---|---|---|
+| 1, 4 to 11 | any start | | | | |
+| 2, 3 | any start | yes | yes | any start | from $r = 0$ and from half a step |
+| 12, 13, 15 | from $r = 0$ and from half a step | yes | | | from $r = 0$ and from half a step |
+| 14 | from $r = 0$ and from half a step | yes | yes | | from $r = 0$ and from half a step |
+| 16, 18, 19 | | yes | yes | | from $r = 0$ and from half a step |
+| 17 | from $r = 0$ | yes | yes | from $r = 0$ and from half a step | |
+| 20 | | yes | yes | | |
 
 Data that is even or odd about $r = 0$ ([grids](grids.md#data-that-is-even-or-odd)) adds grids for kernels 5 and 10, and
 rules out kernels 16, 17 and 20, as their sections say.
@@ -93,10 +94,10 @@ $$
 `lorentzian(a)` has poles at $y \pm \mathrm{i} a$, off the real axis. One complex point declares the pair. As $a$
 shrinks the poles come near the axis, and the corrections keep their accuracy at any distance, so the steps need not
 resolve $a$. It is a difference kernel. It supports Uniform and Sinh grids from any start, such as lines with $r = 0$ in
-their middle, Log grids, and Atomic grids from $r = 0$ and from half a step. On Uniform grids the moments depend on
-$a/h$. On the other grids the poles move with the output in $t$, and a first plan computes moments for each output.
-[example002](examples/example002.md) applies it with $a = 0.1$ to $e^{-r^2}$ on a Uniform grid from $-6$ to 6, against
-the Voigt profile, the real part of the Faddeeva function.
+their middle, Log and DoubleExp grids, and Atomic grids from $r = 0$ and from half a step. On Uniform grids the moments
+depend on $a/h$. On the other grids the poles move with the output in $t$, and a first plan computes moments for each
+output. [example002](examples/example002.md) applies it with $a = 0.1$ to $e^{-r^2}$ on a Uniform grid from $-6$ to 6,
+against the Voigt profile, the real part of the Faddeeva function.
 
 ![Kernel 2: the result against the reference, and the error.](examples/example002_lorentzian.png)
 
@@ -136,9 +137,9 @@ K(y, r) = e^{-(y - r)/\tau} \quad \text{for } r < y, \qquad 0 \quad \text{for } 
 $$
 
 `causal_exponential(tau)` jumps at $y$. It is a difference kernel and supports Uniform grids, and for data that is even
-or odd about $r = 0$ also Log grids and Atomic grids from $r = 0$ and from half a step. The steps need $h \le \tau/2$.
-[example005](examples/example005.md) applies it with $\tau = 1/2$ to $e^{-r^2}$ on a Uniform grid from 0 to 3, against
-the closed form in erf.
+or odd about $r = 0$ also Log grids, DoubleExp grids and Atomic grids from $r = 0$ and from half a step. The steps need
+$h \le \tau/2$. [example005](examples/example005.md) applies it with $\tau = 1/2$ to $e^{-r^2}$ on a Uniform grid from 0
+to 3, against the closed form in erf.
 
 ![Kernel 5: the result against the reference, and the error.](examples/example005_causal_exponential.png)
 
@@ -199,9 +200,10 @@ $$
 
 `hilbert()` has a principal value at $y$, which needs nodes on both sides of $y$. On an output at a grid end the
 integral diverges, and the plan raises and suggests `output_shift=0.5`. It is a difference kernel and supports Uniform
-grids, and for data that is even or odd about $r = 0$ also Log grids, Atomic grids from $r = 0$ and from half a step,
-and Sinh grids from $r = 0$ and from half a step. [example010](examples/example010.md) applies it to $e^r$ on a Uniform
-grid from 0 to 3, with the outputs half a step past the nodes, against the closed form in exponential integrals.
+grids, and for data that is even or odd about $r = 0$ also Log grids, DoubleExp grids, Atomic grids from $r = 0$ and
+from half a step, and Sinh grids from $r = 0$ and from half a step. [example010](examples/example010.md) applies it to
+$e^r$ on a Uniform grid from 0 to 3, with the outputs half a step past the nodes, against the closed form in exponential
+integrals.
 
 ![Kernel 10: the result against the reference, and the error.](examples/example010_hilbert.png)
 
@@ -225,9 +227,10 @@ $$
 
 `abel()` gives the integral of a radial function $f(r)$ in the plane along a line at distance $y$ from its center. It
 has powers at $y$ and at $-y$, which meets $y$ at $y = 0$, and declares the zero of $2r$ at $r = 0$. It is homogeneous
-of degree 0 and supports Log grids, and Atomic and Uniform grids from $r = 0$ and from half a step.
-[example012](examples/example012.md) applies it to $e^{-r^2}$ on a Log grid from $10^{-3}$ to 8.1, against
-$\sqrt{\pi}\, e^{-y^2}$.
+of degree 0 and supports Log grids, and Atomic and Uniform grids from $r = 0$ and from half a step. On DoubleExp grids
+its orders miss those of its accuracy tests by a little, with errors near $3 \times 10^{-12}$ at order 6 and $h = 1/64$,
+so it warns there. [example012](examples/example012.md) applies it to $e^{-r^2}$ on a Log grid from $10^{-3}$ to 8.1,
+against $\sqrt{\pi}\, e^{-y^2}$.
 
 ![Kernel 12: the result against the reference, and the error.](examples/example012_abel.png)
 
@@ -255,15 +258,15 @@ $$
 has the points of kernel 12, and for $n \ge 2$ a pole of order $n - 1$ at $r = 0$, which it declares. For large $n$ the
 pole leaves float64 at the first nodes of a grid from $r = 0$: $r^{1 - n}$ passes $10^{308}$ at $r = 0.01$ from
 $n = 156$ on, and the plan refuses such a grid with an error that names the factor. It is homogeneous of degree 0 and
-supports the grids of kernel 12. Data of order $n$ vanish like $r^n$ at $r = 0$, and on the grids from
-$r = 0$ or half a step the data form declares that zero, such as `power(3, at=0)` for `cormack(3)`. Without it the order
-of `cormack(3)` near the grid start drops from about 6.7 to between 4 and 5.3 at order 6. Next to $r = y$,
-$T_n(y/r)$ changes on about $1/(2n^2)$ in $\log r$, and data of order $n$ put the largest errors at the outputs near
-the grid end. So for $n \ge 2$ it warns where the last six steps span more than $\ln\cosh(6/n)$ in $\log r$, about
-$3/n^2$ per step for large $n$. At order 6 that keeps its errors near $10^{-3}$ or below, up to $3.4 \times 10^{-3}$ on
-grids of 9 to 21 nodes for $n = 3$ to 6, and they grow 5 to 27 times at 1.5 times the bound.
-[example014](examples/example014.md) applies it with $n = 3$ to $r^3 e^{-r^2}$ on a Log grid from $10^{-3}$ to 8.1,
-against $\sqrt{\pi}\, y (y^2 - 3/2)\, e^{-y^2}$, a Hermite polynomial times a Gaussian.
+supports the grids of kernel 12 and DoubleExp grids. Data of order $n$ vanish like $r^n$ at $r = 0$, and on the grids
+from $r = 0$ or half a step the data form declares that zero, such as `power(3, at=0)` for `cormack(3)`. Without it the
+order of `cormack(3)` near the grid start drops from about 6.7 to between 4 and 5.3 at order 6. Next to $r = y$,
+$T_n(y/r)$ changes on about $1/(2n^2)$ in $\log r$, and data of order $n$ put the largest errors at the outputs near the
+grid end. So for $n \ge 2$ it warns where the last six steps span more than $\ln\cosh(6/n)$ in $\log r$, about $3/n^2$
+per step for large $n$. At order 6 that keeps its errors near $10^{-3}$ or below, up to $3.4 \times 10^{-3}$ on grids of
+9 to 21 nodes for $n = 3$ to 6, and they grow 5 to 27 times at 1.5 times the bound. [example014](examples/example014.md)
+applies it with $n = 3$ to $r^3 e^{-r^2}$ on a Log grid from $10^{-3}$ to 8.1, against
+$\sqrt{\pi}\, y (y^2 - 3/2)\, e^{-y^2}$, a Hermite polynomial times a Gaussian.
 
 ![Kernel 14: the result against the reference, and the error.](examples/example014_cormack.png)
 
@@ -288,10 +291,10 @@ K(y, r) = \frac{1}{y + r}
 $$
 
 `stieltjes()` has a pole at $r = -y$, which meets the grid start $r = 0$ at $y = 0$. It is homogeneous of degree $-1$
-and supports Log grids, and Atomic grids from $r = 0$ and from half a step. On the Atomic grids the data form declares a
-zero of the data at $r = 0$, such as `power(1, at=0)` for $r e^{-r}$. With data that is even or odd about $r = 0$ the
-line holds the pole, and the plan raises. [example016](examples/example016.md) applies it to $r e^{-r}$ on a Log grid
-from $10^{-3}$ to 41, against the closed form in exponential integrals.
+and supports Log and DoubleExp grids, and Atomic grids from $r = 0$ and from half a step. On the Atomic grids the data
+form declares a zero of the data at $r = 0$, such as `power(1, at=0)` for $r e^{-r}$. With data that is even or odd
+about $r = 0$ the line holds the pole, and the plan raises. [example016](examples/example016.md) applies it to
+$r e^{-r}$ on a Log grid from $10^{-3}$ to 41, against the closed form in exponential integrals.
 
 ![Kernel 16: the result against the reference, and the error.](examples/example016_stieltjes.png)
 
@@ -308,10 +311,10 @@ $$
 $$
 
 It has a principal value at $y$ and a pole at $-y$, and declares the zero of $r$ at $r = 0$. It is homogeneous of degree
-$-1$ and supports Log grids, Uniform grids from $r = 0$, and Sinh grids from $r = 0$ and from half a step, all with
-`output_shift=0.5`. With data that is even or odd about $r = 0$ the line holds its pole $-y$, and the plan raises.
-[example017](examples/example017.md) applies it to $r e^{-r}$ on a Log grid from $10^{-3}$ to 41, with the outputs half
-a step past the nodes, against the closed form in exponential integrals.
+$-1$ and supports Log and DoubleExp grids, Uniform grids from $r = 0$, and Sinh grids from $r = 0$ and from half a step,
+all with `output_shift=0.5`. With data that is even or odd about $r = 0$ the line holds its pole $-y$, and the plan
+raises. [example017](examples/example017.md) applies it to $r e^{-r}$ on a Log grid from $10^{-3}$ to 41, with the
+outputs half a step past the nodes, against the closed form in exponential integrals.
 
 ![Kernel 17: the result against the reference, and the error.](examples/example017_kramers_kronig.png)
 
@@ -325,10 +328,10 @@ $$
 $1 / \lvert \mathbf{x} - \mathbf{x}' \rvert$. For a charge density $\rho(r) P_l(\cos \theta)$ in space, the data
 $r^2 \rho(r)$ give the potential $\frac{4\pi}{2l + 1}\, g(y)\, P_l(\cos \theta)$. It has a kink at $y$, and is declared
 as two pieces with their own support: the piece for $r < y$ declares its zero $r^l$ at $r = 0$, and the piece for
-$r > y$ its pole $r^{-(l + 1)}$. It is homogeneous of degree $-1$ and supports Log grids, and Atomic grids from $r = 0$
-and from half a step. The steps need $l h \le 0.3$ in $t$, since $(r/y)^l$ changes by $e^{l h}$ from step to step.
-[example018](examples/example018.md) applies it with $l = 2$ to $r^4 e^{-r^2}$ on a Log grid from $10^{-3}$ to 8.1, the
-quadrupole potential of the density $r^2 e^{-r^2}$, against the closed form in the incomplete gamma function.
+$r > y$ its pole $r^{-(l + 1)}$. It is homogeneous of degree $-1$ and supports Log and DoubleExp grids, and Atomic grids
+from $r = 0$ and from half a step. The steps need $l h \le 0.3$ in $t$, since $(r/y)^l$ changes by $e^{l h}$ from step
+to step. [example018](examples/example018.md) applies it with $l = 2$ to $r^4 e^{-r^2}$ on a Log grid from $10^{-3}$ to
+8.1, the quadrupole potential of the density $r^2 e^{-r^2}$, against the closed form in the incomplete gamma function.
 
 ![Kernel 18: the result against the reference, and the error.](examples/example018_multipole.png)
 
@@ -341,11 +344,11 @@ $$
 `screened_multipole(l, kappa)` is the coefficient of $P_l(\cos \gamma)$ in the expansion of the Yukawa potential
 $e^{-\kappa \lvert \mathbf{x} - \mathbf{x}' \rvert} / \lvert \mathbf{x} - \mathbf{x}' \rvert$, and tends to kernel 18 as
 $\kappa \to 0$. It has a kink at $y$, and is declared as two pieces, with the zero and the pole at $r = 0$ of kernel 18.
-It has no structure, and supports Log grids, and Atomic grids from $r = 0$ and from half a step. The steps need
-$l h \le 0.3$ in $t$, as for kernel 18, and $\kappa \Delta r \le 1/2$ for the largest step $\Delta r$, as for kernel 4.
-A first plan computes the moments of its powers at $r = 0$. [example019](examples/example019.md) applies it with $l = 0$
-and $\kappa = 3$ to $r^2 e^{-r^2}$ on an Atomic grid from 0 to 5, the Yukawa potential of the density $e^{-r^2}$, with
-the factor $r^2$ in the data form, against the closed form in erf.
+It has no structure, and supports Log and DoubleExp grids, and Atomic grids from $r = 0$ and from half a step. The steps
+need $l h \le 0.3$ in $t$, as for kernel 18, and $\kappa \Delta r \le 1/2$ for the largest step $\Delta r$, as for
+kernel 4. A first plan computes the moments of its powers at $r = 0$. [example019](examples/example019.md) applies it
+with $l = 0$ and $\kappa = 3$ to $r^2 e^{-r^2}$ on an Atomic grid from 0 to 5, the Yukawa potential of the density
+$e^{-r^2}$, with the factor $r^2$ in the data form, against the closed form in erf.
 
 ![Kernel 19: the result against the reference, and the error.](examples/example019_screened_multipole.png)
 
@@ -358,9 +361,9 @@ $$
 `thin_disc()` gives the potential in its plane of a thin disc with the surface density $f(r)$. It has a log at $y$. It
 is declared as the log times its coefficient in closed form, and a rest that is smooth at $y$. Its terms grow with
 $\lvert \log r \rvert$ and cancel, so units in which the grid ends near $r = 1$ keep them small. It is homogeneous of
-degree 0 and supports Log grids only: its coefficient behaves like $r \log r$ at $r = 0$, so a plan on a grid from
-$r = 0$ raises. So does a plan of data that are even or odd about $r = 0$, since the kernel is NaN at $r < 0$.
-[example020](examples/example020.md) applies it to 1 on a Log grid from $10^{-3}$ to 2.98, the potential
-of a uniform annulus, against the closed form in complete elliptic integrals.
+degree 0 and supports Log and DoubleExp grids only: its coefficient behaves like $r \log r$ at $r = 0$, so a plan on a
+grid from $r = 0$ raises. So does a plan of data that are even or odd about $r = 0$, since the kernel is NaN at $r < 0$.
+[example020](examples/example020.md) applies it to 1 on a Log grid from $10^{-3}$ to 2.98, the potential of a uniform
+annulus, against the closed form in complete elliptic integrals.
 
 ![Kernel 20: the result against the reference, and the error.](examples/example020_thin_disc.png)

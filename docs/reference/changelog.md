@@ -11,6 +11,7 @@
   FFT for difference kernels on Uniform grids and homogeneous kernels on Log grids, as an opt-in comparison only.
 - `estimate_error` estimates the error and its order from the transform on every second and every fourth node, and
   `summary` reports the backend, the memory, the sites of the corrections, the meeting points and the plan times.
+- Where `estimate_error` cannot plan on every second or every fourth node, its error names those nodes and their step.
 - The moments of the built-in kernels that depend on no parameter ship with the package for their natural grids, and
   other moments go to a cache on disk, in `$OPENCONV_CACHE_DIR` or the user cache folder. The weights solved from the
   moments are kept as well: the package ships those of the built-ins, and other weights go to one file in the cache
@@ -206,6 +207,10 @@
 
 - Uniform, Log, Sinh, Atomic and Mapped grids, outputs a fixed fraction of a step past the nodes, and data that are even
   or odd about $r = 0$, on the full line or folded onto the grid.
+- `oc.grids.DoubleExp(r0, h, n, t0)`, a grid with $r = r_0 \exp(t - e^{-t})$ for data that decay like $e^{-r}$: no end
+  corrections near $r = 0$, parity as on Log grids, and the built-ins that the kernel catalogue lists for it plan on it
+  without the coverage warning. Abel's kernel needs steps below about 0.03 near $r = 10^{-8} r_0$, and the error of the
+  plan gives the bound.
 
 ### Forms and chains
 
@@ -214,7 +219,7 @@
   `summary` lists the meeting points of the result.
 - Kernels from samples on a grid of their own: `Sampled(values, grid=W, difference=True)` plans on any data grid, and
   `oc.interpolate` moves samples to other points, so that a chain of Abel transforms and a convolution runs on Sinh,
-  Atomic, Log and mapped grids. Plans in Python for now.
+  Atomic, Log and DoubleExp grids. Plans in Python for now.
 
 ### Examples and documentation
 

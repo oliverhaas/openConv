@@ -1,6 +1,7 @@
 """The built-in kernels 12 to 15 (spec Sections 3, 6.5 and 14): formulas, references and orders on their grids."""
 
 import math
+import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -413,3 +414,21 @@ def test_doubleexp_records_the_errors_outside_coverage(name, theta):
     with pytest.warns(UserWarning, match="the accuracy tests of"):
         largest = max(errors(case, "doubleexp", 1 / 64, 6, theta))
     assert largest < OUTSIDE[name]
+
+
+@pytest.mark.filterwarnings("ignore:the accuracy tests of abel")  # Abel's kernel on a DoubleExp grid: OUTSIDE
+@pytest.mark.parametrize("theta", THETAS)
+def test_abel_on_doubleexp_plans_below_the_reach_bound_and_raises_above(theta):
+    """The DoubleExp map sends the point r = -y off the axis by a distance in t that shrinks with y, so near r = 1e-8 r0
+    the step must stay below about 0.034. With the outputs on nodes the first output keeps its y as h changes."""
+    pattern = r"a step h below (\S+) moves it beyond reach"
+    with pytest.raises(NotImplementedError, match=pattern) as info:
+        oc.Conv(oc.kernels.abel(), oc.grids.DoubleExp(r0=0.5, h=1 / 16, n=49, t0=-2.75), output_shift=theta)
+    match = re.search(pattern, str(info.value))
+    assert match is not None
+    bound = float(match.group(1))
+    assert 0.01 < bound < 0.06
+    if theta == 0:
+        oc.Conv(oc.kernels.abel(), oc.grids.DoubleExp(r0=0.5, h=0.99 * bound, n=49, t0=-2.75))
+        with pytest.raises(NotImplementedError, match=pattern):
+            oc.Conv(oc.kernels.abel(), oc.grids.DoubleExp(r0=0.5, h=1.01 * bound, n=49, t0=-2.75))
