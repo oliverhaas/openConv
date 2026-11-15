@@ -134,6 +134,9 @@ def test_builtins_warn_on_grids_their_accuracy_tests_do_not_cover(kernel, grid, 
         (oc.kernels.stieltjes(), DOUBLE_EXP, {}),
         (oc.kernels.kramers_kronig(), DOUBLE_EXP, {"output_shift": 0.5}),
         (oc.kernels.thin_disc(), DOUBLE_EXP, {}),
+        (oc.kernels.lorentzian(0.1), DOUBLE_EXP, {}),
+        (oc.kernels.causal_exponential(1.0), DOUBLE_EXP, {"parity": "even"}),
+        (oc.kernels.hilbert(), DOUBLE_EXP, {"output_shift": 0.5, "parity": "odd"}),
     ],
     ids=[
         "abel-uniform",
@@ -145,6 +148,9 @@ def test_builtins_warn_on_grids_their_accuracy_tests_do_not_cover(kernel, grid, 
         "stieltjes-doubleexp",
         "kramers_kronig-doubleexp",
         "thin_disc-doubleexp",
+        "lorentzian-doubleexp",
+        "causal_exponential-doubleexp-parity",
+        "hilbert-doubleexp-parity",
     ],
 )
 def test_builtins_plan_quietly_on_grids_their_accuracy_tests_cover(kernel, grid, options):
@@ -153,7 +159,10 @@ def test_builtins_plan_quietly_on_grids_their_accuracy_tests_cover(kernel, grid,
 
 def test_parity_lists_the_grids_of_the_parity_tests_too():
     grid = oc.grids.Sinh(r0=0.1, h=1 / 16, n=65)  # the full line, which the parity tests of kernel 5 do not run
-    match = "causal_exponential.* cover Uniform grids, and under parity Atomic grids from r = 0 or half a step and Log"
+    match = (
+        "causal_exponential.* cover Uniform grids, and under parity Atomic grids from r = 0 or half a step, Log grids and"
+        " DoubleExp grids, not"
+    )
     with pytest.warns(UserWarning, match=match):
         oc.Conv(oc.kernels.causal_exponential(0.5), grid, parity="even")
 

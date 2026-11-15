@@ -24,7 +24,7 @@ type Supported = tuple[tuple[type[Grid], frozenset[Fraction] | None], ...]  # No
 # the grids that the accuracy tests cover (spec 6.5)
 UNIFORM: Supported = ((Uniform, None),)
 # a Sinh grid can start anywhere: one that spans the whole line has r = 0 at a middle node, not at its first node
-NEAR_AXIS: Supported = ((Uniform, None), (Sinh, None), (Log, None), (Atomic, ORIGIN))
+NEAR_AXIS: Supported = ((Uniform, None), (Sinh, None), (Log, None), (DoubleExp, None), (Atomic, ORIGIN))
 ABEL: Supported = ((Log, None), (Atomic, ORIGIN), (Uniform, ORIGIN))
 # DoubleExp grids join the kernels whose tests pass on them: of ABEL's, cormack, not abel, abel_inverse_kernel and
 # erdelyi_kober, whose orders on them miss at every step pair (M8b)
@@ -32,8 +32,9 @@ ABEL_DE: Supported = (*ABEL[:1], (DoubleExp, None), *ABEL[1:])
 RADIAL: Supported = ((Log, None), (DoubleExp, None), (Atomic, ORIGIN))
 KRAMERS_KRONIG: Supported = ((Log, None), (DoubleExp, None), (Uniform, frozenset({Fraction(0)})), (Sinh, ORIGIN))
 LOG: Supported = ((Log, None), (DoubleExp, None))
-# the further grids that the parity tests cover (spec 14): the fold on Atomic and Log grids, the full line on Sinh grids
-FOLD: Supported = ((Atomic, ORIGIN), (Log, None))
+# the further grids that the parity tests cover (spec 14): the fold on Atomic, Log and DoubleExp grids, the full line
+# on Sinh grids
+FOLD: Supported = ((Atomic, ORIGIN), (Log, None), (DoubleExp, None))
 FOLD_AND_LINE: Supported = (*FOLD, (Sinh, ORIGIN))
 
 

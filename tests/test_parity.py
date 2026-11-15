@@ -21,12 +21,21 @@ GRIDS = {  # grids that end past r = 6, where the data are below 1e-15
     "atomic_half": lambda h: oc.grids.Atomic(r0=1.0, h=h, n=round(2 / h) + 1, t0=h / 2),
     "mapped_half": lambda h: oc.grids.Mapped(np.sinh, np.cosh, np.arcsinh, h=h, n=round(2.5 / h) + 1, t0=h / 2),
     "log": lambda h: oc.grids.Log(r0=R0, h=h, n=round(9 / h) + 1),
+    "doubleexp": lambda h: oc.grids.DoubleExp(r0=1.0, h=h, n=round(5 / h) + 1, t0=-2.75),  # from 1e-8 to 8.5
     "uniform": lambda h: oc.grids.Uniform(h=h, n=round(6.5 / h) + 1),
     "uniform_half": lambda h: oc.grids.Uniform(h=h, n=round(6.5 / h) + 1, start=h / 2),
     "sinh": lambda h: oc.grids.Sinh(r0=1.0, h=h, n=round(2.5 / h) + 1),
     "sinh_half": lambda h: oc.grids.Sinh(r0=1.0, h=h, n=round(2.5 / h) + 1, t0=h / 2),
 }
 STEPS = dict.fromkeys(GRIDS, 1 / 32) | {"log": 1 / 16}  # h; the tests also take h/2
+# On DoubleExp grids the image point of the even Hilbert case lies close to r = y in t next to the start: its error at
+# order 10 is 8.5e-9 at h = 1/64 and 1.6e-13 at 1/256, while the odd case meets rounding below h = 1/32
+CASE_STEPS = {("doubleexp", "hilbert", 1): 1 / 128}
+
+
+def step(grid, name, sign):
+    """The step h of a case on a grid."""
+    return CASE_STEPS.get((grid, name, sign), STEPS[grid])
 
 
 def data(sign, r):
@@ -106,6 +115,7 @@ def prefetched(grid, plans, names):
         "atomic",
         "atomic_half",
         "log",
+        pytest.param("doubleexp", marks=pytest.mark.slow),
         pytest.param(  # Mapped grids lie outside the accuracy tests of every built-in, so these plans warn
             "mapped_half",
             marks=[pytest.mark.slow, pytest.mark.filterwarnings("ignore:the accuracy tests of")],
@@ -114,9 +124,10 @@ def prefetched(grid, plans, names):
 )
 def fold(request):
     """A grid where parity folds the kernel, at the steps h and h/2. The default run takes each kind of grid, the slow
-    job also a Mapped one (spec Section 14)."""
-    h = STEPS[request.param]
-    return prefetched(request.param, [(k, s) for k in (2, 6) for s in (h, h / 2)] + [(10, h / 2)], CASES)
+    job also a DoubleExp and a Mapped one (spec Section 14)."""
+    steps = {STEPS[request.param]} | {h for (grid, _, _), h in CASE_STEPS.items() if grid == request.param}
+    plans = [(k, s) for h in steps for k in (2, 6) for s in (h, h / 2)] + [(10, h / 2) for h in steps]
+    return prefetched(request.param, plans, CASES)
 
 
 @pytest.fixture(
@@ -135,8 +146,8 @@ def error(name, grid, sign, k, h):
     g = GRIDS[grid](h)
     conv = oc.Conv(kernel, g, order=k, output_shift=theta, parity=NAMES[sign])
     exact = reference(sign, conv.y)
-    if grid == "log":
-        exact -= [gap(name, sign, y) for y in conv.y]
+    if grid in {"log", "doubleexp"}:
+        exact -= [gap(name, sign, y, g.r[0]) for y in conv.y]
     return relative(conv.execute(data(sign, g.r)), exact)
 
 
@@ -144,8 +155,7 @@ def test_parity_starts_a_doubleexp_grid_like_a_log_grid():
     """Spec 6.8: r = 0 lies at t = -inf, so the fold starts at the first node, as on a Log grid."""
     grid = oc.grids.DoubleExp(r0=1.0, h=1 / 16, n=80, t0=-2.75)
     assert parity.start(grid) == 0
-    with pytest.warns(UserWarning, match="the accuracy tests of"):
-        conv = oc.Conv(oc.kernels.lorentzian(A), grid, parity="even")
+    conv = oc.Conv(oc.kernels.lorentzian(A), grid, parity="even")
     exact = lorentzian(1, conv.y) - [gap("lorentzian", 1, y, grid.r[0]) for y in conv.y]
     assert relative(conv.execute(data(1, grid.r)), exact) < 1e-6  # r < 0 counts: without it the error is near 1/2
 
@@ -155,7 +165,7 @@ def test_parity_starts_a_doubleexp_grid_like_a_log_grid():
 @pytest.mark.parametrize("name", CASES)
 def test_parity_converges_at_order_k(name, fold, sign, k):
     """Criterion 3: the order between the steps h and h/2, with the fold's mirrored points."""
-    h = STEPS[fold]
+    h = step(fold, name, sign)
     coarse, fine = error(name, fold, sign, k, h), error(name, fold, sign, k, h / 2)
     assert math.log2(coarse / fine) >= k - 0.3
 
@@ -163,7 +173,8 @@ def test_parity_converges_at_order_k(name, fold, sign, k):
 @pytest.mark.parametrize("sign", [1, -1], ids=["even", "odd"])
 @pytest.mark.parametrize("name", CASES)
 def test_parity_at_order_10(name, fold, sign):
-    assert error(name, fold, sign, 10, STEPS[fold] / 2) < 1e-11  # 5 times the largest error, up to a power of ten
+    h = step(fold, name, sign)
+    assert error(name, fold, sign, 10, h / 2) < 1e-11  # 5 times the largest error, up to a power of ten
 
 
 TOLERANCES = {2: 1e-8, 6: 1e-12, 10: 1e-12}  # 5 times the largest error at h/2, up to a power of ten

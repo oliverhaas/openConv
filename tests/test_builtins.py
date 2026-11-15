@@ -43,6 +43,7 @@ RADIAL_10 = {  # the bounds at order 10 and h = 1/16 per theta: 5 times the larg
     "atomic_half": {0.0: 1e-11, 0.5: 1e-13},
     "sinh": {0.0: 1e-11, 0.5: 1e-11},
     "sinh_half": {0.0: 1e-11, 0.5: 1e-11},
+    "doubleexp": {0.0: 1e-11, 0.5: 1e-11},  # at h = 1/32
 }
 
 
@@ -235,6 +236,13 @@ def sinh_grid(h, t0=0.0):
     return oc.grids.Sinh(r0=0.01, h=h, n=round(5.3 / h) + 1, t0=t0)
 
 
+def doubleexp_grid(h):
+    """The DoubleExp grid that ends at r = 1 and spans 3.3 in t, from r near 1e-8."""
+    n = round(3.3 / h) + 1
+    t1 = float(oc.grids.double_exponential(1.0).inverse(np.array(1.0)))
+    return oc.grids.DoubleExp(r0=1.0, h=h, n=n, t0=t1 - (n - 1) * h)
+
+
 LINES = {"uniform": line, "sinh": sinh_line}
 RADIAL = {  # and the distance in t that counts as near an end
     "log": (log_grid, 1.0),
@@ -242,7 +250,9 @@ RADIAL = {  # and the distance in t that counts as near an end
     "atomic_half": (lambda h: atomic_grid(h, h / 2), 0.5),
     "sinh": (sinh_grid, 0.5),
     "sinh_half": (lambda h: sinh_grid(h, h / 2), 0.5),
+    "doubleexp": (doubleexp_grid, 0.5),
 }
+RADIAL_STEPS = {"doubleexp": (1 / 16, 1 / 32)}  # the coarse and fine steps, by default 1/8 and 1/16
 ONE = {  # the integral of kernel 2 or 3 at a times f = 1 over r from lo to hi
     "lorentzian": lambda y, a, lo, hi: (np.arctan((hi - y) / a) + np.arctan((y - lo) / a)) / np.pi,
     "soft_coulomb": lambda y, a, lo, hi: np.arcsinh((hi - y) / a) + np.arcsinh((y - lo) / a),
@@ -591,7 +601,8 @@ def radial_errors(name, grid, h, k, theta):
 def radial_name(request):
     """A radial grid for kernels 2 and 3, after their moments on it are computed in parallel. All run in the slow job
     (spec Section 14)."""
-    steps = [(1 / 8, 2), (1 / 16, 2), (1 / 8, 6), (1 / 16, 6), (1 / 16, 10)]
+    coarse, fine = RADIAL_STEPS.get(request.param, (1 / 8, 1 / 16))
+    steps = [(coarse, 2), (fine, 2), (coarse, 6), (fine, 6), (fine, 10)]
     prefetch(
         [
             p
@@ -608,12 +619,13 @@ def radial_name(request):
 @pytest.mark.parametrize("k", [2, 6])
 @pytest.mark.parametrize("name", NEAR)
 def test_complex_points_on_radial_grids_reach_order_k(name, radial_name, k, theta):
-    """Criterion 3 near both ends and away from them, between h = 1/8 and 1/16, with the Lorentzian's exception.
+    """Criterion 3 near both ends and away from them, between RADIAL_STEPS, with the Lorentzian's exception.
 
     The data f = 1 is phi'(t) in t, so the orders settle at coarse steps, as exp(-r^2) does not near the grid end.
     """
     expected = k - 1 if name == "lorentzian" and theta == 0 else k
-    coarse, fine = (radial_errors(name, radial_name, h, k, theta) for h in (1 / 8, 1 / 16))
+    steps = RADIAL_STEPS.get(radial_name, (1 / 8, 1 / 16))
+    coarse, fine = (radial_errors(name, radial_name, h, k, theta) for h in steps)
     assert all(order(c, f) >= expected - 0.3 for c, f in zip(coarse, fine, strict=True))
 
 
@@ -622,4 +634,5 @@ def test_complex_points_on_radial_grids_reach_order_k(name, radial_name, k, thet
 def test_complex_points_on_radial_grids_are_held_to_tolerances_at_order_10(name, radial_name, theta):
     """With the outputs on nodes the last output lies on the grid end, where rounding t costs 2/pi ulp(t) phi'(t) / 2a
     of the result."""
-    assert max(radial_errors(name, radial_name, 1 / 16, 10, theta)) < RADIAL_10[radial_name][theta]
+    fine = RADIAL_STEPS.get(radial_name, (1 / 8, 1 / 16))[1]
+    assert max(radial_errors(name, radial_name, fine, 10, theta)) < RADIAL_10[radial_name][theta]
