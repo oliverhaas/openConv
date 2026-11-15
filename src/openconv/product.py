@@ -210,18 +210,32 @@ def tanh_sinh(step: float) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     return 1 / (1 + np.exp(-2 * v)), 1 / (1 + np.exp(2 * v)), np.pi / 2 * np.cosh(u) * step / (2 * np.cosh(v) ** 2)
 
 
-def windows(grid: Grid, i: np.ndarray, theta: float, d: int, s: int, *, folded: bool) -> list[list[tuple[int, int]]]:  # noqa: PLR0913
-    """Per output, the node ranges of its windows: d nodes around r = y, at both ends of the grid, and at r = 0 on grids
-    that hold it without parity; ends within s nodes of a grid end move to it, and windows nearer than 2s + 1 merge."""
+def windows(  # noqa: PLR0913
+    grid: Grid,
+    i: np.ndarray,
+    theta: float,
+    d: int,
+    s: int,
+    *,
+    folded: bool,
+    at_y: int | None = None,
+    at_zero: int | None = None,
+) -> list[list[tuple[int, int]]]:
+    """Per output, the node ranges of its windows: at_y nodes around r = y, at_zero at the grid start and at r = 0 on
+    grids that hold it without parity, d at the grid end (at_y and at_zero d where not given); ends within s nodes of a
+    grid end move to it, and windows nearer than 2s + 1 merge."""
+    at_y, at_zero = d if at_y is None else at_y, d if at_zero is None else at_zero
     last = grid.n - 1
-    fixed = [(0, d), (last - d, last)]
+    fixed = [(0, at_zero), (last - d, last)]
     if not folded and grid.r[0] < 0 < grid.r[-1]:
         z = round((float(np.real(grid.map.inverse(np.array(0.0)))) - grid.t0) / grid.h)
-        fixed.append((z - d, z + d))
+        fixed.append((z - at_zero, z + at_zero))
     extra = int(theta > 0)
     out = []
     for k in np.asarray(i).tolist():
-        spans = sorted((0 if a < s else a, last if b > last - s else b) for a, b in [*fixed, (k - d, k + d + extra)])
+        spans = sorted(
+            (0 if a < s else a, last if b > last - s else b) for a, b in [*fixed, (k - at_y, k + at_y + extra)]
+        )
         merged = [list(spans[0])]
         for a, b in spans[1:]:
             if a - merged[-1][1] < 2 * s + 1:
@@ -254,7 +268,7 @@ def plan(  # noqa: PLR0913
     eps: float,
     parity: str | None,
     data: Form | None,
-    result: Form | None,  # noqa: ARG001
+    result: Form | None,
 ) -> Product:
     """T and C of the product route on the data grid, for outputs at t0 + (i + theta) h (spec 6.1 to 6.5)."""
     p = degree(order)
@@ -284,8 +298,10 @@ def plan(  # noqa: PLR0913
     r, y = np.real(m.phi(t)), np.real(m.phi(tau))
     _reach(kappa, y, r, sign)
     jac = np.real(m.dphi(t))
-    weights = h * jac
+    factor = _factor(data, r)
+    weights = h * jac * factor
     weights[[0, -1]] /= 2
+    scale = _scale(result, y)
     left = np.flatnonzero(~np.isfinite(folded(y, r))) if theta == 0 else np.array([], dtype=int)
     points = Points(
         tau,
@@ -293,11 +309,17 @@ def plan(  # noqa: PLR0913
         weights,
         partial(_in_t, folded, m),
         (left, left),
+        scale=scale,
         curves=(diagonal,) if sign is None else (diagonal, partial(_image, m)),
         layout=Layout(grid.t0, h, theta),
     )
-    spans = windows(grid, np.arange(n), theta, d, s, folded=sign is not None)
-    assembly = _Assembly(grid, folded, Interpolant(grid, p, data, parity=sign), rule, em_weights(s), s, tau, y, r, jac)
+    # a factor's singularity d nodes past a window end spoils the Euler-Maclaurin stencil there: 2d keeps it off
+    singular = bool(kernel.form is not None and kernel.form.factors)
+    at_y = 2 * d if singular else d
+    at_zero = 2 * d if (data is not None and data.factors) or (singular and sign is not None) else d
+    spans = windows(grid, np.arange(n), theta, d, s, folded=sign is not None, at_y=at_y, at_zero=at_zero)
+    interpolant = Interpolant(grid, p, data, parity=sign)
+    assembly = _Assembly(grid, folded, interpolant, data, rule, em_weights(s), s, tau, y, r, jac * factor)
     blocks = [assembly.rows(np.arange(k, min(k + CHUNK, n)), spans[k : k + CHUNK]) for k in range(0, n, CHUNK)]
     count = [len(w) for w in spans]
     lines = (
@@ -309,7 +331,34 @@ def plan(  # noqa: PLR0913
         f"interpolation: degree {p}, check {'passed' if worst is None else f'warned at x = {worst:.6g}'}",
     )
     text = kappa.check()
-    return Product(points, sparse.vstack(blocks, format="csr"), y, lines, [] if text is None else [text])
+    corrections = sparse.vstack(blocks, format="csr")
+    if scale is not None:
+        corrections = (sparse.diags_array(scale) @ corrections).tocsr()
+    return Product(points, corrections, y, lines, [] if text is None else [text])
+
+
+def _factor(data: Form | None, r: np.ndarray) -> np.ndarray:
+    """The data factors S at r, 0 where S is not finite: the windows integrate there (spec 6.4)."""
+    if data is None or not data.factors:
+        return np.ones(np.shape(r))
+    with np.errstate(all="ignore"):
+        v = data(r)
+    return np.where(np.isfinite(v), v, 0.0)
+
+
+def _scale(result: Form | None, y: np.ndarray) -> np.ndarray | None:
+    """1 / R at the outputs, or None without result factors; raises where R is zero or not finite at an output."""
+    if result is None or not result.factors:
+        return None
+    with np.errstate(all="ignore"):
+        out = 1 / result(y)
+    bad = ~np.isfinite(out) | (out == 0)
+    if bad.any():
+        raise NotImplementedError(
+            f"the result form is zero or not finite at y = {y[bad][0]:.6g}, an output: the product route takes no"
+            " limit rows (spec M8), and an output_shift such as output_shift=0.5 moves the outputs off it",
+        )
+    return out
 
 
 def _reach(kappa: Kappa, y: np.ndarray, r: np.ndarray, sign: int | None) -> None:
@@ -343,6 +392,7 @@ class _Assembly:
         grid: Grid,
         folded: Folded,
         data: Interpolant,
+        form: Form | None,
         rule: tuple[np.ndarray, np.ndarray, np.ndarray],
         em: np.ndarray,
         s: int,
@@ -351,7 +401,7 @@ class _Assembly:
         r: np.ndarray,
         jac: np.ndarray,
     ) -> None:
-        self.grid, self.folded, self.data, self.em, self.s = grid, folded, data, em, s
+        self.grid, self.folded, self.data, self.form, self.em, self.s = grid, folded, data, form, em, s
         self.lower, self.upper, self.dw = rule
         self.tau, self.y, self.r, self.jac = tau, y, r, jac
         self.t = np.asarray(grid.t, float)
@@ -431,6 +481,7 @@ class _Assembly:
             owners.append(np.repeat(owner[first], self.dw.size))
             radii.append(rg.ravel())
         weights = np.concatenate([v.ravel() for v in values])
+        weights = weights * _factor(self.form, np.concatenate(radii))
         rows = self.data.rows(radii[0], ts[0])
         if len(radii) > 1:
             rows = sparse.vstack([rows, self.data.rows(radii[1])], format="csr")

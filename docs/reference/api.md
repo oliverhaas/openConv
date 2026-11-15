@@ -306,8 +306,23 @@ A kernel from its values at the offsets of one grid.
 | `parity` | `str` or `None` | `"even"` or `"odd"` declares $\kappa(-x) = \pm \kappa(x)$, and the values cover $x \ge 0$ only. |
 | `support` | `str` | As for `Kernel`, default `"all"`. |
 | `form` | `Form` or `None` | The singular structure of the kernel in $x = y - r$, or in $\rho = r / y$, with up to 8 extra families. |
+| `grid` | `Grid` or `None` | The values at the nodes $x_k$ of a grid of their own, for a difference kernel: the plan then takes any data grid. |
 
 A wrong count of values raises a `ValueError` that names the count and the offsets that the plan needs.
+
+```python
+own = oc.grids.Log(r0=1e-6, h=1 / 32, n=750)  # x from 1e-6 to 1.5e4
+gaussian = oc.kernels.Sampled(np.exp(-(own.r**2)), grid=own, difference=True, parity="even")
+sinh = oc.grids.Sinh(r0=0.5, h=1 / 32, n=113)  # r from 0 to 8
+conv = oc.Conv(gaussian, sinh, parity="even")
+out = conv.execute(np.exp(-(sinh.r**2)))
+float(np.abs(out - np.sqrt(np.pi / 2) * np.exp(-(sinh.r**2) / 2)).max())  # 1.2e-13
+```
+
+With `grid`, the plan integrates the product of the interpolated kernel and the interpolated data on the data grid:
+the trapezoid in $t$, with windows of tanh-sinh pieces at $r = y$, at $r = 0$ and at the grid ends. It needs the
+offsets $y - r$ within the kernel grid, at $x < 0$ too where the kernel has no parity, and raises `ValueError` past
+them. A `form` at $x = 0$ declares the singular factor and the families of the kernel there.
 
 ## `openconv.interpolate`
 

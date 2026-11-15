@@ -4,6 +4,7 @@ import re
 import numpy as np
 import pytest
 from radial import FAMILY, chain, ga
+from scipy import integrate
 
 import openconv as oc
 from openconv import product
@@ -205,6 +206,57 @@ def test_estimate_error_under_parity_on_a_grid_from_half_a_step():
     kernel = Sampled(np.exp(-(data.r**2)), grid=data, parity="even")
     estimate = oc.Conv(kernel, data, parity="even", eps=1e-12).estimate_error(np.exp(-(data.r**2)))
     assert estimate.error.max() <= 1e-10
+
+
+def half_power(y: float, a, b) -> float:
+    """2 int_0^inf a(u^2) (b(y - u^2) + b(y + u^2)) du: a convolution with a factor |x|^-1/2, smooth in u = |x|^1/2."""
+
+    def g(u: float) -> float:
+        return 2 * a(u * u) * (b(y - u * u) + b(y + u * u))
+
+    split = np.sqrt(y)
+    return sum(
+        integrate.quad(g, lo, hi, epsabs=1e-13, epsrel=1e-13, limit=200)[0] for lo, hi in ((0, split), (split, 8))
+    )
+
+
+def test_data_factor_at_zero_enters_t_and_the_windows():
+    kernel = Sampled(np.exp(-(SINH.r**2)), grid=SINH, parity="even")
+    conv = oc.Conv(kernel, G, parity="even", data=oc.Form(oc.power(-0.5, at=0)), eps=1e-12)
+    out = conv.execute(np.exp(-G.r))
+    pick = np.flatnonzero(G.r < 30)[::4]
+    exact = [half_power(y, lambda r: np.exp(-r), lambda x: np.exp(-(x**2))) for y in G.r[pick]]
+    assert np.abs(out[pick] - exact).max() <= 1e-11
+
+
+def test_kernel_factor_at_zero_enters_the_windows_at_r_equal_y():
+    kernel = Sampled(np.exp(-(SINH.r**2)), grid=SINH, parity="even", form=oc.Form(oc.power(-0.5, at=0)))
+    conv = oc.Conv(kernel, G, parity="even", eps=1e-12)
+    out = conv.execute(np.exp(-(G.r**2)))
+    pick = np.flatnonzero(G.r < 6)[::4]
+    exact = [half_power(y, lambda x: np.exp(-(x**2)), lambda r: np.exp(-(r**2))) for y in G.r[pick]]
+    assert np.abs(out[pick] - exact).max() <= 1e-11
+
+
+def test_result_factor_divides_each_output():
+    data = oc.grids.Uniform(h=1 / 32, n=193, start=1 / 64)
+    kernel = Sampled(np.exp(-(data.r**2)), grid=data, parity="even")
+    f = np.exp(-(data.r**2))
+    plain = oc.Conv(kernel, data, parity="even", eps=1e-12)
+    scaled = oc.Conv(kernel, data, parity="even", result=oc.Form(oc.power(1, at=0)), eps=1e-12)
+    assert np.allclose(scaled.execute(f) * scaled.y, plain.execute(f), rtol=1e-13, atol=0)
+
+
+def test_result_factor_zero_at_an_output_raises():
+    kernel = Sampled(np.exp(-(SINH.r**2)), grid=SINH, parity="even")
+    with pytest.raises(NotImplementedError, match="M8"):
+        oc.Conv(kernel, G, parity="even", result=oc.Form(oc.power(1, at=0)))
+
+
+def test_data_form_at_other_points_raises():
+    kernel = Sampled(np.exp(-(SINH.r**2)), grid=SINH, parity="even")
+    with pytest.raises(NotImplementedError, match="M8"):
+        oc.Conv(kernel, G, parity="even", data=oc.Form(oc.power(-0.5, at=1.0)))
 
 
 @pytest.mark.parametrize(

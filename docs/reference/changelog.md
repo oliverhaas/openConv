@@ -212,6 +212,9 @@
 - Data forms and result forms declare the singular factors and the extra families of the data and of the result, so that
   the result of one plan is the data of the next. Limit rows give the outputs where a result form is infinite, and
   `summary` lists the meeting points of the result.
+- Kernels from samples on a grid of their own: `Sampled(values, grid=W, difference=True)` plans on any data grid, and
+  `oc.interpolate` moves samples to other points, so that a chain of Abel transforms and a convolution runs on Sinh,
+  Atomic, Log and mapped grids. Plans in Python for now.
 
 ### Examples and documentation
 
