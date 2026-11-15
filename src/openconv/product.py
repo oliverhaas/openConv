@@ -14,6 +14,7 @@ from openconv import parity as mirrors
 from openconv.backends import Layout, Points
 from openconv.interpolant import MAX_DEGREE, TAIL, Interpolant
 from openconv.trapezoid import diagonal
+from openconv.weights.problem import tied
 
 if TYPE_CHECKING:
     from openconv.forms import Form
@@ -79,7 +80,7 @@ class Kappa:
         self.kernel, self.degree, self.eps = kernel, degree, eps
         grid = self.grid = kernel.grid
         self._sign = -1.0 if kernel.parity == "odd" else 1.0
-        parity = None if kernel.parity is None else int(self._sign)
+        parity = None if kernel.parity is None else int(self._sign) * flip(kernel.form)
         self.interpolant = Interpolant(grid, degree, kernel.form, parity=parity)
         v = kernel.values
         largest = float(np.abs(v).max())
@@ -297,6 +298,7 @@ def plan(  # noqa: PLR0913
     tau = t if theta == 0 else grid.t0 + (np.arange(n) + theta) * h
     r, y = np.real(m.phi(t)), np.real(m.phi(tau))
     _reach(kappa, y, r, sign)
+    _converge(kernel, data, sign, theta=theta, y=y, r=r)
     jac = np.real(m.dphi(t))
     factor = _factor(data, r)
     weights = h * jac * factor
@@ -318,7 +320,7 @@ def plan(  # noqa: PLR0913
     at_y = 2 * d if singular else d
     at_zero = 2 * d if (data is not None and data.factors) or (singular and sign is not None) else d
     spans = windows(grid, np.arange(n), theta, d, s, folded=sign is not None, at_y=at_y, at_zero=at_zero)
-    interpolant = Interpolant(grid, p, data, parity=sign)
+    interpolant = Interpolant(grid, p, data, parity=None if sign is None else sign * flip(data))
     assembly = _Assembly(grid, folded, interpolant, data, rule, em_weights(s), s, tau, y, r, jac * factor)
     blocks = [assembly.rows(np.arange(k, min(k + CHUNK, n)), spans[k : k + CHUNK]) for k in range(0, n, CHUNK)]
     count = [len(w) for w in spans]
@@ -335,6 +337,63 @@ def plan(  # noqa: PLR0913
     if scale is not None:
         corrections = (sparse.diags_array(scale) @ corrections).tocsr()
     return Product(points, corrections, y, lines, [] if text is None else [text])
+
+
+def _at_zero(form: Form | None, *, families: bool = False) -> list:
+    """The factors of a form at 0, or its families there."""
+    if form is None:
+        return []
+    return [f for f in (form.extra if families else form.factors) if f.at == 0]
+
+
+def flip(form: Form | None) -> int:
+    """-1 where the form has an odd count of odd factors at 0, which flips the parity of the samples, else 1."""
+    return -1 if sum(f.odd for f in _at_zero(form)) % 2 else 1
+
+
+def _lead(form: Form | None, samples: int | None) -> tuple[Fraction, bool]:
+    """The exponent of S v at 0 and whether S v is odd there: v from its lowest family, or v ~ x where v is odd."""
+    terms = [(Fraction(1), True) if samples == -1 else (Fraction(0), False)]
+    terms += [(Fraction(f.alpha), bool(f.odd)) for f in _at_zero(form, families=True)]
+    beta, odd = min(terms, key=lambda term: term[0])
+    factors = _at_zero(form)
+    return tied(sum((Fraction(f.alpha) for f in factors), beta)), odd != (sum(f.odd for f in factors) % 2 == 1)
+
+
+def _diverges(alpha: Fraction, y: float, at: str, *, odd: bool, hint: str = "") -> None:
+    """Raises where |x|^alpha does not integrate: a principal value (odd, at -1, on both sides) the route lacks."""
+    if alpha > -1:
+        return
+    if alpha == -1 and odd:
+        raise NotImplementedError(
+            f"the integral at y = {y:.6g} is a principal value at {at}: the product route takes none (spec M8)",
+        )
+    raise ValueError(f"the integral diverges at y = {y:.6g}: the exponents at {at} add up to {float(alpha):g}{hint}")
+
+
+def _converge(  # noqa: PLR0913
+    kernel: Sampled,
+    data: Form | None,
+    sign: int | None,
+    *,
+    theta: float,
+    y: np.ndarray,
+    r: np.ndarray,
+) -> None:
+    """Raises where an output's integral diverges: at r = y, at r = 0, and where an output sits at r = 0."""
+    own = None if kernel.parity is None else (-1 if kernel.parity == "odd" else 1)
+    alpha, odd = _lead(kernel.form, None if own is None else own * flip(kernel.form))
+    _diverges(alpha, float(y[0]), f"r = y = {y[0]:.6g}", odd=odd)
+    if sign is None and not r[0] <= 0 <= r[-1]:
+        return
+    beta, odd_data = _lead(data, None if sign is None else sign * flip(data))
+    inside = sign is None and r[0] < 0 < r[-1]  # both sides of r = 0; under parity the fold takes r >= 0
+    gain = 1 if sign == -1 else 0  # kappa(y - r) - kappa(y + r) vanishes at r = 0
+    _diverges(beta + gain, float(y[0]), "r = 0", odd=inside and odd_data)
+    zero = np.flatnonzero(y == 0)
+    if zero.size and not (sign is not None and own == -sign):  # kappa(-r) + P kappa(r) is 0 where P = -own
+        hint = f": an output_shift such as output_shift={0.5 if theta == 0 else 0} moves the outputs off r = 0"
+        _diverges(tied(alpha + beta), 0.0, "r = 0", odd=inside and odd != odd_data, hint=hint)
 
 
 def _factor(data: Form | None, r: np.ndarray) -> np.ndarray:

@@ -268,3 +268,48 @@ def test_limits_raise(monkeypatch, name, value, eps):
     kernel = Sampled(np.exp(-(SINH.r**2)), grid=SINH, parity="even")
     with pytest.raises(ValueError, match=name):
         oc.Conv(kernel, G, parity="even", eps=eps)
+
+
+HALF = oc.grids.Uniform(h=1 / 32, n=193, start=1 / 64)  # to r = 6, from half a step
+OWN = oc.grids.Uniform(h=1 / 32, n=225, start=0.0)  # to x = 7
+
+
+@pytest.mark.parametrize(
+    ("kernel_factors", "data_factors", "grid", "error", "words"),
+    [
+        ([oc.power(-1, at=0, odd=True)], [], HALF, NotImplementedError, "principal value"),
+        ([oc.power(-1, at=0)], [], HALF, ValueError, "diverges"),
+        ([], [oc.power(-1, at=0)], HALF, ValueError, "diverges"),
+        ([oc.power(-0.3, at=0)], [oc.power(-0.7, at=0)], OWN, ValueError, "output_shift"),
+    ],
+    ids=["kernel-pv", "kernel", "data", "meeting-at-y-0"],
+)
+def test_integrals_that_diverge_raise(kernel_factors, data_factors, grid, error, words):
+    parity = "odd" if kernel_factors and kernel_factors[0].odd else "even"
+    kernel = Sampled(np.exp(-(OWN.r**2)), grid=OWN, parity=parity, form=oc.Form(*kernel_factors))
+    with pytest.raises(error, match=words):
+        oc.Conv(kernel, grid, parity="even", data=oc.Form(*data_factors), eps=1e-12)
+
+
+def test_meeting_off_the_outputs_plans():
+    kernel = Sampled(np.exp(-(OWN.r**2)), grid=OWN, parity="even", form=oc.Form(oc.power(-0.3, at=0)))
+    conv = oc.Conv(kernel, OWN, parity="even", data=oc.Form(oc.power(-0.7, at=0)), eps=1e-12, output_shift=0.5)
+    assert np.all(np.isfinite(conv.execute(np.exp(-(OWN.r**2)))))
+
+
+def odd_gaussian(y: np.ndarray) -> np.ndarray:
+    """r e^-r^2 convolved with e^-x^2, or e^-r^2 with x e^-x^2, on the full line."""
+    return y / 2 * np.sqrt(np.pi / 2) * np.exp(-(y**2) / 2)
+
+
+def test_odd_data_factor_flips_the_parity_of_the_samples():
+    kernel = Sampled(np.exp(-(OWN.r**2)), grid=OWN, parity="even")
+    conv = oc.Conv(kernel, HALF, parity="odd", data=oc.Form(oc.power(1, at=0, odd=True)), eps=1e-12)
+    assert np.abs(conv.execute(np.exp(-(HALF.r**2))) - odd_gaussian(conv.y)).max() <= 1e-12
+
+
+def test_odd_kernel_factor_flips_the_parity_of_the_samples():
+    own = oc.grids.Log(r0=1e-2, h=1 / 64, n=421)  # to x = 7
+    kernel = Sampled(np.exp(-(own.r**2)), grid=own, parity="odd", form=oc.Form(oc.power(1, at=0, odd=True)))
+    conv = oc.Conv(kernel, HALF, parity="even", eps=1e-12)
+    assert np.abs(conv.execute(np.exp(-(HALF.r**2))) - odd_gaussian(conv.y)).max() <= 1e-12
