@@ -23,6 +23,10 @@ TOP = 0.8  # the Log and Atomic grids end at r = TOP or near it
 THETAS = (0.0, 0.5)
 STEP_10 = 1 / 32  # at order 10 the errors reach rounding before they settle to their order: they are held to tolerances
 ORIGIN = oc.grids.Uniform(h=0.1, n=13)  # a grid from r = 0, where cormack's pole and the points +-y meet at y = 0
+# the cases whose orders miss on DoubleExp grids at every step pair, and 5 times their largest errors there at order 6
+# and h = 1/64: at 1/32 and 1/64 abel's start and far orders at output_shift = 0.5 fall short by 0.05 and 0.3, and at
+# 1/128 its errors reach rounding; erdelyi_kober's end orders stay below 5.6
+OUTSIDE = {"abel": 1e-8, "abel_inverse_kernel": 1e-8, "erdelyi_kober": 1e-8}
 
 
 @dataclass(frozen=True)
@@ -36,7 +40,7 @@ class Case:
     reference: Callable  # of y and top
     alpha: float  # the exponent of the site at y: criterion 2 predicts the order k + 1 + alpha
     steps: dict[str, dict[int, float]]  # the coarse steps for the orders 2 and 6, past the data resolution
-    tolerances: dict[str, tuple[float, float]]  # of the largest errors near the ends and away at order 10 and STEP_10
+    tolerances: dict[str, tuple[float, float]]  # of the largest errors near the ends and away at order 10 and step_10
 
 
 def gaussian(y, top):
@@ -108,6 +112,7 @@ CASES = {
             "uniform": {2: 1 / 8, 6: 1 / 32},
             "uniform_half": {2: 1 / 8, 6: 1 / 32},
             "atomic_half": {2: 1 / 16, 6: 1 / 64},
+            "doubleexp": {2: 1 / 32, 6: 1 / 128},
         },
         {
             "log": (1e-10, 1e-11),
@@ -115,6 +120,7 @@ CASES = {
             "uniform": (1e-10, 1e-12),
             "uniform_half": (1e-10, 1e-12),
             "atomic_half": (1e-10, 1e-11),
+            "doubleexp": (1e-13, 1e-13),
         },
     ),
     "erdelyi_kober": Case(
@@ -156,18 +162,27 @@ def uniform_grid(h, start=0.0):
     return oc.grids.Uniform(h=h, n=round(2 / h) + 1, start=start)
 
 
+def doubleexp_grid(h):
+    """The DoubleExp grid that ends at r = TOP and spans 3 in t, from r near 1e-7."""
+    n = round(3 / h) + 1
+    t1 = float(oc.grids.double_exponential(1.0).inverse(np.array(TOP)))
+    return oc.grids.DoubleExp(r0=1.0, h=h, n=n, t0=t1 - (n - 1) * h)
+
+
 GRIDS = {  # and the distance in t that counts as near an end
     "log": (log_grid, 1.0),
     "atomic": (atomic_grid, 0.5),
     "uniform": (uniform_grid, 0.5),
     "uniform_half": (lambda h: uniform_grid(h, h / 2), 0.5),
     "atomic_half": (lambda h: atomic_grid(h, h / 2), 0.5),
+    "doubleexp": (doubleexp_grid, 0.5),
 }
 
 
 def declared(case, grid):
-    """The data's zero at r = 0 as a form on the grids that start at r = 0 or half a step from it, and no form on Log."""
-    return oc.Form(oc.power(case.zero, at=0)) if grid != "log" and case.zero else None
+    """The data's zero at r = 0 as a form on the grids that start at r = 0 or half a step from it, and no form on Log
+    or DoubleExp."""
+    return oc.Form(oc.power(case.zero, at=0)) if grid not in {"log", "doubleexp"} and case.zero else None
 
 
 @pytest.fixture(autouse=True, scope="module")
@@ -178,6 +193,17 @@ def _moments():
 
 def order(coarse, fine):
     return math.log2(coarse / fine)
+
+
+def step_10(case, grid):
+    """The step of the order-10 test: STEP_10, and on DoubleExp grids the fine step of the order-6 test."""
+    return case.steps[grid][6] / 2 if grid == "doubleexp" else STEP_10
+
+
+def without_orders(name, grid):
+    """Skips a case that has no orders on the grid."""
+    if grid not in CASES[name].steps:
+        pytest.skip(f"{name} misses its orders on {grid} grids: test_doubleexp_records_the_errors_outside_coverage")
 
 
 @pytest.mark.parametrize(
@@ -337,8 +363,9 @@ def grid(request):
     """A grid for kernels 12 to 15, after their moments on it are computed in parallel. Log is their natural grid, and
     the others run in the slow job (spec Section 14)."""
     make, _ = GRIDS[request.param]
-    plans = [(case, k, s) for case in CASES.values() for k, h in case.steps[request.param].items() for s in (h, h / 2)]
-    plans += [(case, 10, STEP_10) for case in CASES.values()]
+    cases = [case for case in CASES.values() if request.param in case.steps]
+    plans = [(case, k, s) for case in cases for k, h in case.steps[request.param].items() for s in (h, h / 2)]
+    plans += [(case, 10, step_10(case, request.param)) for case in cases]
     prefetch(
         [
             p
@@ -355,6 +382,7 @@ def grid(request):
 @pytest.mark.parametrize("name", CASES)
 def test_orders_on_the_supported_grids(name, grid, k, theta):
     """Criterion 3 near each grid end and criterion 2 away from them, between the steps h and h/2."""
+    without_orders(name, grid)
     case = CASES[name]
     h = case.steps[grid][k]
     (start, end, far), (start_fine, end_fine, far_fine) = (errors(case, grid, s, k, theta) for s in (h, h / 2))
@@ -367,8 +395,21 @@ def test_orders_on_the_supported_grids(name, grid, k, theta):
 @pytest.mark.parametrize("name", CASES)
 def test_order_10_is_held_to_tolerances(name, grid, theta):
     """At order 10 the errors approach their order so slowly that rounding sets in first (criterion 3)."""
-    start, end, far = errors(CASES[name], grid, STEP_10, 10, theta)
+    without_orders(name, grid)
+    start, end, far = errors(CASES[name], grid, step_10(CASES[name], grid), 10, theta)
     near, away = CASES[name].tolerances[grid]
     assert start < near
     assert end < near
     assert far < away
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("theta", THETAS)
+@pytest.mark.parametrize("name", OUTSIDE)
+def test_doubleexp_records_the_errors_outside_coverage(name, theta):
+    """The cases outside the DoubleExp coverage keep its warning, and their errors at order 6 and h = 1/64."""
+    case = CASES[name]
+    prefetch(Sites(case.kernel, doubleexp_grid(1 / 64), order=6, theta=theta).needed())
+    with pytest.warns(UserWarning, match="the accuracy tests of"):
+        largest = max(errors(case, "doubleexp", 1 / 64, 6, theta))
+    assert largest < OUTSIDE[name]

@@ -37,7 +37,7 @@ class Case:
     quadrature: Callable  # the same by mpmath quadrature, of y, a and b
     alpha: float  # the exponent of the site at y: criterion 2 predicts the order k + 1 + alpha
     steps: dict[str, dict[int, float]]  # the coarse steps for the orders 2 and 6, past the data resolution
-    tolerances: dict[str, tuple[float, float]]  # of the largest errors near the ends and away at order 10 and STEP_10
+    tolerances: dict[str, tuple[float, float]]  # of the largest errors near the ends and away at order 10 and step_10
     thetas: tuple[float, ...] = THETAS
     logs: int = 0  # log factors at y: the errors are divided by |log h|^logs (spec 14)
 
@@ -202,8 +202,13 @@ CASES = {
         stieltjes,
         lambda y, a, b: mp.quad(lambda r: r * mp.exp(-r) / (y + r), [a, b]),
         0.0,
-        {"log": {2: 1 / 8, 6: 1 / 16}, "atomic": {2: 1 / 8, 6: 1 / 16}, "atomic_half": {2: 1 / 8, 6: 1 / 16}},
-        {"log": (1e-14, 1e-14), "atomic": (1e-14, 1e-14), "atomic_half": (1e-14, 1e-14)},
+        {
+            "log": {2: 1 / 8, 6: 1 / 16},
+            "atomic": {2: 1 / 8, 6: 1 / 16},
+            "atomic_half": {2: 1 / 8, 6: 1 / 16},
+            "doubleexp": {2: 1 / 32, 6: 1 / 32},
+        },
+        {"log": (1e-14, 1e-14), "atomic": (1e-14, 1e-14), "atomic_half": (1e-14, 1e-14), "doubleexp": (1e-13, 1e-14)},
     ),
     "kramers_kronig": Case(
         oc.kernels.kramers_kronig(),
@@ -217,19 +222,36 @@ CASES = {
             "uniform": {2: 1 / 8, 6: 1 / 8},
             "sinh": {2: 1 / 8, 6: 1 / 8},
             "sinh_half": {2: 1 / 8, 6: 1 / 16},
+            "doubleexp": {2: 1 / 32, 6: 1 / 32},
         },
-        {"log": (1e-13, 1e-14), "uniform": (1e-14, 1e-14), "sinh": (1e-13, 1e-13), "sinh_half": (1e-12, 1e-13)},
+        {
+            "log": (1e-13, 1e-14),
+            "uniform": (1e-14, 1e-14),
+            "sinh": (1e-13, 1e-13),
+            "sinh_half": (1e-12, 1e-13),
+            "doubleexp": (1e-12, 1e-13),
+        },
         thetas=(0.5,),  # at output_shift = 0 an output lies on a grid end, where the principal value has one side
     ),
     "multipole-0": multipole_case(
         0,
-        {"log": {2: 1 / 16, 6: 1 / 32}, "atomic": {2: 1 / 16, 6: 1 / 32}, "atomic_half": {2: 1 / 8, 6: 1 / 32}},
-        {"log": (1e-11, 1e-12), "atomic": (1e-11, 1e-11), "atomic_half": (1e-11, 1e-11)},
+        {
+            "log": {2: 1 / 16, 6: 1 / 32},
+            "atomic": {2: 1 / 16, 6: 1 / 32},
+            "atomic_half": {2: 1 / 8, 6: 1 / 32},
+            "doubleexp": {2: 1 / 32, 6: 1 / 32},
+        },
+        {"log": (1e-11, 1e-12), "atomic": (1e-11, 1e-11), "atomic_half": (1e-11, 1e-11), "doubleexp": (1e-12, 1e-14)},
     ),
     "multipole-2": multipole_case(
         2,
-        {"log": {2: 1 / 8, 6: 1 / 32}, "atomic": {2: 1 / 8, 6: 1 / 32}, "atomic_half": {2: 1 / 8, 6: 1 / 32}},
-        {"log": (1e-10, 1e-11), "atomic": (1e-10, 1e-11), "atomic_half": (1e-10, 1e-11)},
+        {
+            "log": {2: 1 / 8, 6: 1 / 32},
+            "atomic": {2: 1 / 8, 6: 1 / 32},
+            "atomic_half": {2: 1 / 8, 6: 1 / 32},
+            "doubleexp": {2: 1 / 32, 6: 1 / 32},
+        },
+        {"log": (1e-10, 1e-11), "atomic": (1e-10, 1e-11), "atomic_half": (1e-10, 1e-11), "doubleexp": (1e-11, 1e-11)},
     ),
     "multipole-4": multipole_case(
         4,
@@ -239,14 +261,24 @@ CASES = {
     "screened-0": screened_case(
         0,
         3.0,
-        {"atomic": {2: 1 / 8, 6: 1 / 32}, "log": {2: 1 / 8, 6: 1 / 32}, "atomic_half": {2: 1 / 8, 6: 1 / 16}},
-        {"atomic": (1e-11, 1e-12), "log": (1e-11, 1e-12), "atomic_half": (1e-11, 1e-12)},
+        {
+            "atomic": {2: 1 / 8, 6: 1 / 32},
+            "log": {2: 1 / 8, 6: 1 / 32},
+            "atomic_half": {2: 1 / 8, 6: 1 / 16},
+            "doubleexp": {2: 1 / 32, 6: 1 / 32},
+        },
+        {"atomic": (1e-11, 1e-12), "log": (1e-11, 1e-12), "atomic_half": (1e-11, 1e-12), "doubleexp": (1e-12, 1e-13)},
     ),
     "screened-1": screened_case(
         1,
         1.0,
-        {"atomic": {2: 1 / 8, 6: 1 / 32}, "log": {2: 1 / 8, 6: 1 / 16}, "atomic_half": {2: 1 / 8, 6: 1 / 16}},
-        {"atomic": (1e-10, 1e-11), "log": (1e-10, 1e-12), "atomic_half": (1e-10, 1e-11)},
+        {
+            "atomic": {2: 1 / 8, 6: 1 / 32},
+            "log": {2: 1 / 8, 6: 1 / 16},
+            "atomic_half": {2: 1 / 8, 6: 1 / 16},
+            "doubleexp": {2: 1 / 32, 6: 1 / 32},
+        },
+        {"atomic": (1e-10, 1e-11), "log": (1e-10, 1e-12), "atomic_half": (1e-10, 1e-11), "doubleexp": (1e-12, 1e-13)},
     ),
     "thin_disc": Case(
         oc.kernels.thin_disc(),
@@ -255,8 +287,8 @@ CASES = {
         lambda y, a, b: disc(b, y) - disc(a, y),
         lambda y, a, b: across(thin_disc_in_d, y, a, b),
         0.0,
-        {"log": {2: 1 / 8, 6: 1 / 8}},
-        {"log": (1e-14, 1e-14)},
+        {"log": {2: 1 / 8, 6: 1 / 8}, "doubleexp": {2: 1 / 32, 6: 1 / 32}},
+        {"log": (1e-14, 1e-14), "doubleexp": (1e-14, 1e-14)},
         logs=1,
     ),
 }
@@ -282,6 +314,13 @@ def sinh_grid(h, t0=0.0):
     return oc.grids.Sinh(r0=0.1, h=h, n=round(3 / h) + 1, t0=t0)
 
 
+def doubleexp_grid(h):
+    """The DoubleExp grid that ends at r = TOP and spans 3 in t, from r near 1e-7."""
+    n = round(3 / h) + 1
+    t1 = float(oc.grids.double_exponential(1.0).inverse(np.array(TOP)))
+    return oc.grids.DoubleExp(r0=1.0, h=h, n=n, t0=t1 - (n - 1) * h)
+
+
 GRIDS = {  # and the distance in t that counts as near an end
     "log": (log_grid, 1.0),
     "atomic": (atomic_grid, 0.5),
@@ -289,12 +328,14 @@ GRIDS = {  # and the distance in t that counts as near an end
     "uniform": (uniform_grid, 0.5),
     "sinh": (sinh_grid, 0.5),
     "sinh_half": (lambda h: sinh_grid(h, h / 2), 0.5),
+    "doubleexp": (doubleexp_grid, 0.5),
 }
 
 
 def declared(case, grid):
-    """The data's zero at r = 0 as a form on the grids that start at r = 0 or half a step from it, and no form on Log."""
-    return oc.Form(oc.power(case.zero, at=0)) if grid != "log" and case.zero else None
+    """The data's zero at r = 0 as a form on the grids that start at r = 0 or half a step from it, and no form on Log
+    or DoubleExp."""
+    return oc.Form(oc.power(case.zero, at=0)) if grid not in {"log", "doubleexp"} and case.zero else None
 
 
 def runs():
@@ -320,7 +361,7 @@ def grid(request):
     make, _ = GRIDS[grid]
     cases = [c for c in CASES.values() if grid in c.steps and (next(iter(c.steps)) == grid) == natural]
     plans = [(c, k, s) for c in cases for k, h in c.steps[grid].items() for s in (h, h / 2)]
-    plans += [(c, 10, STEP_10) for c in cases]
+    plans += [(c, 10, step_10(c, grid)) for c in cases]
     prefetch(
         [
             p
@@ -334,6 +375,11 @@ def grid(request):
 
 def order(coarse, fine):
     return math.log2(coarse / fine)
+
+
+def step_10(case, grid):
+    """The step of the order-10 test: STEP_10, and on DoubleExp grids the fine step of the order-6 test."""
+    return case.steps[grid][6] / 2 if grid == "doubleexp" else STEP_10
 
 
 @pytest.mark.parametrize(
@@ -558,7 +604,7 @@ def test_multipole_plans_large_l_where_its_pieces_underflow():
 @pytest.mark.parametrize(("name", "grid", "theta"), runs(), indirect=["grid"], scope="module")
 def test_order_10_is_held_to_tolerances(name, grid, theta):
     """At order 10 the errors approach their order so slowly that rounding sets in first (criterion 3)."""
-    start, end, far = errors(CASES[name], grid, STEP_10, 10, theta)
+    start, end, far = errors(CASES[name], grid, step_10(CASES[name], grid), 10, theta)
     near, away = CASES[name].tolerances[grid]
     assert start < near
     assert end < near

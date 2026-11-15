@@ -22,6 +22,7 @@ UNIFORM = oc.grids.Uniform(h=1 / 32, n=97)  # from 0 to 3
 LOG = oc.grids.Log(r0=1e-3, h=1 / 16, n=129)  # from 1e-3 to 2.98
 HALF = 1 / 32  # t0 of the Sinh grids of step 1/16 that start half a step from r = 0
 POINT = oc.Form(oc.power(0.5, at=0))  # the data sqrt(r) e^-r
+DOUBLE_EXP = oc.grids.DoubleExp(r0=1.0, h=1 / 32, n=97, t0=-2.75)  # from 1.0e-8, where Abel's step bound is 0.034
 NEAR = oc.grids.Uniform(h=0.125, n=17)  # steps far above the distance 0.01 of the points below from the axis
 AXIS = [oc.kernels.lorentzian(0.01), oc.kernels.soft_coulomb(0.01)]
 MULTIPOLE = {  # the grids of the multipole warnings, by their step h
@@ -112,8 +113,9 @@ def quiet(kernel, grid, **options):
             "kramers_kronig.* Uniform grids from r = 0 and Sinh .* not this Uniform grid from r = 0.05",
         ),
         (oc.kernels.hilbert(), LOG, {"output_shift": 0.5}, "hilbert.* cover Uniform grids, not this Log grid"),
+        (oc.kernels.abel(), DOUBLE_EXP, {}, "abel.* cover Log grids, .* not this DoubleExp grid"),
     ],
-    ids=["gaussian-log", "abel-sinh", "kramers_kronig-half", "hilbert-log"],
+    ids=["gaussian-log", "abel-sinh", "kramers_kronig-half", "hilbert-log", "abel-doubleexp"],
 )
 def test_builtins_warn_on_grids_their_accuracy_tests_do_not_cover(kernel, grid, options, match):
     with pytest.warns(UserWarning, match=f"the accuracy tests of {match}"):
@@ -128,8 +130,22 @@ def test_builtins_warn_on_grids_their_accuracy_tests_do_not_cover(kernel, grid, 
         (oc.kernels.lorentzian(0.1), oc.grids.Sinh(r0=0.1, h=1 / 16, n=17, t0=HALF), {}),
         (oc.kernels.hilbert(), LOG, {"output_shift": 0.5, "parity": "odd"}),
         (oc.kernels.hilbert(), oc.grids.Sinh(r0=0.1, h=1 / 16, n=17, t0=HALF), {"output_shift": 0.5, "parity": "odd"}),
+        (oc.kernels.cormack(3), DOUBLE_EXP, {}),
+        (oc.kernels.stieltjes(), DOUBLE_EXP, {}),
+        (oc.kernels.kramers_kronig(), DOUBLE_EXP, {"output_shift": 0.5}),
+        (oc.kernels.thin_disc(), DOUBLE_EXP, {}),
     ],
-    ids=["abel-uniform", "abel-uniform-half", "lorentzian-sinh-half", "hilbert-log-parity", "hilbert-sinh-half-parity"],
+    ids=[
+        "abel-uniform",
+        "abel-uniform-half",
+        "lorentzian-sinh-half",
+        "hilbert-log-parity",
+        "hilbert-sinh-half-parity",
+        "cormack-doubleexp",
+        "stieltjes-doubleexp",
+        "kramers_kronig-doubleexp",
+        "thin_disc-doubleexp",
+    ],
 )
 def test_builtins_plan_quietly_on_grids_their_accuracy_tests_cover(kernel, grid, options):
     quiet(kernel, grid, **options)

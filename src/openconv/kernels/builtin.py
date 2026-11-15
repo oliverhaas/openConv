@@ -10,7 +10,7 @@ import numpy as np
 from scipy.special import ellipkm1, gammaln, hyp0f1, ive, rgamma
 
 from openconv.checks import as_float, count, kind, positive, real
-from openconv.grids import Atomic, Grid, Log, Sinh, Uniform
+from openconv.grids import Atomic, DoubleExp, Grid, Log, Sinh, Uniform
 from openconv.kernels.terms import Kernel, Term, log, power
 
 MAX_CORMACK = 1000  # past about 1000, r^n or r^(1 - n) overflows on every grid that spans a factor of 4 in r
@@ -26,9 +26,12 @@ UNIFORM: Supported = ((Uniform, None),)
 # a Sinh grid can start anywhere: one that spans the whole line has r = 0 at a middle node, not at its first node
 NEAR_AXIS: Supported = ((Uniform, None), (Sinh, None), (Log, None), (Atomic, ORIGIN))
 ABEL: Supported = ((Log, None), (Atomic, ORIGIN), (Uniform, ORIGIN))
-RADIAL: Supported = ((Log, None), (Atomic, ORIGIN))
-KRAMERS_KRONIG: Supported = ((Log, None), (Uniform, frozenset({Fraction(0)})), (Sinh, ORIGIN))
-LOG: Supported = ((Log, None),)
+# DoubleExp grids join the kernels whose tests pass on them: of ABEL's, cormack, not abel, abel_inverse_kernel and
+# erdelyi_kober, whose orders on them miss at every step pair (M8b)
+ABEL_DE: Supported = (*ABEL[:1], (DoubleExp, None), *ABEL[1:])
+RADIAL: Supported = ((Log, None), (DoubleExp, None), (Atomic, ORIGIN))
+KRAMERS_KRONIG: Supported = ((Log, None), (DoubleExp, None), (Uniform, frozenset({Fraction(0)})), (Sinh, ORIGIN))
+LOG: Supported = ((Log, None), (DoubleExp, None))
 # the further grids that the parity tests cover (spec 14): the fold on Atomic and Log grids, the full line on Sinh grids
 FOLD: Supported = ((Atomic, ORIGIN), (Log, None))
 FOLD_AND_LINE: Supported = (*FOLD, (Sinh, ORIGIN))
@@ -249,10 +252,10 @@ def cormack(n: int) -> Builtin:
     if m == 0 or m % 2:
         at_zero = [] if m == 1 else [power(1 - m, at=0)]
         term = Term(Cormack(m), *at_zero, *points)
-        return Builtin(f"cormack({m})", ABEL, term, support="r > y", scales=scales, homogeneous=0)
+        return Builtin(f"cormack({m})", ABEL_DE, term, support="r > y", scales=scales, homogeneous=0)
     return Builtin(
         f"cormack({m})",
-        ABEL,
+        ABEL_DE,
         Term(lambda y, r: 2 * (chebyshev(y, r) - chebyshev(np.zeros_like(y), r)), power(1 - m, at=0), *points),
         Term(2.0 * (-1) ** (m // 2), power(1, at=0), *points),
         support="r > y",
