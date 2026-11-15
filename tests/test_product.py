@@ -1,22 +1,25 @@
+import copy
 import re
 
 import numpy as np
 import pytest
-from scipy.special import k1
+from radial import FAMILY, chain, ga
 
 import openconv as oc
+from openconv import product
 from openconv.kernels import Sampled
 from openconv.product import Kappa
 from openconv.trapezoid import EPS
 
-FAMILY = oc.Form(extra=[oc.power(2, at=0, logs=1)])
 SINH = oc.grids.Sinh(r0=0.5, h=1 / 64, n=365)  # to r = 73
+G = oc.grids.Sinh(r0=0.5, h=1 / 64, n=319)  # to r = 36
+LOG = oc.grids.Log(r0=1e-13, h=1 / 64, n=2032)  # to r = 6
+LOG_W = oc.grids.Log(r0=1e-13, h=1 / 64, n=2042)  # to x = 7, where e^-x^2 has decayed
 
 
-def ga(x: np.ndarray) -> np.ndarray:
-    """2 x K1(x), the Abel transform of e^-r, with its limit 2 at x = 0."""
-    x = np.abs(x)
-    return np.where(x > 0, 2 * x * k1(np.where(x > 0, x, 1.0)), 2.0)
+def gaussian(y: np.ndarray) -> np.ndarray:
+    """e^-x^2 convolved with e^-r^2 on the full line."""
+    return np.sqrt(np.pi / 2) * np.exp(-(y**2) / 2)
 
 
 @pytest.mark.parametrize(
@@ -104,7 +107,7 @@ def test_check_stays_silent_for_ga_with_its_family():
     assert Kappa(kernel, 9, 1e-12).check() is None
 
 
-@pytest.mark.xfail(strict=True, reason="Conv does not plan kernels on a grid of their own yet")
+@pytest.mark.filterwarnings("ignore:the accuracy tests of abel")
 def test_check_warns_on_noisy_samples_and_plans():
     """g_a from an Abel plan at the default eps holds noise: the plan warns once and still plans."""
     samples = oc.Conv(oc.kernels.abel(), SINH, result=FAMILY).execute(np.exp(-SINH.r))
@@ -114,3 +117,102 @@ def test_check_warns_on_noisy_samples_and_plans():
         conv = oc.Conv(kernel, data_grid, parity="even", data=FAMILY)
     assert len(record) == 1
     assert np.all(np.isfinite(conv.execute(ga(data_grid.r))))
+
+
+@pytest.mark.parametrize("backend", ["dense", "fmm"])
+def test_exact_samples_give_the_e_r_chain_on_a_sinh_grid(backend):
+    kernel = Sampled(ga(SINH.r), grid=SINH, parity="even", form=FAMILY)
+    conv = oc.Conv(kernel, G, parity="even", data=FAMILY, backend=backend, eps=1e-12)
+    keep = G.r < 30
+    assert np.abs(conv.execute(ga(G.r)) - chain(G.r))[keep].max() <= 1e-12
+
+
+def test_output_shift_matches_reference():
+    kernel = Sampled(ga(SINH.r), grid=SINH, parity="even", form=FAMILY)
+    conv = oc.Conv(kernel, G, output_shift=0.5, parity="even", data=FAMILY, eps=1e-12)
+    keep = conv.y < 30
+    assert conv.y[0] > G.r[0]
+    assert np.abs(conv.execute(ga(G.r)) - chain(conv.y))[keep].max() <= 1e-12
+
+
+@pytest.fixture(scope="module")
+def log_plan():
+    """The Gaussian on a Log grid from r = 1e-13 under parity: the gap [0, r0] and outputs near r = 0."""
+    kernel = Sampled(np.exp(-(LOG_W.r**2)), grid=LOG_W, parity="even")
+    return oc.Conv(kernel, LOG, parity="even", eps=1e-12)
+
+
+def test_small_outputs_under_parity(log_plan):
+    small = log_plan.y < 1e-6
+    assert small.sum() > 1000
+    assert np.abs(log_plan.execute(np.exp(-(LOG.r**2))) - gaussian(log_plan.y))[small].max() <= 1e-12
+
+
+@pytest.mark.parametrize("grid", ["uniform", "log"])
+def test_gap_under_parity(grid, log_plan):
+    if grid == "log":
+        conv, data = log_plan, LOG
+    else:
+        data = oc.grids.Uniform(h=1 / 32, n=193, start=1 / 64)  # to r = 6
+        kernel = Sampled(np.exp(-(data.r**2)), grid=data, parity="even")
+        conv = oc.Conv(kernel, data, parity="even", eps=1e-12)
+    assert np.abs(conv.execute(np.exp(-(data.r**2))) - gaussian(conv.y)).max() <= 1e-12
+
+
+def test_zero_window_without_parity():
+    data = oc.grids.Uniform(h=1 / 16, n=1153, start=-36.0)
+    own = oc.grids.Uniform(h=1 / 16, n=2337, start=-73.0)
+    conv = oc.Conv(Sampled(ga(own.r), grid=own, form=FAMILY), data, data=FAMILY, eps=1e-8)
+    keep = np.abs(data.r) < 30
+    assert np.abs(conv.execute(ga(data.r)) - chain(np.abs(data.r)))[keep].max() <= 1e-8
+
+
+def test_kernel_without_parity_needs_negative_x():
+    own = oc.grids.Uniform(h=1 / 16, n=129, start=0.0)
+    data = oc.grids.Uniform(h=1 / 16, n=65, start=0.0)
+    with pytest.raises(ValueError, match="x < 0"):
+        oc.Conv(Sampled(np.exp(-(own.r**2)), grid=own), data)
+
+
+def test_short_kernel_grid_raises():
+    own = oc.grids.Uniform(h=1 / 16, n=641, start=0.0)  # to x = 40, where e^-x/4 has not decayed
+    with pytest.raises(ValueError, match=rf"{2 * G.r[-1]:.6g}.* 40\b"):
+        oc.Conv(Sampled(np.exp(-own.r / 4), grid=own, parity="even"), G, parity="even")
+
+
+def test_fft_backend_raises():
+    kernel = Sampled(np.exp(-(SINH.r**2)), grid=SINH, parity="even")
+    with pytest.raises(ValueError, match="no FFT path"):
+        oc.Conv(kernel, G, parity="even", backend="fft")
+
+
+def test_summary_names_the_product_route():
+    kernel = Sampled(np.exp(-(SINH.r**2)), grid=SINH, parity="even")
+    text = oc.Conv(kernel, G, parity="even").summary()
+    assert "route: product" in text
+    assert "degree 9" in text
+
+
+def test_product_plan_survives_deepcopy():
+    kernel = Sampled(np.exp(-(SINH.r**2)), grid=SINH, parity="even")
+    conv = oc.Conv(kernel, G, parity="even", backend="fmm")
+    f = np.exp(-G.r)
+    assert np.array_equal(copy.deepcopy(conv).execute(f), conv.execute(f))
+
+
+def test_estimate_error_under_parity_on_a_grid_from_half_a_step():
+    data = oc.grids.Uniform(h=1 / 32, n=193, start=1 / 64)
+    kernel = Sampled(np.exp(-(data.r**2)), grid=data, parity="even")
+    estimate = oc.Conv(kernel, data, parity="even", eps=1e-12).estimate_error(np.exp(-(data.r**2)))
+    assert estimate.error.max() <= 1e-10
+
+
+@pytest.mark.parametrize(
+    ("name", "value", "eps"),
+    [("MAX_WINDOWS", 1, EPS), ("MAX_HALF_WIDTH", 8, EPS), ("MAX_PIECE_NODES", 64, 1e-12)],
+)
+def test_limits_raise(monkeypatch, name, value, eps):
+    monkeypatch.setattr(product, name, value)
+    kernel = Sampled(np.exp(-(SINH.r**2)), grid=SINH, parity="even")
+    with pytest.raises(ValueError, match=name):
+        oc.Conv(kernel, G, parity="even", eps=eps)

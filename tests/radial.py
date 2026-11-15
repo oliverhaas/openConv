@@ -2,11 +2,23 @@
 
 import numpy as np
 from scipy.optimize import brentq
-from scipy.special import lambertw
+from scipy.special import k1, lambertw
 
 import openconv as oc
 
 R0 = 0.5  # the DE map r = R0 exp(t - e^-t) of the probes
+FAMILY = oc.Form(extra=[oc.power(2, at=0, logs=1)])  # r^2 log r of g_a at r = 0
+
+
+def ga(x: np.ndarray) -> np.ndarray:
+    """2 |x| K1(|x|), the Abel transform of e^-r, with its limit 2 at x = 0."""
+    x = np.abs(x)
+    return np.where(x > 0, 2 * x * k1(np.where(x > 0, x, 1.0)), 2.0)
+
+
+def chain(y: np.ndarray) -> np.ndarray:
+    """g_a convolved with itself on the full line."""
+    return np.pi**2 / 4 * np.exp(-y) * (3 + 3 * y + y**2)
 
 
 def de_phi(t: np.ndarray) -> np.ndarray:

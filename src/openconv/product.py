@@ -1,22 +1,49 @@
-"""The product route of kernels on a grid of their own: the kernel's interpolant (spec 2026-11-15, Sections 6.1
-and 6.2)."""
+"""The product route of kernels on a grid of their own: T, the trapezoid in t with the kernel's interpolant, plus C,
+the windows where the integrand is not smooth (spec 2026-11-15, Sections 6.1 to 6.5)."""
 
 import math
+from dataclasses import dataclass
+from fractions import Fraction
+from functools import partial
 from typing import TYPE_CHECKING
 
 import numpy as np
+from scipy import sparse
 
+from openconv import parity as mirrors
+from openconv.backends import Layout, Points
 from openconv.interpolant import MAX_DEGREE, TAIL, Interpolant
+from openconv.trapezoid import diagonal
 
 if TYPE_CHECKING:
+    from openconv.forms import Form
+    from openconv.grids import Grid, Map
     from openconv.kernels.sampled import Sampled
 
 MAX_HALF_WIDTH = 16  # nodes on each side of a window's point
 MAX_PIECE_NODES = 129  # tanh-sinh nodes on one piece of a window
 MAX_WINDOWS = 4  # windows of one output: at r = y, at r = 0 and at the two ends of the data grid
 MACHINE = float(np.finfo(float).eps)
+SPAN = 4.0  # the tanh-sinh nodes lie at u in [-SPAN, SPAN]
+FINE = 1e-10  # eps below which the tanh-sinh step is 1/16, else 1/8
+CHUNK = 256  # outputs per batch of window points
 
-__all__ = ["LEBESGUE", "MAX_DEGREE", "MAX_HALF_WIDTH", "MAX_PIECE_NODES", "MAX_WINDOWS", "Kappa", "degree"]
+__all__ = [
+    "CHUNK",
+    "LEBESGUE",
+    "MAX_DEGREE",
+    "MAX_HALF_WIDTH",
+    "MAX_PIECE_NODES",
+    "MAX_WINDOWS",
+    "Folded",
+    "Kappa",
+    "Product",
+    "degree",
+    "em_weights",
+    "plan",
+    "tanh_sinh",
+    "windows",
+]
 
 
 def _lebesgue(p: int) -> float:
@@ -51,16 +78,17 @@ class Kappa:
             raise ValueError("Kappa takes a Sampled kernel with a grid of its own")
         self.kernel, self.degree, self.eps = kernel, degree, eps
         grid = self.grid = kernel.grid
-        self.interpolant = Interpolant(grid, degree, kernel.form)
+        self._sign = -1.0 if kernel.parity == "odd" else 1.0
+        parity = None if kernel.parity is None else int(self._sign)
+        self.interpolant = Interpolant(grid, degree, kernel.form, parity=parity)
         v = kernel.values
         largest = float(np.abs(v).max())
         self.decayed = (  # below the first node and past the last
             float(np.abs(v[:TAIL]).max()) < eps * largest,
             float(np.abs(v[-TAIL:]).max()) < eps * largest,
         )
-        self._sign = -1.0 if kernel.parity == "odd" else 1.0
         # the error of degree p from degree p + 2, which degree p - 2 overstates next to a family; p - 2 past MAX_DEGREE
-        other = Interpolant(grid, degree + 2 if degree + 2 <= MAX_DEGREE else degree - 2, kernel.form)
+        other = Interpolant(grid, degree + 2 if degree + 2 <= MAX_DEGREE else degree - 2, kernel.form, parity=parity)
         self._mid = grid.shifted(0.5).r[:-1]
         plain = np.abs(self.interpolant.values(v, self._mid) - other.values(v, self._mid))
         logged = np.abs(self.interpolant.values(v, self._mid, logs=True) - other.values(v, self._mid, logs=True))
@@ -94,8 +122,8 @@ class Kappa:
             return (-high, high)
         return (-math.inf if self.decayed[0] else self.interpolant.low, high)
 
-    def check(self) -> str | None:
-        """The warning of spec 6.2 where the interpolant misses eps times the largest sample at W's midpoints."""
+    def worst(self) -> float | None:
+        """The x near which the interpolant misses eps times the largest sample at W's midpoints, or None (spec 6.2)."""
         p, v, mid = self.degree, self.kernel.values, self._mid
         rows = self.interpolant.rows(mid)
         rows.data = np.abs(v)[rows.indices]
@@ -106,9 +134,308 @@ class Kappa:
         k = int(np.argmax(excess))
         near = slice(max(k - p, 0), k + p + 1)  # a kink spreads over the p + 1 stencils that hold it: their center
         weight = np.maximum(excess[near], 0.0)
-        worst = float(np.sum(weight * mid[near]) / np.sum(weight))
+        return float(np.sum(weight * mid[near]) / np.sum(weight))
+
+    def check(self) -> str | None:
+        """The warning of spec 6.2 where the interpolant misses eps times the largest sample at W's midpoints."""
+        worst = self.worst()
+        if worst is None:
+            return None
         return (
             f"the samples of the Sampled kernel are not smooth at the steps of its grid W near x = {worst:.6g}: the"
-            f" interpolant of degree {p} misses eps times the largest sample there. Causes: a kink, a jump, a family"
-            " that the form does not declare, noise in the samples, or steps of W too coarse for eps"
+            f" interpolant of degree {self.degree} misses eps times the largest sample there. Causes: a kink, a jump, a"
+            " family that the form does not declare, noise in the samples, or steps of W too coarse for eps"
         )
+
+
+class Folded:
+    """K(y, r) = kappa(y - r), plus sign kappa(y + r) under parity: the kernel of the product route (spec 6.1, 6.5)."""
+
+    def __init__(self, kappa: Kappa, sign: int | None) -> None:
+        self.kappa, self.sign = kappa, sign
+
+    def __call__(self, y: np.ndarray, r: np.ndarray) -> np.ndarray:
+        y, r = np.asarray(y, float), np.asarray(r, float)
+        return self.of(y - r, y + r)
+
+    def of(self, minus: np.ndarray, plus: np.ndarray) -> np.ndarray:
+        """K from its offsets y - r and y + r, which the windows compute without cancellation."""
+        out = self.kappa(minus)
+        if self.sign is not None:
+            out = out + self.sign * self.kappa(plus)
+        return out
+
+
+@dataclass
+class Product:
+    """A plan of the product route: T as points for a backend, C, the outputs, the lines of summary and the warnings."""
+
+    points: Points
+    corrections: sparse.csr_array
+    y: np.ndarray
+    lines: tuple[str, ...]
+    messages: list[str]
+
+
+def _bernoulli(m: int) -> list[Fraction]:
+    b = [Fraction(1)]
+    for k in range(1, m + 1):
+        b.append(-sum((math.comb(k + 1, j) * b[j] for j in range(k)), Fraction(0)) / (k + 1))
+    return b
+
+
+def em_weights(s: int) -> np.ndarray:
+    """The weights in units of h on nodes e - s .. e + s of sum_k B_2k h^2k / (2k)! g^(2k-1)(t_e), k = 1 .. s: the
+    derivatives of the polynomial of degree 2s through the nodes, in exact arithmetic."""
+    b, z = _bernoulli(2 * s), range(-s, s + 1)
+    out = []
+    for j in z:
+        coefficients = [Fraction(1)]  # of x^m in the Lagrange polynomial of node j
+        for k in z:
+            if k != j:
+                grown = [Fraction(0)] * (len(coefficients) + 1)
+                for m, c in enumerate(coefficients):
+                    grown[m + 1] += c / (j - k)
+                    grown[m] -= c * k / (j - k)
+                coefficients = grown
+        out.append(float(sum((b[2 * k] / (2 * k) * coefficients[2 * k - 1] for k in range(1, s + 1)), Fraction(0))))
+    return np.array(out)
+
+
+def tanh_sinh(step: float) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """For the unit piece: the distances of the tanh-sinh nodes at u = -SPAN .. SPAN from its lower and its upper end,
+    and their weights."""
+    u = np.arange(-round(SPAN / step), round(SPAN / step) + 1) * step
+    v = np.pi / 2 * np.sinh(u)
+    return 1 / (1 + np.exp(-2 * v)), 1 / (1 + np.exp(2 * v)), np.pi / 2 * np.cosh(u) * step / (2 * np.cosh(v) ** 2)
+
+
+def windows(grid: Grid, i: np.ndarray, theta: float, d: int, s: int, *, folded: bool) -> list[list[tuple[int, int]]]:  # noqa: PLR0913
+    """Per output, the node ranges of its windows: d nodes around r = y, at both ends of the grid, and at r = 0 on grids
+    that hold it without parity; ends within s nodes of a grid end move to it, and windows nearer than 2s + 1 merge."""
+    last = grid.n - 1
+    fixed = [(0, d), (last - d, last)]
+    if not folded and grid.r[0] < 0 < grid.r[-1]:
+        z = round((float(np.real(grid.map.inverse(np.array(0.0)))) - grid.t0) / grid.h)
+        fixed.append((z - d, z + d))
+    extra = int(theta > 0)
+    out = []
+    for k in np.asarray(i).tolist():
+        spans = sorted((0 if a < s else a, last if b > last - s else b) for a, b in [*fixed, (k - d, k + d + extra)])
+        merged = [list(spans[0])]
+        for a, b in spans[1:]:
+            if a - merged[-1][1] < 2 * s + 1:
+                merged[-1][1] = max(merged[-1][1], b)
+            else:
+                merged.append([a, b])
+        if len(merged) > MAX_WINDOWS:
+            raise ValueError(f"an output takes {len(merged)} windows, past MAX_WINDOWS = {MAX_WINDOWS}")
+        out.append([(a, b) for a, b in merged])
+    return out
+
+
+def _in_t(folded: Folded, m: Map, s: np.ndarray, t: np.ndarray) -> np.ndarray:
+    """K at the points of s and t, as the backends take it."""
+    return folded(np.real(m.phi(s)), np.real(m.phi(t)))
+
+
+def _image(m: Map, s: np.ndarray) -> np.ndarray:
+    """tau(s) of r = -y, where kappa(y + r) meets x = 0."""
+    with np.errstate(all="ignore"):
+        return np.asarray(m.inverse(-np.real(m.phi(np.real(s))) + 0j), complex)
+
+
+def plan(  # noqa: PLR0913
+    kernel: Sampled,
+    grid: Grid,
+    theta: float,
+    *,
+    order: int,
+    eps: float,
+    parity: str | None,
+    data: Form | None,
+    result: Form | None,  # noqa: ARG001
+) -> Product:
+    """T and C of the product route on the data grid, for outputs at t0 + (i + theta) h (spec 6.1 to 6.5)."""
+    p = degree(order)
+    d, s = p + 1, math.ceil((p + 1) / 2) + 1
+    if d > MAX_HALF_WIDTH:
+        raise ValueError(
+            f"order {order} takes windows of {d} nodes on each side of their point, past MAX_HALF_WIDTH = {MAX_HALF_WIDTH}",
+        )
+    rule = tanh_sinh(1 / 16 if eps < FINE else 1 / 8)
+    if rule[0].size > MAX_PIECE_NODES:
+        raise ValueError(
+            f"eps = {eps:.3g} takes {rule[0].size} tanh-sinh nodes per piece of a window, past MAX_PIECE_NODES ="
+            f" {MAX_PIECE_NODES}",
+        )
+    sign = mirrors.sign(parity)
+    if sign is not None and grid.r[0] < 0:
+        raise ValueError(
+            f"under parity the product route integrates from r = 0, so the data grid must start at r >= 0, but it"
+            f" starts at r = {grid.r[0]:.6g}",
+        )
+    kappa = Kappa(kernel, p, eps)
+    worst = kappa.worst()
+    folded = Folded(kappa, sign)
+    m, n, h = grid.map, grid.n, grid.h
+    t = np.asarray(grid.t, float)
+    tau = t if theta == 0 else grid.t0 + (np.arange(n) + theta) * h
+    r, y = np.real(m.phi(t)), np.real(m.phi(tau))
+    _reach(kappa, y, r, sign)
+    jac = np.real(m.dphi(t))
+    weights = h * jac
+    weights[[0, -1]] /= 2
+    left = np.flatnonzero(~np.isfinite(folded(y, r))) if theta == 0 else np.array([], dtype=int)
+    points = Points(
+        tau,
+        t,
+        weights,
+        partial(_in_t, folded, m),
+        (left, left),
+        curves=(diagonal,) if sign is None else (diagonal, partial(_image, m)),
+        layout=Layout(grid.t0, h, theta),
+    )
+    spans = windows(grid, np.arange(n), theta, d, s, folded=sign is not None)
+    assembly = _Assembly(grid, folded, Interpolant(grid, p, data, parity=sign), rule, em_weights(s), s, tau, y, r, jac)
+    blocks = [assembly.rows(np.arange(k, min(k + CHUNK, n)), spans[k : k + CHUNK]) for k in range(0, n, CHUNK)]
+    count = [len(w) for w in spans]
+    lines = (
+        "route: product (spec M8)",
+        (
+            f"windows per output: {min(count)} to {max(count)}, half-width {d}, Euler-Maclaurin to B_{2 * s},"
+            f" tanh-sinh {rule[0].size} nodes per piece"
+        ),
+        f"interpolation: degree {p}, check {'passed' if worst is None else f'warned at x = {worst:.6g}'}",
+    )
+    text = kappa.check()
+    return Product(points, sparse.vstack(blocks, format="csr"), y, lines, [] if text is None else [text])
+
+
+def _reach(kappa: Kappa, y: np.ndarray, r: np.ndarray, sign: int | None) -> None:
+    """Raises where the plan needs kappa at offsets x that W does not reach (spec 6.2)."""
+    low, high = kappa.reach()
+    first = 0.0 if sign is not None else float(r[0])
+    lowest, highest = float(y[0] - r[-1]), float(y[-1] - first)
+    if sign is not None:
+        highest = max(highest, float(y[-1] + r[-1]))
+    end = float(kappa.grid.r[-1])
+    if highest > high or (kappa.kernel.parity and -lowest > high):
+        largest = max(highest, -lowest) if kappa.kernel.parity else highest
+        raise ValueError(
+            f"the plan needs the kernel at offsets up to x = {largest:.6g}, but its grid W ends at x = {end:.6g}, where"
+            " its samples have not decayed below eps times the largest: extend W",
+        )
+    if lowest < low:
+        raise ValueError(
+            f"the plan needs the kernel at offsets down to x = {lowest:.6g}, but its grid W starts at x = {low:.6g}: a"
+            " kernel without parity needs W to hold every offset, x < 0 included, or parity='even' or 'odd'",
+        )
+
+
+class _Assembly:
+    """The rows of C for a batch of outputs: each window's integral by tanh-sinh minus its trapezoid and its
+    Euler-Maclaurin terms at inner ends, as sparse products of the window points with the rows of the data's
+    interpolant (spec 6.3)."""
+
+    def __init__(  # noqa: PLR0913, PLR0917
+        self,
+        grid: Grid,
+        folded: Folded,
+        data: Interpolant,
+        rule: tuple[np.ndarray, np.ndarray, np.ndarray],
+        em: np.ndarray,
+        s: int,
+        tau: np.ndarray,
+        y: np.ndarray,
+        r: np.ndarray,
+        jac: np.ndarray,
+    ) -> None:
+        self.grid, self.folded, self.data, self.em, self.s = grid, folded, data, em, s
+        self.lower, self.upper, self.dw = rule
+        self.tau, self.y, self.r, self.jac = tau, y, r, jac
+        self.t = np.asarray(grid.t, float)
+        inside = folded.sign is None and r[0] < 0 < r[-1]
+        self.zero = float(np.real(grid.map.inverse(np.array(0.0)))) if inside else math.nan
+        self.gap = float(r[0]) if folded.sign is not None and r[0] > 0 else 0.0
+
+    def rows(self, outputs: np.ndarray, spans: list[list[tuple[int, int]]]) -> sparse.csr_array:
+        """The rows of C of these outputs, from their windows."""
+        owner = np.repeat(np.arange(outputs.size), [len(w) for w in spans])
+        a, b = (np.array([w[k] for ws in spans for w in ws], dtype=np.int64) for k in (0, 1))
+        shape = (outputs.size, self.grid.n)
+        node, coefficient, where = self._smooth(a, b)
+        i = outputs[owner[where]]
+        with np.errstate(all="ignore"):
+            k = self.folded(self.y[i], self.r[node])
+        k = np.where((node == i) & (self.tau[i] == self.t[node]) & ~np.isfinite(k), 0.0, k)  # left-out pairs
+        smooth = sparse.csr_array((coefficient * self.jac[node] * k, (owner[where], node)), shape=shape)
+        exact = self._exact(outputs, owner, a, b)
+        return (exact - smooth).tocsr()
+
+    def _smooth(self, a: np.ndarray, b: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """The nodes, coefficients and windows of the trapezoid on each window, with half weights at its ends, plus the
+        Euler-Maclaurin terms at its inner ends."""
+        h, s, last = self.grid.h, self.s, self.grid.n - 1
+        size = b - a + 1
+        where = np.repeat(np.arange(a.size), size)
+        node = np.arange(size.sum()) - np.repeat(np.cumsum(size) - size, size) + a[where]
+        coefficient = np.where((node == a[where]) | (node == b[where]), h / 2, h)
+        stencil = np.arange(-s, s + 1)
+        parts = [(node, coefficient, where)]
+        for ends, sign in ((a, 1.0), (b, -1.0)):
+            inner = np.flatnonzero((ends != 0) & (ends != last))
+            parts.append(
+                (
+                    (ends[inner, None] + stencil).ravel(),
+                    np.tile(sign * h * self.em, inner.size),
+                    np.repeat(inner, stencil.size),
+                ),
+            )
+        nodes, coefficients, owners = (np.concatenate(x) for x in zip(*parts, strict=True))
+        return nodes, coefficients, owners
+
+    def _exact(self, outputs: np.ndarray, owner: np.ndarray, a: np.ndarray, b: np.ndarray) -> sparse.csr_array:
+        """The integral of each window by tanh-sinh on its pieces, cut at r = y and r = 0, and from r = 0 under parity."""
+        m, t = self.grid.map, self.t
+        gi = outputs[owner]
+        ti = self.tau[gi]
+        cuts = np.full((a.size, 4), math.nan)
+        cuts[:, 0], cuts[:, 3] = t[a], t[b]
+        on = (ti > t[a]) & (ti < t[b])
+        cuts[on, 1] = ti[on]
+        if math.isfinite(self.zero):
+            on = (self.zero > t[a]) & (self.zero < t[b]) & (self.zero != ti)
+            cuts[on, 2] = self.zero
+        cuts = np.sort(cuts, axis=1)
+        valid = np.isfinite(cuts[:, :-1]) & np.isfinite(cuts[:, 1:])
+        piece = np.nonzero(valid)[0]
+        lo, hi = cuts[:, :-1][valid][:, None], cuts[:, 1:][valid][:, None]
+        length = hi - lo
+        target, y = self.tau[gi[piece]][:, None], self.y[gi[piece]][:, None]
+        tq = np.where(self.lower < 1 / 2, lo + length * self.lower, hi - length * self.upper)
+        offset = np.where(hi == target, length * self.upper, np.where(lo == target, -length * self.lower, target - tq))
+        with np.errstate(all="ignore"):
+            minus = np.real(m.ratio(tq, np.broadcast_to(target, tq.shape))) * offset
+        rq = np.clip(np.real(m.phi(tq)), self.r[0], self.r[-1])
+        values = [length * self.dw * np.real(m.dphi(tq)) * self.folded.of(minus, y + rq)]
+        owners, radii, ts = [np.repeat(owner[piece], self.dw.size)], [rq.ravel()], [tq.ravel()]
+        if self.gap > 0:
+            first = np.flatnonzero(a == 0)
+            r0, tf = self.gap, t[0]
+            target = self.tau[gi[first]]
+            base = (np.real(m.ratio(np.full(first.size, tf), target)) * (target - tf))[:, None]
+            rg = np.where(self.lower < 1 / 2, r0 * self.lower, r0 - r0 * self.upper)[None, :]
+            rg = np.broadcast_to(rg, (first.size, self.dw.size))
+            values.append(r0 * self.dw * self.folded.of(base + r0 * self.upper, self.y[gi[first]][:, None] + rg))
+            owners.append(np.repeat(owner[first], self.dw.size))
+            radii.append(rg.ravel())
+        weights = np.concatenate([v.ravel() for v in values])
+        rows = self.data.rows(radii[0], ts[0])
+        if len(radii) > 1:
+            rows = sparse.vstack([rows, self.data.rows(radii[1])], format="csr")
+        spread = sparse.csr_array(
+            (weights, (np.concatenate(owners), np.arange(weights.size))),
+            shape=(outputs.size, weights.size),
+        )
+        return spread @ rows

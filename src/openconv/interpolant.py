@@ -28,9 +28,10 @@ CHUNK = 2**16  # points per batch of rows, which bounds the memory of the stenci
 
 class Interpolant:
     """Local Lagrange polynomials of degree p in t on the p + 1 nearest nodes, a fit with the form's families near
-    r = 0 on grids that hold it, and a fit in r below the first node on grids that start past r = 0."""
+    r = 0 on grids that hold it, and a fit in r below the first node on grids that start past r = 0: under parity
+    (1 even, -1 odd) an even or odd polynomial, for which the gap lies between the nodes and their mirror images."""
 
-    def __init__(self, grid: Grid, degree: int, form: Form | None = None) -> None:
+    def __init__(self, grid: Grid, degree: int, form: Form | None = None, *, parity: int | None = None) -> None:
         if not 1 <= degree <= MAX_DEGREE:
             raise ValueError(f"the degree of the interpolant must be from 1 to MAX_DEGREE = {MAX_DEGREE}, got {degree}")
         if grid.n < degree + 1:
@@ -43,12 +44,13 @@ class Interpolant:
                 raise NotImplementedError(
                     f"the product route takes factors and families at r = 0 only (spec M8), but one lies at {f.at}",
                 )
-        self.grid, self.degree, self.families = grid, degree, form.extra
+        self.grid, self.degree, self.families, self.parity = grid, degree, form.extra, parity
         self.weights = np.array([(-1.0) ** k * math.comb(degree, k) for k in range(degree + 1)])
         r = grid.r
         self.low = 0.0 if r[0] > 0 else float(r[0])
         self._tz = float(np.real(grid.map.inverse(np.array(0.0)))) if r[0] <= 0 <= r[-1] else math.nan
-        self._zone = self._zone_fit() if self.families and r[0] <= 0 <= r[-1] else None
+        self._zone = self._zone_fit(1) if self.families and r[0] <= 0 <= r[-1] else None
+        self._left = self._zone_fit(-1) if self.families and r[0] < 0 < r[-1] else None
         self._gap = self._gap_fit() if r[0] > 0 else None
 
     def rows(self, r: np.ndarray, t: np.ndarray | None = None) -> sparse.csr_array:
@@ -82,7 +84,7 @@ class Interpolant:
         tt = None if t is None else np.asarray(t, float).ravel()
         out = np.zeros(r.size, dtype=np.result_type(samples, float))
         where = self._classify(r)
-        fitted = (where == ZONE_FIT) | (where == GAP_FIT)
+        fitted = np.isin(where, (ZONE_FIT, ZONE_LEFT, GAP_FIT))
         if fitted.any():
             out[fitted] = self.rows(r[fitted], None if tt is None else tt[fitted]) @ samples
         local = np.flatnonzero(where == STENCIL)
@@ -119,6 +121,8 @@ class Interpolant:
             with np.errstate(invalid="ignore"):
                 u = (np.real(grid.map.inverse(np.where(where == STENCIL, r, grid.r[0]))) - grid.t0) / grid.h
             where[(where == STENCIL) & (np.abs(u - u0) <= self.degree + ZONE)] = ZONE_FIT
+            if self._left is not None:
+                where[(where == ZONE_FIT) & (u < u0)] = ZONE_LEFT
         return where
 
     def _rows(self, r: np.ndarray, t: np.ndarray | None) -> sparse.csr_array:
@@ -131,11 +135,11 @@ class Interpolant:
             rows.append(np.repeat(local, p + 1))
             cols.append((start[:, None] + np.arange(p + 1)).ravel())
             vals.append(w.ravel())
-        for kind, fit in ((ZONE_FIT, self._zone), (GAP_FIT, self._gap)):
+        for kind, fit in ((ZONE_FIT, self._zone), (ZONE_LEFT, self._left), (GAP_FIT, self._gap)):
             idx = np.flatnonzero(where == kind)
             if not idx.size or fit is None:
                 continue
-            x = self._t(r[idx], None if t is None else t[idx]) if kind == ZONE_FIT else r[idx]
+            x = r[idx] if kind == GAP_FIT else self._t(r[idx], None if t is None else t[idx])
             rows.append(np.repeat(idx, fit.nodes.size))
             cols.append(np.tile(fit.nodes, idx.size))
             vals.append(fit.at(self, x, r[idx]).ravel())
@@ -175,36 +179,45 @@ class Interpolant:
             raise ValueError(f"the fit {what} needs {m} nodes, but the grid has n = {self.grid.n}")
         return m
 
-    def _zone_fit(self) -> Fit:
-        """The least-squares fit near r = 0: a polynomial of degree p in t plus each family times a cubic in t."""
+    def _zone_fit(self, side: int) -> Fit:
+        """The least-squares fit near r = 0 on the nodes from r = 0 on (side 1) or up to it (side -1): a polynomial of
+        degree p in t plus each family times a cubic in t."""
         grid, p = self.grid, self.degree
         m = self._size(self._unknowns(p, FAMILY_DEGREE), "near r = 0")
-        first = int(np.clip(round((self._tz - grid.t0) / grid.h) - m // 2, 0, grid.n - m))
+        u0 = (self._tz - grid.t0) / grid.h
+        first = math.ceil(u0 - 1e-9) if side > 0 else math.floor(u0 + 1e-9) - m + 1
+        first = int(np.clip(first, 0, grid.n - m))
         nodes = np.arange(first, first + m)
         scale = (float(grid.t[nodes[0]]), float(grid.t[nodes[-1]]))
         return self._fit(nodes, grid.t[nodes], scale, p, FAMILY_DEGREE)
 
     def _gap_fit(self) -> Fit:
-        """The least-squares fit in r below the first node: degree q <= p, the largest whose Chebyshev growth at r = 0
-        stays within GROWTH, plus each family times a polynomial of degree min(3, q)."""
+        """The least-squares fit in r below the first node: q + 1 polynomial terms, q <= p the largest whose Chebyshev
+        growth at r = 0 stays within GROWTH, in r or under parity in r^2, plus each family times a polynomial of degree
+        min(3, q)."""
         grid, p = self.grid, self.degree
         m = self._size(self._unknowns(p, FAMILY_DEGREE), "below the first node")
         r = grid.r[:m]
-        x = 1 + 2 * r[0] / (r[-1] - r[0])
+        if self.parity is None:
+            x, scale = 1 + 2 * r[0] / (r[-1] - r[0]), (float(r[0]), float(r[-1]))
+        else:
+            x, scale = 1 + 2 * r[0] ** 2 / (r[-1] ** 2 - r[0] ** 2), (-float(r[-1]), float(r[-1]))
         rho = x + math.sqrt(x * x - 1)
         q = min(p, int(math.log(GROWTH) / math.log(rho))) if rho > 1 else p
-        return self._fit(np.arange(m), r, (float(r[0]), float(r[-1])), q, min(FAMILY_DEGREE, q))
+        return self._fit(np.arange(m), r, scale, q, min(FAMILY_DEGREE, q), parity=self.parity)
 
-    def _fit(
+    def _fit(  # noqa: PLR0913
         self,
         nodes: np.ndarray,
         x: np.ndarray,
         scale: tuple[float, float],
         degree: int,
         family_degree: int,
+        *,
+        parity: int | None = None,
     ) -> Fit:
         """The QR factors of the fit's basis in x on the nodes; a family that is not finite at a node leaves it out."""
-        basis = self._basis(x, self.grid.r[nodes], scale, degree, family_degree)
+        basis = self._basis(x, self.grid.r[nodes], scale, degree, family_degree, parity=parity)
         keep = np.all(np.isfinite(basis), axis=1)
         cols = np.ones(basis.shape[1], dtype=bool)
         while True:
@@ -215,24 +228,31 @@ class Interpolant:
             cols[np.flatnonzero(cols)[small]] = False
         qt = np.zeros((int(cols.sum()), x.size))
         qt[:, keep] = q.T
-        return Fit(nodes, scale, degree, family_degree, cols, upper, qt)
+        return Fit(nodes, scale, degree, family_degree, parity, cols, upper, qt)
 
-    def _basis(
+    def _basis(  # noqa: PLR0913
         self,
         x: np.ndarray,
         r: np.ndarray,
         scale: tuple[float, float],
         degree: int,
         family_degree: int,
+        *,
+        parity: int | None = None,
     ) -> np.ndarray:
-        """Chebyshev polynomials in x mapped from scale onto [-1, 1], and each family at r times those of lower degree."""
+        """Chebyshev polynomials in x mapped from scale onto [-1, 1], the even or odd ones under parity, and each family
+        at r times those of degree up to family_degree."""
         z = (2 * np.asarray(x, float) - scale[0] - scale[1]) / (scale[1] - scale[0])
-        poly = chebyshev.chebvander(z, degree)
+        if parity is None:
+            low = poly = chebyshev.chebvander(z, degree)
+        else:
+            low = chebyshev.chebvander(z, 2 * degree + 1)
+            poly = low[:, (0 if parity > 0 else 1) :: 2]
         r = np.asarray(r, float)
-        return np.hstack([poly, *(f.of(r)[:, None] * poly[:, : family_degree + 1] for f in self.families)])
+        return np.hstack([poly, *(f.of(r)[:, None] * low[:, : family_degree + 1] for f in self.families)])
 
 
-STENCIL, ZONE_FIT, GAP_FIT, PAST = 0, 1, 2, 3
+STENCIL, ZONE_FIT, GAP_FIT, PAST, ZONE_LEFT = 0, 1, 2, 3, 4
 TINY = (
     1e-13  # a column of a fit whose part outside the earlier columns lies below this, relative to its norm, drops out
 )
@@ -246,13 +266,15 @@ class Fit(NamedTuple):
     scale: tuple[float, float]
     degree: int
     family_degree: int
+    parity: int | None
     cols: np.ndarray
     upper: np.ndarray
     qt: np.ndarray
 
     def at(self, owner: Interpolant, x: np.ndarray, r: np.ndarray) -> np.ndarray:
         """The rows of the fit at the points x (r), over its nodes."""
-        basis = owner._basis(x, r, self.scale, self.degree, self.family_degree)[:, self.cols]  # noqa: SLF001
+        basis = owner._basis(x, r, self.scale, self.degree, self.family_degree, parity=self.parity)  # noqa: SLF001
+        basis = basis[:, self.cols]
         return linalg.solve_triangular(self.upper, basis.T, trans="T").T @ self.qt
 
 

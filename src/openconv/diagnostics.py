@@ -190,13 +190,15 @@ class Clock:
 @dataclass(frozen=True)
 class Report:
     """What summary takes from the planner, which the plan lets go: the sites in each weight class, where the moments
-    of their problems came from, the plan timings and the listing of the meeting points (spec 13)."""
+    of their problems came from, the plan timings, the listing of the meeting points, and the lines of a route that
+    has no sites (spec 13)."""
 
     classes: dict[str, int]
     origins: dict[str, int]
     timings: dict[str, float]
     meetings: tuple[str, ...]
     planner: str
+    lines: tuple[str, ...] = ()
 
 
 def report(sites: Sites, timings: dict[str, float]) -> Report:
@@ -227,10 +229,14 @@ def summary(
     c = f"C: {corrections.nnz:,} entries, {size(held(corrections))}"
     if mirror is not None:
         c += f", and the map onto the full line, {size(held(mirror))}"
-    lines = [head, t, c, "sites by weight class (spec 9.3):"]
-    lines += [f"  {name:<28}{report.classes.get(name, 0):>12,}" for name in CLASSES]
-    found = ", ".join(f"{report.origins.get(o, 0):,} {o}" for o in ("shipped", "cached", "computed"))
-    lines.append(f"weights: {found}")
+    lines = [head, t, c]
+    if report.lines:
+        lines += report.lines
+    else:
+        lines.append("sites by weight class (spec 9.3):")
+        lines += [f"  {name:<28}{report.classes.get(name, 0):>12,}" for name in CLASSES]
+        found = ", ".join(f"{report.origins.get(o, 0):,} {o}" for o in ("shipped", "cached", "computed"))
+        lines.append(f"weights: {found}")
     lines.append(f"planner: {report.planner}")
     lines += report.meetings
     steps = ", ".join(f"{step} {seconds:.3g} s" for step, seconds in report.timings.items())

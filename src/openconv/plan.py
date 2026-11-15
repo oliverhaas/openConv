@@ -9,7 +9,7 @@ from typing import Any
 import numpy as np
 from numpy.typing import ArrayLike  # noqa: TC002
 
-from openconv import core, diagnostics
+from openconv import core, diagnostics, product
 from openconv import parity as mirrors
 from openconv._core import Fallback
 from openconv.backends import Layout, check, choose, fmm
@@ -87,6 +87,8 @@ class Conv:
         messages = []
         clock = diagnostics.Clock()
         self.output_grid = grid.shifted(theta)
+        if _routed(kernel):
+            return self._plan_product(grid, theta, options, clock)
         line = mirrors.resolve(kernel, grid, options["parity"], data)
         if line.mirror is not None:
             data = mirrors.full(data)
@@ -122,6 +124,35 @@ class Conv:
         self._n, self.y = grid.n, sites.y
         self._report = diagnostics.report(sites, clock.times)
         return messages
+
+    def _plan_product(
+        self,
+        grid: Grid,
+        theta: float,
+        options: dict[str, Any],
+        clock: diagnostics.Clock,
+    ) -> list[str]:
+        """T and C of a Sampled kernel on a grid of its own, by the product route (spec M8, Section 6.1)."""
+        if options["backend"] == "fft":
+            raise ValueError("the product route has no FFT path: take backend 'auto', 'dense' or 'fmm' (spec M8)")
+        found = product.plan(
+            options["kernel"],
+            grid,
+            theta,
+            order=options["order"],
+            eps=options["eps"],
+            parity=options["parity"],
+            data=options["data"],
+            result=options["result"],
+        )
+        clock.lap("kernel and C")
+        self._backend = choose(options["backend"], found.points, options["eps"])
+        clock.lap("T")
+        self._n, self.y = grid.n, found.y
+        self._corrections, self._mirror = found.corrections, None
+        self._void = self._zeros = np.array([], dtype=int)
+        self._report = diagnostics.Report({}, {}, clock.times, (), "product route in Python", found.lines)
+        return found.messages
 
     def _build(self, sites: Sites, line: mirrors.Parity, backend: str, eps: float, clock: diagnostics.Clock) -> None:
         """C, and T on the backend of that name: in the core for core sites, which raise Fallback where it cannot."""
@@ -238,7 +269,8 @@ class Conv:
                 f"estimate_error needs n >= {4 * k + 5} nodes for order {k}, so that every fourth node leaves"
                 f" {k + 2}, but the grid has n = {grid.n}",
             )
-        if self._options["parity"] is not None and mirrors.start(grid) != 0:
+        routed = _routed(self._options["kernel"])  # the product route integrates from r = 0 on every grid
+        if self._options["parity"] is not None and not routed and mirrors.start(grid) != 0:
             raise ValueError(
                 "estimate_error under parity needs a grid that starts at r = 0, or a Log grid: on every second node"
                 " a grid that starts half a step from r = 0 starts a quarter step from it",
@@ -260,6 +292,11 @@ class Conv:
                 raise NotImplementedError(f"estimate_error could not plan on {nodes}: {err}") from err
             plans.append(plan)
         return (plans[0], plans[1], plans[2]), messages
+
+
+def _routed(kernel: Kernel) -> bool:
+    """Whether the plan takes the kernel by the product route: a Sampled kernel on a grid of its own."""
+    return isinstance(kernel, Sampled) and kernel.grid is not None
 
 
 def _fit(kernel: Fitted, grid: Grid, theta: float, order: int, eps: float, *, folded: bool) -> Kernel:  # noqa: PLR0913
