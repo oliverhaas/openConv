@@ -12,6 +12,7 @@ the singular points of the kernel and of the data to $t$, and keeps their type, 
 | `Log(r0=1e-6, h=0.02, n=1500)` | $r_j = r_0 e^{j h}$ | homogeneous kernels, data over many decades |
 | `Sinh(r0=0.01, h=0.02, n=800, t0=0.0)` | $r_j = r_0 \sinh(t_0 + j h)$ | steps of about $r_0 h$ near $r = 0$ and $r h$ far out, on a half line or a line |
 | `Atomic(r0=0.01, h=0.02, n=800, t0=0.0)` | $r_j = r_0 (e^{t_0 + j h} - 1)$ | radial data from $r = 0$, with steps of about $r_0 h$ near it and $r h$ far out |
+| `DoubleExp(r0=1.0, h=0.02, n=400, t0=-3.0)` | $r_j = r_0 \exp(t_j - e^{-t_j})$ | data that decay like $e^{-r}$: $r = 0$ lies at $t = -\infty$, where $r$ falls double exponentially, so the start needs no corrections |
 | `Mapped(phi, dphi, inverse, h=0.01, n=1000, t0=0.0)` | $r_j = \varphi(t_0 + j h)$ | a map of your own |
 
 A grid exposes `t`, `r`, `h`, `n` and its map `grid.map`, with `phi`, `dphi` and `inverse`. Grids are frozen
@@ -19,6 +20,11 @@ dataclasses, and `n` runs from 2 to $10^{11}$.
 
 - **Log grids** have no $r = 0$, so an integral that starts at 0 misses $[0, r_0]$. Choose $r_0$ where that part of the
   integral is below the accuracy you need. Each decade of $r$ costs about $2.3/h$ nodes.
+- **DoubleExp grids** have no $r = 0$ either, but their nodes fall double exponentially towards it: from $t_0 = -3$ the
+  first node lies at $9.4 \times 10^{-11} r_0$, and the part $[0, r_0]$ that a Log grid misses shrinks to
+  $[0, \varphi(t_0)]$. Far out they step like a Log grid. Abel's kernel maps its point $r = -y$ off the axis, and near
+  the first node it comes within reach of the nodes: at $y = 10^{-8} r_0$ the step must lie below 0.034, and the plan
+  raises `NotImplementedError` with the bound where it does not.
 - **Sinh and Atomic grids** reach $r = 0$: `t0=0` puts the first node at $r = 0$, and `t0=h / 2` half a step past it in
   $t$. A Sinh grid with a negative `t0` spans a line with $r = 0$ in its middle. For a Uniform grid `start` is $t_0$, so
   `start=0` and `start=h / 2` do the same.
@@ -77,13 +83,14 @@ It prints a largest error of $2.4 \times 10^{-16}$. The plan uses one of two met
   $r = 0$, and the plan sums over the grid and its mirror image: $2n - 1$ nodes from $r = 0$, and $2n$ from half a step.
   The full line has no end at $r = 0$, so where the data are smooth on it the errors fall to rounding. It doubles the
   nodes, and `backend="auto"` counts them, so it takes the FMM from $n > 1000$ on.
-- **The fold.** On Log, Atomic and Mapped grids the plan folds the kernel into $K(y, r) \pm K(y, -r)$ on the grid, and
+- **The fold.** On Log, DoubleExp, Atomic and Mapped grids the plan folds the kernel into $K(y, r) \pm K(y, -r)$ on the grid, and
   declares the mirror images of its points. So the Hilbert kernel with odd data becomes the Kramers-Kronig kernel, up to
   its sign. The fold keeps the nodes of the grid and has its end at $r = 0$, where it converges at the order of the
   plan: at $h = 1/64$ and order 6 the fold misses by $6.2 \times 10^{-11}$ where the full line misses by
-  $6.6 \times 10^{-14}$. A Log grid leaves out $[-r_0, r_0]$.
+  $6.6 \times 10^{-14}$. A Log grid leaves out $[-r_0, r_0]$, a DoubleExp grid $[-r_1, r_1]$ with $r_1$ its first node.
 
-Parity needs a grid that starts at $r = 0$ or half a step past it (`start` or `t0` $= h/2$), or a Log grid. A kernel
+Parity needs a grid that starts at $r = 0$ or half a step past it (`start` or `t0` $= h/2$), or a Log or DoubleExp
+grid. A kernel
 that is zero for $r < y$, such as kernels 12 to 15, never reaches $r < 0$ from the outputs, and parity leaves it as it
 is. Near $r = 0$ the image can cancel the kernel, as the odd fold of `exponential(1)` does at small $y$, and then the
 plan raises and points to the full line. On the full line a data form must be even or odd too: a factor at

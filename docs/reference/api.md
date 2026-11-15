@@ -223,6 +223,7 @@ uniform = oc.grids.Uniform(h=0.01, n=1000, start=0.0)
 log_grid = oc.grids.Log(r0=1e-6, h=0.02, n=1500)
 sinh = oc.grids.Sinh(r0=0.01, h=0.02, n=800, t0=0.0)
 atomic = oc.grids.Atomic(r0=0.01, h=0.02, n=800, t0=0.0)
+double_exp = oc.grids.DoubleExp(r0=1.0, h=0.02, n=400, t0=-3.0)  # r from 9.4e-11 to 148
 mapped = oc.grids.Mapped(np.tanh, lambda t: 1 / np.cosh(t) ** 2, np.arctanh, h=0.01, n=1000, t0=-5.0)
 ```
 
@@ -232,6 +233,7 @@ mapped = oc.grids.Mapped(np.tanh, lambda t: 1 / np.cosh(t) ** 2, np.arctanh, h=0
 | `Log(r0=1e-6, h=0.02, n=1500)` | $r_j = r_0 e^{j h}$ |
 | `Sinh(r0=0.01, h=0.02, n=800, t0=0.0)` | $r_j = r_0 \sinh(t_0 + j h)$ |
 | `Atomic(r0=0.01, h=0.02, n=800, t0=0.0)` | $r_j = r_0 (e^{t_0 + j h} - 1)$ |
+| `DoubleExp(r0=1.0, h=0.02, n=400, t0=-3.0)` | $r_j = r_0 \exp(t_j - e^{-t_j})$ |
 | `Mapped(phi, dphi, inverse, h=0.01, n=1000, t0=0.0)` | $r_j = \varphi(t_0 + j h)$ |
 
 Grids are frozen dataclasses with these attributes:
@@ -246,10 +248,11 @@ Grids are frozen dataclasses with these attributes:
 | `shifted(theta)` | method | The grid of the outputs $\theta$ steps past the nodes in $t$. |
 
 The grids raise `ValueError` for a step or an $r_0$ that is not positive, for $n$ outside 2 to $10^{11}$, and, for
-`Mapped`, for a map that is not increasing and finite on the grid. A plan raises it for the other grids where a node
+`Mapped`, for a map that is not increasing and finite on the grid, and, for `DoubleExp`, for a first node below the
+normal floats ($t_0$ below about $-6.5$) or a last node that overflows. A plan raises it for the other grids where a node
 overflows float64, or where two nodes are the same float since the step lies below the spacing of the floats there.
-`oc.grids.linear()`, `exponential(r0)`, `hyperbolic(r0)` and `shifted_exponential(r0)` return the maps of the built-in
-grids. [Grids](../grids.md) gives the uses of each grid and the conditions on a map of your own.
+`oc.grids.linear()`, `exponential(r0)`, `hyperbolic(r0)`, `shifted_exponential(r0)` and `double_exponential(r0)` return
+the maps of the built-in grids. [Grids](../grids.md) gives the uses of each grid and the conditions on a map of your own.
 
 ## `openconv.kernels`
 

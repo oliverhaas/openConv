@@ -272,8 +272,8 @@ class Conv:
         routed = _routed(self._options["kernel"])  # the product route integrates from r = 0 on every grid
         if self._options["parity"] is not None and not routed and mirrors.start(grid) != 0:
             raise ValueError(
-                "estimate_error under parity needs a grid that starts at r = 0, or a Log grid: on every second node"
-                " a grid that starts half a step from r = 0 starts a quarter step from it",
+                "estimate_error under parity needs a grid that starts at r = 0, or a Log or DoubleExp grid: on every"
+                " second node a grid that starts half a step from r = 0 starts a quarter step from it",
             )
         plans, messages = [], []
         for step, nodes in ((1, f"the first {m} nodes"), (2, "every second node"), (4, "every fourth node")):

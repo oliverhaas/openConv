@@ -203,6 +203,20 @@ def test_multipoles_warn_past_l_h_of_0_3(name):
         oc.Conv(oc.kernels.multipole(10), MULTIPOLE[name](0.0306))
 
 
+def test_multipoles_warn_past_l_h_of_0_3_on_doubleexp_grids():
+    """As on Log grids. Only the warnings of the step count here, whatever the coverage of the grid."""
+
+    def steps(h):
+        with warnings.catch_warnings(record=True) as record:
+            warnings.simplefilter("always")
+            oc.Conv(oc.kernels.multipole(10), oc.grids.DoubleExp(r0=1.0, h=h, n=9))
+        return [str(w.message) for w in record if "needs steps h" in str(w.message)]
+
+    assert steps(0.03) == []
+    (message,) = steps(0.0306)
+    assert re.search(r"multipole\(10\) needs steps h of at most 0.3 / l = 0.03 on DoubleExp .* h = 0.0306", message)
+
+
 @pytest.mark.parametrize(("n", "fine", "coarse", "span"), CORMACK)
 def test_cormack_warns_past_a_span_of_ln_cosh_6_over_n(n, fine, coarse, span):
     """ln cosh(6 / n) is 0.170 at n = 10, a step of 0.0284 on Log grids, and 0.593 at n = 5."""
@@ -423,7 +437,7 @@ def test_estimate_error_needs_k_plus_2_nodes_on_every_fourth():
 def test_estimate_error_under_parity_needs_a_grid_from_r_0():
     grid = oc.grids.Uniform(h=1 / 16, n=49, start=1 / 32)
     conv = oc.Conv(oc.kernels.hilbert(), grid, output_shift=0.5, parity="odd")
-    with pytest.raises(ValueError, match="under parity needs a grid that starts at r = 0, or a Log grid"):
+    with pytest.raises(ValueError, match="under parity needs a grid that starts at r = 0, or a Log or DoubleExp grid"):
         conv.estimate_error(grid.r)
 
 

@@ -9,7 +9,7 @@ import numpy as np
 from scipy import sparse
 
 from openconv.forms import Form
-from openconv.grids import MAX_NODES, Grid, Log, Sinh, Uniform
+from openconv.grids import MAX_NODES, DoubleExp, Grid, Log, Sinh, Uniform
 from openconv.kernels.terms import FoldedValue, Kernel, Power, Term
 from openconv.trapezoid import SNAP
 
@@ -61,8 +61,9 @@ def resolve(kernel: Kernel, grid: Grid, parity: str | None, data: Form | None) -
 
 
 def start(grid: Grid) -> Fraction:
-    """Where r = 0 lies in steps from the first node, 0 or -1/2, and 0 on a Log grid, which has no r = 0 (spec 7)."""
-    if isinstance(grid, Log):
+    """Where r = 0 lies in steps from the first node, 0 or -1/2, and 0 on a Log or DoubleExp grid, which has no r = 0
+    (spec 7, 6.8)."""
+    if isinstance(grid, (Log, DoubleExp)):
         return Fraction(0)
     r = grid.map.phi(grid.t0 + np.array([-0.5, 0.0, 0.5, 1.0]) * grid.h)
     with np.errstate(invalid="ignore"):
@@ -71,9 +72,8 @@ def start(grid: Grid) -> Fraction:
         if abs(r[0]) <= SNAP * (r[2] - r[0]):
             return Fraction(-1, 2)
     raise ValueError(
-        "parity needs a grid whose first node lies at r = 0 or half a step past it (start or t0 = h/2), or a Log"
-        " grid, got"
-        f" {type(grid).__name__} with its first node at r = {grid.r[0]:.6g}",
+        "parity needs a grid whose first node lies at r = 0 or half a step past it (start or t0 = h/2), or a Log or"
+        f" DoubleExp grid, got {type(grid).__name__} with its first node at r = {grid.r[0]:.6g}",
     )
 
 

@@ -12,7 +12,7 @@ from openconv import meetings
 from openconv import parity as mirrors
 from openconv.backends.dense import Dense
 from openconv.backends.fft import FFT
-from openconv.grids import Atomic, Log
+from openconv.grids import Atomic, DoubleExp, Log
 from openconv.kernels.builtin import Builtin
 from openconv.kernels.fitted import Fitted, Panels, Piece
 from openconv.kernels.sampled import DEGREE, Bound, Sampled
@@ -75,7 +75,7 @@ def resolution(kernel: Kernel, grid: Grid) -> list[str]:
         return []
     out = []
     for scale in kernel.scales:
-        if scale.axis == "t" and isinstance(grid, (Log, Atomic)) and grid.h > scale.width * (1 + SLACK):
+        if scale.axis == "t" and isinstance(grid, (Log, DoubleExp, Atomic)) and grid.h > scale.width * (1 + SLACK):
             out.append(
                 f"{kernel.name} needs steps h of at most {scale.rule} = {scale.width:.3g} on {type(grid).__name__}"
                 f" grids, which keep its errors near 1e-3 or below at order 6, but the grid has h = {grid.h:.3g}:"

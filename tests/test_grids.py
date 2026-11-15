@@ -15,14 +15,16 @@ GRIDS = [
     grids.Sinh(r0=0.05, h=0.2, n=12, t0=0.3),
     grids.Atomic(r0=0.05, h=0.2, n=12, t0=0.1),
     grids.Mapped(np.sinh, np.cosh, np.arcsinh, h=0.2, n=12, t0=-1.0),
+    grids.DoubleExp(r0=0.5, h=0.2, n=12, t0=-2.0),
 ]
-IDS = ["uniform", "log", "sinh", "atomic", "mapped"]
+IDS = ["uniform", "log", "sinh", "atomic", "mapped", "doubleexp"]
 PHI = [  # the maps of GRIDS in mpmath
     lambda t: t,
     lambda t: 1e-3 * mp.exp(t),
     lambda t: 0.05 * mp.sinh(t),
     lambda t: 0.05 * mp.expm1(t),
     mp.sinh,
+    lambda t: 0.5 * mp.exp(t - mp.exp(-t)),
 ]
 
 
@@ -39,6 +41,7 @@ def test_each_grid_has_its_map():
     assert np.allclose(grids.Log(r0=2.0).map.phi(t), 2.0 * np.exp(t))
     assert np.allclose(grids.Sinh(r0=2.0).map.phi(t), 2.0 * np.sinh(t))
     assert np.allclose(grids.Atomic(r0=2.0).map.phi(t), 2.0 * np.expm1(t))
+    assert np.allclose(grids.DoubleExp(r0=2.0).map.phi(t), 2.0 * np.exp(t - np.exp(-t)))
 
 
 @pytest.mark.parametrize("grid", GRIDS, ids=IDS)
@@ -60,6 +63,45 @@ def test_points_below_the_range_of_the_map_go_to_complex_t():
     assert np.allclose(grids.Atomic(r0=1.0).map.inverse(np.array([-3.0])), np.log(2.0) + 1j * np.pi)
     assert grids.Log(r0=1.0).map.inverse(np.array([0.0]))[0] == -np.inf
     assert grids.Atomic(r0=1.0).map.inverse(np.array([-1.0]))[0] == -np.inf
+
+
+def double_exponential_inverse(r):
+    """t = s + W0(e^-s) with s = log r, the inverse of r = exp(t - e^-t) that spec 6.8 names, at 30 digits."""
+    with mp.workdps(30):
+        s = mp.log(mp.mpc(r))
+        return complex(s + mp.lambertw(mp.exp(-s)))
+
+
+def test_double_exponential_inverse_at_the_edges():
+    """Spec 6.8: r = 0 at t = -inf, no overflow of e^-s for tiny r, W0 on the negative axis from its own half plane."""
+    m = grids.double_exponential(1.0)
+    assert m.inverse(np.array([0.0]))[0] == -np.inf
+    real = np.array([5e-324, 1e-300, 1e-12, 0.5, 1.0, 7.0, 1e5, 1e300])
+    z = np.array([-1e-15, -1e-6, -0.5, -10, 0.3 + 0.2j, -1.7 + 0.1j, -1.7 - 0.1j, 2.5 - 0.4j, 1e-12 + 1e-13j]) + 0j
+    for points in (real, z):
+        t = m.inverse(points)
+        exact = np.array([double_exponential_inverse(complex(r)) for r in points])
+        assert np.all(np.abs(t - exact) <= 1e-14 * np.maximum(1, np.abs(exact)))
+    assert abs(m.inverse(np.array([-10 + 0j]))[0] - (2.1907525338 + np.pi * 1j)) < 1e-9
+    assert np.array_equal(m.inverse(np.array([-10.0, -1e-6])), m.inverse(np.array([-10.0, -1e-6]) + 0j))
+    off = z[z.imag != 0]
+    assert np.array_equal(m.inverse(np.conj(off)), np.conj(m.inverse(off)))
+
+
+def test_double_exponential_quotient_far_apart_and_complex():
+    """Over the span of 715 in t that floats hold, e^-d overflows; next to the first node e^-tau is large and tau may be
+    complex."""
+    m = grids.double_exponential(1.0)
+    t = np.array([-6.0, -5.0, 0.0, 709.0])
+    tau = np.array([709.0, -5.0 + 1e-9, -2.5 + 0.1j, -6.0])
+    got = m.ratio(t, tau)
+    with mp.workdps(50):
+        phi = lambda x: mp.exp(x - mp.exp(-x))  # noqa: E731
+        exact = [
+            complex((phi(mp.mpf(a)) - phi(mp.mpc(b))) / (mp.mpf(a) - mp.mpc(b))) for a, b in zip(t, tau, strict=True)
+        ]
+    assert np.all(np.isfinite(got))
+    assert np.allclose(got, exact, rtol=1e-13, atol=0)
 
 
 @pytest.mark.parametrize("grid", GRIDS, ids=IDS)
@@ -160,6 +202,11 @@ def test_log_output_grid_is_a_fixed_ratio():
         (grids.Sinh, {"r0": -1.0}, ValueError, "r0 must be a positive finite number"),
         (grids.Sinh, {"t0": False}, ValueError, "t0 must be a finite real number, got False"),
         (grids.Atomic, {"t0": np.inf}, ValueError, "t0 must be a finite real number"),
+        (grids.DoubleExp, {"t0": -7.0}, ValueError, "underflow"),
+        (grids.DoubleExp, {"t0": 705.0}, ValueError, "overflows"),
+        (grids.DoubleExp, {"t0": -6.6}, ValueError, "underflow"),
+        (grids.DoubleExp, {"r0": 0.0}, ValueError, "r0 must be a positive finite number"),
+        (grids.DoubleExp, {"t0": np.nan}, ValueError, "t0 must be a finite real number"),
         (grids.Mapped, {"phi": np.sinh, "dphi": 1.0, "inverse": np.arcsinh}, TypeError, "must be callables"),
         (grids.Mapped, {"phi": np.negative, "dphi": np.negative, "inverse": np.negative}, ValueError, "increasing"),
     ],

@@ -69,14 +69,14 @@ def relative(got, exact):
     return np.max(np.abs(got - exact)) / np.max(np.abs(exact))
 
 
-def gap(name, sign, y):
-    """The integral over [-R0, R0], which the Log grid leaves out."""
+def gap(name, sign, y, top=R0):
+    """The integral over [-top, top], which a grid from r = top > 0 leaves out."""
     _, _, kernel, _ = CASES[name]
 
     def integrand(r):
         return (kernel(y, r) + sign * kernel(y, -r)) * data(sign, r)
 
-    return quad(integrand, 0, R0, epsabs=1e-16, epsrel=1e-12)[0]
+    return quad(integrand, 0, top, epsabs=1e-16, epsrel=1e-12)[0]
 
 
 def sites(kernel, grid, sign, **options):
@@ -138,6 +138,16 @@ def error(name, grid, sign, k, h):
     if grid == "log":
         exact -= [gap(name, sign, y) for y in conv.y]
     return relative(conv.execute(data(sign, g.r)), exact)
+
+
+def test_parity_starts_a_doubleexp_grid_like_a_log_grid():
+    """Spec 6.8: r = 0 lies at t = -inf, so the fold starts at the first node, as on a Log grid."""
+    grid = oc.grids.DoubleExp(r0=1.0, h=1 / 16, n=80, t0=-2.75)
+    assert parity.start(grid) == 0
+    with pytest.warns(UserWarning, match="the accuracy tests of"):
+        conv = oc.Conv(oc.kernels.lorentzian(A), grid, parity="even")
+    exact = lorentzian(1, conv.y) - [gap("lorentzian", 1, y, grid.r[0]) for y in conv.y]
+    assert relative(conv.execute(data(1, grid.r)), exact) < 1e-6  # r < 0 counts: without it the error is near 1/2
 
 
 @pytest.mark.parametrize("k", [2, 6])
@@ -260,13 +270,13 @@ LOG = oc.grids.Log(r0=R0, h=0.1, n=61)
             {"parity": "even"},
             (
                 r"parity needs a grid whose first node lies at r = 0 or half a step past it \(start or t0 = h/2\), or"
-                r" a Log grid, got Uniform with its first node at r = 0\.03$"
+                r" a Log or DoubleExp grid, got Uniform with its first node at r = 0\.03$"
             ),
         ),
         (
             (oc.grids.Uniform(h=0.1, n=61, start=-0.05),),
             {"parity": "even"},
-            r"half a step past it \(start or t0 = h/2\), or a Log grid, got Uniform with its first node at r = -0\.05$",
+            r"\(start or t0 = h/2\), or a Log or DoubleExp grid, got Uniform with its first node at r = -0\.05$",
         ),
         (
             (oc.grids.Sinh(r0=1.0, h=0.05, n=61, t0=0.015),),
