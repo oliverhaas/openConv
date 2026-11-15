@@ -43,6 +43,6 @@ def de_inverse(r: np.ndarray) -> np.ndarray:
 def de_grid(rmax: float, h: float) -> oc.grids.Mapped:
     """The DE map from r = 1e-15 to rmax, with a node at rmax."""
     lo = brentq(lambda t: de_phi(t) - 1e-15, -6.0, 0.0)
-    hi = float(de_inverse(rmax))
+    hi = float(de_inverse(np.asarray(rmax)))
     n = int(np.ceil((hi - lo) / h)) + 1
     return oc.grids.Mapped(de_phi, de_dphi, de_inverse, h=h, n=n, t0=hi - (n - 1) * h)

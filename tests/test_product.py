@@ -1,5 +1,6 @@
 import copy
 import re
+from typing import Any
 
 import numpy as np
 import pytest
@@ -38,7 +39,11 @@ def gaussian(y: np.ndarray) -> np.ndarray:
     ],
 )
 def test_sampled_on_its_own_grid_checks_its_arguments(kwargs, error, words):
-    arguments = {"values": np.exp(-np.arange(21) / 10), "grid": oc.grids.Uniform(h=0.1, n=21, start=0.0), **kwargs}
+    arguments: dict[str, Any] = {
+        "values": np.exp(-np.arange(21) / 10),
+        "grid": oc.grids.Uniform(h=0.1, n=21, start=0.0),
+        **kwargs,
+    }
     with pytest.raises(error, match=words):
         Sampled(arguments.pop("values"), **arguments)
 
