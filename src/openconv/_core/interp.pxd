@@ -220,6 +220,24 @@ cdef inline int classify(const interp_t *I, double r, double *t) noexcept nogil:
 
 
 @cython.cdivision(True)
+cdef inline int classify_near(const interp_t *I, double r, double t) noexcept nogil:
+    """classify at r where t, the inverse at r up to rounding, is known: the inverse only within a node of the zone's
+    edges, where the two could part."""
+    cdef double u = (t - I.t0) / I.h, ignored
+    if I.zone and (fabs(fabs(u - I.u0) - (I.p + ZONE)) <= 1 or (I.left and fabs(u - I.u0) <= 1)):
+        return classify(I, r, &ignored)
+    if not r >= I.low:
+        return -1
+    if r > I.r_last:
+        return PAST
+    if I.gap and r < I.r_first:
+        return GAP_FIT
+    if I.zone and fabs(u - I.u0) <= I.p + ZONE:
+        return ZONE_LEFT if I.left and u < I.u0 else ZONE_FIT
+    return STENCIL
+
+
+@cython.cdivision(True)
 cdef inline Py_ssize_t stencil(const interp_t *I, double t, double *w) noexcept nogil:
     """The first node of the stencil at t and its p + 1 barycentric weights."""
     cdef double u = (t - I.t0) / I.h, d, total = 0.0

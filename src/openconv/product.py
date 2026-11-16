@@ -4,7 +4,7 @@ the windows where the integrand is not smooth (spec 2026-11-15, Sections 6.1 to 
 import math
 from dataclasses import dataclass
 from fractions import Fraction
-from functools import partial
+from functools import cached_property, partial
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -128,6 +128,10 @@ class Kappa:
 
     def worst(self) -> float | None:
         """The x near which the interpolant misses eps times the largest sample at W's midpoints, or None (spec 6.2)."""
+        return self._worst
+
+    @cached_property
+    def _worst(self) -> float | None:
         p, v, mid = self.degree, self.kernel.values, self._mid
         rows = self.interpolant.rows(mid)
         rows.data = np.abs(v)[rows.indices]

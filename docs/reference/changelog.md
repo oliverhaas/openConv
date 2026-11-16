@@ -191,6 +191,11 @@
   transform on data with |x - 0.5 - h/4|^(-1/2) from 12.7 to 10.8 s at n = 2000. The core now takes these integrals
   from the Taylor series of the other factors where it reaches. The matrices of these plans are the same bit for bit.
   No action is needed.
+- Plans of `Sampled` kernels with a grid of their own took the Python planner. Timed in interleaved runs on a quiet
+  machine, a Gaussian on a Sinh grid at n = 2000 went from 2.0 to 0.32 s with `backend="fmm"`, from 4.1 to 0.66 s
+  dense, and at n = 10^4 from 10.5 to 1.5 s. They now run in the compiled core on every built-in grid, and `summary()`
+  shows `planner: product route in the core`. A `Mapped` grid still plans in Python. The results agree with those of
+  the Python planner to 1e-12 of the largest output. No action is needed.
 
 ### Kernels
 
@@ -220,7 +225,9 @@
   `summary` lists the meeting points of the result.
 - Kernels from samples on a grid of their own: `Sampled(values, grid=W, difference=True)` plans on any data grid, and
   `oc.interpolate` moves samples to other points, so that a chain of Abel transforms and a convolution runs on Sinh,
-  Atomic, Log and DoubleExp grids. Plans in Python for now.
+  Atomic, Log and DoubleExp grids. The compiled core makes these plans on every built-in grid: for a Gaussian on a
+  Sinh grid at eps = 1e-12, a plan at n = 2000 takes 0.32 s with `backend="fmm"` and 0.66 s dense, and at n = 10^4
+  1.5 s. `execute` takes 1.8 times as long as for a declared kernel at n = 2000 and 2.3 times at n = 10^4.
 
 ### Examples and documentation
 

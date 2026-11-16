@@ -10,6 +10,7 @@ import numpy as np
 from scipy import sparse
 
 from openconv._core.interp cimport (
+    CHEB,
     FIT_SCRATCH,
     GAP_FIT,
     MAX_FAMILIES,
@@ -20,7 +21,9 @@ from openconv._core.interp cimport (
     ZONE_LEFT,
     Interp,
     classify,
+    classify_near,
     fit_row,
+    fit_solve,
     fit_t,
     interp_t,
     interval,
@@ -44,6 +47,9 @@ ctypedef struct kappa_t:
     const double *v  # the samples
     const double *logv  # log |v|
     const unsigned char *flag  # per interval of W: its stencil takes log |v|
+    const double *zone_qv  # Q^T of the samples on the nodes of each fit
+    const double *left_qv
+    const double *gap_qv
     int nfactors
     power_t factors[MAX_FAMILIES]
     double own  # -1 for an odd kernel, else 1
@@ -59,16 +65,16 @@ cdef inline double fit_value(
     const fit_t *F,
     double x,
     double r,
-    const double *v,
+    const double *qv,
     double *scratch,
 ) noexcept nogil:
-    """The fit of the samples at x (r): its row, as Fit.at, times the samples on its nodes."""
-    cdef double *row = scratch + FIT_SCRATCH
+    """The fit of the samples at x (r): the basis solved with R^T, as Fit.at, times Q^T of the samples on its nodes."""
+    cdef const double *y = scratch + CHEB + MAX_FIT
     cdef double acc = 0.0
-    cdef int c
-    fit_row(I, F, x, r, scratch, row)
-    for c in range(F.m):
-        acc += row[c] * v[F.first + c]
+    cdef int i
+    fit_solve(I, F, x, r, scratch)
+    for i in range(F.k):
+        acc += y[i] * qv[i]
     return acc
 
 
@@ -98,11 +104,11 @@ cdef double kappa_at(const kappa_t *K, double x, double *scratch) noexcept nogil
                     acc += w[k] * K.v[start + k]
                 out = acc
         elif cls == GAP_FIT:
-            out = fit_value(I, &I.gap_fit, a, a, K.v, scratch)
+            out = fit_value(I, &I.gap_fit, a, a, K.gap_qv, scratch)
         elif cls == ZONE_LEFT:
-            out = fit_value(I, &I.left_fit, t, a, K.v, scratch)
+            out = fit_value(I, &I.left_fit, t, a, K.left_qv, scratch)
         else:  # a zone fit: a <= r_last leaves no point past W
-            out = fit_value(I, &I.zone_fit, t, a, K.v, scratch)
+            out = fit_value(I, &I.zone_fit, t, a, K.zone_qv, scratch)
         for k in range(K.nfactors):
             out = out * power_of(&K.factors[k], a)
     if K.parity and x < 0:
@@ -129,13 +135,11 @@ cdef inline int data_row(
 ) noexcept nogil:
     """The row of the interpolant at r (t of the map where given) as Interpolant.rows: its first node in first, its
     weights in row; returns their count, 0 past the last node or below low."""
-    cdef double tt = 0.0
-    cdef int cls = classify(I, r, &tt)
+    cdef double tt = t
+    cdef int cls = classify_near(I, r, t) if given else classify(I, r, &tt)
     cdef const fit_t *F
     if cls < 0 or cls == PAST:
         return 0
-    if given:
-        tt = t
     if cls == STENCIL:
         first[0] = stencil(I, tt, row)
         return I.p + 1
@@ -195,6 +199,9 @@ def kern(kappa, sign, grid):
     cdef const double[::1] v
     cdef const double[::1] logv
     cdef const unsigned char[::1] flag
+    cdef const double[::1] zq
+    cdef const double[::1] lq
+    cdef const double[::1] gq
     map_of(grid)
     interpolant, kernel = kappa.interpolant, kappa.kernel
     out.interp = Interp(interpolant)
@@ -207,8 +214,13 @@ def kern(kappa, sign, grid):
     window = values[start[:, None] + np.arange(p + 1)]
     one = np.all(window > 0, axis=1) | np.all(window < 0, axis=1)
     v, logv, flag = values, logs, (np.asarray(kappa._logs, bool) & one).astype(np.uint8)
-    out.arrays = [v, logv, flag]
+    zq, lq, gq = (
+        np.zeros(1) if fit is None else np.ascontiguousarray(np.asarray(fit.qt, float) @ values[fit.nodes])
+        for fit in (interpolant._zone, interpolant._left, interpolant._gap)
+    )
+    out.arrays = [v, logv, flag, zq, lq, gq]
     K.v, K.logv, K.flag = &v[0], &logv[0], &flag[0]
+    K.zone_qv, K.left_qv, K.gap_qv = &zq[0], &lq[0], &gq[0]
     factors = kernel.form.factors
     if len(factors) > MAX_FAMILIES:
         raise ValueError(f"{len(factors)} kernel factors, past MAX_FAMILIES = {MAX_FAMILIES}")

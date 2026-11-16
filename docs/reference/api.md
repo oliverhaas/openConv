@@ -325,7 +325,9 @@ float(np.abs(out - np.sqrt(np.pi / 2) * np.exp(-(sinh.r**2) / 2)).max())  # 1.2e
 With `grid`, the plan integrates the product of the interpolated kernel and the interpolated data on the data grid:
 the trapezoid in $t$, with windows of tanh-sinh pieces at $r = y$, at $r = 0$ and at the grid ends. It needs the
 offsets $y - r$ within the kernel grid, at $x < 0$ too where the kernel has no parity, and raises `ValueError` past
-them. A `form` at $x = 0$ declares the singular factor and the families of the kernel there.
+them. A `form` at $x = 0$ declares the singular factor and the families of the kernel there. The compiled core makes
+this plan on every built-in grid. On a `Mapped` grid the Python planner makes it, and `summary()` shows
+`planner: product route in Python (a Mapped grid)`.
 
 ## `openconv.interpolate`
 
