@@ -26,7 +26,7 @@ from openconv.backends.dense import Dense
 from openconv.kernels import builtin
 from openconv.kernels.terms import inside
 from openconv.trapezoid import EPS as PLAN_EPS
-from openconv.trapezoid import Sites
+from openconv.trapezoid import SENT, Sites
 from openconv.weights import mixed, stored, tables
 
 K, U = oc.kernels, oc.grids.Uniform
@@ -1314,6 +1314,48 @@ def test_a_plan_with_a_complex_or_far_point_on_a_mapped_grid_plans_in_the_core(m
     assert planner(conv) == "planner: core"
     same_matrix(conv._corrections, python._corrections)  # noqa: SLF001
     f = np.exp(-(MAPPED_GRIDS[grid].r ** 2))[:, None] * np.array([1, 1j, 2])
+    want = python.execute(f)
+    np.testing.assert_allclose(conv.execute(f), want, rtol=0, atol=1e-13 * np.abs(want).max())
+
+
+SENT_CASES = {
+    "stieltjes-de": (oc.kernels.stieltjes(), oc.grids.DoubleExp(r0=0.5, h=1 / 16, n=90), {}),
+    "abel-de": (oc.kernels.abel(), oc.grids.DoubleExp(r0=0.5, h=1 / 16, n=90), {}),
+    "stieltjes-log": (oc.kernels.stieltjes(), oc.grids.Log(r0=1e-3, h=0.75, n=16), {}),
+    "data-log": (
+        oc.Kernel(oc.Term(1.0, oc.power(-0.5, at=lambda y: y))),
+        oc.grids.Log(r0=0.1, h=1.0, n=9),
+        {"data": oc.Form(oc.power(-0.5, at=-0.05))},
+    ),
+}
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+@pytest.mark.filterwarnings("ignore:the accuracy tests of")
+@pytest.mark.parametrize("theta", [0.0, 0.5])
+@pytest.mark.parametrize("name", SENT_CASES)
+def test_the_core_finds_the_sites_of_a_real_point_sent_off_the_axis(name, theta):
+    kernel, grid, options = SENT_CASES[name]
+    sites = Sites(kernel, grid, order=6, theta=theta, **options)
+    assert any(kind == SENT for g in sites.groups.values() for _, kind in g.held)
+    same_sites(sites)
+    same_taus(sites)
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+@pytest.mark.filterwarnings("ignore:the accuracy tests of")
+@pytest.mark.parametrize("backend", ["dense", "fmm"])
+@pytest.mark.parametrize("name", SENT_CASES)
+def test_a_plan_with_a_real_point_sent_off_the_axis_plans_in_the_core(monkeypatch, name, backend):
+    kernel, grid, options = SENT_CASES[name]
+    options = {"order": 6, "backend": backend, **options}
+    with monkeypatch.context() as m:
+        m.setattr(core, "reason", lambda *_, **__: "forced")
+        python = oc.Conv(kernel, grid, **options)
+    conv = oc.Conv(kernel, grid, **options)
+    assert planner(conv) == "planner: core"
+    same_matrix(conv._corrections, python._corrections)  # noqa: SLF001
+    f = np.exp(-(grid.r**2))[:, None] * np.array([1, 1j, 2])
     want = python.execute(f)
     np.testing.assert_allclose(conv.execute(f), want, rtol=0, atol=1e-13 * np.abs(want).max())
 

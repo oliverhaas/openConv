@@ -408,12 +408,13 @@ def assemble(sites, Analysis analysis not None):
                     for c in range(group.held + group.nlogged):
                         tnode[filled], tau[filled] = grid_t[cols[e]], group.values[s * group.width + 4 + c]
                         if group.tau_lift[c]:
-                            tau_im[filled], lifts[filled] = group.values[s * group.width + im], 1
+                            tau_im[filled], lifts[filled] = group.values[s * group.width + im], group.tau_lift[c]
                             im += 1
                         filled += 1
                 e += 1
     table, step = np.empty(nratios), <size_t>RATIOS
-    lifted = lifts.base.view(bool)
+    kinds = lifts.base
+    lifted = kinds != 0
     with np.errstate(all="ignore"):
         for lo in range(0, nratios, step):
             part = slice(lo, lo + step)
@@ -426,6 +427,8 @@ def assemble(sites, Analysis analysis not None):
             got = np.empty(here.size)
             got[real] = grid.map.ratio(tnode.base[part][real], tau.base[part][real])
             got[here] = np.abs(grid.map.ratio(tnode.base[part][here], z))
+            sent = kinds[part][here] == 2  # Sites.smooth: sqrt(|ratio| / |t - tau|) for a real point off the axis
+            got[here] = np.where(sent, np.sqrt(got[here] / np.abs(tnode.base[part][here] - z)), got[here])
             table[part] = got
     ratios = table
     y, r_nodes = np.asarray(sites.y, float), np.asarray(grid.r, float)

@@ -136,6 +136,7 @@ ctypedef struct place_t:  # trapezoid.Place: loc is the located power of its fir
     double lift  # the lift of a complex point in steps, 0 for a real one
     int host  # of a pair within the range: the place that takes it as its site, else -1
     int npairs  # the pairs that the place hosts
+    bint sent  # Place.kind SENT: a real point off the axis, whose exponents count twice, as product(sent=True)
 
 
 ctypedef struct done_t:  # a site that layout() found: its place, sides, site in found and held places in idx
@@ -176,6 +177,7 @@ ctypedef struct held_t:  # a held place as shape() reads it: the factor that bui
     bint pure  # its factor is its data part
     double lift
     double tau_im  # the signed imaginary part of its point in t, 0 for a place with no point
+    bint sent
 
 
 ctypedef struct loose_t:
@@ -267,6 +269,7 @@ ctypedef struct plan_t:
     int *farl  # the declared factors of the term in grouped() that are far, in declared order
     int nfarl
     uint8_t *pdist  # per located power: a far complex point at a position, distant at the output in planning
+    uint8_t *psent  # per located power: a real point that the map sends off the axis, at the output in planning
     place_t *dpl  # the distant places of the term in grouped(), which correct() puts after the range ends
     int *dist  # their places in pl
     int ndist
@@ -703,7 +706,7 @@ cdef int positions(plan_t *P, Py_ssize_t i) except -1 nogil:
     P.nknown = 1
     for loc in range(P.nloc):
         P.pfar[loc] = P.isfar[loc * P.nout + i]
-        P.pdist[loc] = 0
+        P.pdist[loc] = P.psent[loc] = 0
         x = (P.tau[loc * P.nout + i] - P.t0) / P.h
         tol = P.window[loc * P.nout + i]
         v = x * P.lattice
@@ -741,6 +744,7 @@ cdef int positions(plan_t *P, Py_ssize_t i) except -1 nogil:
         P.pos[loc] = at
         P.plift[loc] = lift
         P.pdist[loc] = P.pfar[loc] != 0 and lift != 0 and P.sigma_im[loc * P.nout + i] != 0
+        P.psent[loc] = lift != 0 and P.sigma_im[loc * P.nout + i] == 0
         if P.pfar[loc] and not loose and not P.pdist[loc]:
             fail(b"a far point")  # u takes a called far point at its real sigma
     return 0
@@ -817,7 +821,7 @@ cdef int grouped(plan_t *P, int t) except -1 nogil:
                     break
             if g == P.ngroups:
                 P.pl[g] = place_t(x, q_of(0, 1), False, 0, KERNEL, P.decl_loc[d], q_of(0, 1), False, 0, False,
-                                  q_of(0, 1), lift, -1, 0)
+                                  q_of(0, 1), lift, -1, 0, P.psent[P.decl_loc[d]] != 0)
                 P.ngroups += 1
             P.pl[g].alpha = q_add(P.pl[g].alpha, P.decl_alpha[d])
             good(P.pl[g].alpha)
@@ -837,6 +841,13 @@ cdef int grouped(plan_t *P, int t) except -1 nogil:
         elif part == 1:
             groups = P.ngroups
     for g in range(P.ngroups):
+        if P.pl[g].sent:  # product(sent=True): the exponents at tau and at its conjugate
+            P.pl[g].alpha = q_add(P.pl[g].alpha, P.pl[g].alpha)
+            P.pl[g].dalpha = q_add(P.pl[g].dalpha, P.pl[g].dalpha)
+            P.pl[g].kalpha = q_add(P.pl[g].kalpha, P.pl[g].kalpha)
+            good(P.pl[g].alpha)
+            good(P.pl[g].dalpha)
+            good(P.pl[g].kalpha)
         P.pl[g].alpha, P.pl[g].dalpha = q_tied(P.pl[g].alpha), q_tied(P.pl[g].dalpha)
         P.pl[g].kalpha = q_tied(P.pl[g].kalpha)
         good(kernel_part(P.pl[g]).alpha)
@@ -1023,7 +1034,8 @@ cdef int host(plan_t *P, q_t lo, q_t hi) except -1 nogil:
                 h = m
         if h < 0:
             h = P.ngroups + P.nhosts
-            P.pl[h] = place_t(j, q_of(0, 1), False, 0, END, -1, q_of(0, 1), False, 0, False, q_of(0, 1), 0.0, -1, 0)
+            P.pl[h] = place_t(j, q_of(0, 1), False, 0, END, -1, q_of(0, 1), False, 0, False, q_of(0, 1), 0.0, -1, 0,
+                              False)
             P.nhosts += 1
         P.pl[h].rank = min(P.pl[h].rank, P.pl[g].rank)
         P.pl[h].npairs += 1
@@ -1098,7 +1110,7 @@ cdef int correct(plan_t *P, Py_ssize_t i) except -1 nogil:
                 seen = True
         if not seen:
             P.pl[P.npl] = place_t(ends[e], q_of(0, 1), False, 0, END, -1, q_of(0, 1), False, 0, False, q_of(0, 1), 0.0,
-                                  -1, 0)
+                                  -1, 0, False)
             P.inner[P.ninner] = P.npl
             P.ninner += 1
             P.npl += 1
@@ -1470,10 +1482,11 @@ cdef inline fac_t moved(place_t q, q_t x, bint cut) noexcept nogil:
 
 
 cdef inline loose_t loose(plan_t *P, place_t q, Py_ssize_t i) noexcept nogil:
-    """The power of q in u: at sigma, which is complex for a pair."""
+    """The power of q in u: at sigma, which is complex for a pair; Place.power halves a sent place's exponent."""
     cdef double sigma = P.sigma[q.loc * P.nout + i] if q.loc >= 0 else 0.0
     cdef double im = P.sigma_im[q.loc * P.nout + i] if q.loc >= 0 and q.lift else 0.0
-    return loose_t(q_to_double(q.alpha), q.odd, sigma, q.logs, im, q.lift != 0, 0)
+    cdef double alpha = q_to_double(q.alpha) / 2 if q.sent else q_to_double(q.alpha)
+    return loose_t(alpha, q.odd, sigma, q.logs, im, q.lift != 0, 0)
 
 
 cdef inline loose_t far_loose(plan_t *P, int d, Py_ssize_t i) noexcept nogil:
@@ -1514,6 +1527,7 @@ cdef inline held_t held_of(plan_t *P, place_t q, fac_t f, Py_ssize_t i) noexcept
         q_eq(f.alpha, q.dalpha) and f.odd == q.dodd and f.logs == q.dlogs,
         q.lift,
         P.tau_im[q.loc * P.nout + i] if q.loc >= 0 else 0.0,
+        q.sent,
     )
 
 
@@ -2500,7 +2514,7 @@ cdef int absorber(plan_t *P, Py_ssize_t i, size_t first, size_t usual, int j) ex
     reserve(<void **>&P.helds, &P.chelds, P.nhelds + 1 + P.nkept + P.ngroups + P.nouter + nd, sizeof(held_t))
     s.held = P.nhelds  # its place, the places of the usual sites each with its pairs, and the outside places
     P.helds[P.nhelds] = held_t(
-        q_of(0, 1), P.t0 + q_to_double(x) * P.h, x, False, 0, q_of(0, 1), False, 0, DATA, True, 0.0, 0.0
+        q_of(0, 1), P.t0 + q_to_double(x) * P.h, x, False, 0, q_of(0, 1), False, 0, DATA, True, 0.0, 0.0, False
     )
     P.nhelds += 1
     for n in range(P.nkept):
@@ -2529,6 +2543,7 @@ cdef int absorber(plan_t *P, Py_ssize_t i, size_t first, size_t usual, int j) ex
             q_eq(q.alpha, q.dalpha) and q.odd == q.dodd and q.logs == q.dlogs,
             q.lift,
             P.tau_im[q.loc * P.nout + i] if q.loc >= 0 else 0.0,
+            q.sent,
         )
         P.nhelds += 1
     s.nheld = P.nhelds - s.held
@@ -3046,12 +3061,12 @@ cdef int new_group(plan_t *P, site_t *s, bint rows, size_t far, size_t nfar, q_t
     m = 0
     for j in range(s.nheld):
         if P.helds[s.held + j].alpha.n != 0:
-            g.tau_lift[m] = P.helds[s.held + j].lift != 0
+            g.tau_lift[m] = 2 if P.helds[s.held + j].sent else P.helds[s.held + j].lift != 0
             m += 1
     for m in range(g.nlogged):
         g.tau_lift[held + m] = lg[m].lift != 0
     for m in range(held + g.nlogged):
-        g.tlift += g.tau_lift[m]
+        g.tlift += g.tau_lift[m] != 0
     g.width = 4 + held + g.nlogged + s.nloose + g.imag + g.tlift
     for m in range(g.nlogged):
         g.top[m] = lg[m].logs
@@ -3245,6 +3260,7 @@ cdef int keep(plan_t *P, Py_ssize_t i) except -1 nogil:
             if P.helds[s.held + j].alpha.n != 0:
                 buf_q(&P.ident, P.helds[s.held + j].alpha)
                 buf_bool(&P.ident, P.helds[s.held + j].lift != 0)
+                buf_bool(&P.ident, P.helds[s.held + j].sent)
         logged(P, s, lg, &nlg)
         buf_int(&P.ident, nlg)
         for m in range(nlg):
@@ -3345,6 +3361,7 @@ cdef void free_plan(plan_t *P) noexcept nogil:
     free(P.pfar)
     free(P.farl)
     free(P.pdist)
+    free(P.psent)
     free(P.dpl)
     free(P.dist)
     free(P.near)
@@ -3714,6 +3731,7 @@ def analyse(sites):
         P.pfar = <uint8_t *>malloc(P.nloc + 1)
         P.farl = <int *>malloc(P.ndecl * sizeof(int) + 1)
         P.pdist = <uint8_t *>malloc(P.nloc + 1)
+        P.psent = <uint8_t *>malloc(P.nloc + 1)
         P.dpl = <place_t *>malloc(size * sizeof(place_t))
         P.dist = <int *>malloc(size * sizeof(int))
         P.near = <int *>malloc(size * sizeof(int))
@@ -3745,6 +3763,8 @@ def analyse(sites):
         if P.pos == NULL or P.plift == NULL or P.known == NULL or P.kinks == NULL:
             raise MemoryError
         if P.pfar == NULL or P.farl == NULL or P.pdist == NULL or P.dpl == NULL or P.dist == NULL or P.near == NULL:
+            raise MemoryError
+        if P.psent == NULL:
             raise MemoryError
         if P.pl == NULL or P.left == NULL or P.inner == NULL or P.outer == NULL or P.ordered == NULL:
             raise MemoryError
