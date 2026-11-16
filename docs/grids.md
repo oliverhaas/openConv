@@ -62,10 +62,10 @@ of the data depends on the map near $r = 0$, not on the name of the grid:
 
 | grid | map near $r = 0$ | singular data at $r = 0$ ($r^2 \log r$, $r^\alpha$) | top end, decaying data | top end, data that stop at a finite value |
 |---|---|---|---|---|
-| Uniform | linear | a family in the data form | nothing | a window, which the plan places |
-| Sinh, Atomic | linear: $r = r_0 \sinh t$, $r_0 (e^t - 1)$ | a family in the data form | nothing | a window, which the plan places |
-| Log | $r = r_0 e^t$: $r = 0$ at $t = -\infty$ | nothing | nothing | a window, which the plan places |
-| DoubleExp | $r = r_0 \exp(t - e^{-t})$ | nothing | nothing | a window, which the plan places |
+| Uniform | linear | a factor or a family in the data form | nothing | a window, which the plan places |
+| Sinh, Atomic | linear: $r = r_0 \sinh t$, $r_0 (e^t - 1)$ | a factor or a family in the data form | nothing | a window, which the plan places |
+| Log | $r = r_0 e^t$: $r = 0$ at $t = -\infty$ | nothing if they integrate to below eps over $[0, r_1]$, as $r^2 \log r$ does; else a factor in the data form | nothing | a window, which the plan places |
+| DoubleExp | $r = r_0 \exp(t - e^{-t})$ | nothing if they integrate to below eps over $[0, r_1]$, as $r^2 \log r$ does; else a factor in the data form | nothing | a window, which the plan places |
 
 The Sinh grid is not a sinh-tanh grid: it passes through $r = 0$ with a finite slope, as a Uniform grid does, and grades
 its steps only far from 0. The DoubleExp grid is the sinh-tanh type. A grid that runs out where the data have decayed
@@ -73,6 +73,33 @@ needs nothing at its top end. The point $r = y$ of the kernel moves with the out
 $t = \pm\infty$, so every grid takes a window there, which the plan places too. [example203](examples/example203.md)
 runs one chain on each grid, with the family $r^2 \log r$ in the forms on the Uniform, Sinh and Atomic grids and with no
 forms on the Log and DoubleExp grids.
+
+Below the first node $r_1$ the plan has no samples, and it takes the data there as smooth in $r$ unless the data form
+declares their form at $r = 0$. On Log and DoubleExp grids it so drops what a singular part integrates to over
+$[0, r_1]$, and nothing warns. For $r^2 \log r$ that lies below rounding. For $r^\alpha$ with $\alpha < 0$ it is about
+$r_1^{\alpha + 1} / (\alpha + 1)$, so the data form takes the factor `oc.power(alpha, at=0)` and the samples the
+smooth rest. A family cannot serve: it holds only terms that are finite at $r = 0$, so on Uniform, Sinh and Atomic grids
+such data take a factor too. A Gaussian kernel from samples on a Log grid with the data $|r|^{-1/2} e^{-r^2}$, against
+$\sqrt{\pi/2}\, e^{-3y^2/4} \left(D_{-1/2}(y) + D_{-1/2}(-y)\right)$ with the parabolic cylinder function $D_{-1/2}$:
+
+```python
+import numpy as np
+from scipy.special import pbdv
+
+import openconv as oc
+
+log_grid = oc.grids.Log(r0=1e-6, h=1 / 32, n=520)  # r from 1e-6 to 11
+gauss = oc.kernels.Sampled(np.exp(-(log_grid.r**2)), grid=log_grid, difference=True, parity="even")
+root = oc.Form(oc.power(-0.5, at=0))
+for data, samples in ((None, log_grid.r**-0.5 * np.exp(-(log_grid.r**2))), (root, np.exp(-(log_grid.r**2)))):
+    conv = oc.Conv(gauss, log_grid, parity="even", data=data, eps=1e-12)
+    y = conv.y
+    reference = np.sqrt(np.pi / 2) * np.exp(-0.75 * y**2) * (pbdv(-0.5, y)[0] + pbdv(-0.5, -y)[0])
+    print(f"largest error {np.abs(conv.execute(samples) - reference).max():.1e}")
+```
+
+It prints a largest error of $1.5 \times 10^{-3}$ without the factor, near the $2 \sqrt{r_1} = 2 \times 10^{-3}$ that
+$r^{-1/2}$ holds below $r_1 = 10^{-6}$, and $7.5 \times 10^{-14}$ with it.
 
 ## Data that is even or odd
 

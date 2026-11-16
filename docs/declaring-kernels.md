@@ -295,10 +295,11 @@ $\frac{\pi^2}{4} e^{-y} (3 + 3y + y^2)$.
   Past the last node of W the kernel counts as 0 where the last 16 samples lie below `eps` times the largest, and
   elsewhere the plan raises a `ValueError` that names the offset. Without parity, W holds the offsets $x < 0$ too.
 - **Families.** The form declares the families of the kernel at $x = 0$, and the data form those of the data at
-  $r = 0$. On the grids whose map is linear at $r = 0$ the data need them, and on Log and DoubleExp grids they do not
-  ([ends on the product route](grids.md#ends-on-the-product-route)). The plan checks the samples: at the midpoints of
-  W it compares their interpolant of degree 9 with one of degree 11 and warns, with the point, where the two differ by
-  more than `eps` times the largest sample. Without the family in the kernel form, the plan above warns near
+  $r = 0$. On the grids whose map is linear at $r = 0$ the data need them. On Log and DoubleExp grids they need none
+  where the data integrate to below `eps` below the first node, as $r^2 \log r$ does, and on every grid a power
+  $r^\alpha$ with $\alpha < 0$ takes a factor ([ends on the product route](grids.md#ends-on-the-product-route)).
+  The plan checks the samples: at the midpoints of W it compares their interpolant of degree 9 with one of degree 11
+  and warns, with the point, where the two differ by more than `eps` times the largest sample. Without the family in the kernel form, the plan above warns near
   $x = 0.007$ and misses by $2.4 \times 10^{-8}$. Without the family in the data form, nothing warns and it misses as
   much; `estimate_error` shows it by its order 3 ([example107](examples/example107.md)).
 - **eps.** Pass the `eps` that the samples hold on the steps of W. At the default, $10 \epsilon_{\text{mach}}$, the
