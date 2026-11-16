@@ -76,6 +76,7 @@ LEAVE = (  # C_k for k = 1 to 19: a real point rho steps away that u takes costs
     1.4e15,
 )
 KERNEL, DATA, KINK, END = 0, 1, 2, 3  # the ranks of sites: kernel points, data points, kinks, range ends (spec 9.1)
+SENT = 2  # Place.kind of a real point that the map sends off the axis: 0 is a real place, 1 a pair
 CHUNK = 1 << 14  # sites of a group that rule() computes at once: its arrays take a few MB each
 MAX_FAMILIES = 8  # extra families of a data form with mirror images, which add absorber rows, or of a result form
 MAX_EXPONENTS = 1024  # exponents of powers kept as exact fractions: a kernel and a data form declare a few
@@ -115,7 +116,12 @@ class Place:
     def power(self, factor: Factor | None = None) -> Power:
         """A product of the factors here, by default all of them, as one power to evaluate in u."""
         f = self.factor if factor is None else factor
-        return Power(float(f.alpha), self.sigma, f.odd, f.logs)
+        return Power(float(f.alpha) / 2 if self.kind == SENT else float(f.alpha), self.sigma, f.odd, f.logs)
+
+    @property
+    def kind(self) -> int:
+        """0 on the axis, 1 for a pair, SENT for a real sigma off the axis, whose factor holds its exponent twice."""
+        return 0 if not self.factor.lift else 1 if complex(self.sigma).imag else SENT
 
     @cached_property
     def kernel(self) -> Factor:
@@ -207,7 +213,7 @@ class Group:
         self.direct = False  # a family of one site that takes the weights of its own problem: Sites.lone()
         self.families, self.settled, self.extra = site.families, site.settled, site.extra
         self.p = sum(float(q.factor.alpha) for q in site.held)
-        self.held = tuple((float(q.factor.alpha), bool(q.factor.lift)) for q in site.held if q.factor.alpha)
+        self.held = tuple((float(q.factor.alpha), q.kind) for q in site.held if q.factor.alpha)
         self.logged = tuple(bool(f.lift) for f in site.problem.logged)
         self.loose = tuple(
             (p, None) if callable(p.at) else (replace(p, at=0.0), bool(np.iscomplexobj(p.at))) for p in site.loose
@@ -317,8 +323,8 @@ class Sites:
 
     def locate(self, power: Power) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
         """The point in r and in t at every output, where it is far (at infinite t, or off the axis at order 0 or beyond
-        reach of a mapped grid, as the rule takes it in u) and the window in which it snaps (spec 10). A real point that
-        the map sends off the axis is always far, and raises within reach."""
+        reach of a mapped grid, as the rule takes it in u) and the window in which it snaps (spec 10). W holds a real point
+        that the map sends off the axis within reach, but with log factors, an odd sign or for a family, which raise."""
         y = self.y
         sigma = power.point(y)
         bad = ~np.isfinite(sigma)
@@ -344,13 +350,14 @@ class Sites:
         steps = np.where(pair, alias_reach(-alpha / 2, self.eps), alias_reach(-alpha, self.eps))
         beyond = mapped & (np.abs(np.imag(tau)) >= steps * self.grid.h)
         near = sent & ~beyond
-        if self.order and near.any():
+        cause = " with log factors" if power.logs else " with an odd sign" if power.odd else ""
+        if self.order and near.any() and (cause or power in self.mixing):
             raise NotImplementedError(
-                f"the grid's map sends the real point r = {sigma[near][0]:.6g} off the axis within reach, at y ="
-                f" {y[near][0]:.6g}: a step h below {abs(np.imag(tau[near][0])) / steps[near][0]:.3g} moves it beyond"
-                " reach",
+                f"the grid's map sends the real point r = {sigma[near][0]:.6g} off the axis within reach"
+                f"{cause or ' for a family'}, at y = {y[near][0]:.6g}: a step h below"
+                f" {abs(np.imag(tau[near][0])) / steps[near][0]:.3g} moves it beyond reach",
             )
-        far = (lifted & (not self.order or beyond | sent)) | np.isinf(tau)
+        far = (lifted & (not self.order or beyond)) | np.isinf(tau)
         return sigma, tau, far, self.window(np.real(tau), size, lifted=lifted)
 
     def window(self, t: np.ndarray, size: np.ndarray, *, lifted: np.ndarray | bool = False) -> np.ndarray:
@@ -387,7 +394,7 @@ class Sites:
             point = (at, Fraction(lift))
             if not far.item(i):
                 out[power] = point
-            elif point[1] and sigma.item(i).imag:  # a real point off the axis stays in u (locate)
+            elif point[1] and sigma.item(i).imag:  # range ends leave a far real point off the axis in u
                 distant[power] = point
         return out, distant
 
@@ -494,7 +501,8 @@ class Sites:
                 f"the log factors at r = {r:.6g} (y = {self.y[i]:.6g}) add up to {logs}, but a point takes at most"
                 f" {MAX_LOGS}",
             )
-        factor, data = product(group, x, lift=lift), product(group, x, data=True, lift=lift)
+        sent = bool(lift) and not complex(r).imag
+        factor, data = product(group, x, lift=lift, sent=sent), product(group, x, data=True, lift=lift, sent=sent)
         place = Place(x, where, r, factor, data, DATA)
         if factor.trivial:
             rank = END
@@ -1285,8 +1293,10 @@ class Sites:
         with np.errstate(divide="ignore", over="ignore", invalid="ignore"):
             k = self.kernel(y, r) if term is None else term.coefficient_at(y, r)
             factors = [grid.map.dphi(t), self.scale[chunk.output][:, None]]
-            for (alpha, lifted), tau in zip(group.held, held.T, strict=True):
-                factors.append(np.abs(grid.map.ratio(t, (tau if lifted else tau.real)[:, None])) ** alpha)
+            for (alpha, kind), tau in zip(group.held, held.T, strict=True):
+                z = (tau if kind else tau.real)[:, None]
+                ratio = np.abs(grid.map.ratio(t, z))
+                factors.append((np.sqrt(ratio / np.abs(t - z)) if kind == SENT else ratio) ** alpha)
             points = iter(loose.T)
             for power, lifted in group.loose:
                 if lifted is None:
@@ -1905,12 +1915,20 @@ def grouped(
     return groups, far
 
 
-def product(group: list[Declared], x: Fraction, *, data: bool = False, lift: Fraction = Fraction(0)) -> Factor:
-    """The factors of group multiplied, as one factor at x and lift steps off the axis, or only the data factors."""
+def product(
+    group: list[Declared],
+    x: Fraction,
+    *,
+    data: bool = False,
+    lift: Fraction = Fraction(0),
+    sent: bool = False,
+) -> Factor:
+    """The factors of group multiplied, as one factor at x and lift steps off the axis, or only the data factors; a
+    point that the map sends off the axis (sent) has its exponent at tau and at its conjugate, so twice in the factor."""
     group = [(p, kernel) for p, kernel in group if not (data and kernel)]
     odd = sum(p.odd for p, _ in group) % 2 == 1
     return Factor.of(
-        added(p for p, _ in group),
+        tied(2 * added(p for p, _ in group)) if sent else added(p for p, _ in group),
         exact(x),
         sum(p.logs for p, _ in group),
         odd=odd,
@@ -1980,7 +1998,7 @@ def split(site: Site) -> tuple[tuple[object, ...], list[complex]]:
     tau = {(q.x, q.factor.lift): q.tau for q in site.held}
     held = [q for q in site.held if q.factor.alpha]
     shared = (
-        tuple((q.factor.alpha, bool(q.factor.lift)) for q in held),
+        tuple((q.factor.alpha, q.kind) for q in held),
         tuple(bool(f.lift) for f in site.problem.logged),
         tuple(p if callable(p.at) else (p.alpha, p.odd, p.logs, bool(np.iscomplexobj(p.at))) for p in site.loose),
     )

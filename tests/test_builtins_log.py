@@ -1,7 +1,6 @@
 """The built-in kernels 12 to 15 (spec Sections 3, 6.5 and 14): formulas, references and orders on their grids."""
 
 import math
-import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -416,19 +415,20 @@ def test_doubleexp_records_the_errors_outside_coverage(name, theta):
     assert largest < OUTSIDE[name]
 
 
-@pytest.mark.filterwarnings("ignore:the accuracy tests of abel")  # Abel's kernel on a DoubleExp grid: OUTSIDE
 @pytest.mark.parametrize("theta", THETAS)
-def test_abel_on_doubleexp_plans_below_the_reach_bound_and_raises_above(theta):
-    """The DoubleExp map sends the point r = -y off the axis by a distance in t that shrinks with y, so near r = 1e-8 r0
-    the step must stay below about 0.034. With the outputs on nodes the first output keeps its y as h changes."""
-    pattern = r"a step h below (\S+) moves it beyond reach"
-    with pytest.raises(NotImplementedError, match=pattern) as info:
-        oc.Conv(oc.kernels.abel(), oc.grids.DoubleExp(r0=0.5, h=1 / 16, n=49, t0=-2.75), output_shift=theta)
-    match = re.search(pattern, str(info.value))
-    assert match is not None
-    bound = float(match.group(1))
-    assert 0.01 < bound < 0.06
-    if theta == 0:
-        oc.Conv(oc.kernels.abel(), oc.grids.DoubleExp(r0=0.5, h=0.99 * bound, n=49, t0=-2.75))
-        with pytest.raises(NotImplementedError, match=pattern):
-            oc.Conv(oc.kernels.abel(), oc.grids.DoubleExp(r0=0.5, h=1.01 * bound, n=49, t0=-2.75))
+def test_stieltjes_on_doubleexp_holds_minus_y_within_reach(theta):
+    """The map sends r = -y off the axis by a lift in t that shrinks with y, within reach at the first outputs."""
+    grid = oc.grids.DoubleExp(r0=0.5, h=1 / 16, n=90)
+    conv = oc.Conv(oc.kernels.stieltjes(), grid, output_shift=theta)
+    y, got = conv.y[:12], conv.execute(np.exp(-(grid.r**2)))[:12]
+    with mp.workdps(30):
+        start = mp.mpf(grid.r[0])
+        want = [mp.quad(lambda r, v=v: mp.exp(-(r**2)) / (r + v), [start, v, 1, mp.inf]) for v in map(mp.mpf, y)]
+    assert np.max(np.abs(got / np.array(want, float) - 1)) < 1e-5
+
+
+@pytest.mark.filterwarnings("ignore:the accuracy tests of")
+@pytest.mark.parametrize("name", ["abel", "abel_inverse_kernel", "erdelyi_kober"])
+def test_kernels_with_minus_y_plan_on_doubleexp_at_a_coarse_step(name):
+    """At h = 1/16 the point -y comes within reach at the first outputs, where M8b raised."""
+    assert max(errors(CASES[name], "doubleexp", 1 / 16, 6, 0.0)) < 1e-5

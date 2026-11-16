@@ -16,7 +16,7 @@ from openconv.backends import Layout
 from openconv.backends.dense import Dense
 from openconv.forms import Form
 from openconv.kernels import Kernel, Term, builtin, log, power
-from openconv.trapezoid import EPS, KINK_REACH, MAX_FAMILIES, Sites, end_reach
+from openconv.trapezoid import EPS, KINK_REACH, MAX_FAMILIES, SENT, Sites, end_reach
 from openconv.weights import cache, prefetch, shipped, tables
 
 K = 6
@@ -918,11 +918,25 @@ def infinite_beyond(y):
             "the odd version needs a real point",
         ),
         (
-            Kernel(Term(1.0, power(-0.5, at=lambda y: -y))),
+            Kernel(Term(1.0, power(-0.5, at=lambda y: -y, logs=1))),
             grids.Log(r0=0.1, h=1.0, n=10),
             {},
             NotImplementedError,
-            r"sends the real point r = -0\.1 off the axis within reach, at y = 0\.1: a step h below 0\.573 moves it",
+            r"r = -0\.1 off the axis within reach with log factors, at y = 0\.1: a step h below 0\.573",
+        ),
+        (
+            Kernel(Term(1.0, power(-0.5, at=lambda y: -y, odd=True))),
+            grids.Log(r0=0.1, h=1.0, n=10),
+            {},
+            NotImplementedError,
+            r"within reach with an odd sign",
+        ),
+        (
+            Kernel(Term(1.0, power(-0.5, at=lambda y: y))),
+            grids.Log(r0=0.1, h=1.0, n=10),
+            {"data": Form(extra=[power(0.5, at=-0.05)])},
+            NotImplementedError,
+            r"within reach for a family",
         ),
         (
             Kernel(Term(1.0)),
@@ -985,7 +999,9 @@ def infinite_beyond(y):
         "unmappable",
         "not-finite",
         "odd-complex",
-        "real-sent-off-the-axis",
+        "real-sent-off-the-axis-log",
+        "real-sent-off-the-axis-odd",
+        "real-sent-off-the-axis-family",
         "family-complex",
         "family-odd",
         "family-polynomial",
@@ -999,6 +1015,17 @@ def infinite_beyond(y):
 def test_planner_rejects(kernel, grid, kwargs, error, message):
     with pytest.raises(error, match=message):
         Sites(kernel, grid, **kwargs)
+
+
+def test_a_data_point_that_the_map_sends_off_the_axis_is_held_within_reach():
+    """A data factor at r = -0.05 on a Log grid lies pi / h off the axis in t: W holds it, closer than u would."""
+    grid = grids.Log(r0=0.1, h=1.0, n=9)
+    kernel, form = Kernel(Term(1.0, power(-0.5, at=lambda y: y))), Form(power(-0.5, at=-0.05))
+    sites = Sites(kernel, grid, order=6, data=form)
+    assert any(kind == SENT for g in sites.groups.values() for _, kind in g.held)
+    got = apply(planned(kernel, grid, order=6, data=form), np.ones(9))
+    want = [quad(lambda r, v=v: 1 / mp.sqrt((r + 0.05) * abs(r - v)), grid.r[0], v, grid.r[-1]) for v in grid.r]
+    assert np.max(np.abs(got / np.array(want) - 1)) < 2e-5
 
 
 def test_planning_maps_each_node_a_few_times_only():

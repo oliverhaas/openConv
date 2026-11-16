@@ -564,13 +564,17 @@ def test_estimate_error_checks_the_shape_of_f():
     ("kernel", "grid", "error"),
     [
         (oc.kernels.exponential(8.0), UNIFORM, ValueError),
-        (oc.kernels.abel(), oc.grids.Log(r0=1e-3, h=0.15, n=29), NotImplementedError),
+        (
+            oc.Kernel(oc.Term(1.0, oc.power(-0.5, at=lambda y: -y, logs=1))),
+            oc.grids.Log(r0=1e-3, h=0.15, n=29),
+            NotImplementedError,
+        ),
     ],
     ids=["ValueError", "NotImplementedError"],
 )
 def test_estimate_error_names_the_coarse_plan_that_raises(kernel, grid, error):
-    """At the step of every fourth node, kernel 4's terms grow past 100 times the kernel, and on a Log grid the point
-    -y of Abel's kernel comes within reach, where the map sends it off the axis."""
+    """At the step of every fourth node, kernel 4's terms grow past 100 times the kernel, and on a Log grid a point -y
+    with a log factor comes within reach, where the map sends it off the axis."""
     conv = oc.Conv(kernel, grid)
     with pytest.raises(error, match=r"estimate_error could not plan on every fourth node \(h = 0\.\d+\): "):
         conv.estimate_error(np.ones(grid.n))
@@ -599,11 +603,11 @@ def test_estimate_error_names_the_coarse_plan_for_an_error_class_of_the_user():
         conv.estimate_error(np.ones(UNIFORM.n))
 
 
-@pytest.mark.filterwarnings("ignore:the accuracy tests of abel")  # Abel's kernel on a DoubleExp grid
 def test_estimate_error_names_the_coarse_step_it_could_not_plan():
-    """At h = 1/32 the plan holds Abel's point r = -y out of reach near r = 1e-8; every second node doubles the step."""
+    """At h = 1/32 the point r = -y with a log factor stays out of reach near r = 1e-8; every second node doubles the
+    step, which brings it within reach."""
     grid = oc.grids.DoubleExp(r0=1.0, h=1 / 32, n=129, t0=-2.75)
-    conv = oc.Conv(oc.kernels.abel(), grid)
+    conv = oc.Conv(oc.Kernel(oc.Term(1.0, oc.power(-0.5, at=lambda y: -y, logs=1))), grid)
     pattern = r"estimate_error could not plan on every second node \(h = 0\.0625\): .* a step h below"
     with pytest.raises(NotImplementedError, match=pattern):
         conv.estimate_error(np.exp(-grid.r))
