@@ -77,6 +77,7 @@ LEAVE = (  # C_k for k = 1 to 19: a real point rho steps away that u takes costs
 )
 KERNEL, DATA, KINK, END = 0, 1, 2, 3  # the ranks of sites: kernel points, data points, kinks, range ends (spec 9.1)
 SENT = 2  # Place.kind of a real point that the map sends off the axis: 0 is a real place, 1 a pair
+NEWTON = 50  # steps of preimage(): Newton converges quadratically from a start where log phi has grown by 2 pi i
 CHUNK = 1 << 14  # sites of a group that rule() computes at once: its arrays take a few MB each
 MAX_FAMILIES = 8  # extra families of a data form with mirror images, which add absorber rows, or of a result form
 MAX_EXPONENTS = 1024  # exponents of powers kept as exact fractions: a kernel and a data form declare a few
@@ -297,10 +298,11 @@ class Sites:
         data_factors = [(p, False) for p in self.data.factors]
         self.declared = [[(p, True) for p in term.factors] + data_factors for term in kernel.terms]
         powers = [*(p for d in self.declared for p, _ in d), *self.mixing]
+        self.messages: list[str] = []  # warnings for the plan: a second preimage within reach, mixed weights that lose
+        # digits to the samples' noise
         self.located = {p: self.locate(p) for p in dict.fromkeys(powers)}
         self.void: set[int] = set()  # nodes of extra families that the samples hold off 0: execute zeroes them
         self.blocked: set[int] = set()  # at the output in planning, void too: the node of the kernel's families
-        self.messages: list[str] = []  # warnings for the plan: mixed weights that lose digits to the samples' noise
         self.loud: list[tuple[float, float, float, int]] = []  # per chunk past GUARD: amplification, r, y, absorbers
         self.found: list[Site] = []  # the sites of the output in planning, which keep() then stores in groups
         self.groups: dict[tuple[object, ...], Group] = {}
@@ -324,7 +326,8 @@ class Sites:
     def locate(self, power: Power) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
         """The point in r and in t at every output, where it is far (at infinite t, or off the axis at order 0 or beyond
         reach of a mapped grid, as the rule takes it in u) and the window in which it snaps (spec 10). W holds a real point
-        that the map sends off the axis within reach, but with log factors, an odd sign or for a family, which raise."""
+        that the map sends off the axis within reach, but with log factors, an odd sign or for a family, which raise;
+        u takes a second preimage within reach, with a warning."""
         y = self.y
         sigma = power.point(y)
         bad = ~np.isfinite(sigma)
@@ -357,6 +360,17 @@ class Sites:
                 f"{cause or ' for a family'}, at y = {y[near][0]:.6g}: a step h below"
                 f" {abs(np.imag(tau[near][0])) / steps[near][0]:.3g} moves it beyond reach",
             )
+        if self.order and near.any():  # W holds tau and its conjugate, so u must not take another zero of phi - sigma
+            other = preimage(self.grid.map, sigma[near], tau[near])
+            close = np.abs(np.imag(other)) < steps[near] * self.grid.h
+            if close.any():
+                i = np.flatnonzero(close)[0]
+                self.messages.append(
+                    f"the grid's map sends the real point r = {sigma[near][i]:.6g} off the axis within reach with a"
+                    f" second preimage t = {other[i]:.6g}, which u takes, at y = {y[near][i]:.6g} and"
+                    f" {np.count_nonzero(close) - 1} more outputs, which may lose digits: a step h below"
+                    f" {abs(np.imag(other[i])) / steps[near][i]:.3g} moves it beyond reach",
+                )
         far = (lifted & (not self.order or beyond)) | np.isinf(tau)
         return sigma, tau, far, self.window(np.real(tau), size, lifted=lifted)
 
@@ -1764,6 +1778,24 @@ def end_reach(k: int, eps: float) -> float:
     """The steps within which a range end of order k holds a far complex point: one rho steps away that u takes costs
     about 10^max(0, k - 5) rho^-(k + 1) there, as measured at k up to 10 (spec 9.1)."""
     return (10 ** max(0, k - 5) / eps) ** (1 / (k + 1))
+
+
+def preimage(m: Map, sigma: np.ndarray, tau: np.ndarray) -> np.ndarray:
+    """The zero of phi(t) - sigma nearest the axis other than tau and its conjugate, by Newton from tau +- 2 pi i
+    sigma / phi'(tau), where log phi has grown by 2 pi i, upwards from the upper one; NaN where neither start finds one."""
+    up = np.real(tau) + 1j * np.abs(np.imag(tau))
+    best = np.full(up.shape, complex(np.nan, np.nan))
+    with np.errstate(all="ignore"):
+        step = 2j * np.pi * sigma / m.dphi(up)
+        for start in (up + step, up - step):
+            t = start
+            for _ in range(NEWTON):
+                t = t - (m.phi(t) - sigma) / m.dphi(t)
+            found = np.isfinite(t) & (np.abs(m.phi(t) - sigma) <= TOLERANCE * np.abs(sigma))
+            apart = np.minimum(np.abs(t - up), np.abs(t - np.conj(up))) > np.imag(up) / 2  # not tau itself
+            nearer = found & apart & ~(np.abs(np.imag(best)) <= np.abs(np.imag(t)))
+            best = np.where(nearer, t, best)
+    return best
 
 
 @cache

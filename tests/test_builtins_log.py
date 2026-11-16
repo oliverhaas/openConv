@@ -427,6 +427,14 @@ def test_stieltjes_on_doubleexp_holds_minus_y_within_reach(theta):
     assert np.max(np.abs(got / np.array(want, float) - 1)) < 1e-5
 
 
+def test_stieltjes_warns_where_a_second_preimage_of_minus_y_comes_within_reach():
+    """Near the first node of a coarse DoubleExp grid, -y has a second preimage within reach, which u takes."""
+    grid = oc.grids.DoubleExp(r0=0.5, h=1 / 8, n=40)
+    message = r"second preimage t = -3\.08787\+0\.422973j, which u takes, .*: a step h below 0\.0772 moves it"
+    with pytest.warns(UserWarning, match=message):
+        oc.Conv(oc.kernels.stieltjes(), grid)
+
+
 @pytest.mark.filterwarnings("ignore:the accuracy tests of")
 @pytest.mark.parametrize("name", ["abel", "abel_inverse_kernel", "erdelyi_kober"])
 def test_kernels_with_minus_y_plan_on_doubleexp_at_a_coarse_step(name):

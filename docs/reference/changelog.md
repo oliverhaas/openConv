@@ -221,10 +221,11 @@
   19 warn where $l$ times the first step in $\log r$, about $21 h$ from $t_0 = -3$, passes 0.3.
 - Kernels 12 to 17 on DoubleExp grids with steps above the bound, 0.027 on the default grid, and on Log grids with
   steps above about 0.5, and data points at $r < 0$ on Log grids, raised `NotImplementedError` "the grid's map sends
-  the real point ... off the axis within reach". They now plan at any step: Stieltjes on a DoubleExp grid with
-  $h = 1/16$ errs by $3 \times 10^{-6}$, against $2 \times 10^{-4}$ with the point left far, and `estimate_error`
-  plans on these grids. No action is needed. Such a point with log factors, an odd sign or an extra family still
-  raises with the bound.
+  the real point ... off the axis within reach". They now plan: Stieltjes on a DoubleExp grid with $h = 1/16$ errs
+  by $3 \times 10^{-6}$, against $2 \times 10^{-4}$ with the point left far, and `estimate_error` plans on these
+  grids. No action is needed. Where the map also sends $-y$ to a second point within reach, near the first node of a
+  DoubleExp grid from $h = 0.077$ at $t_0 = -3$, the plan leaves that point far and warns. Such a point with log
+  factors, an odd sign or an extra family still raises with the bound.
 
 ### Forms and chains
 

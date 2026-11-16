@@ -23,9 +23,11 @@ dataclasses, and `n` runs from 2 to $10^{11}$.
 - **DoubleExp grids** have no $r = 0$ either, but their nodes fall double exponentially towards it: from $t_0 = -3$ the
   first node lies at $9.4 \times 10^{-11} r_0$, and the part $[0, r_0]$ that a Log grid misses shrinks to
   $[0, \varphi(t_0)]$. Far out they step like a Log grid. Kernels 12 to 17 have a point at $r = -y$, which the map
-  sends off the axis, and near the first outputs it comes within reach of the nodes. The plan holds it there at any
-  step. A point off the axis within reach with log factors, an odd sign or an extra family raises
-  `NotImplementedError` with the step below which it lies beyond reach.
+  sends off the axis, and near the first outputs it comes within reach of the nodes. The plan holds it there. Near
+  the first node the map also sends $-y$ to a second point, about three times as far off the axis. From $h = 0.077$
+  at $t_0 = -3$ that point comes within reach too: the plan leaves it far and warns with the step below which it lies
+  beyond reach, and so does `estimate_error` on the default grid for its plan on every fourth node. A point off the
+  axis within reach with log factors, an odd sign or an extra family raises `NotImplementedError` with that step.
 - **Sinh and Atomic grids** reach $r = 0$: `t0=0` puts the first node at $r = 0$, and `t0=h / 2` half a step past it in
   $t$. A Sinh grid with a negative `t0` spans a line with $r = 0$ in its middle. For a Uniform grid `start` is $t_0$, so
   `start=0` and `start=h / 2` do the same.
