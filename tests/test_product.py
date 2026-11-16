@@ -9,8 +9,10 @@ from scipy import integrate
 
 import openconv as oc
 from openconv import product
+from openconv._core import Fallback
+from openconv._core import product as core_product
 from openconv.kernels import Sampled
-from openconv.product import Kappa
+from openconv.product import Folded, Kappa
 from openconv.trapezoid import EPS
 
 SINH = oc.grids.Sinh(r0=0.5, h=1 / 64, n=365)  # to r = 73
@@ -318,3 +320,96 @@ def test_odd_kernel_factor_flips_the_parity_of_the_samples():
     kernel = Sampled(np.exp(-(own.r**2)), grid=own, parity="odd", form=oc.Form(oc.power(1, at=0, odd=True)))
     conv = oc.Conv(kernel, HALF, parity="even", eps=1e-12)
     assert np.abs(conv.execute(np.exp(-(HALF.r**2))) - odd_gaussian(conv.y)).max() <= 1e-12
+
+
+ON = oc.grids.Uniform(h=1 / 32, n=400, start=0.0)
+TWO_SIDED = oc.grids.Uniform(h=1 / 32, n=641, start=-10.0)
+ATOMIC = oc.grids.Atomic(r0=0.5, h=1 / 32, n=300)
+DE_W = oc.grids.DoubleExp(r0=1.0, h=1 / 32, n=400, t0=-3.0)
+GAP = oc.grids.Log(r0=1e-3, h=1 / 32, n=500)
+SHORT = oc.grids.Uniform(h=1 / 32, n=200, start=0.0)
+MAPPED = oc.grids.Mapped(np.sinh, np.cosh, np.arcsinh, h=1 / 64, n=300, t0=0.0)
+TWO_FAMILIES = oc.Form(extra=[oc.power(0.5, at=0), oc.power(1.5, at=0)])
+
+
+def spread(top: float, low: float = 1e-12) -> np.ndarray:
+    """Points on both sides of 0 out to top, dense near 0 and even across."""
+    x = np.geomspace(low, top, 600)
+    return np.concatenate([-x[::-1], [0.0], x, np.linspace(-top, top, 397)])
+
+
+def two_families(x: np.ndarray) -> np.ndarray:
+    a = np.abs(x)
+    return np.exp(-(x**2)) * (1 + np.sqrt(a) + a**1.5)
+
+
+def sinh_family() -> Sampled:
+    return Sampled(ga(SINH.r), grid=SINH, parity="even", form=FAMILY)
+
+
+KAPPA_CASES = {
+    "uniform": lambda: (Sampled(np.exp(-(ON.r**2)), grid=ON, parity="even"), spread(14)),
+    "log tail": lambda: (Sampled(np.exp(-(LOG_W.r**2)), grid=LOG_W, parity="even"), spread(8, 1e-14)),
+    "sinh family": lambda: (sinh_family(), spread(80)),
+    "atomic odd": lambda: (
+        Sampled(ATOMIC.r * np.exp(-ATOMIC.r), grid=ATOMIC, parity="odd"),
+        spread(1.1 * ATOMIC.r[-1]),
+    ),
+    "doubleexp": lambda: (Sampled(np.exp(-DE_W.r), grid=DE_W, parity="even"), spread(1.1 * DE_W.r[-1])),
+    "zone and left fits": lambda: (
+        Sampled(two_families(TWO_SIDED.r), grid=TWO_SIDED, form=TWO_FAMILIES),
+        np.concatenate([spread(10.5), np.linspace(-0.6, 0.6, 101)]),
+    ),
+    "gap fit": lambda: (Sampled(np.exp(-GAP.r), grid=GAP), spread(1.1 * GAP.r[-1], 1e-6)),
+    "gap fit under parity": lambda: (
+        Sampled(np.exp(-GAP.r), grid=GAP, parity="even"),
+        spread(1.1 * GAP.r[-1], 1e-6),
+    ),
+    "kernel factor": lambda: (
+        Sampled(np.exp(-(SINH.r**2)), grid=SINH, parity="even", form=oc.Form(oc.power(-0.5, at=0))),
+        spread(80),
+    ),
+    "not decayed": lambda: (Sampled(np.exp(-SHORT.r), grid=SHORT, parity="even"), spread(10)),
+    "decayed": lambda: (Sampled(np.exp(-(SHORT.r**2)), grid=SHORT, parity="even"), spread(10)),
+    "on a node": lambda: (sinh_family(), np.concatenate([SINH.r[[1, 17, 100]], -SINH.r[[1, 17, 100]]])),
+    "at zero": lambda: (sinh_family(), np.array([0.0, -0.0])),
+    "at the last node": lambda: (
+        sinh_family(),
+        np.array([SINH.r[-1], -SINH.r[-1], np.nextafter(SINH.r[-1], np.inf)]),
+    ),
+}
+
+
+FIT_NOISE = {"log tail": 0.0, "zone and left fits": 1e-10}
+
+
+def agrees(core: np.ndarray, python: np.ndarray, noise: float = 1e-13) -> None:
+    """Equal where not finite; else within 1e-12 of each value plus noise times the largest."""
+    finite = np.isfinite(python)
+    np.testing.assert_array_equal(core[~finite], python[~finite])
+    scale = np.abs(python[finite]).max()
+    assert np.all(np.abs(core[finite] - python[finite]) <= 1e-12 * np.abs(python[finite]) + noise * scale)
+
+
+@pytest.mark.parametrize("case", KAPPA_CASES)
+def test_core_kernel_agrees_with_kappa(case):
+    kernel, x = KAPPA_CASES[case]()
+    kappa = Kappa(kernel, 9, 1e-12)
+    core = core_product.kern(kappa, None, kernel.grid).in_r(x[None, :], np.zeros((1, 1)))[0, :, 0]
+    agrees(core, kappa(x), FIT_NOISE.get(case, 1e-13))
+
+
+@pytest.mark.parametrize("sign", [1, -1])
+def test_core_kernel_folds_by_parity(sign):
+    kappa = Kappa(sinh_family(), 9, 1e-12)
+    y, r = G.shifted(0.5).r, G.r
+    core = core_product.kern(kappa, sign, G).in_r(y[None, :], r[None, :])[0]
+    agrees(core, Folded(kappa, sign)(y[:, None], r), 1e-12)
+
+
+@pytest.mark.parametrize("where", ["kernel", "data"])
+def test_core_kernel_takes_no_mapped_grid(where):
+    own, data = (MAPPED, G) if where == "kernel" else (SINH, MAPPED)
+    kappa = Kappa(Sampled(np.exp(-(own.r**2)), grid=own, parity="even"), 9, 1e-12)
+    with pytest.raises(Fallback, match="a Mapped grid"):
+        core_product.kern(kappa, None, data)
