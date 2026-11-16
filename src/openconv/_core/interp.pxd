@@ -62,6 +62,7 @@ ctypedef struct interp_t:
     double h
     double low
     double r_first
+    double r_top  # the largest r past r_first that takes the gap fit, -inf without
     double r_last
     double u0  # NaN without a zone
     double weights[MAX_STENCIL]
@@ -209,7 +210,7 @@ cdef inline int classify(const interp_t *I, double r, double *t) noexcept nogil:
         return -1
     if r > I.r_last:
         return PAST
-    if I.gap and r < I.r_first:
+    if I.gap and (r < I.r_first or r <= I.r_top):
         return GAP_FIT
     t[0] = map_inverse(&I.map, r)
     if I.zone:
@@ -230,7 +231,7 @@ cdef inline int classify_near(const interp_t *I, double r, double t) noexcept no
         return -1
     if r > I.r_last:
         return PAST
-    if I.gap and r < I.r_first:
+    if I.gap and (r < I.r_first or r <= I.r_top):
         return GAP_FIT
     if I.zone and fabs(u - I.u0) <= I.p + ZONE:
         return ZONE_LEFT if I.left and u < I.u0 else ZONE_FIT

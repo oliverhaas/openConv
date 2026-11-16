@@ -22,6 +22,8 @@ if TYPE_CHECKING:
 
 SINH = oc.grids.Sinh(r0=0.5, h=1 / 64, n=365)  # to r = 73
 G = oc.grids.Sinh(r0=0.5, h=1 / 64, n=319)  # to r = 36
+SINH_HALF = oc.grids.Sinh(r0=0.5, h=1 / 64, n=365, t0=1 / 128)
+G_HALF = oc.grids.Sinh(r0=0.5, h=1 / 64, n=319, t0=1 / 128)
 LOG = oc.grids.Log(r0=1e-13, h=1 / 64, n=2032)  # to r = 6
 LOG_W = oc.grids.Log(r0=1e-13, h=1 / 64, n=2042)  # to x = 7, where e^-x^2 has decayed
 
@@ -138,6 +140,14 @@ def test_exact_samples_give_the_e_r_chain_on_a_sinh_grid(backend):
     conv = oc.Conv(kernel, G, parity="even", data=FAMILY, backend=backend, eps=1e-12)
     keep = G.r < 30
     assert np.abs(conv.execute(ga(G.r)) - chain(G.r))[keep].max() <= 1e-12
+
+
+@pytest.mark.parametrize("backend", ["dense", "fmm"])
+def test_exact_samples_give_the_e_r_chain_from_half_a_step(backend):
+    kernel = half_family()
+    conv = oc.Conv(kernel, G_HALF, parity="even", data=FAMILY, backend=backend, eps=1e-12)
+    keep = G_HALF.r < 30
+    assert np.abs(conv.execute(ga(G_HALF.r)) - chain(G_HALF.r))[keep].max() <= 1e-12
 
 
 def test_output_shift_matches_reference():
@@ -352,10 +362,15 @@ def sinh_family() -> Sampled:
     return Sampled(ga(SINH.r), grid=SINH, parity="even", form=FAMILY)
 
 
+def half_family() -> Sampled:
+    return Sampled(ga(SINH_HALF.r), grid=SINH_HALF, parity="even", form=FAMILY)
+
+
 KAPPA_CASES = {
     "uniform": lambda: (Sampled(np.exp(-(ON.r**2)), grid=ON, parity="even"), spread(14)),
     "log tail": lambda: (Sampled(np.exp(-(LOG_W.r**2)), grid=LOG_W, parity="even"), spread(8, 1e-14)),
     "sinh family": lambda: (sinh_family(), spread(80)),
+    "families from half a step": lambda: (half_family(), spread(80)),
     "atomic odd": lambda: (
         Sampled(ATOMIC.r * np.exp(-ATOMIC.r), grid=ATOMIC, parity="odd"),
         spread(1.1 * ATOMIC.r[-1]),
@@ -427,6 +442,7 @@ GAP_W = oc.grids.Uniform(h=1 / 32, n=641, start=0.0)
 GAP_DATA = oc.grids.Uniform(h=1 / 32, n=200, start=0.3)
 PLAN_CASES = {
     "sinh family": lambda: (sinh_family(), G, {"parity": "even", "data": FAMILY}, ga(G.r)),
+    "families from half a step": lambda: (half_family(), G_HALF, {"parity": "even", "data": FAMILY}, ga(G_HALF.r)),
     "log tail": lambda: (
         Sampled(np.exp(-(LOG_W.r**2)), grid=LOG_W, parity="even"),
         LOG,

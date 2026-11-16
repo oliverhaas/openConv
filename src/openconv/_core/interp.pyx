@@ -53,6 +53,7 @@ cdef class Interp:
         I.n, I.p = grid.n, interpolant.degree
         I.t0, I.h = float(grid.t0), float(grid.h)
         I.low, I.r_first, I.r_last = float(interpolant.low), float(grid.r[0]), float(grid.r[grid.n - 1])
+        I.r_top = float(interpolant._top)
         tz = interpolant._tz
         I.u0 = (tz - grid.t0) / grid.h if math.isfinite(tz) else math.nan
         for k in range(I.p + 1):

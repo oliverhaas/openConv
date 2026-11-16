@@ -13,6 +13,11 @@ GRIDS = {  # each reaches r = 12 at a step where the degree-9 interpolant of a G
     "log": oc.grids.Log(r0=1e-6, h=1 / 32, n=525),
     "de": de_grid(12.0, 1 / 32),
 }
+HALF = {
+    "uniform from h/2": oc.grids.Uniform(h=1 / 16, n=193, start=1 / 32),
+    "sinh from h/2": oc.grids.Sinh(r0=0.5, h=1 / 32, n=125, t0=1 / 64),
+    "atomic from h/2": oc.grids.Atomic(r0=0.5, h=1 / 32, n=107, t0=1 / 64),
+}
 FAMILY = oc.Form(extra=[oc.power(2, at=0, logs=1)])
 
 
@@ -35,9 +40,19 @@ def test_interpolate_is_accurate_at_midpoints(name):
     assert np.abs(got - gaussian(mid)).max() <= 1e-11
 
 
-@pytest.mark.parametrize(("name", "bound"), [("uniform", 1e-9), ("sinh", 1e-10), ("atomic", 1e-10)])
+@pytest.mark.parametrize(
+    ("name", "bound"),
+    [
+        ("uniform", 1e-9),
+        ("sinh", 1e-10),
+        ("atomic", 1e-10),
+        ("uniform from h/2", 1e-9),
+        ("sinh from h/2", 1e-10),
+        ("atomic from h/2", 1e-10),
+    ],
+)
 def test_interpolate_with_its_form_resolves_r2_log_r(name, bound):  # h = 1/16 on uniform: the cubic of cos r limits
-    grid = GRIDS[name]
+    grid = {**GRIDS, **HALF}[name]
 
     def f(r: np.ndarray) -> np.ndarray:
         return np.exp(-r) + r**2 * np.log(np.where(r > 0, r, 1.0)) * np.cos(r)
@@ -47,6 +62,12 @@ def test_interpolate_with_its_form_resolves_r2_log_r(name, bound):  # h = 1/16 o
     fitted = np.abs(oc.interpolate(f(grid.r), grid, mid, FAMILY) - f(mid)).max()
     assert fitted <= bound
     assert plain >= 100 * fitted
+
+
+def test_interpolate_keeps_the_samples_above_a_wide_gap():
+    grid = oc.grids.Uniform(h=1 / 16, n=193, start=0.7)
+    v = np.exp(-grid.r)
+    assert np.abs(oc.interpolate(v, grid, grid.r, FAMILY) - v).max() <= 4 * MACHINE
 
 
 def test_interpolate_fills_the_gap_below_a_log_grid():

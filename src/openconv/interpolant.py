@@ -28,8 +28,8 @@ CHUNK = 2**16  # points per batch of rows, which bounds the memory of the stenci
 
 class Interpolant:
     """Local Lagrange polynomials of degree p in t on the p + 1 nearest nodes, a fit with the form's families near
-    r = 0 on grids that hold it, and a fit in r below the first node on grids that start past r = 0: under parity
-    (1 even, -1 odd) an even or odd polynomial, for which the gap lies between the nodes and their mirror images."""
+    r = 0, and on grids that start past r = 0 a fit in r below the first node and, with families, up to p + ZONE
+    steps from r = 0: under parity (1 even, -1 odd) an even or odd polynomial, the gap between nodes and mirrors."""
 
     def __init__(self, grid: Grid, degree: int, form: Form | None = None, *, parity: int | None = None) -> None:
         if not 1 <= degree <= MAX_DEGREE:
@@ -52,6 +52,12 @@ class Interpolant:
         self._zone = self._zone_fit(1) if self.families and r[0] <= 0 <= r[-1] else None
         self._left = self._zone_fit(-1) if self.families and r[0] < 0 < r[-1] else None
         self._gap = self._gap_fit() if r[0] > 0 else None
+        self._top = -math.inf  # the largest r above the first node that takes the gap fit
+        if self._gap is not None and self.families:
+            with np.errstate(all="ignore"):
+                u0 = (float(np.real(grid.map.inverse(np.array(0.0)))) - grid.t0) / grid.h
+            if math.isfinite(u0) and (top := math.floor(u0 + degree + ZONE)) >= 0:
+                self._top = float(r[min(top, int(self._gap.nodes[-1]))])
 
     def rows(self, r: np.ndarray, t: np.ndarray | None = None) -> sparse.csr_array:
         """The weights of the interpolant at the points r, as rows over the nodes; t of the grid's map where given.
@@ -115,7 +121,7 @@ class Interpolant:
         where = np.full(r.size, STENCIL)
         where[r > grid.r[-1]] = PAST
         if self._gap is not None:
-            where[r < grid.r[0]] = GAP_FIT
+            where[(r < grid.r[0]) | (r <= self._top)] = GAP_FIT
         if self._zone is not None:
             u0 = (self._tz - grid.t0) / grid.h
             with np.errstate(invalid="ignore"):
