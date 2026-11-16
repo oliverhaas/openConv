@@ -1,7 +1,7 @@
 import copy
 import pickle
 import re
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import pytest
@@ -16,6 +16,9 @@ from openconv.kernels import Sampled
 from openconv.product import Folded, Kappa
 from openconv.trapezoid import EPS
 from openconv.weights import stored
+
+if TYPE_CHECKING:
+    from openconv.interpolant import Interpolant
 
 SINH = oc.grids.Sinh(r0=0.5, h=1 / 64, n=365)  # to r = 73
 G = oc.grids.Sinh(r0=0.5, h=1 / 64, n=319)  # to r = 36
@@ -519,3 +522,67 @@ def test_auto_takes_the_core_fmm_past_400_nodes():
     kernel = Sampled(np.exp(-(SINH.r**2)), grid=SINH, parity="even")
     assert isinstance(vars(oc.Conv(kernel, G, parity="even"))["_backend"], core.CoreDense)
     assert isinstance(vars(oc.Conv(kernel, WIDE, parity="even"))["_backend"], core.CoreFMM)
+
+
+DE_DATA = oc.grids.DoubleExp(r0=1.0, h=1 / 32, n=300, t0=-3.0)
+WINDOW_CASES = {
+    "plain": lambda: (sinh_family(), G, {"parity": "even", "data": FAMILY}),
+    "odd": lambda: (KAPPA_CASES["atomic odd"]()[0], ATOMIC, {"parity": "odd"}),
+    "zero without parity": lambda: (
+        KAPPA_CASES["zone and left fits"]()[0],
+        ZONE_DATA,
+        {"data": oc.Form(extra=[oc.power(0.5, at=0)]), "eps": 1e-8},
+    ),
+    "gap under parity": lambda: (KAPPA_CASES["log tail"]()[0], LOG, {"parity": "even"}),
+    "data factor": lambda: (
+        Sampled(np.exp(-(SINH.r**2)), grid=SINH, parity="even"),
+        G,
+        {"parity": "even", "data": oc.Form(oc.power(-0.5, at=0))},
+    ),
+    "kernel factor": lambda: (KAPPA_CASES["kernel factor"]()[0], G, {"parity": "even"}),
+    "shifted": lambda: (sinh_family(), G, {"parity": "even", "data": FAMILY, "theta": 0.5}),
+    "ends": lambda: (KAPPA_CASES["doubleexp"]()[0], DE_DATA, {"parity": "even"}),
+}
+
+
+def assembly_arguments(monkeypatch: pytest.MonkeyPatch, kernel: Sampled, grid: oc.grids.Grid, **options: Any) -> list:
+    """The arguments of each _Assembly that product.plan builds on the Python route, with the outputs and the windows
+    of each call of its rows and the rows it returned."""
+    seen = []
+
+    class Recorder(product._Assembly):  # noqa: SLF001
+        def __init__(self, *args: Any) -> None:
+            super().__init__(*args)
+            self.args = args
+
+        def rows(self, outputs: np.ndarray, spans: list) -> Any:
+            out = super().rows(outputs, spans)
+            seen.append((self.args, outputs, spans, out))
+            return out
+
+    monkeypatch.setattr(product, "_Assembly", Recorder)
+    settings = {"order": 6, "eps": 1e-12, "parity": None, "data": None, "result": None, "theta": 0.0, **options}
+    theta = settings.pop("theta")
+    product.plan(kernel, grid, theta, why="recorded", **settings)
+    return seen
+
+
+def smooth_samples(interpolant: Interpolant) -> np.ndarray:
+    """Samples of smooth functions in the space of the interpolant's fits: a Gaussian of its parity, and that Gaussian
+    times each family."""
+    r = interpolant.grid.r
+    base = np.exp(-((r / (np.abs(r).max() / 4)) ** 2))
+    bases = {None: [base, r * base], 1: [base], -1: [r * base]}[interpolant.parity]
+    return np.stack(bases + [bases[0] * np.nan_to_num(f.of(r)) for f in interpolant.families], axis=1)
+
+
+@pytest.mark.parametrize("case", WINDOW_CASES)
+def test_core_windows_agree_with_python(monkeypatch, case):
+    kernel, grid, options = WINDOW_CASES[case]()
+    for args, outputs, spans, python in assembly_arguments(monkeypatch, kernel, grid, **options):
+        folded = args[1]
+        kern = core_product.kern(folded.kappa, folded.sign, grid)
+        core = core_product.Windows(kern, *args[2:], grid).rows(outputs, spans)
+        samples = smooth_samples(args[2])
+        want, got = python @ samples, core @ samples
+        assert np.all(np.abs(got - want) <= 1e-12 * (abs(python) @ np.abs(samples)))

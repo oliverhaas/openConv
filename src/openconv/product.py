@@ -335,7 +335,10 @@ def plan(  # noqa: PLR0913
     at_zero = 2 * d if (data is not None and data.factors) or (singular and sign is not None) else d
     spans = windows(grid, np.arange(n), theta, d, s, folded=sign is not None, at_y=at_y, at_zero=at_zero)
     interpolant = Interpolant(grid, p, data, parity=None if sign is None else sign * flip(data))
-    assembly = _Assembly(grid, folded, interpolant, data, rule, em_weights(s), s, tau, y, r, jac * factor)
+    if kern is None:
+        assembly = _Assembly(grid, folded, interpolant, data, rule, em_weights(s), s, tau, y, r, jac * factor)
+    else:
+        assembly = compiled.Windows(kern, interpolant, data, rule, em_weights(s), s, tau, y, r, jac * factor, grid)
     blocks = [assembly.rows(np.arange(k, min(k + CHUNK, n)), spans[k : k + CHUNK]) for k in range(0, n, CHUNK)]
     count = [len(w) for w in spans]
     lines = (
