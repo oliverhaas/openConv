@@ -195,7 +195,9 @@
   machine, a Gaussian on a Sinh grid at n = 2000 went from 2.0 to 0.32 s with `backend="fmm"`, from 4.1 to 0.66 s
   dense, and at n = 10^4 from 10.5 to 1.5 s. They now run in the compiled core on every built-in grid, and `summary()`
   shows `planner: product route in the core`. A `Mapped` grid still plans in Python. The results agree with those of
-  the Python planner to 1e-12 of the largest output. No action is needed.
+  the Python planner to rounding in the least-squares fits near r = 0: to 1e-12 of the largest output in most plans,
+  and to 3e-9 for data with a family x^(1/2) on a grid that starts at 0.3, where both are 5e-9 from the exact result.
+  No action is needed.
 
 ### Kernels
 

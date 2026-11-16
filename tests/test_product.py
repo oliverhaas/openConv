@@ -400,6 +400,7 @@ def agrees(core: np.ndarray, python: np.ndarray, noise: float = 1e-13) -> None:
 def test_core_kernel_agrees_with_kappa(case):
     kernel, x = KAPPA_CASES[case]()
     kappa = Kappa(kernel, 9, 1e-12)
+    assert kernel.grid is not None
     core = core_product.kern(kappa, None, kernel.grid).in_r(x[None, :], np.zeros((1, 1)))[0, :, 0]
     agrees(core, kappa(x), FIT_NOISE.get(case, 1e-13))
 
@@ -422,6 +423,8 @@ def test_core_kernel_takes_no_mapped_grid(where):
 
 ZONE_DATA = oc.grids.Uniform(h=1 / 32, n=321, start=-5.0)
 WIDE = oc.grids.Sinh(r0=0.5, h=1 / 64, n=500)
+GAP_W = oc.grids.Uniform(h=1 / 32, n=641, start=0.0)
+GAP_DATA = oc.grids.Uniform(h=1 / 32, n=200, start=0.3)
 PLAN_CASES = {
     "sinh family": lambda: (sinh_family(), G, {"parity": "even", "data": FAMILY}, ga(G.r)),
     "log tail": lambda: (
@@ -442,8 +445,14 @@ PLAN_CASES = {
         {"eps": 1e-8},
         np.exp(-(ZONE_DATA.r**2)),
     ),
+    "data family on a gap": lambda: (
+        Sampled(np.exp(-(GAP_W.r**2)), grid=GAP_W, parity="even"),
+        GAP_DATA,
+        {"parity": "even", "data": oc.Form(extra=[oc.power(0.5, at=0)])},
+        np.exp(-(GAP_DATA.r**2)) * (1 + np.sqrt(GAP_DATA.r)),
+    ),
 }
-PLAN_NOISE = {"zone without parity": 1e-10}
+PLAN_NOISE = {"zone without parity": 1e-10, "data family on a gap": 1e-8}
 
 
 def planner(conv: oc.Conv) -> str:
@@ -561,7 +570,15 @@ def assembly_arguments(monkeypatch: pytest.MonkeyPatch, kernel: Sampled, grid: o
             return out
 
     monkeypatch.setattr(product, "_Assembly", Recorder)
-    settings = {"order": 6, "eps": 1e-12, "parity": None, "data": None, "result": None, "theta": 0.0, **options}
+    settings: dict[str, Any] = {
+        "order": 6,
+        "eps": 1e-12,
+        "parity": None,
+        "data": None,
+        "result": None,
+        "theta": 0.0,
+        **options,
+    }
     theta = settings.pop("theta")
     product.plan(kernel, grid, theta, why="recorded", **settings)
     return seen
