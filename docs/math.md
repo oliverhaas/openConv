@@ -234,8 +234,10 @@ $$
 $$
 
 On a Log grid the kernel is $(1 - e^{-2\tau})^{-1/2}$ with $\tau = t - s$, a function of $t - s$ alone. A real point
-that a map sends off the axis stays in $u$: since $\varphi(\bar\tau) = \varphi(\tau)$, its factor has its exponent at
-$\tau$ and at $\bar\tau$.
+$\sigma$ that a map sends off the axis has its exponent $\alpha$ at $\tau$ and at $\bar\tau$, since
+$\varphi(\bar\tau) = \varphi(\tau)$. Beyond reach it stays in $u$. Within reach $W$ holds it as a pair factor
+$\lvert t - \tau \rvert^{2\alpha}$, and $u$ takes the smooth factor
+$\bigl(\lvert \varphi(t) - \sigma \rvert / \lvert t - \tau \rvert^2\bigr)^{\alpha}$.
 
 **Toeplitz forms.** Where $K\bigl(\varphi(s), \varphi(t)\bigr)\, \varphi'(t)$ is a function of $t - s$ times factors of
 each output and each node, the matrix of $T$ is Toeplitz. That holds for difference kernels, functions of $y - r$, on

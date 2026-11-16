@@ -48,10 +48,12 @@ The author asked whether only Uniform grids need end corrections. At $r = 0$ the
 |---|---|---|---|---|
 | Uniform | linear | needs a form | nothing | end window |
 | Sinh, Atomic | linear: $r = r_0 \sinh t$, $r_0 (e^t - 1)$ | needs a form | nothing | end window |
-| Log | $r = r_0 e^t$: $r = 0$ at $t = -\infty$ | nothing | nothing | end window |
-| DoubleExp (Section 6.8) | $r = r_0 \exp(t - e^{-t})$ | nothing | nothing | end window |
+| Log | $r = r_0 e^t$: $r = 0$ at $t = -\infty$ | nothing for $r^2 \log r$; a data factor for $r^\alpha$, $\alpha < 0$ | nothing | end window |
+| DoubleExp (Section 6.8) | $r = r_0 \exp(t - e^{-t})$ | nothing for $r^2 \log r$; a data factor for $r^\alpha$, $\alpha < 0$ | nothing | end window |
 
 openConv's Sinh grid is not a sinh-tanh grid: it passes through $r = 0$ with a finite slope, as Uniform does, and grades the steps only far from 0. The DE map of the probes is the sinh-tanh type, and Section 6.8 makes it a built-in grid. A finite top end with a nonzero value needs a correction on every grid; a grid that runs out where the data have decayed needs none.
+
+Data $r^\alpha$ with $\alpha < 0$ at $r = 0$ take `oc.power(alpha, at=0)` as a data factor on every grid (M8d): without it the plan loses about $r_1^{\alpha + 1}/(\alpha + 1)$ below the first node $r_1$, $4.7 \times 10^{-7}$ for $r^{-1/2}$ at $r_0 = 10^{-13}$ and $1.5 \times 10^{-3}$ at $10^{-6}$.
 
 The kernel's point $r = y$ moves with the output, so no grid places it at $t = \pm\infty$. Every grid needs the window at $r = y$ (Section 6.3).
 
@@ -97,7 +99,7 @@ The plan stays $T + C$ (core spec 5). For a data grid with nodes $t_j = t_0 + jh
 - **Families at $r = 0$.** Where the grid holds $r = 0$ and the form declares families there, the interpolant near $r = 0$ (up to $p + 1$ steps from it) is a least-squares fit on the first 16 nodes: a polynomial of degree $p$ in $t$ plus each family times a polynomial of degree 3 in $t$. These are the probe's values.
 - **Below the first node**, on grids that start at $r_0 > 0$: the same fit on the first 16 nodes, with the families of the form, as a function of $r$. Without a form, the fit is a polynomial in $r$.
 - **Past the last node**: zero, where the last 16 samples are below `eps` times the largest. Elsewhere the plan raises `ValueError` and gives the largest offset it needs and where `W` ends.
-- **Check.** The plan compares the interpolant of degree $p$ with that of degree $p - 2$ at the midpoints of `W`. Where they differ by more than `eps` times the largest sample, it warns and gives the $x$ where they differ: a kink, a jump or a family that the form does not declare.
+- **Check.** The plan compares the interpolant of degree $p$ with that of degree $p + 2$ at the midpoints of `W`. Where they differ by more than `eps` times the largest sample, it warns and gives the $x$ where they differ: a kink, a jump or a family that the form does not declare.
 - Parity: $\kappa$ of `parity="even"` or `"odd"` takes $\kappa(\lvert x \rvert)$ or $\operatorname{sign}(x)\,\kappa(\lvert x \rvert)$, so `W` needs only $x \ge 0$. Without parity, `W` must reach every offset of the plan, $x < 0$ included, or the plan raises.
 
 ### 6.3 Windows
@@ -142,7 +144,7 @@ The builder ties $p$, $d$, $s$ and the tanh-sinh step to `order` and `eps`, reco
 - **Inverse.** $t = s + W_0(e^{-s})$ with $s = \log(r / r_0)$, complex and analytic for complex $r$, with $r = 0$ at $t = -\infty$, as core spec 7 needs for points off the axis.
 - **Parity.** The fold of a Log grid (core spec 7) holds on DoubleExp grids, for every kernel.
 - **Built-ins.** Every built-in whose accuracy tests cover Log grids runs the same tests on DoubleExp grids. Where they pass, DoubleExp joins the grids of that built-in and the warning of core spec 6.5 goes away. Where they fail, the test records the error and the warning stays.
-- **Abel's point $r = -y$** maps off the axis, and on this map it comes within reach of the nodes for $h$ above about $0.018$ (the probe at $r_0 = 1/2$). The planner raises `NotImplementedError` there (core spec 4.2). M8b gives the bound for the grid's $r_0$ in that message. M8e removes the bound (Section 8).
+- **Abel's point $r = -y$** maps off the axis, and on this map it comes within reach of the nodes for $h$ above about $0.018$ (the probe at $r_0 = 1/2$). M8b raised `NotImplementedError` there with the bound for the grid's $r_0$. M8e holds the point within reach (Section 8); only a point with log factors, an odd sign or an extra family still raises with the bound.
 
 New `MAX_` limits, each with a `ValueError` that names it: the interpolation degree, the nodes of the fit at $r = 0$, the window half-width, the tanh-sinh nodes per piece, the windows per output, and the nodes of `W` (the `MAX_NODES` of the grids).
 
@@ -162,7 +164,14 @@ New `MAX_` limits, each with a `ValueError` that names it: the interpolation deg
 - **M8b. The DoubleExp grid.** Goal 4.
 - **M8c. The product route in the core.** The interpolant, the windows and $T$ in C, as M7 did for the moment route. The gates come from M8a: the core's plan at least 10 times faster than the Python plan at $n = 2000$, and `execute` within 2 times of a declared kernel's plan on the same backend.
 - **M8d. Docs and examples.** A chain example on every grid, the table of Section 3 in the docs, and the how-to for a kernel from samples.
-- **M8e. Real points off the axis within reach** (on the author's go). A real point that the map sends off the axis within reach becomes a conjugate pair of complex points with $\alpha/2$ each (core spec 4.1, 4.2) on the Euler-Maclaurin route, which removes the step bound of Section 6.8.
+- **M8e. Real points off the axis within reach** (on the author's go). A real point $\sigma$ that the map sends off the axis within reach has the exponent $\alpha$ at $\tau$ and at $\bar\tau$ (core spec 4.2). $W$ holds it as one pair factor of exponent $2\alpha$, $\lvert t - \tau \rvert^{2\alpha}$, on the Euler-Maclaurin route, the coefficients take $\bigl(\lvert \varphi(t) - \sigma \rvert / \lvert t - \tau \rvert^2\bigr)^{\alpha}$, and $u$ takes $\alpha$ at $\sigma$ beyond reach. That removes the step bound of Section 6.8, except for log factors ($\log\lvert\varphi - \sigma\rvert$ is twice a log in $t$ plus a smooth part), an odd sign and extra families, which still raise. Spec change of M8e: this text said $\alpha/2$ each. Relative errors against mpmath, with "$u$" the point left in $u$:
+
+  | case | $W$ | $u$ |
+  |---|---|---|
+  | Stieltjes on DoubleExp($r_0 = 1/2$, $h = 1/16$, $n = 90$), $e^{-r^2}$, first 12 outputs, $\theta = 0$ / $\tfrac12$ | 3.1e-6 / 3.0e-6 | 1.7e-4 / 2.6e-4 |
+  | $\lvert r - y \rvert^{-1/2}$, data `Form(power(-0.5, at=-0.05))`, $f = 1$, Log($r_0 = 0.1$, $h = 1$, $n = 9$) | 1.13e-5 | 3.9e-5 |
+
+  Range ends still leave the point in $u$ (core spec 9.1). On DoubleExp at $h = 1/64$ the first Stieltjes outputs then stall near $5 \times 10^{-8}$ (`estimate_error` reports $2.9 \times 10^{-7}$); range ends that hold it give $4 \times 10^{-10}$, but change the plans of Log grids, a lead for later.
 
 ## 9. Who decided what
 

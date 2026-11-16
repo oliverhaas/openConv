@@ -219,6 +219,12 @@
   without the coverage warning. Kernels 12 to 17 have a point at $r = -y$ and need steps below a bound that the error
   of the plan gives, 0.027 on the default grid, and `estimate_error` needs steps below a quarter of it. Kernels 18 and
   19 warn where $l$ times the first step in $\log r$, about $21 h$ from $t_0 = -3$, passes 0.3.
+- Kernels 12 to 17 on DoubleExp grids with steps above the bound, 0.027 on the default grid, and on Log grids with
+  steps above about 0.5, and data points at $r < 0$ on Log grids, raised `NotImplementedError` "the grid's map sends
+  the real point ... off the axis within reach". They now plan at any step: Stieltjes on a DoubleExp grid with
+  $h = 1/16$ errs by $3 \times 10^{-6}$, against $2 \times 10^{-4}$ with the point left far, and `estimate_error`
+  plans on these grids. No action is needed. Such a point with log factors, an odd sign or an extra family still
+  raises with the bound.
 
 ### Forms and chains
 
