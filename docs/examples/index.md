@@ -58,3 +58,5 @@ as its data, and plots the result against a closed form and the error.
   through its projections, in four plans.
 - [example202_screened_hydrogen](example202.md): chain example 2, openAbel's mode $-2$ on the field of a hydrogen
   atom. It also needs openAbel, which `uv sync` installs as well.
+- [example203_chains_on_every_grid](example203.md): chain example 3, two Abel transforms and a convolution on each of
+  the five grids, with a kernel from samples on a grid of its own.

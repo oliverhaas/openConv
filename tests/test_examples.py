@@ -59,7 +59,18 @@ def error_estimate(names, _out):
     assert np.nanmedian(names["undeclared_estimate"].order) < 2.5
 
 
-LESSONS = {"101": declared_kernel, "102": fitted_black_box, "105": backends, "106": error_estimate}
+def chains_on_every_grid(names, _out):
+    errors = names["errors"]
+    assert max(errors[name].max() for name in ("Sinh", "Atomic", "Log", "DoubleExp")) < 1e-11
+
+
+LESSONS = {
+    "101": declared_kernel,
+    "102": fitted_black_box,
+    "105": backends,
+    "106": error_estimate,
+    "203": chains_on_every_grid,
+}
 
 
 @pytest.mark.parametrize("path", EXAMPLES, ids=lambda path: path.stem)
