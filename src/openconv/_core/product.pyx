@@ -28,7 +28,6 @@ from openconv._core.interp cimport (
 )
 from openconv._core.kernel cimport Kern
 
-from openconv import product as python
 from openconv._core.interp import map_of
 from openconv.grids import Uniform
 
@@ -173,5 +172,6 @@ def kern(kappa, sign, grid):
     out.sign = float(sign) if sign is not None else 0.0
     out.phi = None if type(grid) is Uniform else grid.map.phi
     out.C.count, out.C.a[0], out.C.b[0] = 1, 1.0, 0.0
+    from openconv import product as python  # openconv.product imports this module
     out.general = (partial(python._image, grid.map),) if sign is not None else ()
     return out

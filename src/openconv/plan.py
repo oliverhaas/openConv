@@ -144,14 +144,21 @@ class Conv:
             parity=options["parity"],
             data=options["data"],
             result=options["result"],
+            why=core.reason(options),
         )
         clock.lap("kernel and C")
-        self._backend = choose(options["backend"], found.points, options["eps"])
+        planner, backend = found.planner, None
+        if found.kern is not None:
+            try:
+                backend = core.choose(options["backend"], found.kern, found.points, options["eps"])
+            except Fallback as err:  # T in Python, which raises its own error at a kept term that is not finite
+                planner = f"product route in Python ({err})"
+        self._backend = backend if backend is not None else choose(options["backend"], found.points, options["eps"])
         clock.lap("T")
         self._n, self.y = grid.n, found.y
         self._corrections, self._mirror = found.corrections, None
         self._void = self._zeros = np.array([], dtype=int)
-        self._report = diagnostics.Report({}, {}, clock.times, (), "product route in Python", found.lines)
+        self._report = diagnostics.Report({}, {}, clock.times, (), planner, found.lines)
         return found.messages
 
     def _build(self, sites: Sites, line: mirrors.Parity, backend: str, eps: float, clock: diagnostics.Clock) -> None:

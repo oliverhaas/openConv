@@ -11,12 +11,15 @@ import numpy as np
 from scipy import sparse
 
 from openconv import parity as mirrors
+from openconv._core import Fallback
+from openconv._core import product as compiled
 from openconv.backends import Layout, Points
 from openconv.interpolant import MAX_DEGREE, TAIL, Interpolant
 from openconv.trapezoid import diagonal
 from openconv.weights.problem import tied
 
 if TYPE_CHECKING:
+    from openconv._core.kernel import Kern
     from openconv.forms import Form
     from openconv.grids import Grid, Map
     from openconv.kernels.sampled import Sampled
@@ -169,13 +172,16 @@ class Folded:
 
 @dataclass
 class Product:
-    """A plan of the product route: T as points for a backend, C, the outputs, the lines of summary and the warnings."""
+    """A plan of the product route: T as points for a backend, C, the outputs, the lines of summary, the warnings, the
+    kernel of T in the core (None on the Python route) and the planner that summary names."""
 
     points: Points
     corrections: sparse.csr_array
     y: np.ndarray
     lines: tuple[str, ...]
     messages: list[str]
+    kern: Kern | None
+    planner: str
 
 
 def _bernoulli(m: int) -> list[Fraction]:
@@ -270,8 +276,10 @@ def plan(  # noqa: PLR0913
     parity: str | None,
     data: Form | None,
     result: Form | None,
+    why: str | None = None,
 ) -> Product:
-    """T and C of the product route on the data grid, for outputs at t0 + (i + theta) h (spec 6.1 to 6.5)."""
+    """T and C of the product route on the data grid, for outputs at t0 + (i + theta) h (spec 6.1 to 6.5); T in the
+    core unless why gives the reason it leaves the plan to Python or the core cannot take the grids."""
     p = degree(order)
     d, s = p + 1, math.ceil((p + 1) / 2) + 1
     if d > MAX_HALF_WIDTH:
@@ -293,6 +301,12 @@ def plan(  # noqa: PLR0913
     kappa = Kappa(kernel, p, eps)
     worst = kappa.worst()
     folded = Folded(kappa, sign)
+    kern = None
+    if why is None:
+        try:
+            kern = compiled.kern(kappa, sign, grid)
+        except Fallback as err:
+            why = str(err)
     m, n, h = grid.map, grid.n, grid.h
     t = np.asarray(grid.t, float)
     tau = t if theta == 0 else grid.t0 + (np.arange(n) + theta) * h
@@ -336,7 +350,8 @@ def plan(  # noqa: PLR0913
     corrections = sparse.vstack(blocks, format="csr")
     if scale is not None:
         corrections = (sparse.diags_array(scale) @ corrections).tocsr()
-    return Product(points, corrections, y, lines, [] if text is None else [text])
+    planner = "product route in the core" if why is None else f"product route in Python ({why})"
+    return Product(points, corrections, y, lines, [] if text is None else [text], kern, planner)
 
 
 def _at_zero(form: Form | None, *, families: bool = False) -> list:

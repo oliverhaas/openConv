@@ -1,4 +1,5 @@
 import copy
+import pickle
 import re
 from typing import Any
 
@@ -8,12 +9,13 @@ from radial import FAMILY, chain, ga
 from scipy import integrate
 
 import openconv as oc
-from openconv import product
+from openconv import core, product
 from openconv._core import Fallback
 from openconv._core import product as core_product
 from openconv.kernels import Sampled
 from openconv.product import Folded, Kappa
 from openconv.trapezoid import EPS
+from openconv.weights import stored
 
 SINH = oc.grids.Sinh(r0=0.5, h=1 / 64, n=365)  # to r = 73
 G = oc.grids.Sinh(r0=0.5, h=1 / 64, n=319)  # to r = 36
@@ -413,3 +415,107 @@ def test_core_kernel_takes_no_mapped_grid(where):
     kappa = Kappa(Sampled(np.exp(-(own.r**2)), grid=own, parity="even"), 9, 1e-12)
     with pytest.raises(Fallback, match="a Mapped grid"):
         core_product.kern(kappa, None, data)
+
+
+ZONE_DATA = oc.grids.Uniform(h=1 / 32, n=321, start=-5.0)
+WIDE = oc.grids.Sinh(r0=0.5, h=1 / 64, n=500)
+PLAN_CASES = {
+    "sinh family": lambda: (sinh_family(), G, {"parity": "even", "data": FAMILY}, ga(G.r)),
+    "log tail": lambda: (
+        Sampled(np.exp(-(LOG_W.r**2)), grid=LOG_W, parity="even"),
+        LOG,
+        {"parity": "even", "output_shift": 0.5},
+        np.exp(-(LOG.r**2)),
+    ),
+    "atomic odd": lambda: (
+        Sampled(ATOMIC.r * np.exp(-ATOMIC.r), grid=ATOMIC, parity="odd"),
+        ATOMIC,
+        {"parity": "odd"},
+        ATOMIC.r * np.exp(-ATOMIC.r),
+    ),
+    "zone without parity": lambda: (
+        Sampled(two_families(TWO_SIDED.r), grid=TWO_SIDED, form=TWO_FAMILIES),
+        ZONE_DATA,
+        {"eps": 1e-8},
+        np.exp(-(ZONE_DATA.r**2)),
+    ),
+}
+PLAN_NOISE = {"zone without parity": 1e-10}
+
+
+def planner(conv: oc.Conv) -> str:
+    return next(line for line in conv.summary().splitlines() if line.startswith("planner: "))
+
+
+def plans(monkeypatch: pytest.MonkeyPatch, kernel: Sampled, grid: oc.grids.Grid, **options: Any) -> tuple:
+    """The plan in Python under OPENCONV_PURE=1 and the default plan."""
+    with monkeypatch.context() as m:
+        m.setattr(stored, "PURE", True)
+        python = oc.Conv(kernel, grid, **options)
+    return python, oc.Conv(kernel, grid, **options)
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+@pytest.mark.parametrize("case", PLAN_CASES)
+@pytest.mark.parametrize("backend", ["dense", "fmm"])
+def test_core_plan_matches_the_python_plan(monkeypatch, backend, case):
+    kernel, grid, options, f = PLAN_CASES[case]()
+    python, conv = plans(monkeypatch, kernel, grid, backend=backend, **{"eps": 1e-12, **options})
+    assert planner(python) == "planner: product route in Python (OPENCONV_PURE=1)"
+    assert planner(conv) == "planner: product route in the core"
+    want = python.execute(f)
+    noise = PLAN_NOISE.get(case, 1e-12)
+    np.testing.assert_allclose(conv.execute(f), want, rtol=0, atol=noise * np.abs(want).max())
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode names itself as the reason")
+def test_product_route_plans_in_python_on_a_mapped_grid():
+    conv = oc.Conv(sinh_family(), MAPPED, parity="even", data=FAMILY, eps=1e-12)
+    keep = MAPPED.r < 30
+    assert planner(conv) == "planner: product route in Python (a Mapped grid)"
+    assert np.abs(conv.execute(ga(MAPPED.r)) - chain(MAPPED.r))[keep].max() <= 1e-12
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+@pytest.mark.parametrize("backend", ["dense", "fmm"])
+def test_core_plan_leaves_out_the_singular_diagonal(monkeypatch, backend):
+    kernel, _ = KAPPA_CASES["kernel factor"]()
+    python, conv = plans(monkeypatch, kernel, G, parity="even", backend=backend, eps=1e-12)
+    f = np.exp(-(G.r**2))
+    want = python.execute(f)
+    assert planner(conv) == "planner: product route in the core"
+    np.testing.assert_allclose(conv.execute(f), want, rtol=0, atol=1e-12 * np.abs(want).max())
+
+
+def test_a_term_that_is_not_finite_takes_the_python_route(monkeypatch):
+    kernel = Sampled(np.exp(-SHORT.r), grid=SHORT, parity="even")
+    data = oc.grids.Uniform(h=1 / 32, n=129, start=0.0)
+    monkeypatch.setattr(product, "_reach", lambda *_: None)
+    with monkeypatch.context() as m:
+        m.setattr(stored, "PURE", True)
+        with pytest.raises(ValueError, match="not finite") as python:
+            oc.Conv(kernel, data, parity="even")
+    with pytest.raises(ValueError, match="not finite") as default:
+        oc.Conv(kernel, data, parity="even")
+    assert str(default.value) == str(python.value)
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+@pytest.mark.parametrize(("backend", "kind"), [("dense", core.CoreDense), ("fmm", core.CoreFMM)])
+def test_core_product_plan_survives_deepcopy_and_pickle(backend, kind):
+    kernel = Sampled(np.exp(-(SINH.r**2)), grid=SINH, parity="even")
+    conv = oc.Conv(kernel, G, parity="even", backend=backend)
+    f = np.exp(-G.r)
+    want = conv.execute(f)
+    plan = vars(conv)
+    backend = pickle.loads(pickle.dumps(plan["_backend"]))  # noqa: S301
+    assert isinstance(backend, kind)
+    assert np.array_equal(backend.execute(f, plan["_corrections"]), want)
+    assert np.array_equal(copy.deepcopy(conv).execute(f), want)
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+def test_auto_takes_the_core_fmm_past_400_nodes():
+    kernel = Sampled(np.exp(-(SINH.r**2)), grid=SINH, parity="even")
+    assert isinstance(vars(oc.Conv(kernel, G, parity="even"))["_backend"], core.CoreDense)
+    assert isinstance(vars(oc.Conv(kernel, WIDE, parity="even"))["_backend"], core.CoreFMM)

@@ -208,9 +208,13 @@ class CoreFMM:
         return fmm.run(self, f, corrections)
 
 
-def backend(name: str, sites: Sites, points: Points, eps: float) -> CoreDense | CoreFMM:
-    """T of a core plan in the core: the FMM for "fmm", and for "auto" past CORE_DENSE_LIMIT sources, else dense."""
-    kern = describe(sites)
+def choose(name: str, kern: Kern, points: Points, eps: float) -> CoreDense | CoreFMM:
+    """T on the kernel in the core: the FMM for "fmm", and for "auto" past CORE_DENSE_LIMIT sources, else dense."""
     if name == "fmm" or (name == "auto" and len(points.sources) > CORE_DENSE_LIMIT):
         return CoreFMM(kern, points, eps)
     return CoreDense(kern, points)
+
+
+def backend(name: str, sites: Sites, points: Points, eps: float) -> CoreDense | CoreFMM:
+    """T of a core plan in the core, on the kernel of its sites."""
+    return choose(name, describe(sites), points, eps)
