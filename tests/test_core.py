@@ -1318,7 +1318,7 @@ def test_a_plan_with_a_complex_or_far_point_on_a_mapped_grid_plans_in_the_core(m
     np.testing.assert_allclose(conv.execute(f), want, rtol=0, atol=1e-13 * np.abs(want).max())
 
 
-SENT_CASES = {
+SENT_CASES: dict[str, tuple[oc.Kernel, oc.grids.Grid, dict[str, Any]]] = {
     "stieltjes-de": (oc.kernels.stieltjes(), oc.grids.DoubleExp(r0=0.5, h=1 / 16, n=90), {}),
     "abel-de": (oc.kernels.abel(), oc.grids.DoubleExp(r0=0.5, h=1 / 16, n=90), {}),
     "stieltjes-log": (oc.kernels.stieltjes(), oc.grids.Log(r0=1e-3, h=0.75, n=16), {}),
@@ -1347,8 +1347,8 @@ def test_the_core_finds_the_sites_of_a_real_point_sent_off_the_axis(name, theta)
 @pytest.mark.parametrize("backend", ["dense", "fmm"])
 @pytest.mark.parametrize("name", SENT_CASES)
 def test_a_plan_with_a_real_point_sent_off_the_axis_plans_in_the_core(monkeypatch, name, backend):
-    kernel, grid, options = SENT_CASES[name]
-    options = {"order": 6, "backend": backend, **options}
+    kernel, grid, form = SENT_CASES[name]
+    options: dict[str, Any] = {"order": 6, "backend": backend, **form}
     with monkeypatch.context() as m:
         m.setattr(core, "reason", lambda *_, **__: "forced")
         python = oc.Conv(kernel, grid, **options)
