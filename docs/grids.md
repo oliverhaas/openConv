@@ -53,6 +53,27 @@ as zero. Both ends get their corrections automatically, so data that do not vani
 as they are smooth there or their singular form there is declared ([forms and chains](forms-and-chains.md)). An end near
 a point of the kernel, such as $r = y$ at the outputs next to it, gets corrections that hold the point.
 
+## Ends on the product route
+
+A `Sampled` kernel with a grid of its own ([samples on a grid of their
+own](declaring-kernels.md#samples-on-a-grid-of-their-own)) plans by the product route: the trapezoid in $t$ on the data
+grid, corrected in windows of tanh-sinh pieces. It solves no weights for the ends, and what it needs at the ends
+of the data depends on the map near $r = 0$, not on the name of the grid:
+
+| grid | map near $r = 0$ | singular data at $r = 0$ ($r^2 \log r$, $r^\alpha$) | top end, decaying data | top end, data that stop at a finite value |
+|---|---|---|---|---|
+| Uniform | linear | a family in the data form | nothing | a window, which the plan places |
+| Sinh, Atomic | linear: $r = r_0 \sinh t$, $r_0 (e^t - 1)$ | a family in the data form | nothing | a window, which the plan places |
+| Log | $r = r_0 e^t$: $r = 0$ at $t = -\infty$ | nothing | nothing | a window, which the plan places |
+| DoubleExp | $r = r_0 \exp(t - e^{-t})$ | nothing | nothing | a window, which the plan places |
+
+The Sinh grid is not a sinh-tanh grid: it passes through $r = 0$ with a finite slope, as a Uniform grid does, and grades
+its steps only far from 0. The DoubleExp grid is the sinh-tanh type. A grid that runs out where the data have decayed
+needs nothing at its top end. The point $r = y$ of the kernel moves with the output, and no map places it at
+$t = \pm\infty$, so every grid takes a window there, which the plan places too. [example203](examples/example203.md)
+runs one chain on each grid, with the family $r^2 \log r$ in the forms on the Uniform, Sinh and Atomic grids and with no
+forms on the Log and DoubleExp grids.
+
 ## Data that is even or odd
 
 `parity="even"` or `parity="odd"` declares the data even or odd about $r = 0$, $F(-r) = \pm F(r)$. The plan then

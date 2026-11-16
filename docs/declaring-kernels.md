@@ -198,8 +198,8 @@ plots this example.
 
 ## Sampled kernels
 
-`oc.kernels.Sampled(values, *, difference=None, homogeneous=None, parity=None, support="all", form=None)` takes the
-kernel from its values at the offsets of one grid. A difference kernel, the default, plans on a Uniform grid, and a
+`oc.kernels.Sampled(values, *, difference=None, homogeneous=None, parity=None, support="all", form=None, grid=None)`
+takes the kernel from its values at the offsets of one grid. A difference kernel, the default, plans on a Uniform grid, and a
 homogeneous one, `homogeneous=q`, on a Log grid:
 
 | kernel | grid | `values[m]` | $m$ |
@@ -212,7 +212,7 @@ Here $\theta$ is the output shift, and the values cover every offset $y_i - r_j$
 plan. `parity` declares $\kappa(-x) = \pm \kappa(x)$, which needs $\theta = 0$ or $1/2$. With data that is even or odd,
 the nodes span the full line, and the values cover its offsets too. A wrong count raises a `ValueError` that names the
 count and the offsets that the plan needs. A one-sided support, `"r > y"` or `"r < y"`, takes values that continue the
-kernel smoothly past $r = y$. The values belong to one grid, so a Sampled kernel serves the plans on that grid only.
+kernel smoothly past $r = y$. Without `grid`, the values belong to one grid, so a Sampled kernel serves the plans on that grid only.
 
 A singular kernel declares its singular structure with `form`, an `oc.Form` in the variable $x = y - r$ with its point
 at 0, or $\rho = r / y$ with its point at 1 for a homogeneous kernel. The values then hold the kernel divided by the
@@ -247,3 +247,64 @@ the same way takes `parity="odd"`, the form `oc.Form(oc.power(-1, at=0, odd=True
   16, of the values or of their logarithm, and where the polynomials miss `eps` it warns and sums those pairs directly,
   which takes more time and memory. Where the kernel is smooth, samples on a finer grid avoid that. Noise in the
   samples, float32 rounding or a kink keep the polynomials from holding them.
+
+### Samples on a grid of their own
+
+With `grid=W`, the values are the kernel at the nodes $x_k$ of W, for a difference kernel (`difference=True`), at
+$x \ge 0$ only under parity. The plan then takes any data grid and solves no weights: it integrates the product of the
+interpolated kernel and the interpolated data on the data grid, the trapezoid in $t$ with windows of tanh-sinh pieces
+at $r = y$, at $r = 0$ and at the grid ends. The projection $2|x| K_1(|x|)$ of $e^{-r}$, sampled on an Atomic grid and
+convolved with itself on a Sinh grid:
+
+```python
+from scipy.special import k1
+
+
+def projection(x):
+    a = np.abs(x)
+    return np.where(a > 0, 2 * a * k1(np.where(a > 0, a, 1.0)), 2.0)
+
+
+own = oc.grids.Atomic(r0=0.5, h=1 / 64, n=321)  # x from 0 to 74
+sinh = oc.grids.Sinh(r0=0.5, h=1 / 64, n=321)  # r from 0 to 37
+family = oc.Form(extra=[oc.power(2, at=0, logs=1)])
+kernel = oc.kernels.Sampled(projection(own.r), grid=own, difference=True, parity="even", form=family)
+conv = oc.Conv(kernel, sinh, parity="even", data=family, eps=1e-12)
+print(conv.summary())
+```
+
+Among the lines of its summary:
+
+```text
+route: product (spec M8)
+windows per output: 2 to 3, half-width 10, Euler-Maclaurin to B_12, tanh-sinh 129 nodes per piece
+interpolation: degree 9, check passed
+planner: product route in the core
+```
+
+```python
+y = conv.y
+out = conv.execute(projection(sinh.r))
+print(f"largest error {np.abs(out - np.pi**2 / 4 * np.exp(-y) * (3 + 3 * y + y**2)).max():.1e}")
+```
+
+It prints a largest error of $1.8 \times 10^{-13}$ against the convolution of the projection with itself on the line,
+$\frac{\pi^2}{4} e^{-y} (3 + 3y + y^2)$.
+
+- **Reach.** The plan reads the kernel at $y - r$, and under parity at $y + r$, up to twice the range of the data.
+  Past the last node of W the kernel counts as 0 where the last 16 samples lie below `eps` times the largest, and
+  elsewhere the plan raises a `ValueError` that names the offset. Without parity, W holds the offsets $x < 0$ too.
+- **Families.** The form declares the families of the kernel at $x = 0$, and the data form those of the data at
+  $r = 0$. On the grids whose map is linear at $r = 0$ the data need them, and on Log and DoubleExp grids they do not
+  ([ends on the product route](grids.md#ends-on-the-product-route)). The plan checks the samples: at the midpoints of
+  W it compares their interpolant of degree 9 with one of degree 11 and warns, with the point, where the two differ by
+  more than `eps` times the largest sample. Without the family in the kernel form, the plan above warns near
+  $x = 0.007$ and misses by $2.4 \times 10^{-8}$. Without the family in the data form, nothing warns and it misses as
+  much; `estimate_error` shows it by its order 3 ([example107](examples/example107.md)).
+- **eps.** Pass the `eps` that the samples hold on the steps of W. At the default, $10 \epsilon_{\text{mach}}$, the
+  check warns even for samples exact to rounding where the interpolant on the steps of W holds them to less: for the
+  projection above it passes from $10^{-12}$ on the Sinh and Atomic grids of [example203](examples/example203.md),
+  from $10^{-10}$ on its Uniform grid with steps $1/16$, and at the default on its Log and DoubleExp grids.
+- **Planner.** The compiled core makes the plan on every built-in grid, and the Python planner on a `Mapped` grid;
+  `summary()` names which and why. The backends are those of other plans
+  ([backends and accuracy](backends-and-accuracy.md)).

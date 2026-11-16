@@ -327,7 +327,9 @@ the trapezoid in $t$, with windows of tanh-sinh pieces at $r = y$, at $r = 0$ an
 offsets $y - r$ within the kernel grid, at $x < 0$ too where the kernel has no parity, and raises `ValueError` past
 them. A `form` at $x = 0$ declares the singular factor and the families of the kernel there. The compiled core makes
 this plan on every built-in grid. On a `Mapped` grid the Python planner makes it, and `summary()` shows
-`planner: product route in Python (a Mapped grid)`.
+`planner: product route in Python (a Mapped grid)`. Pass the `eps` that the samples hold: at the default the check of
+the samples warns even for samples exact to rounding on most grids through $x = 0$
+([samples on a grid of their own](../declaring-kernels.md#samples-on-a-grid-of-their-own)).
 
 ## `openconv.interpolate`
 

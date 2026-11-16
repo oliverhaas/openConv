@@ -165,4 +165,6 @@ $7.6 \times 10^{-6}$.
 A plan returns samples and passes the families on as declarations. It does not split a result into its parts $g_0$ and
 $g_1$: the split holds only near $y_*$, and a polynomial for $g_1$ from $k$ nodes, extended over $L$ nodes, multiplies
 the rounding errors by about $(2L)^k$. [example201](examples/example201.md) chains four plans, with a Sampled kernel
-between them, for the self-convolution of $e^{-r}$ in the plane.
+between them, for the self-convolution of $e^{-r}$ in the plane. [example203](examples/example203.md) chains two Abel
+transforms and a convolution on each of the five grids, with a kernel from samples on a grid of its own, and
+[example107](examples/example107.md) shows that kernel alone.

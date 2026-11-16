@@ -233,10 +233,11 @@
 
 ### Examples and documentation
 
-- 28 example scripts with their plots: one for each built-in kernel, six how-to examples and two chain examples. The
+- 30 example scripts with their plots: one for each built-in kernel, seven how-to examples and three chain examples. The
   tests run each one against its reference, a closed form or a quadrature.
-- The documentation: getting started, the kernel catalogue, grids, declaring kernels, forms and chains, backends and
-  accuracy, the math, the examples and the API reference. The tests run the code of each page.
+- The documentation: getting started, the kernel catalogue, grids and what each needs at its ends, declaring kernels,
+  forms and chains, backends and accuracy, the math, the examples and the API reference. The tests run the code of each
+  page.
 
 ### Packaging and tooling
 
