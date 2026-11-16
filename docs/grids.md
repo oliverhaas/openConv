@@ -78,7 +78,7 @@ On a grid that starts less than $p + 1$ steps past $r = 0$, with $p = 9$ at the 
 hold on the nodes up to $p + 1$ steps from $r = 0$ too, as on a grid through 0. Uniform grids with `start=h / 2` and
 Sinh and Atomic grids with `t0=h / 2` are such grids. The convolution of the projections $2 r K_1(r)$ of example203
 from half a step, with exact samples and the family $r^2 \log r$ in the kernel's form and the data form, errs by
-$2 \times 10^{-13}$ on Sinh and Atomic grids with $h = 1/64$.
+$1.7 \times 10^{-13}$ on Sinh and Atomic grids with $h = 1/64$.
 
 Below the first node $r_1$ the plan has no samples, and it takes the data there as smooth in $r$ unless the data form
 declares their form at $r = 0$. On Log and DoubleExp grids it so drops what a singular part integrates to over

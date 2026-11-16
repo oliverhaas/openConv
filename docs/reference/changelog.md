@@ -238,7 +238,7 @@
   Sinh grid at eps = 1e-12, a plan at n = 2000 takes 0.32 s with `backend="fmm"` and 0.66 s dense, and at n = 10^4
   1.5 s. `execute` takes 1.8 times as long as for a declared kernel at n = 2000 and 2.3 times at n = 10^4. On grids
   that start half a step past $r = 0$, the families of a form hold above the first node too: the convolution of
-  example203's projections from half a step errs by 2e-13 on Sinh and Atomic grids with $h = 1/64$.
+  example203's projections from half a step errs by 1.7e-13 on Sinh and Atomic grids with $h = 1/64$.
 
 ### Examples and documentation
 

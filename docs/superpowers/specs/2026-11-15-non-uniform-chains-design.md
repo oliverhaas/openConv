@@ -97,7 +97,7 @@ The plan stays $T + C$ (core spec 5). For a data grid with nodes $t_j = t_0 + jh
 - Local Lagrange polynomials of degree $p$ in $t$ on the $p + 1$ nearest nodes, centered on the point and shifted to stay inside the grid. At the default order 6, $p = 9$. The nodes are equispaced in $t$, and the Lebesgue constant of a centered stencil of 10 nodes is 1.56; a one-sided stencil at a grid end has 17.9.
 - **Logs for the kernel.** Where the samples of $\kappa$ in a stencil have one sign, the polynomial takes $\log \lvert \kappa \rvert$, as `Sampled` does on Uniform grids (core spec 6.4). Interpolation of values loses the relative accuracy of a tail that falls by orders of magnitude within a stencil: for $e^{-r^2}$ on a Log grid with $h = 1/64$, the relative error at a midpoint is $2 \times 10^{-9}$ at $r = 4$ and $2 \times 10^{-4}$ at $r = 6$ by values, and below $2 \times 10^{-15}$ by logs. The data in the windows take values, since $C$ must be linear in them; their error counts against $\sum_j \lvert K_{ij} f_j \rvert$, as for every plan (core spec 11).
 - **Families at $r = 0$.** Where the grid holds $r = 0$ and the form declares families there, the interpolant near $r = 0$ (up to $p + 1$ steps from it) is a least-squares fit on the first 16 nodes: a polynomial of degree $p$ in $t$ plus each family times a polynomial of degree 3 in $t$. These are the probe's values.
-- **Below the first node**, on grids that start at $r_0 > 0$: the same fit on the first 16 nodes, with the families of the form, as a function of $r$. Without a form, the fit is a polynomial in $r$. Where the form declares families and the grid starts less than $p + 1$ steps past $r = 0$, the fit also holds on the nodes up to $p + 1$ steps from $r = 0$, as the zone does on grids through 0. Spec change of M8f: this text left the nodes above the gap to the stencil, which loses about 5 digits on $r^2 \log r$.
+- **Below the first node**, on grids that start at $r_0 > 0$: the same fit on the first 16 nodes, with the families of the form, as a function of $r$. Without a form, the fit is a polynomial in $r$. Where the form declares families and the grid starts less than $p + 1$ steps past $r = 0$, at a real $t(0)$, the points from the first node up to $p + 1$ steps from $r = 0$ take the fit in $t$ of the previous bullet on the first 16 nodes, as on grids through 0. The fit in $r$ does not serve there: it lowers its degree to bound its growth at $r = 0$. Spec change of M8f: this text left the nodes above the gap to the stencil, which loses about 5 digits on $r^2 \log r$.
 - **Past the last node**: zero, where the last 16 samples are below `eps` times the largest. Elsewhere the plan raises `ValueError` and gives the largest offset it needs and where `W` ends.
 - **Check.** The plan compares the interpolant of degree $p$ with that of degree $p + 2$ at the midpoints of `W`. Where they differ by more than `eps` times the largest sample, it warns and gives the $x$ where they differ: a kink, a jump or a family that the form does not declare.
 - Parity: $\kappa$ of `parity="even"` or `"odd"` takes $\kappa(\lvert x \rvert)$ or $\operatorname{sign}(x)\,\kappa(\lvert x \rvert)$, so `W` needs only $x \ge 0$. Without parity, `W` must reach every offset of the plan, $x < 0$ included, or the plan raises.
@@ -177,9 +177,11 @@ New `MAX_` limits, each with a `ValueError` that names it: the interpolation deg
 
   | case | before | M8f |
   |---|---|---|
-  | `oc.interpolate` of $e^{-r} + r^2 \log r \cos r$ at midpoints, Sinh / Atomic ($h = 1/32$, `t0=h/2`) | 5.8e-7 / 5.6e-7 | 7.6e-12 / 8.8e-12 |
-  | the same, Uniform ($h = 1/16$, `start=h/2`), at $r = 0$ and the midpoints | 9.3e-6 | 2.2e-8 |
-  | convolution of $2 r K_1(r)$ with itself, kernel and data from half a step, Sinh / Atomic ($h = 1/64$) | 6.6e-9 / 6.5e-9, warns | 2.0e-13 / 2.1e-13 |
+  | `oc.interpolate` of $e^{-r} + r^2 \log r \cos r$ at the first 16 midpoints, Sinh / Atomic ($h = 1/32$, `t0=h/2`) | 5.8e-7 / 5.6e-7 | 3.4e-12 / 2.9e-12 |
+  | the same, Uniform ($h = 1/16$) from `start=h/2` / from 9 steps | 9.3e-6 / 4.4e-10 | 9.9e-11 / 7.2e-11 |
+  | convolution of $2 r K_1(r)$ with itself, kernel and data from half a step, Sinh / Atomic ($h = 1/64$) | 6.6e-9 / 6.5e-9, warns | 1.6e-13 / 1.7e-13 |
+
+  The final review found that the fit in $r$ of the gap, first used above the first node, lost up to 640 times on gaps of 4 to 9 steps: it lowers its degree for $r = 0$. The fit in $t$ replaced it there, and a map with no real $t(0)$ takes no zone.
 
 ## 9. Who decided what
 
