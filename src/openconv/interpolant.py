@@ -27,9 +27,9 @@ CHUNK = 2**16  # points per batch of rows, which bounds the memory of the stenci
 
 
 class Interpolant:
-    """Local Lagrange polynomials of degree p in t on the p + 1 nearest nodes, a fit with the form's families near
-    r = 0, and on grids that start past r = 0 a fit in r below the first node and, with families, up to p + ZONE
-    steps from r = 0: under parity (1 even, -1 odd) an even or odd polynomial, the gap between nodes and mirrors."""
+    """Local Lagrange polynomials of degree p in t on the p + 1 nearest nodes, a fit in t with the form's families near
+    r = 0 (also where the grid starts less than p + ZONE steps past it), and a fit in r below a first node past r = 0:
+    under parity (1 even, -1 odd) an even or odd polynomial, for which the gap lies between nodes and mirrors."""
 
     def __init__(self, grid: Grid, degree: int, form: Form | None = None, *, parity: int | None = None) -> None:
         if not 1 <= degree <= MAX_DEGREE:
@@ -48,16 +48,10 @@ class Interpolant:
         self.weights = np.array([(-1.0) ** k * math.comb(degree, k) for k in range(degree + 1)])
         r = grid.r
         self.low = 0.0 if r[0] > 0 else float(r[0])
-        self._tz = float(np.real(grid.map.inverse(np.array(0.0)))) if r[0] <= 0 <= r[-1] else math.nan
-        self._zone = self._zone_fit(1) if self.families and r[0] <= 0 <= r[-1] else None
+        self._tz = self._zero()
+        self._zone = self._zone_fit(1) if self.families and math.isfinite(self._tz) else None
         self._left = self._zone_fit(-1) if self.families and r[0] < 0 < r[-1] else None
         self._gap = self._gap_fit() if r[0] > 0 else None
-        self._top = -math.inf  # the largest r above the first node that takes the gap fit
-        if self._gap is not None and self.families:
-            with np.errstate(all="ignore"):
-                u0 = (float(np.real(grid.map.inverse(np.array(0.0)))) - grid.t0) / grid.h
-            if math.isfinite(u0) and (top := math.floor(u0 + degree + ZONE)) >= 0:
-                self._top = float(r[min(top, int(self._gap.nodes[-1]))])
 
     def rows(self, r: np.ndarray, t: np.ndarray | None = None) -> sparse.csr_array:
         """The weights of the interpolant at the points r, as rows over the nodes; t of the grid's map where given.
@@ -121,7 +115,7 @@ class Interpolant:
         where = np.full(r.size, STENCIL)
         where[r > grid.r[-1]] = PAST
         if self._gap is not None:
-            where[(r < grid.r[0]) | (r <= self._top)] = GAP_FIT
+            where[r < grid.r[0]] = GAP_FIT
         if self._zone is not None:
             u0 = (self._tz - grid.t0) / grid.h
             with np.errstate(invalid="ignore"):
@@ -184,6 +178,19 @@ class Interpolant:
         if m > self.grid.n:
             raise ValueError(f"the fit {what} needs {m} nodes, but the grid has n = {self.grid.n}")
         return m
+
+    def _zero(self) -> float:
+        """t at r = 0 on grids through it, and with families where a real t lies less than p + ZONE steps below the
+        first node; else NaN."""
+        grid, r = self.grid, self.grid.r
+        if r[0] <= 0 <= r[-1]:
+            return float(np.real(grid.map.inverse(np.array(0.0))))
+        if r[0] < 0 or not self.families:
+            return math.nan
+        with np.errstate(all="ignore"):
+            t = complex(grid.map.inverse(np.array(0.0)))
+        u0 = (t.real - grid.t0) / grid.h
+        return t.real if t.imag == 0 and -(self.degree + ZONE) <= u0 < 0 else math.nan
 
     def _zone_fit(self, side: int) -> Fit:
         """The least-squares fit near r = 0 on the nodes from r = 0 on (side 1) or up to it (side -1): a polynomial of

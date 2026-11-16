@@ -18,6 +18,13 @@ HALF = {
     "sinh from h/2": oc.grids.Sinh(r0=0.5, h=1 / 32, n=125, t0=1 / 64),
     "atomic from h/2": oc.grids.Atomic(r0=0.5, h=1 / 32, n=107, t0=1 / 64),
 }
+SHIFTED = oc.grids.Mapped(
+    lambda t: 0.3 + 0.01 * np.exp(t),
+    lambda t: 0.01 * np.exp(t),
+    lambda r: np.log((np.asarray(r) - 0.3) / 0.01 + 0j),
+    h=1 / 16,
+    n=120,
+)
 FAMILY = oc.Form(extra=[oc.power(2, at=0, logs=1)])
 
 
@@ -64,10 +71,26 @@ def test_interpolate_with_its_form_resolves_r2_log_r(name, bound):  # h = 1/16 o
     assert plain >= 100 * fitted
 
 
+@pytest.mark.parametrize("steps", [6, 9])
+def test_interpolate_with_its_form_holds_above_a_gap(steps):
+    grid = oc.grids.Uniform(h=1 / 16, n=193, start=steps / 16)
+    mid = grid.shifted(0.5).r[:16]
+    f = np.exp(-grid.r) + grid.r**2 * np.log(grid.r) * np.cos(grid.r)
+    want = np.exp(-mid) + mid**2 * np.log(mid) * np.cos(mid)
+    assert np.abs(oc.interpolate(f, grid, mid, FAMILY) - want).max() <= 1e-9
+
+
 def test_interpolate_keeps_the_samples_above_a_wide_gap():
     grid = oc.grids.Uniform(h=1 / 16, n=193, start=0.7)
     v = np.exp(-grid.r)
     assert np.abs(oc.interpolate(v, grid, grid.r, FAMILY) - v).max() <= 4 * MACHINE
+
+
+def test_interpolate_takes_no_zone_on_a_map_that_never_reaches_zero():
+    r = np.concatenate([SHIFTED.r[:20], SHIFTED.shifted(0.5).r[:20]])
+    f = np.exp(-SHIFTED.r) + SHIFTED.r**2 * np.log(SHIFTED.r) * np.cos(SHIFTED.r)
+    want = np.exp(-r) + r**2 * np.log(r) * np.cos(r)
+    assert np.abs(oc.interpolate(f, SHIFTED, r, FAMILY) - want).max() <= 1e-13
 
 
 def test_interpolate_fills_the_gap_below_a_log_grid():

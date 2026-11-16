@@ -440,6 +440,7 @@ ZONE_DATA = oc.grids.Uniform(h=1 / 32, n=321, start=-5.0)
 WIDE = oc.grids.Sinh(r0=0.5, h=1 / 64, n=500)
 GAP_W = oc.grids.Uniform(h=1 / 32, n=641, start=0.0)
 GAP_DATA = oc.grids.Uniform(h=1 / 32, n=200, start=0.3)
+SIX_STEPS = oc.grids.Uniform(h=1 / 16, n=100, start=6 / 16)
 PLAN_CASES = {
     "sinh family": lambda: (sinh_family(), G, {"parity": "even", "data": FAMILY}, ga(G.r)),
     "families from half a step": lambda: (half_family(), G_HALF, {"parity": "even", "data": FAMILY}, ga(G_HALF.r)),
@@ -466,6 +467,12 @@ PLAN_CASES = {
         GAP_DATA,
         {"parity": "even", "data": oc.Form(extra=[oc.power(0.5, at=0)])},
         np.exp(-(GAP_DATA.r**2)) * (1 + np.sqrt(GAP_DATA.r)),
+    ),
+    "families above a gap of six steps": lambda: (
+        Sampled(np.exp(-(ON.r**2)), grid=ON, parity="even"),
+        SIX_STEPS,
+        {"data": FAMILY},
+        np.exp(-(SIX_STEPS.r**2)) * (1 + SIX_STEPS.r**2 * np.log(SIX_STEPS.r)),
     ),
 }
 PLAN_NOISE = {"zone without parity": 1e-10, "data family on a gap": 1e-8}
