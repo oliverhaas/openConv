@@ -48,6 +48,8 @@ Each shows one task on a problem with a closed form, and plots what the task sho
   every output.
 - [example106_error_estimate](example106.md): how-to example 6, the estimate of the error and of its order, with and
   without a declared zero of the data.
+- [example107_sampled_on_its_grid](example107.md): how-to example 7, a kernel from its samples on a grid of its own,
+  with its family declared and left out, and the result moved onto another grid.
 
 ## Chain examples
 

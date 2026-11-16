@@ -59,6 +59,13 @@ def error_estimate(names, _out):
     assert np.nanmedian(names["undeclared_estimate"].order) < 2.5
 
 
+def sampled_on_its_grid(names, out):
+    assert "not smooth" in next(line for line in out.splitlines() if line.startswith("without the kernel family"))
+    assert names["error"].max() < 1e-12
+    assert names["moved_error"].max() < 1e-12
+    assert 2.5 < np.nanmedian(names["estimate"].order) < 3.5
+
+
 def chains_on_every_grid(names, _out):
     errors = names["errors"]
     assert max(errors[name].max() for name in ("Sinh", "Atomic", "Log", "DoubleExp")) < 1e-11
@@ -69,6 +76,7 @@ LESSONS = {
     "102": fitted_black_box,
     "105": backends,
     "106": error_estimate,
+    "107": sampled_on_its_grid,
     "203": chains_on_every_grid,
 }
 
