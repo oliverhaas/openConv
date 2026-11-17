@@ -82,7 +82,7 @@ class Conv:
         """Builds T and C, and returns the warnings where the steps of the grid do not resolve a Fitted or Sampled
         kernel, or where mixed weights lose digits (spec 13)."""
         self._grid, self._theta, self._options = grid, theta, options
-        self._coarse, self._lock = None, threading.Lock()
+        self._coarse, self._lock, self._gap = None, threading.Lock(), None
         kernel, order, eps, data = options["kernel"], options["order"], options["eps"], options["data"]
         messages = []
         clock = diagnostics.Clock()
@@ -156,7 +156,7 @@ class Conv:
         self._backend = backend if backend is not None else choose(options["backend"], found.points, options["eps"])
         clock.lap("T")
         self._n, self.y = grid.n, found.y
-        self._corrections, self._mirror = found.corrections, None
+        self._corrections, self._mirror, self._gap = found.corrections, None, found.gap
         self._void = self._zeros = np.array([], dtype=int)
         self._report = diagnostics.Report({}, {}, clock.times, (), planner, found.lines)
         return found.messages
@@ -238,8 +238,8 @@ class Conv:
 
     def estimate_error(self, f: ArrayLike) -> Estimate:
         """The error of every fourth output and its observed order, from the transform on every second and every
-        fourth node with the output shifts theta/2 and theta/4, whose outputs coincide with these (spec Section 13).
-        """
+        fourth node with the output shifts theta/2 and theta/4, whose outputs coincide with these (spec Section 13); on
+        the product route under parity at least the error of the data's fit below a first node past 0 (spec 6.7)."""
         f = _samples(f)
         if f.ndim not in (1, 2) or f.shape[0] != self._n:
             raise ValueError(f"f must have shape (n,) or (n, m) with n = {self._n}, got shape {f.shape}")
@@ -257,6 +257,9 @@ class Conv:
             )
         g1, g2, g4 = fine.execute(f[:m])[::4], half.execute(f[:m:2])[::2], quarter.execute(f[:m:4])
         error, order = diagnostics.richardson(g1, g2, g4, self._options["order"], self._options["eps"])
+        gap = fine._gap  # noqa: SLF001
+        if gap is not None:  # the coarse plans fit the same gap alike, so their differences miss its error
+            error = np.maximum(error, gap.error(f[:m], np.arange(0, m, 4)))
         return Estimate(fine.y[::4], error, order)
 
     def _estimators(self) -> tuple[tuple[Conv, Conv, Conv], list[str]]:

@@ -174,10 +174,64 @@ class Folded:
         return out
 
 
+class Gap:
+    """The piece of C from r = 0 to the first node r0 under parity, by tanh-sinh in r with y - r from y - r0 by the
+    quotient of the map; with the difference of the data's fit there and the fit two degrees lower in place of the
+    samples it gives the error of that fit, which Richardson does not see (spec 6.7)."""
+
+    def __init__(  # noqa: PLR0913, PLR0917
+        self,
+        folded: Folded,
+        grid: Grid,
+        rule: tuple[np.ndarray, np.ndarray, np.ndarray],
+        tau: np.ndarray,
+        y: np.ndarray,
+        data: Interpolant,
+        form: Form | None,
+        scale: np.ndarray | None,
+    ) -> None:
+        self.folded, self.grid, self.rule, self.tau, self.y, self.scale = folded, grid, rule, tau, y, scale
+        lower, upper, _ = rule
+        r0 = float(grid.r[0])
+        self.radii = np.where(lower < 1 / 2, r0 * lower, r0 - r0 * upper)
+        below = data.below
+        if below is None:
+            raise ValueError("the data grid starts at r <= 0, so no piece lies below its first node")
+        fit, low = data.extrapolation(self.radii)
+        self.fit, self.families, self.nodes = below, bool(data.families), below.nodes
+        self.difference = (fit - low) * _factor(form, self.radii)[:, None]  # over the nodes, times the data factors
+
+    def line(self) -> str:
+        """The line of summary on the fit below the first node."""
+        fit, r = self.fit, self.grid.r
+        kind, power = ("even", 2 * fit.degree) if fit.parity == 1 else ("odd", 2 * fit.degree + 1)
+        families = f" plus each family times one of degree {fit.family_degree}" if self.families else ""
+        return (
+            f"data below the first node, r < {r[0]:.6g}: a fit on {fit.nodes.size} nodes up to r ="
+            f" {r[fit.nodes[-1]]:.6g}, an {kind} polynomial of degree {power}{families}; estimate_error adds its error"
+        )
+
+    def weights(self, outputs: np.ndarray) -> np.ndarray:
+        """The weights at the radii, one row per output."""
+        _, upper, dw = self.rule
+        m, tf, r0 = self.grid.map, float(self.grid.t[0]), float(self.grid.r[0])
+        tau, y = self.tau[outputs], self.y[outputs]
+        base = (np.real(m.ratio(np.full(tau.size, tf), tau)) * (tau - tf))[:, None]
+        return r0 * dw * self.folded.of(base + r0 * upper, y[:, None] + self.radii[None, :])
+
+    def error(self, f: np.ndarray, outputs: np.ndarray) -> np.ndarray:
+        """|the piece times f| at these outputs with the difference of the fits, per column of f."""
+        out = self.weights(outputs) @ (self.difference @ f[self.nodes])
+        if self.scale is not None:
+            out = out * (self.scale[outputs] if out.ndim == 1 else self.scale[outputs, None])
+        return np.abs(out)
+
+
 @dataclass
 class Product:
     """A plan of the product route: T as points for a backend, C, the outputs, the lines of summary, the warnings, the
-    kernel of T in the core (None on the Python route) and the planner that summary names."""
+    kernel of T in the core (None on the Python route), the planner that summary names and the part of C below the
+    first node under parity."""
 
     points: Points
     corrections: sparse.csr_array
@@ -186,6 +240,7 @@ class Product:
     messages: list[str]
     kern: Kern | None
     planner: str
+    gap: Gap | None = None
 
 
 def _bernoulli(m: int) -> list[Fraction]:
@@ -303,7 +358,6 @@ def plan(  # noqa: PLR0913
             f" starts at r = {grid.r[0]:.6g}",
         )
     kappa = Kappa(kernel, p, eps)
-    worst = kappa.worst()
     folded = Folded(kappa, sign)
     kern = None
     if why is None:
@@ -339,26 +393,43 @@ def plan(  # noqa: PLR0913
     at_zero = 2 * d if (data is not None and data.factors) or (singular and sign is not None) else d
     spans = windows(grid, np.arange(n), theta, d, s, folded=sign is not None, at_y=at_y, at_zero=at_zero)
     interpolant = Interpolant(grid, p, data, parity=None if sign is None else sign * flip(data))
+    gap = (
+        None if sign is None or interpolant.below is None else Gap(folded, grid, rule, tau, y, interpolant, data, scale)
+    )
     if kern is None:
-        assembly = _Assembly(grid, folded, interpolant, data, rule, em_weights(s), s, tau, y, r, jac * factor)
+        assembly = _Assembly(grid, folded, interpolant, data, rule, em_weights(s), s, tau, y, r, jac * factor, gap)
     else:
         assembly = compiled.Windows(kern, interpolant, data, rule, em_weights(s), s, tau, y, r, jac * factor, grid)
     blocks = [assembly.rows(np.arange(k, min(k + CHUNK, n)), spans[k : k + CHUNK]) for k in range(0, n, CHUNK)]
-    count = [len(w) for w in spans]
-    lines = (
-        "route: product (spec M8)",
-        (
-            f"windows per output: {min(count)} to {max(count)}, half-width {d}, Euler-Maclaurin to B_{2 * s},"
-            f" tanh-sinh {rule[0].size} nodes per piece"
-        ),
-        f"interpolation: degree {p}, check {'passed' if worst is None else f'warned at x = {worst:.6g}'}",
-    )
-    text = kappa.check()
+    lines, messages = _report(kappa, gap, spans, s, rule[0].size)
     corrections = sparse.vstack(blocks, format="csr")
     if scale is not None:
         corrections = (sparse.diags_array(scale) @ corrections).tocsr()
     planner = "product route in the core" if why is None else f"product route in Python ({why})"
-    return Product(points, corrections, y, lines, [] if text is None else [text], kern, planner)
+    return Product(points, corrections, y, lines, messages, kern, planner, gap)
+
+
+def _report(
+    kappa: Kappa,
+    gap: Gap | None,
+    spans: list[list[tuple[int, int]]],
+    s: int,
+    nodes: int,
+) -> tuple[tuple[str, ...], list[str]]:
+    """The lines of summary and the warnings of a plan of the product route."""
+    p, worst, count = kappa.degree, kappa.worst(), [len(w) for w in spans]
+    lines = (
+        "route: product (spec M8)",
+        (
+            f"windows per output: {min(count)} to {max(count)}, half-width {p + 1}, Euler-Maclaurin to B_{2 * s},"
+            f" tanh-sinh {nodes} nodes per piece"
+        ),
+        f"interpolation: degree {p}, check {'passed' if worst is None else f'warned at x = {worst:.6g}'}",
+    )
+    if gap is not None:
+        lines += (gap.line(),)
+    text = kappa.check()
+    return lines, [] if text is None else [text]
 
 
 def _at_zero(form: Form | None, *, families: bool = False) -> list:
@@ -481,6 +552,7 @@ class _Assembly:
         y: np.ndarray,
         r: np.ndarray,
         jac: np.ndarray,
+        gap: Gap | None,
     ) -> None:
         self.grid, self.folded, self.data, self.form, self.em, self.s = grid, folded, data, form, em, s
         self.lower, self.upper, self.dw = rule
@@ -488,7 +560,7 @@ class _Assembly:
         self.t = np.asarray(grid.t, float)
         inside = folded.sign is None and r[0] < 0 < r[-1]
         self.zero = float(np.real(grid.map.inverse(np.array(0.0)))) if inside else math.nan
-        self.gap = float(r[0]) if folded.sign is not None and r[0] > 0 else 0.0
+        self.gap = gap
 
     def rows(self, outputs: np.ndarray, spans: list[list[tuple[int, int]]]) -> sparse.csr_array:
         """The rows of C of these outputs, from their windows."""
@@ -551,16 +623,11 @@ class _Assembly:
         rq = np.clip(np.real(m.phi(tq)), self.r[0], self.r[-1])
         values = [length * self.dw * np.real(m.dphi(tq)) * self.folded.of(minus, y + rq)]
         owners, radii, ts = [np.repeat(owner[piece], self.dw.size)], [rq.ravel()], [tq.ravel()]
-        if self.gap > 0:
+        if self.gap is not None:
             first = np.flatnonzero(a == 0)
-            r0, tf = self.gap, t[0]
-            target = self.tau[gi[first]]
-            base = (np.real(m.ratio(np.full(first.size, tf), target)) * (target - tf))[:, None]
-            rg = np.where(self.lower < 1 / 2, r0 * self.lower, r0 - r0 * self.upper)[None, :]
-            rg = np.broadcast_to(rg, (first.size, self.dw.size))
-            values.append(r0 * self.dw * self.folded.of(base + r0 * self.upper, self.y[gi[first]][:, None] + rg))
+            values.append(self.gap.weights(gi[first]))
             owners.append(np.repeat(owner[first], self.dw.size))
-            radii.append(rg.ravel())
+            radii.append(np.tile(self.gap.radii, first.size))
         weights = np.concatenate([v.ravel() for v in values])
         weights = weights * _factor(self.form, np.concatenate(radii))
         rows = self.data.rows(radii[0], ts[0])

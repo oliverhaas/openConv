@@ -230,6 +230,31 @@ def test_estimate_error_under_parity_on_a_grid_from_half_a_step():
     assert estimate.error.max() <= 1e-10
 
 
+def test_estimate_error_holds_the_fit_below_the_first_node():
+    data = oc.grids.Uniform(h=1 / 32, n=201, start=0.3)
+    kernel = Sampled(np.exp(-(GAP_W.r**2)), grid=GAP_W, parity="even")
+    conv = oc.Conv(kernel, data, parity="even", data=oc.Form(extra=[oc.power(0.5, at=0)]))
+    f = np.sqrt(data.r) * np.exp(-(data.r**2))
+    got, estimate = conv.execute(f), conv.estimate_error(f)
+    for k in range(0, 112, 12):
+        y = data.r[k]
+        exact = sum(
+            integrate.quad(
+                lambda r, y=y: np.exp(-((y - r) ** 2) - r**2) * np.sqrt(abs(r)),
+                a,
+                b,
+                epsabs=0,
+                epsrel=1e-13,
+            )[0]
+            for a, b in ((-np.inf, 0.0), (0.0, y), (y, np.inf))
+        )
+        assert estimate.error[k // 4] >= abs(got[k] - exact)
+    both = conv.estimate_error(np.stack([f, 2 * f], axis=1))
+    np.testing.assert_allclose(both.error, np.stack([estimate.error, 2 * estimate.error], axis=1), rtol=1e-6)
+    assert np.array_equal(copy.deepcopy(conv).estimate_error(f).error, estimate.error)
+    assert "data below the first node" in conv.summary()
+
+
 def half_power(y: float, a, b) -> float:
     """2 int_0^inf a(u^2) (b(y - u^2) + b(y + u^2)) du: a convolution with a factor |x|^-1/2, smooth in u = |x|^1/2."""
 
@@ -632,7 +657,7 @@ def test_core_windows_agree_with_python(monkeypatch, case):
     for args, outputs, spans, python in assembly_arguments(monkeypatch, kernel, grid, **options):
         folded = args[1]
         kern = core_product.kern(folded.kappa, folded.sign, grid)
-        core = core_product.Windows(kern, *args[2:], grid).rows(outputs, spans)
+        core = core_product.Windows(kern, *args[2:11], grid).rows(outputs, spans)
         samples = smooth_samples(args[2])
         want, got = python @ samples, core @ samples
         assert np.all(np.abs(got - want) <= 1e-12 * (abs(python) @ np.abs(samples)))
