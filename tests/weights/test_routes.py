@@ -69,11 +69,11 @@ def test_series_matches_abel_plana_where_it_takes_over(family, theta, monkeypatc
     assert worst(series, compute(problem)) < 1e-36
 
 
-def lorentzian(c, lam, a):
+def lorentzian(c, lam, a, dps=100):
     """Z_m of one side for 1/((x - c)^2 + lam^2), nodes x = a + i, i >= 0: that is Im(1/(x - z))/lam for
     z = c + i lam, where x^m/(x - z) is a polynomial plus z^m/(x - z), whose sum less the integral is a digamma.
-    The two parts cancel about m log10|z| digits, so the reference takes 100."""
-    with CTX.workdps(100):
+    The two parts cancel about m log10|z| digits, so the reference takes 100 by default."""
+    with CTX.workdps(dps):
         z, aa, la = num(c) + 1j * num(lam), num(a), num(lam)
         tail = CTX.log(-z) - CTX.digamma(aa - z)
         poly = [CTX.fsum(z ** (m - 1 - i) * CTX.zeta(-i, aa) for i in range(m)) for m in range(COUNT)]
@@ -101,6 +101,14 @@ def test_one_side_matches_the_lorentzian_closed_form(c, lam, theta):
     first = first_node(theta, 1)
     got = routes.side(Fraction(0), 1, first, Factor(0), (Factor(-2, c, lift=lam),))
     assert worst(got, lorentzian(c, lam, first)) < 1e-36
+
+
+@pytest.mark.parametrize(("c", "lam", "dps"), [(Fraction(400), 30, 40), (Fraction(0), 30, 100)])
+def test_one_side_holds_a_pole_off_the_axis_ahead_of_the_site_or_level_with_it(c, lam, dps):
+    with CTX.workdps(dps):
+        got = routes.side(Fraction(0), 1, Fraction(1), Factor(0), (Factor(-2, c, lift=lam),))
+        want = lorentzian(c, lam, 1, dps + 60)
+        assert max(abs(g - w) for g, w in zip(got, want, strict=True)) < 10 ** (4 - dps) * max(map(abs, want))
 
 
 @pytest.mark.parametrize(("c", "lam", "theta"), both((Fraction(-5, 2), 1, HALF), (Fraction(-3, 2), Fraction(1, 10), 0)))
@@ -950,7 +958,8 @@ def test_series_matches_euler_maclaurin_off_the_axis(d, lam):
     [
         (F(31), F(1, 2), True),
         (F(5), F(30), True),
-        (F(-1, 2), F(30), True),
+        (F(-1, 2), F(30), False),
+        (F(0), F(64), False),
         (F(-40), F(5), False),
         (F(3), F(12), False),
     ],

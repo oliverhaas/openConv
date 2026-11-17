@@ -533,11 +533,11 @@ def euler_maclaurin(own: Factor, far: Sequence[tuple[Fraction, Factor]], a: Frac
 
 
 def serves(d: Fraction, f: Factor) -> bool:
-    """Whether the large-gap series serves a far factor d steps behind the site. From a point ahead of the site it
-    misses a term of about exp(-2 pi lift), so off the axis that point lies behind it or SERIES_GAP steps off."""
+    """Whether the large-gap series serves a far factor d steps behind the site. From a point off the axis ahead of
+    the site or level with it, it misses a term of about exp(-2 pi lift) lift^m at any lift."""
     if not f.lift:
         return d >= SERIES_GAP
-    return f.lift >= SERIES_GAP or (d > 0 and d * d + f.lift**2 >= SERIES_GAP**2)
+    return d > 0 and d * d + f.lift**2 >= SERIES_GAP**2
 
 
 def lifted_sums(own: Factor, far: Sequence[tuple[Fraction, Factor]], a: Fraction, sgn: int) -> list[Mp]:
