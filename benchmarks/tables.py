@@ -64,19 +64,17 @@ def child(name: str, n: int, executes: int) -> dict[str, float | str]:
     return {"plan": plan, "execute": best, "backend": line[3:].split()[0].rstrip(","), "error": error_of(conv, g)}
 
 
-def measure(cell: tuple[str, int], executes: int, cache: str | None = None) -> dict:
-    """One child process, with the cache folder given or the user's, and its result from the last line it prints."""
-    env = dict(os.environ)
-    if cache is not None:
-        env["OPENCONV_CACHE_DIR"] = cache
+def measure(cell: tuple[str, int], executes: int, cache: str) -> dict:
+    """One child process with the cache folder given, and its result from the last line it prints."""
+    env = {**os.environ, "OPENCONV_CACHE_DIR": cache}
     command = [sys.executable, __file__, "--child", cell[0], str(cell[1]), str(executes)]
     out = subprocess.run(command, env=env, capture_output=True, text=True, check=True)
     return json.loads(out.stdout.splitlines()[-1])
 
 
-def cold(cell: tuple[str, int], executes: int) -> dict:
+def cold(cell: tuple[str, int], executes: int, run: str) -> dict:
     """A child whose cache folder is new and empty, so that it reads the shipped tables only."""
-    folder = tempfile.mkdtemp(prefix="openconv-cold-")
+    folder = tempfile.mkdtemp(prefix="cold-", dir=run)
     try:
         return measure(cell, executes, folder)
     finally:
@@ -84,14 +82,16 @@ def cold(cell: tuple[str, int], executes: int) -> dict:
 
 
 def timed(cells: list[tuple[str, int]], args: argparse.Namespace) -> dict[tuple[str, int], dict]:
-    """Fills the user's cache, then times each cell warm and cold, interleaved round by round, the least of each."""
+    """Fills a cache per cell with its own weights, then times each cell warm and cold, interleaved round by round, the
+    least of each."""
+    warm = {cell: tempfile.mkdtemp(prefix="warm-", dir=args.run_folder) for cell in cells}
     for cell in cells:
-        measure(cell, 1)
+        measure(cell, 1, warm[cell])
     got: dict[tuple[str, int], list[dict]] = {}
     for _ in range(args.rounds):
         for cell in cells:
-            warm, fresh = measure(cell, args.executes), cold(cell, args.executes)
-            got.setdefault(cell, []).append({**warm, "cold": fresh["plan"]})
+            again, fresh = measure(cell, args.executes, warm[cell]), cold(cell, args.executes, args.run_folder)
+            got.setdefault(cell, []).append({**again, "cold": fresh["plan"]})
     keys = ("plan", "execute", "cold")
     return {cell: {**runs[-1], **{key: min(r[key] for r in runs) for key in keys}} for cell, runs in got.items()}
 
@@ -133,6 +133,7 @@ def by_size(args: argparse.Namespace) -> None:
 
 
 def by_accuracy(args: argparse.Namespace) -> None:
+    os.environ["OPENCONV_CACHE_DIR"] = tempfile.mkdtemp(prefix="scan-", dir=args.run_folder)
     errors = {name: scan(name, sorted(args.scan)) for name in args.grids}
     chosen = {(name, t): least_meeting(errors[name], t) for name in args.grids for t in args.targets}
     got = timed(sorted({(name, n) for (name, _), n in chosen.items() if n is not None}), args)
@@ -165,7 +166,8 @@ def main() -> None:
     sub.choices["accuracy"].add_argument("--scan", type=int, nargs="+", default=list(SCAN))
     args = parser.parse_args()
     print(f"openConv {oc.__version__}, Python {platform.python_version()}, load average {os.getloadavg()[0]:.2f}")
-    args.run(args)
+    with tempfile.TemporaryDirectory(prefix="openconv-tables-") as args.run_folder:
+        args.run(args)
     print(f"load average after: {os.getloadavg()[0]:.2f}")
 
 

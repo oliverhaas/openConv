@@ -1,7 +1,7 @@
-import importlib.util
 import inspect
 import os
 import re
+import runpy
 import subprocess
 import sys
 import sysconfig
@@ -126,10 +126,7 @@ def test_page_code_prints_what_the_page_quotes(page, tmp_path, monkeypatch, caps
 
 
 def tables():
-    spec = importlib.util.spec_from_file_location("tables", TABLES)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+    return runpy.run_path(str(TABLES))
 
 
 def table_rows(*args):
@@ -140,7 +137,7 @@ def table_rows(*args):
 
 @pytest.mark.parametrize("name", GRIDS)
 def test_benchmark_grids_end_at_r_8(name):
-    grid = tables().grid_of(name, 100)
+    grid = tables()["grid_of"](name, 100)
     assert grid.n == 100
     assert abs(grid.r[-1] - 8) < 1e-12
 
@@ -153,7 +150,7 @@ def test_benchmark_size_table_prints_a_row_per_grid():
 
 
 def test_benchmark_accuracy_takes_the_least_n_that_holds_from_there_on():
-    least_meeting = tables().least_meeting
+    least_meeting = tables()["least_meeting"]
     assert least_meeting({100: 1e-10, 200: 1e-8, 400: 1e-11, 800: 1e-13}, 1e-9) == 400
     assert least_meeting({100: 1e-5, 200: 1e-6}, 1e-9) is None
 
@@ -164,3 +161,11 @@ def test_benchmark_accuracy_table_says_when_no_size_meets_a_target():
     assert [row[:2] for row in rows] == [["Uniform", "1e-03"], ["Uniform", "1e-30"]]
     assert rows[0][2] in {"32", "64"}
     assert rows[1][2] == "none up to 64"
+
+
+def test_benchmark_tables_leave_the_user_cache_alone(tmp_path, monkeypatch):
+    monkeypatch.setenv("OPENCONV_CACHE_DIR", str(tmp_path))
+    once = ("--grids", "Atomic", "--rounds", "1", "--executes", "1")
+    table_rows("size", "--sizes", "64", *once)
+    table_rows("accuracy", "--targets", "1e-1", "--scan", "64", *once)
+    assert list(tmp_path.iterdir()) == []
