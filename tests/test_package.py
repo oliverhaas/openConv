@@ -1,6 +1,8 @@
+import importlib.util
 import inspect
 import os
 import re
+import subprocess
 import sys
 import sysconfig
 from pathlib import Path
@@ -11,6 +13,8 @@ import openconv
 from openconv.weights import problem, routes, stored
 
 ROOT = Path(__file__).parents[1]
+TABLES = ROOT / "benchmarks" / "tables.py"
+GRIDS = ("Uniform", "Log", "Sinh", "Atomic", "DoubleExp")
 BLOCK = re.compile(r"^```(python|text)\n(.*?)^```$", flags=re.MULTILINE | re.DOTALL)
 SITE = [ROOT / "README.md", *sorted(ROOT.glob("docs/*.md")), *sorted(ROOT.glob("docs/reference/*.md"))]
 PAGES = [path for path in SITE if "```python\n" in path.read_text()]
@@ -119,3 +123,44 @@ def test_page_code_prints_what_the_page_quotes(page, tmp_path, monkeypatch, caps
             stale += printed
     assert checked > 0
     assert stale == []
+
+
+def tables():
+    spec = importlib.util.spec_from_file_location("tables", TABLES)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def table_rows(*args):
+    out = subprocess.run([sys.executable, TABLES, *args], capture_output=True, text=True, check=True)  # noqa: S603
+    cells = [[cell.strip() for cell in line.split("|")[1:-1]] for line in out.stdout.splitlines()]
+    return [row for row in cells if row and row[0] in GRIDS]
+
+
+@pytest.mark.parametrize("name", GRIDS)
+def test_benchmark_grids_end_at_r_8(name):
+    grid = tables().grid_of(name, 100)
+    assert grid.n == 100
+    assert abs(grid.r[-1] - 8) < 1e-12
+
+
+def test_benchmark_size_table_prints_a_row_per_grid():
+    rows = table_rows("size", "--sizes", "64", "--grids", "Uniform", "Log", "--rounds", "1", "--executes", "1")
+    assert [row[:3] for row in rows] == [["Uniform", "64", "dense"], ["Log", "64", "dense"]]
+    assert all(float(x) > 0 for row in rows for x in row[3:6])
+    assert all(float(row[6]) < 1e-2 for row in rows)
+
+
+def test_benchmark_accuracy_takes_the_least_n_that_holds_from_there_on():
+    least_meeting = tables().least_meeting
+    assert least_meeting({100: 1e-10, 200: 1e-8, 400: 1e-11, 800: 1e-13}, 1e-9) == 400
+    assert least_meeting({100: 1e-5, 200: 1e-6}, 1e-9) is None
+
+
+def test_benchmark_accuracy_table_says_when_no_size_meets_a_target():
+    scan = ("--scan", "32", "64", "--grids", "Uniform", "--rounds", "1", "--executes", "1")
+    rows = table_rows("accuracy", "--targets", "1e-3", "1e-30", *scan)
+    assert [row[:2] for row in rows] == [["Uniform", "1e-03"], ["Uniform", "1e-30"]]
+    assert rows[0][2] in {"32", "64"}
+    assert rows[1][2] == "none up to 64"
