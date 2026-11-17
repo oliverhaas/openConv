@@ -302,8 +302,10 @@ $\frac{\pi^2}{4} e^{-y} (3 + 3y + y^2)$.
   and warns, with the point, where the two differ by more than `eps` times the largest sample. Without the family in the kernel form, the plan above warns near
   $x = 0.007$ and misses by $2.4 \times 10^{-8}$. Without the family in the data form, nothing warns and it misses as
   much; `estimate_error` shows it by its order 3 ([example107](examples/example107.md)). A W that starts past
-  $x = 0$ takes the kernel below its first node from a fit on its nodes up to about $3 x_1$ under parity and $9 x_1$
-  without, and the plan warns where the fits two and four degrees lower put the error of that fit above `eps`.
+  $x = 0$ takes the kernel below its first node as 0 where its first 16 samples lie below `eps` times the largest.
+  Elsewhere it takes, of fits on 16 or more nodes from W's first nodes to those up to about $3 x_1$ under parity and
+  $9 x_1$ without, the one whose error estimate from the fits two and four degrees lower is least, and the plan warns
+  where that estimate passes `eps`.
 - **eps.** Pass the `eps` that the samples hold on the steps of W. At the default, $10 \epsilon_{\text{mach}}$, the
   check warns even for samples exact to rounding where the interpolant on the steps of W holds them to less: for the
   projection above it passes from $10^{-12}$ on the Sinh and Atomic grids of [example203](examples/example203.md),

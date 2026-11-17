@@ -343,8 +343,10 @@ float(np.abs(moved - np.exp(-uniform.r)).max())  # 2.8e-14
 `oc.interpolate(values, grid, r, form=None, *, order=6, eps=...)` gives the samples on `grid`, of shape `(n,)` or `(n, m)`
 and real or complex, at the points `r`: local polynomials of degree `order + 3` in $t$ on the nearest nodes. Near
 $r = 0$ it fits the families that `form` declares at $r = 0$, and below the first node of a grid that starts past
-$r = 0$ it fits a polynomial in $r$ on the nodes up to about $9 r_1$, at most 64 of them.
-On such a grid the fit with the families holds up to `order + 4` steps from
+$r = 0$ it fits a polynomial in $r$. There each column takes, of fits on 16 or more nodes from the first ones to those
+up to about $9 r_1$, the one whose error estimate from the fits two and four degrees lower is least, and it warns where
+that estimate passes `eps` times the column's largest sample. On such a grid the fit with the families holds up to
+`order + 4` steps from
 $r = 0$. Past the last node it gives 0 where the last 16 samples lie below `eps` times the
 largest, and raises `ValueError` elsewhere.
 

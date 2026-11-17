@@ -103,7 +103,25 @@ def test_interpolate_fills_the_gap_below_a_log_grid():
 def test_interpolate_below_the_first_node_holds_as_the_step_shrinks(h):
     grid = oc.grids.Uniform(h=h, n=round(6 / h), start=0.3)
     x = np.linspace(0.01, 0.29, 15)
-    assert np.abs(oc.interpolate(np.exp(-grid.r), grid, x) - np.exp(-x)).max() < 1e-6
+    with pytest.warns(UserWarning, match="below the first node"):
+        got = oc.interpolate(np.exp(-grid.r), grid, x)
+    assert np.abs(got - np.exp(-x)).max() < 1e-6
+
+
+@pytest.mark.parametrize("h", [1 / 128, 1 / 512])
+def test_interpolate_below_the_first_node_keeps_a_bump_past_it_out_of_the_fit(h):
+    grid = oc.grids.Uniform(h=h, n=round(12 / h), start=0.3)
+    x = np.linspace(0.005, 0.295, 30)
+    columns = np.stack([np.exp(-((grid.r - 1) ** 2) / 0.01), np.exp(-grid.r)], axis=1)
+    got = oc.interpolate(columns, grid, x, eps=1e-5)
+    assert np.abs(got[:, 0] - np.exp(-((x - 1) ** 2) / 0.01)).max() < 1e-12
+    assert np.abs(got[:, 1] - np.exp(-x)).max() < 1e-6
+
+
+def test_interpolate_warns_where_no_fit_holds_the_samples_below_the_first_node():
+    grid = oc.grids.Uniform(h=1 / 128, n=12 * 128, start=0.3)
+    with pytest.warns(UserWarning, match="below the first node"):
+        oc.interpolate(np.cos(20 * grid.r), grid, np.array([0.1]))
 
 
 def test_interpolate_past_the_end_is_zero_where_the_samples_decayed():

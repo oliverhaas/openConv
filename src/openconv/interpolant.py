@@ -2,6 +2,7 @@
 oc.interpolate (spec 2026-11-15, Section 6.2)."""
 
 import math
+import warnings
 from typing import NamedTuple
 
 import numpy as np
@@ -21,10 +22,13 @@ TAIL = 16  # samples at an end that show whether the samples have decayed there
 GROWTH = (
     1e3  # the Chebyshev growth that a fit below the first node may reach where it extrapolates: 1000 times the rounding
 )
+LOWER = 2  # a fit below the first node shows its error by the fit on its nodes LOWER degrees lower
 RHO = 2.0  # the fit below the first node takes the nodes up to where the Chebyshev ratio of its reach to r = 0 is this
 FAMILY_DEGREE = 3  # of the polynomial that multiplies each family in a fit
 ZONE = 1  # steps past the degree p within which a point near r = 0 takes the fit of the families
 CHUNK = 2**16  # points per batch of rows, which bounds the memory of the stencils
+GAP_POINTS = 32  # the check of a fit below the first node r0 takes r = r0 (k + 1/2) / GAP_POINTS
+MACHINE = float(np.finfo(float).eps)
 
 
 class Interpolant:
@@ -52,22 +56,47 @@ class Interpolant:
         self._tz = self._zero()
         self._zone = self._zone_fit(1) if self.families and math.isfinite(self._tz) else None
         self._left = self._zone_fit(-1) if self.families and r[0] < 0 < r[-1] else None
-        self._gap = self._gap_fit() if r[0] > 0 else None
+        self.fits = self._gap_fits() if r[0] > 0 else ()
+        self._gap = self.fits[-1] if self.fits else None
 
     @property
     def below(self) -> Fit | None:
-        """The fit below the first node, or None on a grid that starts at r <= 0."""
+        """The fit below the first node in use, at first the widest, or None on a grid that starts at r <= 0."""
         return self._gap
 
-    def extrapolation(self, r: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-        """The rows at points r below the first node over the nodes of its fit: of that fit, and of the fits on its nodes
-        two and four degrees lower, one and two lower in each family's polynomial, whose differences show its error."""
-        fit = self._gap
+    def use(self, k: int) -> None:
+        """Take fit k of the fits below the first node, local first, for the rows there."""
+        self._gap = self.fits[k]
+
+    def choose(self, samples: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """Per column of the samples, (n,) or (n, m): the index of the fit below the first node whose tail estimate plus
+        its rounding is smallest at GAP_POINTS points there, that estimate and that rounding."""
+        x = float(self.grid.r[0]) * (np.arange(GAP_POINTS) + 0.5) / GAP_POINTS
+        v = np.asarray(samples).reshape(self.grid.n, -1)
+        estimates, floors = [], []
+        for fit in self.fits:
+            rows, lower, lowest = self.extrapolation(x, fit)
+            local = v[fit.nodes]
+            sums = float(np.abs(rows).sum(axis=1).max() + np.abs(lower).sum(axis=1).max())
+            d = np.abs((rows - lower) @ local).max(axis=0)
+            estimates.append(d * geometric_tail(d, np.abs((lower - lowest) @ local).max(axis=0)))
+            floors.append(16 * MACHINE * sums * np.abs(local).max(axis=0))
+        if not estimates:
+            raise ValueError("the grid starts at r <= 0, so it has no fit below its first node")
+        error, floor = np.array(estimates), np.array(floors)
+        k, columns = np.argmin(error + floor, axis=0), np.arange(v.shape[1])
+        return k, error[k, columns], floor[k, columns]
+
+    def extrapolation(self, r: np.ndarray, fit: Fit | None = None) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """The rows at points r below the first node over the nodes of a fit there, by default the one in use: of that
+        fit, and of the fits on its nodes two and four degrees lower, one and two lower in each family's polynomial,
+        whose differences show its error."""
+        fit = self._gap if fit is None else fit
         if fit is None:
             raise ValueError("the grid starts at r <= 0, so it has no fit below its first node")
         r = np.asarray(r, float)
         nodes = self.grid.r[fit.nodes]
-        lower = (
+        low, lowest = (
             self._fit(
                 fit.nodes,
                 nodes,
@@ -78,7 +107,7 @@ class Interpolant:
             ).at(self, r, r)
             for k in (1, 2)
         )
-        return fit.at(self, r, r), *lower
+        return fit.at(self, r, r), low, lowest
 
     def rows(self, r: np.ndarray, t: np.ndarray | None = None) -> sparse.csr_array:
         """The weights of the interpolant at the points r, as rows over the nodes; t of the grid's map where given.
@@ -231,26 +260,31 @@ class Interpolant:
         scale = (float(grid.t[nodes[0]]), float(grid.t[nodes[-1]]))
         return self._fit(nodes, grid.t[nodes], scale, p, FAMILY_DEGREE)
 
-    def _gap_fit(self) -> Fit:
-        """The least-squares fit in r below the first node on the nodes up to the first with ratio RHO, by a stride at
-        most MAX_FIT: q + 1 polynomial terms, q <= p the largest whose growth at r = 0 stays within GROWTH, in r or
-        under parity in r^2, plus each family times a polynomial of degree min(3, q)."""
+    def _gap_fits(self) -> tuple[Fit, ...]:
+        """Least-squares fits in r below the first node on m nodes by strides 1, 2, 4 .. up to the widest (ratio RHO):
+        q + 1 terms in r or r^2, q <= p the largest within GROWTH at r = 0, plus each family times degree min(3, q).
+        Fits other than the widest need q >= LOWER, for the fit LOWER degrees lower that shows their error."""
         grid, p = self.grid, self.degree
         m = self._size(self._unknowns(p, FAMILY_DEGREE), "below the first node")
         r = grid.r
         with np.errstate(divide="ignore"):
             x = 1 + 2 * r[0] / (r - r[0]) if self.parity is None else 1 + 2 * r[0] ** 2 / (r**2 - r[0] ** 2)
         rho = x + np.sqrt(x * x - 1)
-        end = m - 1 + int(np.argmax(rho[m - 1 :] <= RHO)) if (rho[m - 1 :] <= RHO).any() else grid.n - 1
-        stride = -(-end // (MAX_FIT - 1))
-        if end // stride + 1 < m:
-            stride = max(1, end // (m - 1))
-        nodes = np.arange(0, end + 1, stride)[:MAX_FIT]
-        r = r[nodes]
-        scale = (float(r[0]), float(r[-1])) if self.parity is None else (-float(r[-1]), float(r[-1]))
-        last = float(rho[nodes[-1]])
-        q = min(p, int(math.log(GROWTH) / math.log(last))) if last > 1 else p
-        return self._fit(nodes, r, scale, q, min(FAMILY_DEGREE, q), parity=self.parity)
+        reach = rho[m - 1 :] <= RHO
+        end = m - 1 + int(np.argmax(reach)) if reach.any() else grid.n - 1
+        widest = max(1, end // (m - 1))
+        strides = [2**k for k in range(widest.bit_length()) if 2 ** (k + 1) <= widest]
+        fits = []
+        for stride in (*strides, widest):
+            nodes = np.arange(m) * stride
+            last = float(rho[nodes[-1]])
+            q = min(p, int(math.log(GROWTH) / math.log(last))) if last > 1 else p
+            if q < LOWER and stride != widest:
+                continue
+            nr = r[nodes]
+            scale = (float(nr[0]), float(nr[-1])) if self.parity is None else (-float(nr[-1]), float(nr[-1]))
+            fits.append(self._fit(nodes, nr, scale, q, min(FAMILY_DEGREE, q), parity=self.parity))
+        return tuple(fits)
 
     def _fit(  # noqa: PLR0913
         self,
@@ -287,14 +321,27 @@ class Interpolant:
         parity: int | None = None,
     ) -> np.ndarray:
         """Chebyshev polynomials in x mapped from scale onto [-1, 1], the even or odd ones under parity, and each family
-        at r times the first family_degree + 1 of them: under parity a family's smooth part takes the parity too."""
+        at r times the first family_degree + 1 of them: under parity those whose product with the family has it."""
         z = (2 * np.asarray(x, float) - scale[0] - scale[1]) / (scale[1] - scale[0])
+        r = np.asarray(r, float)
         if parity is None:
             poly = chebyshev.chebvander(z, degree)
-        else:
-            poly = chebyshev.chebvander(z, 2 * degree + 1)[:, (0 if parity > 0 else 1) :: 2]
-        r = np.asarray(r, float)
-        return np.hstack([poly, *(f.of(r)[:, None] * poly[:, : family_degree + 1] for f in self.families)])
+            return np.hstack([poly, *(f.of(r)[:, None] * poly[:, : family_degree + 1] for f in self.families)])
+        full = chebyshev.chebvander(z, 2 * degree + 1)
+        even, odd = full[:, 0::2], full[:, 1::2]
+        families = (
+            f.of(r)[:, None] * ((even if parity * (-1 if f.odd else 1) > 0 else odd)[:, : family_degree + 1])
+            for f in self.families
+        )
+        return np.hstack([even if parity > 0 else odd, *families])
+
+
+def geometric_tail(d1: float | np.ndarray, d2: float | np.ndarray) -> float | np.ndarray:
+    """r / (1 - r) at r = d1 / d2, r at most 1/2: times d1, the difference of a fit to the one two degrees lower, the
+    error of the fit, with d2 the difference of that one to the one two lower still, as a geometric tail (spec 6.7)."""
+    with np.errstate(divide="ignore", invalid="ignore"):
+        r = np.minimum(np.where(np.asarray(d2) > 0, np.divide(d1, d2), 0.5), 0.5)
+    return r / (1 - r)
 
 
 STENCIL, ZONE_FIT, GAP_FIT, PAST, ZONE_LEFT = 0, 1, 2, 3, 4
@@ -334,7 +381,8 @@ def interpolate(  # noqa: PLR0913
 ) -> np.ndarray:
     """The samples on grid, (n,) or (n, m) as execute takes them under data=form, at r: the interpolant of spec 6.2.
 
-    Its degree is order + 3. Past the last node it is 0 where the last 16 samples lie below eps times the largest."""
+    Its degree is order + 3. Past the last node it is 0 where the last 16 samples lie below eps times the largest.
+    Below a first node past r = 0 each column takes the fit whose error estimate is least, and warns past eps."""
     if not isinstance(grid, Grid):
         raise TypeError(f"grid must be a grid from openconv.grids, got {grid!r}")
     if form is not None and not isinstance(form, Form):
@@ -362,5 +410,39 @@ def interpolate(  # noqa: PLR0913
                 f"interpolate needs the samples at r = {points[past].max():.6g}, past the last node at"
                 f" r = {grid.r[-1]:.6g}, where the last {TAIL} samples are not below eps times the largest",
             )
-    out = interpolant.rows(points) @ v.reshape(grid.n, -1)
+    columns = v.reshape(grid.n, -1)
+    out = interpolant.rows(points) @ columns
+    _below_first(interpolant, columns, points.ravel(), out, eps)
     return out.reshape(points.shape + v.shape[1:])
+
+
+def _below_first(
+    interpolant: Interpolant,
+    columns: np.ndarray,
+    points: np.ndarray,
+    out: np.ndarray,
+    eps: float,
+) -> None:
+    """oc.interpolate into out at the points below the first node: per column the fit whose error estimate is least,
+    with a warning where that estimate passes eps times the column's largest sample."""
+    gap = np.flatnonzero(points < interpolant.grid.r[0])
+    if not gap.size or not interpolant.fits:
+        return
+    x = points[gap]
+    chosen, error, floor = interpolant.choose(columns)
+    for k in np.unique(chosen):
+        fit, which = interpolant.fits[k], np.flatnonzero(chosen == k)
+        out[np.ix_(gap, which)] = fit.at(interpolant, x, x) @ columns[np.ix_(fit.nodes, which)]
+    largest = np.abs(columns).max(axis=0)
+    bad = np.flatnonzero(error > eps * largest + floor)
+    if bad.size:
+        k = int(bad[np.argmax(error[bad] / np.maximum(largest[bad], np.finfo(float).tiny))])
+        warnings.warn(
+            f"interpolate does not fix the samples below the first node of the grid, at r < {interpolant.grid.r[0]:.6g},"
+            f" in {bad.size} of {columns.shape[1]} columns: the fits two and four degrees lower put the error at"
+            f" {error[k] / largest[k]:.2g} times the largest sample of column {k}, more than eps. Causes: samples that"
+            " vary too much near r = 0 or near the first nodes for the grid's start, or a family at r = 0 that the form"
+            " does not declare",
+            UserWarning,
+            stacklevel=3,
+        )

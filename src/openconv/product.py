@@ -14,7 +14,7 @@ from openconv import parity as mirrors
 from openconv._core import Fallback
 from openconv._core import product as compiled
 from openconv.backends import Layout, Points
-from openconv.interpolant import MAX_DEGREE, TAIL, Interpolant
+from openconv.interpolant import GAP_POINTS, MACHINE, MAX_DEGREE, TAIL, Interpolant, geometric_tail
 from openconv.trapezoid import diagonal
 from openconv.weights.problem import tied
 
@@ -27,8 +27,6 @@ if TYPE_CHECKING:
 MAX_HALF_WIDTH = 16  # nodes on each side of a window's point
 MAX_PIECE_NODES = 129  # tanh-sinh nodes on one piece of a window
 MAX_WINDOWS = 4  # windows of one output: at r = y, at r = 0 and at the two ends of the data grid
-MACHINE = float(np.finfo(float).eps)
-GAP_POINTS = 32  # the kernel's check below the first node w0 of W takes x = w0 (k + 1/2) / GAP_POINTS
 SPAN = 4.0  # the tanh-sinh nodes lie at u in [-SPAN, SPAN]
 FINE = 1e-10  # eps below which the tanh-sinh step is 1/16, else 1/8
 CHUNK = 256  # outputs per batch of window points
@@ -74,18 +72,10 @@ def degree(order: int) -> int:
     return p
 
 
-def _tail(d1: float | np.ndarray, d2: float | np.ndarray) -> float | np.ndarray:
-    """r / (1 - r) at r = d1 / d2, r at most 1/2: times d1, the difference of a fit to the one two degrees lower, the
-    error of the fit, with d2 the difference of that one to the one two lower still, as a geometric tail (spec 6.7)."""
-    with np.errstate(divide="ignore", invalid="ignore"):
-        r = np.minimum(np.where(np.asarray(d2) > 0, np.divide(d1, d2), 0.5), 0.5)
-    return r / (1 - r)
-
-
 class Kappa:
-    """kappa(x) of a Sampled kernel on its grid W: its form's factors times the interpolant of its samples, by parity at
-    x < 0, and past W's ends 0 where the samples decayed below eps times the largest, else NaN. Between two nodes it
-    takes log |v| or v, whichever meets degree p + 2 better at the midpoint: logs keep a tail's digits, v a zero's."""
+    """kappa(x) of a Sampled kernel on W: form factors times the samples' interpolant, by parity at x < 0; past W's ends
+    0 where the samples decayed below eps times the largest, else NaN, and below a first node past 0 the fit with the
+    least estimate. Between nodes it takes log |v| or v, whichever meets degree p + 2 better at the midpoint."""
 
     def __init__(self, kernel: Sampled, degree: int, eps: float) -> None:
         if kernel.grid is None:
@@ -101,6 +91,11 @@ class Kappa:
             float(np.abs(v[:TAIL]).max()) < eps * largest,
             float(np.abs(v[-TAIL:]).max()) < eps * largest,
         )
+        self._gap = None  # the error estimate of the fit below W's first node and its rounding
+        if self.interpolant.fits and not self.decayed[0]:
+            k, error, floor = self.interpolant.choose(v)
+            self.interpolant.use(int(k[0]))
+            self._gap = (float(error[0]), float(floor[0]))
         # the error of degree p from degree p + 2, which degree p - 2 overstates next to a family; p - 2 past MAX_DEGREE
         other = Interpolant(grid, degree + 2 if degree + 2 <= MAX_DEGREE else degree - 2, kernel.form, parity=parity)
         self._mid = grid.shifted(0.5).r[:-1]
@@ -125,6 +120,8 @@ class Kappa:
             out[inside] = v
         out[a > high] = 0.0 if self.decayed[1] else math.nan
         out[a < low] = 0.0 if self.decayed[0] else math.nan
+        if self.decayed[0]:
+            out[a < float(self.grid.r[0])] = 0.0
         if self.kernel.parity:
             out[x < 0] *= self._sign
         return out.reshape(shape)
@@ -162,23 +159,16 @@ class Kappa:
         return (
             "the samples of the Sampled kernel do not fix it below the first node of its grid W, at x <"
             f" {float(self.grid.r[0]):.6g}: there the fits two and four degrees lower put its error at {d:.2g} times the"
-            " largest sample, more than eps. Causes: W starts too far from x = 0 for the kernel's variation there, or a family at x = 0"
-            " that the form does not declare"
+            " largest sample, more than eps. Causes: a kernel that varies too much near x = 0 or near W's first nodes"
+            " for W's start, or a family at x = 0 that the form does not declare"
         )
 
-    @cached_property
+    @property
     def _below(self) -> float | None:
-        fit = self.interpolant.below
-        if fit is None:
+        if self._gap is None:
             return None
-        v = self.kernel.values
-        x = float(self.grid.r[0]) * (np.arange(GAP_POINTS) + 0.5) / GAP_POINTS
-        rows, lower, lowest = self.interpolant.extrapolation(x)
-        local, largest = v[fit.nodes], float(np.abs(v).max())
-        sums = float(np.abs(rows).sum(axis=1).max() + np.abs(lower).sum(axis=1).max())
-        d = float(np.abs((rows - lower) @ local).max())
-        d *= _tail(d, float(np.abs((lower - lowest) @ local).max()))
-        return d / largest if d > self.eps * largest + 16 * MACHINE * sums * float(np.abs(local).max()) else None
+        (d, floor), largest = self._gap, float(np.abs(self.kernel.values).max())
+        return d / largest if d > self.eps * largest + floor else None
 
     def check(self) -> str | None:
         """The warning of spec 6.2 where the interpolant misses eps times the largest sample at W's midpoints."""
@@ -237,17 +227,29 @@ class Gap:
         self.fit, self.families, self.nodes = below, bool(data.families), below.nodes
         factor = _factor(form, self.radii)[:, None]  # the differences over the nodes, times the data factors
         self.difference, self.second = (fit - low) * factor, (low - lowest) * factor
+        self._cache: tuple[bytes, np.ndarray] | None = None
 
     def line(self) -> str:
         """The line of summary on the fit below the first node."""
         fit, r = self.fit, self.grid.r
         kind, power = ("even", 2 * fit.degree) if fit.parity == 1 else ("odd", 2 * fit.degree + 1)
-        extra = 2 * fit.family_degree + (fit.parity != 1)
-        families = f" plus each family times an {kind} polynomial of degree {extra}" if self.families else ""
+        extra = 2 * fit.family_degree + 1
+        families = f" plus each family times a polynomial of degree up to {extra} whose product with it is {kind}"
+        families = families if self.families else ""
         return (
             f"data below the first node, r < {r[0]:.6g}: a fit on {fit.nodes.size} nodes up to r ="
             f" {r[fit.nodes[-1]]:.6g}, an {kind} polynomial of degree {power}{families}; estimate_error adds its error"
         )
+
+    def _rows(self, outputs: np.ndarray) -> np.ndarray:
+        """The weights at the radii times the difference of the fits, one row per output over the fit's nodes, kept
+        for the outputs of the last call; the weights by CHUNK outputs, which bounds their memory."""
+        key = outputs.tobytes()
+        cached = self._cache
+        if cached is None or cached[0] != key:
+            rows = [self.weights(outputs[k : k + CHUNK]) @ self.difference for k in range(0, outputs.size, CHUNK)]
+            cached = self._cache = (key, np.vstack(rows) if rows else np.zeros((0, self.nodes.size)))
+        return cached[1]
 
     def weights(self, outputs: np.ndarray) -> np.ndarray:
         """The weights at the radii, one row per output."""
@@ -262,10 +264,10 @@ class Gap:
         differences at the radii, per column of f."""
         local = f[self.nodes]
         first, second = self.difference @ local, self.second @ local
-        out = self.weights(outputs) @ first
+        out = self._rows(outputs) @ local
         if self.scale is not None:
             out = out * (self.scale[outputs] if out.ndim == 1 else self.scale[outputs, None])
-        return np.abs(out) * _tail(np.abs(first).max(axis=0), np.abs(second).max(axis=0))
+        return np.abs(out) * geometric_tail(np.abs(first).max(axis=0), np.abs(second).max(axis=0))
 
 
 @dataclass
@@ -469,9 +471,11 @@ def _report(
     )
     if gap is not None:
         lines += (gap.line(),)
-    fit, below = kappa.interpolant.below, kappa.below()
-    if fit is not None:
-        w, status = kappa.grid.r, "passed" if below is None else "warned"
+    fit, below, w = kappa.interpolant.below, kappa.below(), kappa.grid.r
+    if fit is not None and kappa.decayed[0]:
+        lines += (f"kernel below the first node of W, x < {w[0]:.6g}: 0, as its first {TAIL} samples decayed",)
+    elif fit is not None:
+        status = "passed" if below is None else "warned"
         line = f"kernel below the first node of W, x < {w[0]:.6g}: a fit on {fit.nodes.size} nodes up to x ="
         lines += (f"{line} {w[fit.nodes[-1]]:.6g}, check {status}",)
     return lines, [text for text in (kappa.check(), below) if text is not None]

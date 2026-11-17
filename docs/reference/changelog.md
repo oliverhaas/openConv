@@ -241,10 +241,16 @@
   example203's projections from half a step errs by 1.7e-13 on Sinh and Atomic grids with $h = 1/64$.
 - Data and kernels from samples on grids that start past $r = 0$ lost accuracy below the first node as the step fell,
   and nothing warned: under parity the convolution of a Gaussian with $e^{-r^2}$ from $r_1 = 0.3$ erred by 2.6e-6 at
-  $h = 1/128$, and `oc.interpolate` of $e^{-r}$ there by 5.3e-3. They now err by 1.4e-12 and 4.1e-7. No action is
-  needed. The fit below the first node takes the nodes up to about $3 r_1$ under parity and $9 r_1$ without, at most
-  64. `estimate_error` adds the error of that fit for the data, and the plan warns where it passes `eps` for a kernel
-  from samples on a `W` that starts past $x = 0$.
+  $h = 1/128$, and `oc.interpolate` of $e^{-r}$ there by 5.5e-3. They now err by 9.2e-13 and 4.1e-7.
+  `oc.interpolate` now warns where its error estimate below the first node passes `eps` times the largest sample, as
+  it does for $e^{-r}$ there: code that turns a `UserWarning` into an error needs a grid that starts nearer $r = 0$ or a
+  larger `eps` for such calls. Below the first node a kernel from samples, and each column of `oc.interpolate`, take,
+  of least-squares fits on 16 or more nodes from the first ones to those up to about $3 r_1$ under parity and $9 r_1$
+  without, the one with the least error estimate, so that a peak past the first nodes stays out of the fit. A kernel
+  whose first 16 samples lie below `eps` times the largest is 0 below its grid, as past its last node. The data take
+  the widest of these fits, since the plan is linear in them: data that vary within its nodes lose accuracy there, as
+  a narrow peak at $r = 1$ from $r_1 = 0.3$ with 5.7e-3 at $h = 1/128$, and `estimate_error` adds the error of that
+  fit. The plan warns where the error estimate of a kernel's fit passes `eps`.
 
 ### Examples and documentation
 

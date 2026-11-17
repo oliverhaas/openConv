@@ -89,7 +89,7 @@ cdef double kappa_at(const kappa_t *K, double x, double *scratch) noexcept nogil
         return x
     if a > K.high:
         out = 0.0 if K.past else NAN
-    elif a < K.low:
+    elif a < K.low or (K.below and a < I.r_first):  # Kappa.__call__: 0 below W where its first samples decayed
         out = 0.0 if K.below else NAN
     else:
         cls = classify(I, a, &t)

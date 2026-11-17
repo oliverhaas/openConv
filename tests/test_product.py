@@ -139,6 +139,19 @@ def test_plan_warns_where_the_samples_do_not_fix_the_kernel_below_its_first_node
     assert "kernel below the first node of W" in conv.summary()
 
 
+def test_kernel_is_zero_below_its_grid_where_its_first_samples_decayed():
+    own = oc.grids.Uniform(h=1 / 128, n=1025, start=0.3)
+    shell = Sampled(np.exp(-((own.r - 1) ** 2) / 0.01), grid=own, parity="even")
+    assert np.all(Kappa(shell, 9, 1e-10)(np.linspace(-0.29, 0.29, 59)) == 0)
+
+
+def test_kernel_below_its_grid_keeps_a_shell_past_it_out_of_the_fit():
+    own = oc.grids.Uniform(h=1 / 128, n=1025, start=0.3)
+    kernel = Sampled(np.exp(-(own.r**2)) + np.exp(-(((own.r - 1) / 0.1) ** 2)), grid=own, parity="even")
+    x = np.linspace(-0.29, 0.29, 59)
+    assert np.abs(Kappa(kernel, 9, 1e-6)(x) - np.exp(-(x**2))).max() < 1e-6
+
+
 @pytest.mark.filterwarnings("ignore:the accuracy tests of abel")
 def test_check_warns_on_noisy_samples_and_plans():
     """g_a from an Abel plan at the default eps holds noise: the plan warns once and still plans."""
@@ -293,6 +306,51 @@ def test_estimate_error_tracks_the_fit_below_the_first_node_of_smooth_data(start
     estimate = conv.estimate_error(f).error[:3]
     assert np.all(estimate >= err)
     assert np.all(estimate <= 30 * err)
+
+
+@pytest.mark.parametrize("parity", ["odd", "even"])
+def test_product_route_fits_an_odd_family_below_the_first_node(monkeypatch, parity):
+    data = oc.grids.Uniform(h=1 / 32, n=201, start=0.3)
+    kernel = Sampled(np.exp(-(GAP_W.r**2)), grid=GAP_W, parity="even")
+
+    def f(r):
+        return np.sign(r) * np.sqrt(np.abs(r)) * (1 if parity == "odd" else r) * np.exp(-(r**2))
+
+    for conv in plans(monkeypatch, kernel, data, parity=parity, data=oc.Form(extra=[oc.power(0.5, at=0, odd=True)])):
+        got = conv.execute(f(data.r))
+        for k in (0, 4, 8):
+            y = data.r[k]
+            exact = sum(
+                integrate.quad(lambda r, y=y: np.exp(-((y - r) ** 2)) * f(r), a, b, epsabs=0, epsrel=1e-13)[0]
+                for a, b in ((-np.inf, 0.0), (0.0, y), (y, np.inf))
+            )
+            assert abs(got[k] - exact) < 1e-6
+
+
+def test_fit_below_the_first_node_takes_the_nodes_its_unknowns_need():
+    from openconv.interpolant import Interpolant  # noqa: PLC0415
+
+    fit = Interpolant(oc.grids.Uniform(h=1 / 512, n=4096, start=0.3), 9, parity=1).below
+    assert fit is not None
+    assert fit.nodes.size == 16
+
+
+def test_estimate_error_computes_the_weights_below_the_first_node_once(monkeypatch):
+    data = oc.grids.Uniform(h=1 / 32, n=201, start=0.3)
+    conv = oc.Conv(Sampled(np.exp(-(GAP_W.r**2)), grid=GAP_W, parity="even"), data, parity="even")
+    f = np.exp(-(data.r**2))
+    first = conv.estimate_error(f).error
+    calls = []
+    weights = product.Gap.weights
+
+    def counted(self, outputs):
+        calls.append(outputs.size)
+        return weights(self, outputs)
+
+    monkeypatch.setattr(product.Gap, "weights", counted)
+    second = conv.estimate_error(2 * f).error
+    assert calls == []
+    np.testing.assert_allclose(second, 2 * first, rtol=1e-3)
 
 
 def half_power(y: float, a, b) -> float:

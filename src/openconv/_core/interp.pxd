@@ -280,7 +280,7 @@ cdef inline int fit_solve(const interp_t *I, const fit_t *F, double x, double r,
     cdef double *full = scratch + CHEB
     cdef double *y = scratch + CHEB + MAX_FIT
     cdef double z = (2 * x - F.lo - F.hi) / (F.hi - F.lo), z2 = 2 * z, v, acc
-    cdef int top = 2 * F.degree + 1 if F.parity else F.degree, c = 0, j, f, i
+    cdef int top = 2 * F.degree + 1 if F.parity else F.degree, c = 0, j, f, i, parity
     cheb[0] = 1.0
     if top >= 1:
         cheb[1] = z
@@ -289,10 +289,11 @@ cdef inline int fit_solve(const interp_t *I, const fit_t *F, double x, double r,
     for j in range(F.degree + 1):
         full[c] = cheb[j] if F.parity == 0 else (cheb[2 * j] if F.parity > 0 else cheb[2 * j + 1])
         c += 1
-    for f in range(I.nfamilies):  # under parity a family's smooth part takes the parity too
+    for f in range(I.nfamilies):  # under parity the smooth part whose product with the family has it
         v = power_of(&I.families[f], r)
+        parity = -F.parity if I.families[f].odd else F.parity
         for j in range(F.family_degree + 1):
-            full[c] = v * (cheb[j] if F.parity == 0 else (cheb[2 * j] if F.parity > 0 else cheb[2 * j + 1]))
+            full[c] = v * (cheb[j] if parity == 0 else (cheb[2 * j] if parity > 0 else cheb[2 * j + 1]))
             c += 1
     for i in range(F.k):
         acc = full[F.cols[i]]
