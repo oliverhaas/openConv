@@ -11,6 +11,7 @@ MAX_NODE_SETS: int
 MAX_NODES: int
 MAX_POINTS: int
 MAX_HEAD_TERMS: int
+MAX_EM_TERMS: int
 MAX_ZETA_SETS: int
 MAX_SYSTEM: int
 ZETAS: int
@@ -59,13 +60,19 @@ def beta(a0: Fraction | int, a1: Fraction | int, length: Fraction | int, prec: i
 def shifted(values: Sequence[tuple[int, int]], origin: Fraction | int, prec: int) -> list[tuple[int, int]]: ...
 def hurwitz(alpha: Fraction | int, a: Fraction | int, logs: int, prec: int) -> list[tuple[int, int]]: ...
 def series(
-    parts: Sequence[tuple[Fraction | int, Fraction | int, int, Fraction | int]],
+    parts: Sequence[tuple[Fraction | int, Fraction | int, int, Fraction | int, Fraction | int]],
     a: Fraction | int,
     alpha: Fraction | int,
     logs: int,
     sgn: int,
     prec: int,
 ) -> list[tuple[int, int] | None]: ...
+def em_tail(
+    parts: Sequence[tuple[Fraction | int, Fraction | int, int, Fraction | int, Fraction | int]],
+    terms: int,
+    sgn: int,
+    prec: int,
+) -> list[tuple[int, int]]: ...
 
 class System:
     @property
