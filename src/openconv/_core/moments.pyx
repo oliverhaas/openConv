@@ -152,6 +152,7 @@ cdef extern from "flint/arb.h" nogil:
     void arb_hypot(arb_t, const arb_t, const arb_t, slong)
     void arb_atan2(arb_t, const arb_t, const arb_t, slong)
     void arb_hurwitz_zeta(arb_t, const arb_t, const arb_t, slong)
+    void arb_bernoulli_ui(arb_t, ulong, slong)
     void arb_dot(arb_t, arb_ptr, int, arb_ptr, slong, arb_ptr, slong, slong, slong)
     void _arb_vec_set(arb_ptr, arb_ptr, slong)
 
@@ -235,6 +236,7 @@ MAX_ZETA_SETS = 64  # zeta sets kept, one per exponent, first node, logs and pre
 MAX_SYSTEM = 2048  # rows or nodes of one linear system of weights
 MAX_HEAD_TERMS = 1024  # terms of the Taylor series of one head integral, past which tanh-sinh takes it
 MAX_HEAD_WORK = 4  # products of full-length series times (terms / (prec + 32))^2 in one head; tanh-sinh is faster past it
+MAX_EM_TERMS = 4096  # Bernoulli terms of one Euler-Maclaurin tail; 616 digits take about 720
 ZETAS = VALUES
 
 _LOCK = threading.Lock()
@@ -2341,6 +2343,106 @@ def series(parts, a, alpha, logs, sgn, prec):
         _arb_vec_clear(c, TERMS); _arb_vec_clear(b, TERMS); _arb_vec_clear(L, TERMS); _arb_vec_clear(rev, TERMS)
         _arb_vec_clear(out, TERMS); _arb_vec_clear(sums, COUNT)
         arb_clear(scale); arb_clear(t)
+
+
+cdef tuple checked_em(parts, terms, sgn, prec):
+    """The inputs as Fractions and ints, or ValueError where they leave the rule."""
+    parts = [(Fraction(d), Fraction(e), int(lg), Fraction(unit), Fraction(lift)) for d, e, lg, unit, lift in parts]
+    if not 2 <= prec <= MAX_PREC:
+        raise ValueError(f"precision {prec} bits outside 2 to {MAX_PREC}")
+    if not 1 <= terms <= MAX_EM_TERMS:
+        raise ValueError(f"{terms} terms outside 1 to MAX_EM_TERMS = {MAX_EM_TERMS}")
+    if sgn not in {1, -1}:
+        raise ValueError(f"sgn = {sgn} must be 1 or -1")
+    if len(parts) > MAX_PARTS:
+        raise ValueError(f"{len(parts)} factors, past MAX_PARTS = {MAX_PARTS}")
+    if not all(0 <= part[2] <= MAX_LOGS for part in parts):
+        raise ValueError(f"a power of a log outside 0 to {MAX_LOGS}")
+    if any(lift < 0 for *_, lift in parts):
+        raise ValueError("a factor needs lift >= 0")
+    if any((d <= 0 and not lift) or unit <= 0 for d, _, _, unit, lift in parts):
+        raise ValueError("a factor needs unit > 0, and dist > 0 on the axis")
+    return parts, int(terms), int(sgn), int(prec)
+
+
+def em_tail(parts, terms, sgn, prec):
+    """Tail_i, i < COUNT, of routes.euler_maclaurin: sgn S ((c_0 / 2 if i = 0) - sum_k B_2k / (2 k) c_(2k-1-i)), c the
+    Taylor series at x0 of the factors (dist, e, logs, unit, lift), dist = x0 - at, over S = prod |dist + i lift|^e."""
+    parts, terms, sgn, prec = checked_em(parts, terms, sgn, prec)
+    cdef slong p = prec + GUARD, bits = prec, sg = sgn, K = terms, n = 2 * terms, k
+    cdef int j, i, m = len(parts)
+    cdef int *lg = <int *> flint_malloc((m + 1) * sizeof(int))
+    cdef arb_ptr d = _arb_vec_init(m + 1)
+    cdef arb_ptr e = _arb_vec_init(m + 1)
+    cdef arb_ptr logdu = _arb_vec_init(m + 1)
+    cdef arb_ptr lift = _arb_vec_init(m + 1)
+    cdef arb_ptr units = _arb_vec_init(m + 1)
+    cdef arb_ptr c = _arb_vec_init(n)
+    cdef arb_ptr b = _arb_vec_init(n)
+    cdef arb_ptr L = _arb_vec_init(n)
+    cdef arb_ptr rev = _arb_vec_init(n)
+    cdef arb_ptr out = _arb_vec_init(n)
+    cdef arb_ptr bern = _arb_vec_init(K)
+    cdef arb_ptr sums = _arb_vec_init(COUNT)
+    cdef arb_t scale, t
+    cdef arf_t tol, size, last
+    arb_init(scale); arb_init(t); arf_init(tol); arf_init(size); arf_init(last)
+    try:
+        for j, (dd, ee, ll, unit, lf) in enumerate(parts):
+            exact(d + j, dd, p)
+            exact(e + j, ee, p)
+            exact(lift + j, lf, p)
+            exact(units + j, unit, p)
+            if not lf:
+                exact(logdu + j, dd / unit, p)
+            lg[j] = ll
+        with nogil:
+            arb_one(c)
+            arb_one(scale)
+            for j in range(m):
+                if arb_is_zero(lift + j):
+                    arb_log(logdu + j, logdu + j, p)
+                    expansion(b, L, rev, out, n, d + j, e + j, logdu + j, lg[j], p)
+                    arb_log(t, d + j, p)
+                else:
+                    lifted_expansion(b, L, rev, out, n, d + j, lift + j, e + j, units + j, lg[j], p)
+                    arb_hypot(t, d + j, lift + j, p)
+                    arb_log(t, t, p)
+                if j:
+                    _arb_poly_mullow(out, c, n, b, n, n, p)
+                    _arb_vec_set(c, out, n)
+                else:
+                    _arb_vec_set(c, b, n)
+                arb_mul(t, t, e + j, p)
+                arb_exp(t, t, p)
+                arb_mul(scale, scale, t, p)
+            arb_mul_si(scale, scale, sg, p)
+            for k in range(1, K + 1):
+                arb_bernoulli_ui(bern + k - 1, 2 * k, p)
+                arb_div_ui(bern + k - 1, bern + k - 1, 2 * k, p)
+            arf_abs(tol, arb_midref(c))
+            arf_mul_2exp_si(tol, tol, 1 - bits)
+            for i in range(COUNT):  # stop after two terms below eps |w_0|, as routes.euler_maclaurin
+                if i == 0:
+                    arb_mul_2exp_si(sums, c, -1)
+                arf_pos_inf(last)
+                for k in range(max(1, (i + 2) // 2), K + 1):
+                    arb_mul(t, bern + k - 1, c + 2 * k - 1 - i, p)
+                    arb_sub(sums + i, sums + i, t, p)
+                    arf_abs(size, arb_midref(t))
+                    if arf_cmp(size, tol) < 0 and arf_cmp(last, tol) < 0:
+                        break
+                    arf_set(last, size)
+                arb_mul(sums + i, sums + i, scale, p)
+                nearest(sums + i, bits)
+        return [pair(sums + i) for i in range(COUNT)]
+    finally:
+        flint_free(lg)
+        _arb_vec_clear(d, m + 1); _arb_vec_clear(e, m + 1); _arb_vec_clear(logdu, m + 1)
+        _arb_vec_clear(lift, m + 1); _arb_vec_clear(units, m + 1)
+        _arb_vec_clear(c, n); _arb_vec_clear(b, n); _arb_vec_clear(L, n); _arb_vec_clear(rev, n); _arb_vec_clear(out, n)
+        _arb_vec_clear(bern, K); _arb_vec_clear(sums, COUNT)
+        arb_clear(scale); arb_clear(t); arf_clear(tol); arf_clear(size); arf_clear(last)
 
 
 cdef void set_pair(arf_t out, z) except *:

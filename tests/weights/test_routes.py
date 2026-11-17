@@ -970,6 +970,101 @@ def test_side_fills_a_series_of_lifted_factors_from_euler_maclaurin(monkeypatch)
     assert worst(got, want) < 1e-38
 
 
+EM = {
+    "lifted behind": (Factor(-HALF), [(F(3), Factor(-1, lift=F(5, 2)))], F(1), 1),
+    "lifted ahead, sums past it": (Factor(0), [(F(-23, 10), Factor(-2, lift=1))], HALF, 1),
+    "own logs, two lifted": (
+        Factor(-HALF, logs=1),
+        [(F(2), Factor(-HALF, lift=3)), (F(7), Factor(-1, lift=F(1, 10)))],
+        F(1),
+        -1,
+    ),
+    "lifted logs and on the axis": (
+        Factor(HALF),
+        [(F(4), Factor(-HALF, logs=1, lift=2)), (F(6), Factor(-HALF))],
+        F(3, 4),
+        1,
+    ),
+}
+
+
+def em(own, far, a, sgn):
+    with CTX.extradps(routes.extra_digits(routes.EM_GAP + 3)):
+        return [+x for x in routes.euler_maclaurin(own, far, a, sgn)]
+
+
+def em_bits():
+    with CTX.extradps(routes.extra_digits(routes.EM_GAP + 3)):
+        return CTX.prec
+
+
+@pytest.mark.parametrize(("own", "far", "a", "sgn"), both(*EM.values(), default=2), ids=list(EM))
+def test_the_compiled_euler_maclaurin_is_as_accurate_as_mpmath(own, far, a, sgn):
+    got = em(own, far, a, sgn)
+    with routes.reference():
+        want = em(own, far, a, sgn)
+        with CTX.workprec(CTX.prec + 64):
+            exact = em(own, far, a, sgn)
+    bound = max(4 * worst(want, exact), 2.0 ** (10 - em_bits()))
+    assert worst(got, exact) <= bound
+
+
+@pytest.mark.skipif(os.environ.get("OPENCONV_PURE") == "1", reason="the Python reference computes every moment")
+@pytest.mark.parametrize("change", ["none", "parts", "terms", "error"])
+def test_euler_maclaurin_takes_its_tail_from_c_within_the_limits(change, monkeypatch):
+    calls = []
+    compiled = moments.em_tail
+
+    def spy(*args):
+        calls.append(args)
+        if change == "error":
+            raise ArithmeticError("no digits")
+        return compiled(*args)
+
+    monkeypatch.setattr(moments, "em_tail", spy)
+    if change == "parts":
+        monkeypatch.setattr(moments, "MAX_PARTS", 0)
+    if change == "terms":
+        monkeypatch.setattr(moments, "MAX_EM_TERMS", 1)
+    got = em(*EM["lifted behind"])
+    with routes.reference():
+        want = em(*EM["lifted behind"])
+    assert len(calls) == (change in {"none", "error"})
+    assert worst(got, want) < 2.0 ** (10 - CTX.prec)
+
+
+def compiled_tail(prec):
+    return moments.em_tail([(F(41), -HALF, 1, F(1), F(3)), (F(38), -HALF, 0, F(1), F(0))], 120, 1, prec)
+
+
+def test_the_compiled_tail_gives_the_same_bits_from_threads():
+    precs = [236, 270, 303, 336] * 2
+    alone = {p: compiled_tail(p) for p in precs}
+    with ThreadPoolExecutor(4) as pool:
+        found = list(pool.map(compiled_tail, precs))
+    assert found == [alone[p] for p in precs]
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        pytest.param({"prec": moments.MAX_PREC + 1}, id="prec"),
+        pytest.param({"terms": 0}, id="terms 0"),
+        pytest.param({"terms": moments.MAX_EM_TERMS + 1}, id="terms"),
+        pytest.param({"sgn": 2}, id="sgn"),
+        pytest.param({"parts": [(F(40), -HALF, 0, F(1), F(0))] * (moments.MAX_PARTS + 1)}, id="parts"),
+        pytest.param({"parts": [(F(40), -HALF, moments.MAX_LOGS + 1, F(1), F(0))]}, id="logs"),
+        pytest.param({"parts": [(F(40), -HALF, 0, F(0), F(0))]}, id="unit"),
+        pytest.param({"parts": [(F(40), -HALF, 0, F(1), F(-1))]}, id="lift"),
+        pytest.param({"parts": [(F(0), -HALF, 0, F(1), F(0))]}, id="dist"),
+    ],
+)
+def test_the_compiled_tail_rejects_inputs_outside_its_rule(change):
+    args = {"parts": [(F(40), -HALF, 0, F(1), F(0))], "terms": 120, "sgn": 1, "prec": 236}
+    with pytest.raises(ValueError):
+        moments.em_tail(**(args | change))
+
+
 def test_fraction_keeps_the_sign():
     assert routes.fraction(CTX.mpf(-0.75)) == F(-3, 4)
 

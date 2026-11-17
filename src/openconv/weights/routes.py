@@ -490,7 +490,8 @@ def em_reach(growth: float) -> float:
 
 def euler_maclaurin(own: Factor, far: Sequence[tuple[Fraction, Factor]], a: Fraction, sgn: int) -> list[Mp]:
     """T_l, l < COUNT, of sgn x^alpha (log x)^logs prod F_d(x) x^l over the nodes x = a + i: the nodes up to X, the
-    Euler-Maclaurin series beyond, less the integral up to X. X lies far enough from every point for 10^-dps."""
+    Euler-Maclaurin series beyond, less the integral up to X. X lies far enough from every point for 10^-dps. Its tail
+    comes from moments.em_tail in C within the limits, where the values are finite."""
     own = replace(own, at=Fraction(0), odd=False)
     rest = [replace(f, at=-d, odd=False) for d, f in far if not f.trivial]
     local = rest if own.trivial else [own, *rest]
@@ -500,6 +501,12 @@ def euler_maclaurin(own: Factor, far: Sequence[tuple[Fraction, Factor]], a: Frac
     nodes = max(0, math.ceil(start - a))
     x0 = num(a + nodes)
     terms = int(math.pi * reach - growth / 2) + 1  # k of the smallest term at that distance: 2 k = 2 pi reach - growth
+    if COMPILED and CTX.prec <= moments.MAX_PREC and len(local) <= moments.MAX_PARTS and terms <= moments.MAX_EM_TERMS:
+        parts = [(a + nodes - f.at, f.alpha, f.logs, f.unit, f.lift) for f in local]
+        with contextlib.suppress(ArithmeticError):
+            tail = shifted([CTX.mpf(x) for x in moments.em_tail(parts, terms, sgn, CTX.prec)], a + nodes)
+            sums = node_sums(local, a, 0, nodes)
+            return [t + sgn * s - h for t, s, h in zip(tail, sums, head(own, rest, x0, sgn), strict=True)]
     w = [CTX.mpf(sgn)] + [CTX.zero] * (2 * terms + COUNT)
     for f in local:
         w = product(w, [size(f, x0 - num(f.at)) * x for x in expansion(f, x0 - num(f.at), len(w))], len(w))
