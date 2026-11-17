@@ -96,8 +96,9 @@ the observed order, which is NaN where the differences reach the rounding of the
 every fourth node are built at the first call and kept. Raises `ValueError` below $4k + 5$ nodes, and under parity on
 a grid that starts half a step from $r = 0$, whose every second node would start a quarter step from it. An error of
 the plans on fewer nodes comes as the same exception, with the message naming their nodes. Warns where $n - 1$ is not
-divisible by 4. [The error estimate](../backends-and-accuracy.md#the-error-estimate) gives the formulas and how far the
-estimate holds.
+divisible by 4. On the product route under parity, on a data grid that starts past $r = 0$, the estimate is the larger
+of the Richardson estimate and the error of the fit below the first node. [The error
+estimate](../backends-and-accuracy.md#the-error-estimate) gives the formulas and how far the estimate holds.
 
 ### `Conv.summary`
 
@@ -342,7 +343,8 @@ float(np.abs(moved - np.exp(-uniform.r)).max())  # 2.8e-14
 `oc.interpolate(values, grid, r, form=None, *, order=6, eps=...)` gives the samples on `grid`, of shape `(n,)` or `(n, m)`
 and real or complex, at the points `r`: local polynomials of degree `order + 3` in $t$ on the nearest nodes. Near
 $r = 0$ it fits the families that `form` declares at $r = 0$, and below the first node of a grid that starts past
-$r = 0$ it fits a polynomial in $r$. On such a grid the fit with the families holds up to `order + 4` steps from
+$r = 0$ it fits a polynomial in $r$ on the nodes up to about $9 r_1$, at most 64 of them.
+On such a grid the fit with the families holds up to `order + 4` steps from
 $r = 0$. Past the last node it gives 0 where the last 16 samples lie below `eps` times the
 largest, and raises `ValueError` elsewhere.
 

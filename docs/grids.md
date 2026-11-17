@@ -107,6 +107,14 @@ for data, samples in ((None, log_grid.r**-0.5 * np.exp(-(log_grid.r**2))), (root
 It prints a largest error of $1.5 \times 10^{-3}$ without the factor, near the $2 \sqrt{r_1} = 2 \times 10^{-3}$ that
 $r^{-1/2}$ holds below $r_1 = 10^{-6}$, and $7.5 \times 10^{-14}$ with it.
 
+Under parity the data on $[0, r_1]$ of a grid that starts at $r_1 > 0$ come from a least-squares fit on the nodes up
+to about $3 r_1$: an even or odd polynomial in $r$, plus each family of the data form times one. For $e^{-r^2}$ on a
+Uniform grid from $r_1 = 0.3$ the convolution with a Gaussian errs by $2 \times 10^{-12}$ at $h = 1/32$ and
+$1.4 \times 10^{-12}$ at $h = 1/128$. A family gives the fit less to go on, as it must tell the family from the
+polynomial on samples away from $r = 0$: $\sqrt r\, e^{-r^2}$ with $h = 1/32$ from $r_1 = 0.3$ errs by
+$7 \times 10^{-8}$. `estimate_error` adds the error of the fit, from the fits two and four degrees lower, and `summary`
+names the fit. A grid from 0 or from half a step has no such piece.
+
 ## Data that is even or odd
 
 `parity="even"` or `parity="odd"` declares the data even or odd about $r = 0$, $F(-r) = \pm F(r)$. The plan then

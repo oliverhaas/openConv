@@ -239,6 +239,12 @@
   1.5 s. `execute` takes 1.8 times as long as for a declared kernel at n = 2000 and 2.3 times at n = 10^4. On grids
   that start half a step past $r = 0$, the families of a form hold above the first node too: the convolution of
   example203's projections from half a step errs by 1.7e-13 on Sinh and Atomic grids with $h = 1/64$.
+- Data and kernels from samples on grids that start past $r = 0$ lost accuracy below the first node as the step fell,
+  and nothing warned: under parity the convolution of a Gaussian with $e^{-r^2}$ from $r_1 = 0.3$ erred by 2.6e-6 at
+  $h = 1/128$, and `oc.interpolate` of $e^{-r}$ there by 5.3e-3. They now err by 1.4e-12 and 4.1e-7. No action is
+  needed. The fit below the first node takes the nodes up to about $3 r_1$ under parity and $9 r_1$ without, at most
+  64. `estimate_error` adds the error of that fit for the data, and the plan warns where it passes `eps` for a kernel
+  from samples on a `W` that starts past $x = 0$.
 
 ### Examples and documentation
 
