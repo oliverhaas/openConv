@@ -259,6 +259,8 @@
 - The documentation: getting started, the kernel catalogue, grids and what each needs at its ends, declaring kernels,
   forms and chains, backends and accuracy, the math, the examples and the API reference. The tests run the code of each
   page.
+- A benchmarks page: the plan and execute times and the errors of the Abel transform on each built-in grid, by
+  number of nodes up to $10^4$ and by accuracy. `benchmarks/tables.py` measures them.
 
 ### Packaging and tooling
 

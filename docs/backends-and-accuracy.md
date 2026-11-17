@@ -62,7 +62,8 @@ It prints $6.4 \times 10^{-15}$ for the dense backend, $5.6 \times 10^{-15}$ for
 misses each output by up to $4.4 \times 10^{-16}$, about the rounding of the largest output, so the outputs near $y = 8$
 are off by up to 210 times their size. On the machine that built these pages the FMM planned in 0.6 s and executed in 3
 ms, and the dense backend took 1.2 s and 8 ms. [example105](examples/example105.md) plots the times to plan and to
-execute from 257 to 4097 nodes, and the error at every output.
+execute from 257 to 4097 nodes, and the error at every output. [Benchmarks](benchmarks.md) gives the times and errors on
+every grid up to $10^4$ nodes.
 
 ## Order and eps
 

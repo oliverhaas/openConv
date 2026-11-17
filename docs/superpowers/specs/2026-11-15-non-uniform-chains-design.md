@@ -201,11 +201,15 @@ New `MAX_` limits, each with a `ValueError` that names it: the interpolation deg
 
   With a family the remaining error, about $10^{-6}$ for $\sqrt r\, e^{-r^2}$ and $7 \times 10^{-6}$ for $r^{-1/3}$ pointwise below the first node, is the conditioning of telling $A(r) + r^a B(r)$ apart on samples away from $r = 0$; `estimate_error` reports it.
 
+- **M9b. Windows where a rule is spoiled** (not merged: the builder's ruling on the author's request of 2026-11-17 in Section 9; branch `m9b-windows`). The branch chose at `execute`, per output and column, between the moment rule and a window of degree 9 on the data. It gained 10 to 100 times at order 6 on mapped grids, but the choice made `execute` nonlinear in the data, no choice at plan time is right for all data, and plans took up to 160 times longer. On Log, Sinh and Atomic grids the errors it removed are the truncation of order 6, not a spoiled rule: holding the point $r = -y$ moved the error of the Abel transform of $e^{-r^2}$ on Log at $h = 1/16$ from 5.9e-8 to 5.7e-8, and order 10 gives 4.4e-10, 2.5e-9 and 7.2e-10 on Log, Atomic and Sinh. The one spoiled case is Stieltjes at the DoubleExp start (3.1e-6 at order 6, 4.9e-7 at order 10), where a second preimage of $-y$ stays in $u$. Its fix holds every preimage within end reach at every site, interior sites too, in a later milestone.
+- **M9c. Benchmarks.** `benchmarks/tables.py` and a docs page: plan and execute times and errors of the Abel transform of $e^{-r^2}$ on each built-in grid, by $n$ up to $10^4$ and by accuracy target.
+
 ## 9. Who decided what
 
 - 2026-11-14, the author: non-uniform chains "definitely matter"; double exponential grids, so that ends need no families or corrections.
 - 2026-11-15, the author: split the convolution at $r = 0$ for the kernel and the data, as openAbel does, with interpolation for kernels from samples. Section 2 tests that idea (route A), and route B keeps it inside windows.
 - 2026-11-15, the author: the details are left to the builder ("Not sure about the details though"), and the design must hold for every grid, not only DE grids.
+- 2026-11-17, the author: robust algorithms, not workarounds ("We don't want workarounds, we want actually robust algorithms"); and benchmark tables "to understand how fast everything is for differently sized problems", one by number of points up to about $10^4$ and one by accuracy.
 
 ## 10. Left to the builder
 

@@ -76,6 +76,7 @@ nav:
       - Declaring kernels: declaring-kernels.md
       - Forms and chains: forms-and-chains.md
       - Backends and accuracy: backends-and-accuracy.md
+      - Benchmarks: benchmarks.md
       - The math: math.md
   - Examples:
       - examples/index.md
