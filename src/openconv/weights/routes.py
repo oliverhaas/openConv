@@ -226,10 +226,9 @@ def expansion(f: Factor, d: Mp, count: int = SERIES_TERMS) -> list[Mp]:
 
 def series(own: Factor, far: Sequence[tuple[Fraction, Factor]], a: Fraction, sgn: int) -> list[Mp | None]:
     """T_l, l < COUNT, of sgn x^alpha (log x)^logs prod F_d(x) x^l from the Taylor series of the far factors at 0, None
-    where cut_sum finds no sum; from moments.series in C on the axis, within its limits, where it finds the digits."""
-    on_axis = not any(f.lift for _, f in far)
-    if COMPILED and on_axis and CTX.prec <= moments.MAX_PREC and len(far) <= moments.MAX_PARTS and 0 < a <= 1:
-        parts = [(d, f.alpha, f.logs, f.unit) for d, f in far]
+    where cut_sum finds no sum; from moments.series in C within its limits, where it finds the digits."""
+    if COMPILED and CTX.prec <= moments.MAX_PREC and len(far) <= moments.MAX_PARTS and 0 < a <= 1:
+        parts = [(d, f.alpha, f.logs, f.unit, f.lift) for d, f in far]
         with contextlib.suppress(ArithmeticError):
             found = moments.series(parts, a, own.alpha, own.logs, sgn, CTX.prec)
             return [None if x is None else CTX.mpf(x) for x in found]
@@ -526,6 +525,21 @@ def euler_maclaurin(own: Factor, far: Sequence[tuple[Fraction, Factor]], a: Frac
     return [p - q for p, q in zip(out, head(own, rest, x0, sgn), strict=True)]
 
 
+def serves(d: Fraction, f: Factor) -> bool:
+    """Whether the large-gap series serves a far factor d steps behind the site. From a point ahead of the site it
+    misses a term of about exp(-2 pi lift), so off the axis that point lies behind it or SERIES_GAP steps off."""
+    if not f.lift:
+        return d >= SERIES_GAP
+    return f.lift >= SERIES_GAP or (d > 0 and d * d + f.lift**2 >= SERIES_GAP**2)
+
+
+def lifted_sums(own: Factor, far: Sequence[tuple[Fraction, Factor]], a: Fraction, sgn: int) -> list[Mp]:
+    """T_l, l < COUNT, of euler_maclaurin with the guard digits of the points ahead of the site, past which it sums."""
+    ahead = max(0, *(-d for d, f in far if f.lift))
+    with CTX.extradps(extra_digits(math.ceil(ahead) + EM_GAP)):
+        return [+x for x in euler_maclaurin(own, far, a, sgn)]
+
+
 def side(origin: Fraction, s: int, a: Fraction, own: Factor, others: Sequence[Factor]) -> list[Mp]:
     """Z_m, m < COUNT, of one side: reg[sum - integral] of W(xi) xi^m over xi = origin + s x, x >= 0, nodes x = a + i.
 
@@ -538,15 +552,13 @@ def side(origin: Fraction, s: int, a: Fraction, own: Factor, others: Sequence[Fa
     if not far:
         t = [sgn * s**i * x for i, x in enumerate(zeta_values(own.alpha, a, own.logs))]
         return shifted(t, origin)
-    if min(d for d, _ in far) >= SERIES_GAP and not any(f.lift for _, f in far):
+    lifted = any(f.lift for _, f in far)
+    if all(serves(d, f) for d, f in far):
         t = series(own, far, a, sgn)
         if any(x is None for x in t):
-            sums = plana(far, sgn, a, own.alpha, own.logs)
+            sums = lifted_sums(own, far, a, sgn) if lifted else plana(far, sgn, a, own.alpha, own.logs)
             t = [p if x is None else x for x, p in zip(t, sums, strict=True)]
         return shifted([s**i * x for i, x in enumerate(t)], origin)
-    if any(f.lift for _, f in far):
-        ahead = max(0, *(-d for d, f in far if f.lift))  # the sums run past the points ahead
-        with CTX.extradps(extra_digits(math.ceil(ahead) + EM_GAP)):
-            t = euler_maclaurin(own, far, a, sgn)
-        return shifted([s**i * +x for i, x in enumerate(t)], origin)
+    if lifted:
+        return shifted([s**i * x for i, x in enumerate(lifted_sums(own, far, a, sgn))], origin)
     return plana(far, sgn, a, own.alpha, own.logs, origin, s)

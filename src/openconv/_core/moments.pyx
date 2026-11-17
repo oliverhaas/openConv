@@ -108,6 +108,7 @@ cdef extern from "flint/arb.h" nogil:
     void _arb_vec_clear(arb_ptr, slong)
     void arb_set(arb_t, const arb_t)
     void arb_set_si(arb_t, slong)
+    void arb_add_si(arb_t, const arb_t, slong, slong)
     void arb_zero(arb_t)
     void arb_one(arb_t)
     void arb_neg(arb_t, const arb_t)
@@ -147,6 +148,9 @@ cdef extern from "flint/arb.h" nogil:
     void arb_pow(arb_t, const arb_t, const arb_t, slong)
     void arb_fac_ui(arb_t, ulong, slong)
     void arb_sin_cos_pi(arb_t, arb_t, const arb_t, slong)
+    void arb_sin_cos(arb_t, arb_t, const arb_t, slong)
+    void arb_hypot(arb_t, const arb_t, const arb_t, slong)
+    void arb_atan2(arb_t, const arb_t, const arb_t, slong)
     void arb_hurwitz_zeta(arb_t, const arb_t, const arb_t, slong)
     void arb_dot(arb_t, arb_ptr, int, arb_ptr, slong, arb_ptr, slong, slong, slong)
     void _arb_vec_set(arb_ptr, arb_ptr, slong)
@@ -2123,43 +2127,91 @@ def hurwitz(alpha, a, logs, prec):
         arb_clear(x)
 
 
-cdef void product(arb_ptr c, arb_ptr x, arb_ptr rev, arb_ptr out, slong p) noexcept nogil:
-    """c <- c x to TERMS terms, each by arb_dot over the reversed copy rev of x."""
+cdef void product(arb_ptr c, arb_ptr x, arb_ptr rev, arb_ptr out, slong n, slong p) noexcept nogil:
+    """c <- c x to n terms, each by arb_dot over the reversed copy rev of x."""
     cdef slong r
-    for r in range(TERMS):
-        arb_set(rev + TERMS - 1 - r, x + r)
-    for r in range(TERMS):
-        arb_dot(out + r, NULL, 0, c, 1, rev + TERMS - 1 - r, 1, r + 1, p)
-    _arb_vec_set(c, out, TERMS)
+    for r in range(n):
+        arb_set(rev + n - 1 - r, x + r)
+    for r in range(n):
+        arb_dot(out + r, NULL, 0, c, 1, rev + n - 1 - r, 1, r + 1, p)
+    _arb_vec_set(c, out, n)
 
 
-cdef void expansion(arb_ptr b, arb_ptr L, arb_ptr rev, arb_ptr out, const arb_t d, const arb_t e, const arb_t logdu,
-                    int logs, slong p) noexcept nogil:
-    """The Taylor coefficients in x of (1 + x / d)^e (log((d + x) / unit))^logs, as routes.expansion off its lift."""
+cdef void expansion(arb_ptr b, arb_ptr L, arb_ptr rev, arb_ptr out, slong n, const arb_t d, const arb_t e,
+                    const arb_t logdu, int logs, slong p) noexcept nogil:
+    """The Taylor coefficients in x of (1 + x / d)^e (log((d + x) / unit))^logs to n terms, as routes.expansion on the
+    axis."""
     cdef slong r
     cdef arb_t t
     arb_init(t)
     arb_one(b)
     arb_set(t, e)
-    for r in range(1, TERMS):
+    for r in range(1, n):
         arb_mul(b + r, b + r - 1, t, p)
         arb_div_ui(b + r, b + r, r, p)
         arb_sub_ui(t, t, 1, p)
     if logs:
         arb_set(L, logdu)
-        for r in range(1, TERMS):
+        for r in range(1, n):
             arb_one(L + r)
             arb_div_ui(L + r, L + r, r, p)
             if r % 2 == 0:
                 arb_neg(L + r, L + r)
         for r in range(logs):
-            product(b, L, rev, out, p)
+            product(b, L, rev, out, n, p)
     arb_ui_div(t, 1, d, p)
     arb_one(L)
-    for r in range(1, TERMS):
+    for r in range(1, n):
         arb_mul(L, L, t, p)
         arb_mul(b + r, b + r, L, p)
     arb_clear(t)
+
+
+cdef void lifted_expansion(arb_ptr b, arb_ptr L, arb_ptr rev, arb_ptr out, slong n, const arb_t d, const arb_t lift,
+                           const arb_t e, const arb_t unit, int logs, slong p) noexcept nogil:
+    """The Taylor coefficients in x of |1 + x / (d + i lift)|^e (log(|x + d + i lift| / unit))^logs to n terms, as
+    routes.expansion off the axis: Gegenbauer polynomials C_r^(-e/2)(cos phi), phi = arg(d + i lift)."""
+    cdef slong r
+    cdef arb_t rho, c, mu, t, u
+    arb_init(rho); arb_init(c); arb_init(mu); arb_init(t); arb_init(u)
+    arb_hypot(rho, d, lift, p)
+    arb_div(c, d, rho, p)
+    arb_mul_2exp_si(mu, e, -1)
+    arb_neg(mu, mu)
+    arb_one(b)
+    if n > 1:
+        arb_mul(b + 1, mu, c, p)
+        arb_mul_si(b + 1, b + 1, -2, p)
+    for r in range(2, n):  # r b_r = -(2 cos (r + mu - 1) b_{r-1} + (r + 2 mu - 2) b_{r-2})
+        arb_set_si(t, r - 1)
+        arb_add(t, t, mu, p)
+        arb_mul(t, t, c, p)
+        arb_mul_2exp_si(t, t, 1)
+        arb_mul(t, t, b + r - 1, p)
+        arb_mul_2exp_si(u, mu, 1)
+        arb_add_si(u, u, r - 2, p)
+        arb_mul(u, u, b + r - 2, p)
+        arb_add(t, t, u, p)
+        arb_neg(t, t)
+        arb_div_ui(b + r, t, r, p)
+    if logs:
+        arb_div(t, rho, unit, p)
+        arb_log(L, t, p)
+        arb_atan2(c, lift, d, p)
+        for r in range(1, n):  # (-1)^(r + 1) cos(r phi) / r
+            arb_mul_si(t, c, r, p)
+            arb_sin_cos(u, L + r, t, p)
+            arb_div_ui(L + r, L + r, r, p)
+            if r % 2 == 0:
+                arb_neg(L + r, L + r)
+        for r in range(logs):
+            product(b, L, rev, out, n, p)
+    arb_inv(t, rho, p)
+    arb_one(u)
+    for r in range(1, n):
+        arb_mul(u, u, t, p)
+        arb_mul(b + r, b + r, u, p)
+    arb_clear(rho); arb_clear(c); arb_clear(mu); arb_clear(t); arb_clear(u)
 
 
 cdef bint cut_sum(arb_t total, arb_ptr c, arb_ptr v, slong length, slong prec, slong p) noexcept nogil:
@@ -2205,7 +2257,7 @@ cdef bint cut_sum(arb_t total, arb_ptr c, arb_ptr v, slong length, slong prec, s
 
 cdef tuple checked_series(parts, a, alpha, logs, sgn, prec):
     """The inputs as Fractions and ints, or ValueError where they leave the rule."""
-    parts = [(Fraction(d), Fraction(e), int(lg), Fraction(unit)) for d, e, lg, unit in parts]
+    parts = [(Fraction(d), Fraction(e), int(lg), Fraction(unit), Fraction(lift)) for d, e, lg, unit, lift in parts]
     alpha, a, logs, prec = checked_zeta(alpha, a, logs, prec)
     if len(parts) > MAX_PARTS:
         raise ValueError(f"{len(parts)} far factors, past MAX_PARTS = {MAX_PARTS}")
@@ -2213,16 +2265,23 @@ cdef tuple checked_series(parts, a, alpha, logs, sgn, prec):
         raise ValueError(f"a power of a log outside 0 to {MAX_LOGS}")
     if sgn not in {1, -1}:
         raise ValueError(f"sgn = {sgn} must be 1 or -1")
-    if any(d <= 0 or unit <= 0 for d, _, _, unit in parts):
-        raise ValueError("a far factor needs d > 0 and unit > 0")
+    if any(lift < 0 for *_, lift in parts):
+        raise ValueError("a far factor needs lift >= 0")
+    if any((d <= 0 and not lift) or unit <= 0 for d, _, _, unit, lift in parts):
+        raise ValueError("a far factor needs unit > 0, and d > 0 on the axis")
     return parts, alpha, a, logs, int(sgn), prec
 
 
+cdef bint at_unit(d, lift, unit):
+    """Whether |d + i lift| equals the unit exactly, where the log series of a far factor starts at x^1."""
+    return d * d + lift * lift == unit * unit if lift else d == unit
+
+
 def series(parts, a, alpha, logs, sgn, prec):
-    """T_l, l < 20, of routes.series for the far factors (d, e, logs, unit), as (mantissa, exponent) pairs, None
+    """T_l, l < 20, of routes.series for the far factors (d, e, logs, unit, lift), as (mantissa, exponent) pairs, None
     where the cut sum finds none."""
     parts, alpha, a, logs, sgn, prec = checked_series(parts, a, alpha, logs, sgn, prec)
-    cdef int lead = sum(lg for d, _, lg, unit in parts if d == unit)
+    cdef int lead = sum(lg for d, _, lg, unit, lift in parts if at_unit(d, lift, unit))
     if lead >= TERMS:
         return [None] * COUNT
     cdef ZetaSet z = zeta_set(alpha, a, logs, ((prec + GUARD + 63) // 64) * 64)
@@ -2234,6 +2293,8 @@ def series(parts, a, alpha, logs, sgn, prec):
     cdef arb_ptr d = _arb_vec_init(n + 1)
     cdef arb_ptr e = _arb_vec_init(n + 1)
     cdef arb_ptr logdu = _arb_vec_init(n + 1)
+    cdef arb_ptr lift = _arb_vec_init(n + 1)
+    cdef arb_ptr units = _arb_vec_init(n + 1)
     cdef arb_ptr c = _arb_vec_init(TERMS)
     cdef arb_ptr b = _arb_vec_init(TERMS)
     cdef arb_ptr L = _arb_vec_init(TERMS)
@@ -2243,19 +2304,27 @@ def series(parts, a, alpha, logs, sgn, prec):
     cdef arb_t scale, t
     arb_init(scale); arb_init(t)
     try:
-        for j, (dd, ee, ll, unit) in enumerate(parts):
+        for j, (dd, ee, ll, unit, lf) in enumerate(parts):
             exact(d + j, dd, p)
             exact(e + j, ee, p)
-            exact(logdu + j, dd / unit, p)
+            exact(lift + j, lf, p)
+            exact(units + j, unit, p)
+            if not lf:
+                exact(logdu + j, dd / unit, p)
             lg[j] = ll
         with nogil:
             arb_one(c)
             arb_one(scale)
             for j in range(n):
-                arb_log(logdu + j, logdu + j, p)
-                expansion(b, L, rev, out, d + j, e + j, logdu + j, lg[j], p)
-                product(c, b, rev, out, p)
-                arb_log(t, d + j, p)
+                if arb_is_zero(lift + j):
+                    arb_log(logdu + j, logdu + j, p)
+                    expansion(b, L, rev, out, TERMS, d + j, e + j, logdu + j, lg[j], p)
+                    arb_log(t, d + j, p)
+                else:
+                    lifted_expansion(b, L, rev, out, TERMS, d + j, lift + j, e + j, units + j, lg[j], p)
+                    arb_hypot(t, d + j, lift + j, p)
+                    arb_log(t, t, p)
+                product(c, b, rev, out, TERMS, p)
                 arb_mul(t, t, e + j, p)
                 arb_exp(t, t, p)
                 arb_mul(scale, scale, t, p)
@@ -2268,6 +2337,7 @@ def series(parts, a, alpha, logs, sgn, prec):
     finally:
         flint_free(lg)
         _arb_vec_clear(d, n + 1); _arb_vec_clear(e, n + 1); _arb_vec_clear(logdu, n + 1)
+        _arb_vec_clear(lift, n + 1); _arb_vec_clear(units, n + 1)
         _arb_vec_clear(c, TERMS); _arb_vec_clear(b, TERMS); _arb_vec_clear(L, TERMS); _arb_vec_clear(rev, TERMS)
         _arb_vec_clear(out, TERMS); _arb_vec_clear(sums, COUNT)
         arb_clear(scale); arb_clear(t)

@@ -810,6 +810,15 @@ SERIES = {
     "alpha -1 with a log": (Factor(-1, logs=1), [(F(35), Factor(F(-3, 10)))], F(1), -1),
     "two far factors with logs": (Factor(-HALF), [(F(40), Factor(-HALF, logs=2)), (F(61), Factor(1))], F(3, 10), 1),
     "own logs, small a": (Factor(THIRD, logs=2), [(F(45), Factor(-2))], F(1, 10), -1),
+    "far point off the axis behind": (Factor(-HALF), [(F(5), Factor(-1, lift=30))], F(1), 1),
+    "far point off the axis ahead": (Factor(0), [(F(-20), Factor(-HALF, lift=31))], HALF, -1),
+    "lifted log at its unit": (Factor(0), [(F(30), Factor(-HALF, logs=1, unit=50, lift=40))], HALF, 1),
+    "lifted and on the axis": (
+        Factor(HALF, logs=1),
+        [(F(1, 3), Factor(-2, lift=31)), (F(40), Factor(-HALF))],
+        F(3, 4),
+        1,
+    ),
 }
 
 
@@ -851,7 +860,8 @@ def test_the_compiled_series_finds_no_sum_where_mpmath_finds_none(own, far, a, s
 
 
 @pytest.mark.skipif(os.environ.get("OPENCONV_PURE") == "1", reason="the Python reference computes every moment")
-def test_series_comes_from_c(monkeypatch):
+@pytest.mark.parametrize("name", ["one far power", "far point off the axis behind"])
+def test_series_comes_from_c(name, monkeypatch):
     calls = []
 
     def spy(*args):
@@ -860,9 +870,9 @@ def test_series_comes_from_c(monkeypatch):
 
     compiled = moments.series
     monkeypatch.setattr(moments, "series", spy)
-    got = routes.series(*SERIES["one far power"])
+    got = routes.series(*SERIES[name])
     with routes.reference():
-        want = routes.series(*SERIES["one far power"])
+        want = routes.series(*SERIES[name])
     assert len(calls) == 1
     assert got != want
     assert worst(got, want) < 2.0 ** (10 - CTX.prec)
@@ -870,7 +880,7 @@ def test_series_comes_from_c(monkeypatch):
 
 def compiled_series(prec):
     own, far, a, sgn = SERIES["two far factors with logs"]
-    parts = [(d, f.alpha, f.logs, f.unit) for d, f in far]
+    parts = [(d, f.alpha, f.logs, f.unit, f.lift) for d, f in far]
     return moments.series(parts, a, own.alpha, own.logs, sgn, prec)
 
 
@@ -907,18 +917,57 @@ def test_series_takes_mpmath_past_the_limits(change, monkeypatch):
         pytest.param({"a": F(0)}, id="a 0"),
         pytest.param({"a": F(3, 2)}, id="a 3/2"),
         pytest.param({"logs": moments.MAX_LOGS + 1}, id="logs"),
-        pytest.param({"parts": [(F(40), -HALF, moments.MAX_LOGS + 1, F(1))]}, id="far logs"),
-        pytest.param({"parts": [(F(0), -HALF, 0, F(1))]}, id="d"),
-        pytest.param({"parts": [(F(40), -HALF, 0, F(0))]}, id="unit"),
-        pytest.param({"parts": [(F(40), -HALF, 0, F(1))] * (moments.MAX_PARTS + 1)}, id="parts"),
+        pytest.param({"parts": [(F(40), -HALF, moments.MAX_LOGS + 1, F(1), F(0))]}, id="far logs"),
+        pytest.param({"parts": [(F(0), -HALF, 0, F(1), F(0))]}, id="d"),
+        pytest.param({"parts": [(F(-1), -HALF, 0, F(1), F(0))]}, id="d on the axis"),
+        pytest.param({"parts": [(F(40), -HALF, 0, F(1), F(-1))]}, id="lift"),
+        pytest.param({"parts": [(F(40), -HALF, 0, F(0), F(0))]}, id="unit"),
+        pytest.param({"parts": [(F(40), -HALF, 0, F(1), F(0))] * (moments.MAX_PARTS + 1)}, id="parts"),
         pytest.param({"sgn": 2}, id="sgn"),
         pytest.param({"prec": moments.MAX_PREC + 1}, id="prec"),
     ],
 )
 def test_the_compiled_series_rejects_inputs_outside_its_rule(change):
-    args = {"parts": [(F(40), -HALF, 0, F(1))], "a": HALF, "alpha": F(0), "logs": 0, "sgn": 1, "prec": 136}
+    args = {"parts": [(F(40), -HALF, 0, F(1), F(0))], "a": HALF, "alpha": F(0), "logs": 0, "sgn": 1, "prec": 136}
     with pytest.raises(ValueError):
         moments.series(**(args | change))
+
+
+OFF_AXIS = [(F(30), F(1, 2)), (F(5), F(30)), (F(1, 3), F(31)), (F(-1, 2), F(31)), (F(-20), F(30))]
+
+
+@pytest.mark.parametrize(("d", "lam"), both(*OFF_AXIS, default=3))
+def test_series_matches_euler_maclaurin_off_the_axis(d, lam):
+    own, far = Factor(-HALF), [(d, Factor(-1, lift=lam))]
+    got = routes.series(own, far, F(1), 1)
+    want = routes.lifted_sums(own, far, F(1), 1)
+    assert None not in got
+    assert worst(got, want) < 1e-38
+
+
+@pytest.mark.parametrize(
+    ("d", "lam", "takes"),
+    [
+        (F(31), F(1, 2), True),
+        (F(5), F(30), True),
+        (F(-1, 2), F(30), True),
+        (F(-40), F(5), False),
+        (F(3), F(12), False),
+    ],
+)
+def test_side_takes_the_series_where_far_points_off_the_axis_serve(d, lam, takes, monkeypatch):
+    calls = []
+    monkeypatch.setattr(routes, "euler_maclaurin", lambda *args: calls.append(args) or [CTX.zero] * COUNT)
+    routes.side(F(0), 1, F(1), Factor(-HALF), (Factor(-1, -d, lift=lam),))
+    assert bool(calls) is not takes
+
+
+def test_side_fills_a_series_of_lifted_factors_from_euler_maclaurin(monkeypatch):
+    own, far = Factor(-HALF), (Factor(-1, -5, lift=30),)
+    monkeypatch.setattr(routes, "series", lambda *_: [None] * COUNT)
+    got = routes.side(F(0), 1, F(1), own, far)
+    want = routes.lifted_sums(own, [(F(5), far[0])], F(1), 1)
+    assert worst(got, want) < 1e-38
 
 
 def test_fraction_keeps_the_sign():
