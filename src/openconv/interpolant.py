@@ -287,15 +287,14 @@ class Interpolant:
         parity: int | None = None,
     ) -> np.ndarray:
         """Chebyshev polynomials in x mapped from scale onto [-1, 1], the even or odd ones under parity, and each family
-        at r times those of degree up to family_degree."""
+        at r times the first family_degree + 1 of them: under parity a family's smooth part takes the parity too."""
         z = (2 * np.asarray(x, float) - scale[0] - scale[1]) / (scale[1] - scale[0])
         if parity is None:
-            low = poly = chebyshev.chebvander(z, degree)
+            poly = chebyshev.chebvander(z, degree)
         else:
-            low = chebyshev.chebvander(z, 2 * degree + 1)
-            poly = low[:, (0 if parity > 0 else 1) :: 2]
+            poly = chebyshev.chebvander(z, 2 * degree + 1)[:, (0 if parity > 0 else 1) :: 2]
         r = np.asarray(r, float)
-        return np.hstack([poly, *(f.of(r)[:, None] * low[:, : family_degree + 1] for f in self.families)])
+        return np.hstack([poly, *(f.of(r)[:, None] * poly[:, : family_degree + 1] for f in self.families)])
 
 
 STENCIL, ZONE_FIT, GAP_FIT, PAST, ZONE_LEFT = 0, 1, 2, 3, 4

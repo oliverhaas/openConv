@@ -289,10 +289,10 @@ cdef inline int fit_solve(const interp_t *I, const fit_t *F, double x, double r,
     for j in range(F.degree + 1):
         full[c] = cheb[j] if F.parity == 0 else (cheb[2 * j] if F.parity > 0 else cheb[2 * j + 1])
         c += 1
-    for f in range(I.nfamilies):
+    for f in range(I.nfamilies):  # under parity a family's smooth part takes the parity too
         v = power_of(&I.families[f], r)
         for j in range(F.family_degree + 1):
-            full[c] = v * cheb[j]
+            full[c] = v * (cheb[j] if F.parity == 0 else (cheb[2 * j] if F.parity > 0 else cheb[2 * j + 1]))
             c += 1
     for i in range(F.k):
         acc = full[F.cols[i]]

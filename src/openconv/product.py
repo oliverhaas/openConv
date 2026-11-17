@@ -213,7 +213,7 @@ class Folded:
 class Gap:
     """The piece of C from r = 0 to the first node r0 under parity, by tanh-sinh in r with y - r from y - r0 by the
     quotient of the map; with the difference of the data's fit there and the fit two degrees lower in place of the
-    samples it gives the error of that fit, which Richardson does not see (spec 6.7)."""
+    samples, times the tail factor of the fits two and four lower, the error of that fit, unseen by Richardson (6.7)."""
 
     def __init__(  # noqa: PLR0913, PLR0917
         self,
@@ -233,15 +233,17 @@ class Gap:
         below = data.below
         if below is None:
             raise ValueError("the data grid starts at r <= 0, so no piece lies below its first node")
-        fit, low, _ = data.extrapolation(self.radii)
+        fit, low, lowest = data.extrapolation(self.radii)
         self.fit, self.families, self.nodes = below, bool(data.families), below.nodes
-        self.difference = (fit - low) * _factor(form, self.radii)[:, None]  # over the nodes, times the data factors
+        factor = _factor(form, self.radii)[:, None]  # the differences over the nodes, times the data factors
+        self.difference, self.second = (fit - low) * factor, (low - lowest) * factor
 
     def line(self) -> str:
         """The line of summary on the fit below the first node."""
         fit, r = self.fit, self.grid.r
         kind, power = ("even", 2 * fit.degree) if fit.parity == 1 else ("odd", 2 * fit.degree + 1)
-        families = f" plus each family times one of degree {fit.family_degree}" if self.families else ""
+        extra = 2 * fit.family_degree + (fit.parity != 1)
+        families = f" plus each family times an {kind} polynomial of degree {extra}" if self.families else ""
         return (
             f"data below the first node, r < {r[0]:.6g}: a fit on {fit.nodes.size} nodes up to r ="
             f" {r[fit.nodes[-1]]:.6g}, an {kind} polynomial of degree {power}{families}; estimate_error adds its error"
@@ -256,11 +258,14 @@ class Gap:
         return r0 * dw * self.folded.of(base + r0 * upper, y[:, None] + self.radii[None, :])
 
     def error(self, f: np.ndarray, outputs: np.ndarray) -> np.ndarray:
-        """|the piece times f| at these outputs with the difference of the fits, per column of f."""
-        out = self.weights(outputs) @ (self.difference @ f[self.nodes])
+        """|the piece times f| at these outputs with the difference of the fits, times the tail factor of the
+        differences at the radii, per column of f."""
+        local = f[self.nodes]
+        first, second = self.difference @ local, self.second @ local
+        out = self.weights(outputs) @ first
         if self.scale is not None:
             out = out * (self.scale[outputs] if out.ndim == 1 else self.scale[outputs, None])
-        return np.abs(out)
+        return np.abs(out) * _tail(np.abs(first).max(axis=0), np.abs(second).max(axis=0))
 
 
 @dataclass
