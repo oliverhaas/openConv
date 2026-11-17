@@ -478,6 +478,16 @@ PLAN_CASES = {
 PLAN_NOISE = {"zone without parity": 1e-10, "data family on a gap": 1e-8}
 
 
+@pytest.mark.parametrize("h", [1 / 64, 1 / 128])
+def test_product_route_below_the_first_node_holds_as_the_step_shrinks(monkeypatch, h):
+    data = oc.grids.Uniform(h=h, n=round(6.4 / h) + 1, start=0.3)
+    kernel = Sampled(np.exp(-(GAP_W.r**2)), grid=GAP_W, parity="even")
+    near = data.r < 4
+    for conv in plans(monkeypatch, kernel, data, parity="even"):
+        got = conv.execute(np.exp(-(data.r**2)))
+        assert np.abs(got - np.sqrt(np.pi / 2) * np.exp(-(data.r**2) / 2))[near].max() < 1e-10
+
+
 def planner(conv: oc.Conv) -> str:
     return next(line for line in conv.summary().splitlines() if line.startswith("planner: "))
 

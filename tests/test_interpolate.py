@@ -99,6 +99,13 @@ def test_interpolate_fills_the_gap_below_a_log_grid():
     assert np.abs(oc.interpolate(np.cos(grid.r), grid, r) - np.cos(r)).max() <= 1e-13
 
 
+@pytest.mark.parametrize("h", [1 / 32, 1 / 64, 1 / 128])
+def test_interpolate_below_the_first_node_holds_as_the_step_shrinks(h):
+    grid = oc.grids.Uniform(h=h, n=round(6 / h), start=0.3)
+    x = np.linspace(0.01, 0.29, 15)
+    assert np.abs(oc.interpolate(np.exp(-grid.r), grid, x) - np.exp(-x)).max() < 1e-6
+
+
 def test_interpolate_past_the_end_is_zero_where_the_samples_decayed():
     grid = GRIDS["uniform"]
     assert oc.interpolate(gaussian(grid.r), grid, np.array([13.0]))[0] == 0.0

@@ -21,6 +21,7 @@ TAIL = 16  # samples at an end that show whether the samples have decayed there
 GROWTH = (
     1e3  # the Chebyshev growth that a fit below the first node may reach where it extrapolates: 1000 times the rounding
 )
+RHO = 2.0  # the fit below the first node takes the nodes up to where the Chebyshev ratio of its reach to r = 0 is this
 FAMILY_DEGREE = 3  # of the polynomial that multiplies each family in a fit
 ZONE = 1  # steps past the degree p within which a point near r = 0 takes the fit of the families
 CHUNK = 2**16  # points per batch of rows, which bounds the memory of the stencils
@@ -205,19 +206,25 @@ class Interpolant:
         return self._fit(nodes, grid.t[nodes], scale, p, FAMILY_DEGREE)
 
     def _gap_fit(self) -> Fit:
-        """The least-squares fit in r below the first node: q + 1 polynomial terms, q <= p the largest whose Chebyshev
-        growth at r = 0 stays within GROWTH, in r or under parity in r^2, plus each family times a polynomial of degree
-        min(3, q)."""
+        """The least-squares fit in r below the first node on the nodes up to the first with ratio RHO, by a stride at most
+        MAX_FIT: q + 1 polynomial terms, q <= p the largest whose growth at r = 0 stays within GROWTH, in r or under
+        parity in r^2, plus each family times a polynomial of degree min(3, q)."""
         grid, p = self.grid, self.degree
         m = self._size(self._unknowns(p, FAMILY_DEGREE), "below the first node")
-        r = grid.r[:m]
-        if self.parity is None:
-            x, scale = 1 + 2 * r[0] / (r[-1] - r[0]), (float(r[0]), float(r[-1]))
-        else:
-            x, scale = 1 + 2 * r[0] ** 2 / (r[-1] ** 2 - r[0] ** 2), (-float(r[-1]), float(r[-1]))
-        rho = x + math.sqrt(x * x - 1)
-        q = min(p, int(math.log(GROWTH) / math.log(rho))) if rho > 1 else p
-        return self._fit(np.arange(m), r, scale, q, min(FAMILY_DEGREE, q), parity=self.parity)
+        r = grid.r
+        with np.errstate(divide="ignore"):
+            x = 1 + 2 * r[0] / (r - r[0]) if self.parity is None else 1 + 2 * r[0] ** 2 / (r**2 - r[0] ** 2)
+        rho = x + np.sqrt(x * x - 1)
+        end = m - 1 + int(np.argmax(rho[m - 1 :] <= RHO)) if (rho[m - 1 :] <= RHO).any() else grid.n - 1
+        stride = -(-end // (MAX_FIT - 1))
+        if end // stride + 1 < m:
+            stride = max(1, end // (m - 1))
+        nodes = np.arange(0, end + 1, stride)[:MAX_FIT]
+        r = r[nodes]
+        scale = (float(r[0]), float(r[-1])) if self.parity is None else (-float(r[-1]), float(r[-1]))
+        last = float(rho[nodes[-1]])
+        q = min(p, int(math.log(GROWTH) / math.log(last))) if last > 1 else p
+        return self._fit(nodes, r, scale, q, min(FAMILY_DEGREE, q), parity=self.parity)
 
     def _fit(  # noqa: PLR0913
         self,

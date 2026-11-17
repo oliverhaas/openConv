@@ -40,8 +40,9 @@ ctypedef struct power_t:
     int logs
 
 
-ctypedef struct fit_t:  # basis = Q R on the nodes first .. first + m - 1, row-major
+ctypedef struct fit_t:  # basis = Q R on the nodes first, first + stride, .. first + (m - 1) stride, row-major
     Py_ssize_t first
+    Py_ssize_t stride
     int m
     double lo
     double hi

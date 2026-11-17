@@ -131,17 +131,19 @@ cdef inline int data_row(
     bint given,
     double *row,
     Py_ssize_t *first,
+    Py_ssize_t *stride,
     double *scratch,
 ) noexcept nogil:
-    """The row of the interpolant at r (t of the map where given) as Interpolant.rows: its first node in first, its
-    weights in row; returns their count, 0 past the last node or below low."""
+    """The row of the interpolant at r (t of the map where given) as Interpolant.rows: its first node and the step
+    between its nodes in first and stride, its weights in row; returns their count, 0 past the last node or below
+    low."""
     cdef double tt = t
     cdef int cls = classify_near(I, r, t) if given else classify(I, r, &tt)
     cdef const fit_t *F
     if cls < 0 or cls == PAST:
         return 0
     if cls == STENCIL:
-        first[0] = stencil(I, tt, row)
+        first[0], stride[0] = stencil(I, tt, row), 1
         return I.p + 1
     if cls == GAP_FIT:
         F = &I.gap_fit
@@ -149,7 +151,7 @@ cdef inline int data_row(
     else:
         F = &I.left_fit if cls == ZONE_LEFT else &I.zone_fit
         fit_row(I, F, tt, r, scratch, row)
-    first[0] = F.first
+    first[0], stride[0] = F.first, F.stride
     return F.m
 
 
@@ -434,10 +436,10 @@ cdef class Windows:
         double *row,
     ) noexcept nogil:
         """weight times the row of the data's interpolant at r into ex."""
-        cdef Py_ssize_t first = 0, j
-        cdef int m = data_row(&self.data.c, r, t, given, row, &first, scratch), c
+        cdef Py_ssize_t first = 0, stride = 1, j
+        cdef int m = data_row(&self.data.c, r, t, given, row, &first, &stride, scratch), c
         for c in range(m):
-            j = first + c
+            j = first + c * stride
             if not mark[j]:
                 mark[j] = 1
                 touched[count] = j

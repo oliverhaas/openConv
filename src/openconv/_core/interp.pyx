@@ -30,7 +30,11 @@ cdef int set_fit(fit_t *F, fit, list keep) except -1:
     cols = np.flatnonzero(fit.cols)
     if cols.size > MAX_FIT or fit.nodes.size > MAX_FIT:
         raise ValueError(f"a fit of {fit.nodes.size} nodes and {cols.size} columns, past MAX_FIT = {MAX_FIT}")
-    F.first, F.m = int(fit.nodes[0]), int(fit.nodes.size)
+    nodes = np.asarray(fit.nodes)
+    steps = np.diff(nodes)
+    if steps.size and (steps != steps[0]).any():
+        raise ValueError("the nodes of a fit must be equally spaced")
+    F.first, F.stride, F.m = int(nodes[0]), int(steps[0]) if steps.size else 1, int(nodes.size)
     F.lo, F.hi = float(fit.scale[0]), float(fit.scale[1])
     F.degree, F.family_degree, F.parity = int(fit.degree), int(fit.family_degree), int(fit.parity or 0)
     F.k = int(cols.size)
