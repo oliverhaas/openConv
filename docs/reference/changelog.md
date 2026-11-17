@@ -198,6 +198,11 @@
   the Python planner to rounding in the least-squares fits near r = 0: to 1e-12 of the largest output in most plans,
   and to 3e-9 for data with a family x^(1/2) on a grid that starts at 0.3, where both are 5e-9 from the exact result.
   No action is needed.
+- Cold first plans on DoubleExp grids at small n took about a second where the map sends a real point near a site
+  off the axis, such as r = -y of `abel()`. Timed in interleaved runs on a quiet machine, `abel()` on DoubleExp at
+  n = 91 went from 1.12 to 0.12 s. The core now takes the Taylor products and the Euler-Maclaurin tail of these sums
+  in C, and points off the axis far enough behind a site take the large-gap series. The results of these plans are
+  the same bit for bit. No action is needed.
 
 ### Kernels
 
