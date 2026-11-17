@@ -122,6 +122,23 @@ def test_check_stays_silent_for_ga_with_its_family():
     assert Kappa(kernel, 9, 1e-12).check() is None
 
 
+def test_plan_stays_silent_where_a_smooth_kernel_holds_eps_below_its_first_node():
+    own = oc.grids.Uniform(h=1 / 32, n=385, start=0.3)
+    kernel = Sampled(np.exp(-(own.r**2)), grid=own, parity="even")
+    conv = oc.Conv(kernel, oc.grids.Uniform(h=1 / 32, n=129, start=0.0), parity="even", eps=1e-10)
+    line = next(line for line in conv.summary().splitlines() if "kernel below the first node of W" in line)
+    assert line.endswith("check passed")
+
+
+def test_plan_warns_where_the_samples_do_not_fix_the_kernel_below_its_first_node():
+    own = oc.grids.Uniform(h=1 / 32, n=1201, start=0.3)
+    kernel = Sampled(np.exp(-own.r), grid=own, parity="even")
+    data = oc.grids.Uniform(h=1 / 32, n=129, start=0.0)
+    with pytest.warns(UserWarning, match="below the first node of its grid W"):
+        conv = oc.Conv(kernel, data, parity="even")
+    assert "kernel below the first node of W" in conv.summary()
+
+
 @pytest.mark.filterwarnings("ignore:the accuracy tests of abel")
 def test_check_warns_on_noisy_samples_and_plans():
     """g_a from an Abel plan at the default eps holds noise: the plan warns once and still plans."""

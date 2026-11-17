@@ -28,12 +28,14 @@ MAX_HALF_WIDTH = 16  # nodes on each side of a window's point
 MAX_PIECE_NODES = 129  # tanh-sinh nodes on one piece of a window
 MAX_WINDOWS = 4  # windows of one output: at r = y, at r = 0 and at the two ends of the data grid
 MACHINE = float(np.finfo(float).eps)
+GAP_POINTS = 32  # the kernel's check below the first node w0 of W takes x = w0 (k + 1/2) / GAP_POINTS
 SPAN = 4.0  # the tanh-sinh nodes lie at u in [-SPAN, SPAN]
 FINE = 1e-10  # eps below which the tanh-sinh step is 1/16, else 1/8
 CHUNK = 256  # outputs per batch of window points
 
 __all__ = [
     "CHUNK",
+    "GAP_POINTS",
     "LEBESGUE",
     "MAX_DEGREE",
     "MAX_HALF_WIDTH",
@@ -70,6 +72,14 @@ def degree(order: int) -> int:
     if p > MAX_DEGREE:
         raise ValueError(f"order {order} takes degree {p}, past MAX_DEGREE = {MAX_DEGREE}")
     return p
+
+
+def _tail(d1: float | np.ndarray, d2: float | np.ndarray) -> float | np.ndarray:
+    """r / (1 - r) at r = d1 / d2, r at most 1/2: times d1, the difference of a fit to the one two degrees lower, the
+    error of the fit, with d2 the difference of that one to the one two lower still, as a geometric tail (spec 6.7)."""
+    with np.errstate(divide="ignore", invalid="ignore"):
+        r = np.minimum(np.where(np.asarray(d2) > 0, np.divide(d1, d2), 0.5), 0.5)
+    return r / (1 - r)
 
 
 class Kappa:
@@ -144,6 +154,32 @@ class Kappa:
         weight = np.maximum(excess[near], 0.0)
         return float(np.sum(weight * mid[near]) / np.sum(weight))
 
+    def below(self) -> str | None:
+        """The warning of spec 6.2 where the error of the fit below the first node of W passes eps, or None."""
+        d = self._below
+        if d is None:
+            return None
+        return (
+            "the samples of the Sampled kernel do not fix it below the first node of its grid W, at x <"
+            f" {float(self.grid.r[0]):.6g}: there the fits two and four degrees lower put its error at {d:.2g} times the"
+            " largest sample, more than eps. Causes: W starts too far from x = 0 for the kernel's variation there, or a family at x = 0"
+            " that the form does not declare"
+        )
+
+    @cached_property
+    def _below(self) -> float | None:
+        fit = self.interpolant.below
+        if fit is None:
+            return None
+        v = self.kernel.values
+        x = float(self.grid.r[0]) * (np.arange(GAP_POINTS) + 0.5) / GAP_POINTS
+        rows, lower, lowest = self.interpolant.extrapolation(x)
+        local, largest = v[fit.nodes], float(np.abs(v).max())
+        sums = float(np.abs(rows).sum(axis=1).max() + np.abs(lower).sum(axis=1).max())
+        d = float(np.abs((rows - lower) @ local).max())
+        d *= _tail(d, float(np.abs((lower - lowest) @ local).max()))
+        return d / largest if d > self.eps * largest + 16 * MACHINE * sums * float(np.abs(local).max()) else None
+
     def check(self) -> str | None:
         """The warning of spec 6.2 where the interpolant misses eps times the largest sample at W's midpoints."""
         worst = self.worst()
@@ -197,7 +233,7 @@ class Gap:
         below = data.below
         if below is None:
             raise ValueError("the data grid starts at r <= 0, so no piece lies below its first node")
-        fit, low = data.extrapolation(self.radii)
+        fit, low, _ = data.extrapolation(self.radii)
         self.fit, self.families, self.nodes = below, bool(data.families), below.nodes
         self.difference = (fit - low) * _factor(form, self.radii)[:, None]  # over the nodes, times the data factors
 
@@ -428,8 +464,12 @@ def _report(
     )
     if gap is not None:
         lines += (gap.line(),)
-    text = kappa.check()
-    return lines, [] if text is None else [text]
+    fit, below = kappa.interpolant.below, kappa.below()
+    if fit is not None:
+        w, status = kappa.grid.r, "passed" if below is None else "warned"
+        line = f"kernel below the first node of W, x < {w[0]:.6g}: a fit on {fit.nodes.size} nodes up to x ="
+        lines += (f"{line} {w[fit.nodes[-1]]:.6g}, check {status}",)
+    return lines, [text for text in (kappa.check(), below) if text is not None]
 
 
 def _at_zero(form: Form | None, *, families: bool = False) -> list:

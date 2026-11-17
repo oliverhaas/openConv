@@ -59,22 +59,26 @@ class Interpolant:
         """The fit below the first node, or None on a grid that starts at r <= 0."""
         return self._gap
 
-    def extrapolation(self, r: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-        """The rows at points r below the first node over the nodes of its fit: of that fit, and of the fit on the same
-        nodes two degrees lower and one lower in each family's polynomial, whose difference shows the first's error."""
+    def extrapolation(self, r: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """The rows at points r below the first node over the nodes of its fit: of that fit, and of the fits on its nodes
+        two and four degrees lower, one and two lower in each family's polynomial, whose differences show its error."""
         fit = self._gap
         if fit is None:
             raise ValueError("the grid starts at r <= 0, so it has no fit below its first node")
         r = np.asarray(r, float)
-        lower = self._fit(
-            fit.nodes,
-            self.grid.r[fit.nodes],
-            fit.scale,
-            max(fit.degree - 2, 0),
-            max(fit.family_degree - 1, 0),
-            parity=self.parity,
+        nodes = self.grid.r[fit.nodes]
+        lower = (
+            self._fit(
+                fit.nodes,
+                nodes,
+                fit.scale,
+                max(fit.degree - 2 * k, 0),
+                max(fit.family_degree - k, 0),
+                parity=self.parity,
+            ).at(self, r, r)
+            for k in (1, 2)
         )
-        return fit.at(self, r, r), lower.at(self, r, r)
+        return fit.at(self, r, r), *lower
 
     def rows(self, r: np.ndarray, t: np.ndarray | None = None) -> sparse.csr_array:
         """The weights of the interpolant at the points r, as rows over the nodes; t of the grid's map where given.
