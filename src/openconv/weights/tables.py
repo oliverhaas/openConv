@@ -7,7 +7,7 @@ import operator
 import os
 from copy import replace
 from fractions import Fraction
-from functools import partial, reduce
+from functools import partial
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -16,7 +16,7 @@ from openconv._core.keys import encode
 from openconv.weights import routes, stored
 from openconv.weights.cache import moments
 from openconv.weights.problem import FORMAT, RULE, Earlier, Factor, Problem
-from openconv.weights.routes import CTX, Mp, expansion, first_node, hurwitz, num, size, value
+from openconv.weights.routes import CTX, Mp, expansion, first_node, hurwitz, num, value
 from openconv.weights.solve import solve
 
 if TYPE_CHECKING:
@@ -348,9 +348,8 @@ def fold(problem: Problem, stencil: tuple[int, ...], k: int) -> list[Mp]:
     """The weights of a grid end that folds: the Taylor series of the earlier factors at the end, summed term by term
     beyond it as in routes.series, with the weights of each term from bases()."""
     s = -problem.sides[0]
-    far = [(f, num(-s * f.at)) for f in problem.product]
-    terms = reduce(partial(routes.product, count=FOLD_TERMS), (expansion(f, d, FOLD_TERMS) for f, d in far))
-    c = -(s ** sum(f.odd for f in problem.product)) * math.prod(size(f, d) for f, d in far)
+    terms, scale = routes.taylor([(-s * f.at, f) for f in problem.product], FOLD_TERMS)
+    c = -(s ** sum(f.odd for f in problem.product)) * scale
     *by_term, node = bases(problem.theta, s, stencil, k)
     out = [c * CTX.fsum(t * b[j] for t, b in zip(terms, by_term, strict=True)) for j in range(len(stencil))]
     if problem.theta == 0:

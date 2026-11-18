@@ -237,6 +237,7 @@ MAX_SYSTEM = 2048  # rows or nodes of one linear system of weights
 MAX_HEAD_TERMS = 1024  # terms of the Taylor series of one head integral, past which tanh-sinh takes it
 MAX_HEAD_WORK = 4  # products of full-length series times (terms / (prec + 32))^2 in one head; tanh-sinh is faster past it
 MAX_EM_TERMS = 4096  # Bernoulli terms of one Euler-Maclaurin tail; 616 digits take about 720
+MAX_TAYLOR_TERMS = 1024  # Taylor coefficients of one product of far factors; a folded range end takes 40
 ZETAS = VALUES
 
 _LOCK = threading.Lock()
@@ -2257,20 +2258,26 @@ cdef bint cut_sum(arb_t total, arb_ptr c, arb_ptr v, slong length, slong prec, s
     return found
 
 
-cdef tuple checked_series(parts, a, alpha, logs, sgn, prec):
-    """The inputs as Fractions and ints, or ValueError where they leave the rule."""
+cdef list checked_parts(parts):
+    """The far factors (d, e, logs, unit, lift) as Fractions and ints, or ValueError where they leave the rule."""
     parts = [(Fraction(d), Fraction(e), int(lg), Fraction(unit), Fraction(lift)) for d, e, lg, unit, lift in parts]
-    alpha, a, logs, prec = checked_zeta(alpha, a, logs, prec)
     if len(parts) > MAX_PARTS:
         raise ValueError(f"{len(parts)} far factors, past MAX_PARTS = {MAX_PARTS}")
     if not all(0 <= part[2] <= MAX_LOGS for part in parts):
         raise ValueError(f"a power of a log outside 0 to {MAX_LOGS}")
-    if sgn not in {1, -1}:
-        raise ValueError(f"sgn = {sgn} must be 1 or -1")
     if any(lift < 0 for *_, lift in parts):
         raise ValueError("a far factor needs lift >= 0")
     if any((d <= 0 and not lift) or unit <= 0 for d, _, _, unit, lift in parts):
         raise ValueError("a far factor needs unit > 0, and d > 0 on the axis")
+    return parts
+
+
+cdef tuple checked_series(parts, a, alpha, logs, sgn, prec):
+    """The inputs as Fractions and ints, or ValueError where they leave the rule."""
+    parts = checked_parts(parts)
+    alpha, a, logs, prec = checked_zeta(alpha, a, logs, prec)
+    if sgn not in {1, -1}:
+        raise ValueError(f"sgn = {sgn} must be 1 or -1")
     return parts, alpha, a, logs, int(sgn), prec
 
 
@@ -2344,6 +2351,67 @@ def series(parts, a, alpha, logs, sgn, prec):
         _arb_vec_clear(out, TERMS); _arb_vec_clear(sums, COUNT)
         arb_clear(scale); arb_clear(t)
 
+
+def taylor(parts, count, prec):
+    """The first count Taylor coefficients in x of prod |1 + x / (d + i lift)|^e (log(|x + d + i lift| / unit))^logs over
+    the far factors (d, e, logs, unit, lift), and prod |d + i lift|^e, as (mantissa, exponent) pairs rounded to prec
+    bits: routes.taylor in Arb."""
+    parts = checked_parts(parts)
+    if not 1 <= count <= MAX_TAYLOR_TERMS:
+        raise ValueError(f"{count} Taylor coefficients outside 1 to MAX_TAYLOR_TERMS = {MAX_TAYLOR_TERMS}")
+    if not 2 <= prec <= MAX_PREC:
+        raise ValueError(f"precision {prec} bits outside 2 to {MAX_PREC}")
+    cdef slong p = prec + GUARD, bits = prec, n = count
+    cdef int j, m = len(parts)
+    cdef int *lg = <int *> flint_malloc((m + 1) * sizeof(int))
+    cdef arb_ptr d = _arb_vec_init(m + 1)
+    cdef arb_ptr e = _arb_vec_init(m + 1)
+    cdef arb_ptr logdu = _arb_vec_init(m + 1)
+    cdef arb_ptr lift = _arb_vec_init(m + 1)
+    cdef arb_ptr units = _arb_vec_init(m + 1)
+    cdef arb_ptr c = _arb_vec_init(n)
+    cdef arb_ptr b = _arb_vec_init(n)
+    cdef arb_ptr L = _arb_vec_init(n)
+    cdef arb_ptr rev = _arb_vec_init(n)
+    cdef arb_ptr out = _arb_vec_init(n)
+    cdef arb_t scale, t
+    arb_init(scale); arb_init(t)
+    try:
+        for j, (dd, ee, ll, unit, lf) in enumerate(parts):
+            exact(d + j, dd, p)
+            exact(e + j, ee, p)
+            exact(lift + j, lf, p)
+            exact(units + j, unit, p)
+            if not lf:
+                exact(logdu + j, dd / unit, p)
+            lg[j] = ll
+        with nogil:
+            arb_one(c)
+            arb_one(scale)
+            for j in range(m):
+                if arb_is_zero(lift + j):
+                    arb_log(logdu + j, logdu + j, p)
+                    expansion(b, L, rev, out, n, d + j, e + j, logdu + j, lg[j], p)
+                    arb_log(t, d + j, p)
+                else:
+                    lifted_expansion(b, L, rev, out, n, d + j, lift + j, e + j, units + j, lg[j], p)
+                    arb_hypot(t, d + j, lift + j, p)
+                    arb_log(t, t, p)
+                product(c, b, rev, out, n, p)
+                arb_mul(t, t, e + j, p)
+                arb_exp(t, t, p)
+                arb_mul(scale, scale, t, p)
+            for j in range(n):
+                nearest(c + j, bits)
+            nearest(scale, bits)
+        return [pair(c + j) for j in range(n)], pair(scale)
+    finally:
+        flint_free(lg)
+        _arb_vec_clear(d, m + 1); _arb_vec_clear(e, m + 1); _arb_vec_clear(logdu, m + 1)
+        _arb_vec_clear(lift, m + 1); _arb_vec_clear(units, m + 1)
+        _arb_vec_clear(c, n); _arb_vec_clear(b, n); _arb_vec_clear(L, n); _arb_vec_clear(rev, n)
+        _arb_vec_clear(out, n)
+        arb_clear(scale); arb_clear(t)
 
 cdef tuple checked_em(parts, terms, sgn, prec):
     """The inputs as Fractions and ints, or ValueError where they leave the rule."""

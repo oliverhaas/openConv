@@ -12,6 +12,7 @@ MAX_NODES: int
 MAX_POINTS: int
 MAX_HEAD_TERMS: int
 MAX_EM_TERMS: int
+MAX_TAYLOR_TERMS: int
 MAX_ZETA_SETS: int
 MAX_SYSTEM: int
 ZETAS: int
@@ -67,6 +68,11 @@ def series(
     sgn: int,
     prec: int,
 ) -> list[tuple[int, int] | None]: ...
+def taylor(
+    parts: Sequence[tuple[Fraction | int, Fraction | int, int, Fraction | int, Fraction | int]],
+    count: int,
+    prec: int,
+) -> tuple[list[tuple[int, int]], tuple[int, int]]: ...
 def em_tail(
     parts: Sequence[tuple[Fraction | int, Fraction | int, int, Fraction | int, Fraction | int]],
     terms: int,

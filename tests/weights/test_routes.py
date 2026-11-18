@@ -12,7 +12,7 @@ from typing import Any
 import pytest
 
 from openconv._core import moments
-from openconv.weights import Earlier, Factor, Problem, compute, kinds, routes
+from openconv.weights import Earlier, Factor, Problem, compute, kinds, routes, tables
 from openconv.weights.routes import COUNT, CTX, abel_plana, far_product, first_node, hurwitz, num
 
 HALF, THIRD = Fraction(1, 2), Fraction(1, 3)
@@ -939,6 +939,90 @@ def test_the_compiled_series_rejects_inputs_outside_its_rule(change):
     args = {"parts": [(F(40), -HALF, 0, F(1), F(0))], "a": HALF, "alpha": F(0), "logs": 0, "sgn": 1, "prec": 136}
     with pytest.raises(ValueError):
         moments.series(**(args | change))
+
+
+FAR_TAYLOR = {
+    "pair at the fold gap": [(F(12), Factor(-2, lift=F(1, 10**4)))],
+    "straight above the end": [(F(0), Factor(-2, lift=12))],
+    "logs": [(F(13), Factor(-1, logs=2, lift=HALF))],
+    "pair and a real point": [(F(20), Factor(-2, lift=2)), (F(14), Factor(-HALF))],
+    "sent log at its unit": [(F(30), Factor(-1, logs=1, unit=50, lift=40))],
+}
+
+
+def flat(found):
+    terms, scale = found
+    return [*terms, scale]
+
+
+@pytest.mark.parametrize("far", FAR_TAYLOR.values(), ids=FAR_TAYLOR.keys())
+def test_the_compiled_taylor_series_is_as_accurate_as_mpmath(far):
+    got = flat(routes.taylor(far, tables.FOLD_TERMS))
+    with routes.reference():
+        want = flat(routes.taylor(far, tables.FOLD_TERMS))
+        with CTX.workprec(CTX.prec + 64):
+            exact = flat(routes.taylor(far, tables.FOLD_TERMS))
+    assert worst(got, exact) <= max(4 * worst(want, exact), 2.0 ** (10 - CTX.prec))
+
+
+@pytest.mark.skipif(os.environ.get("OPENCONV_PURE") == "1", reason="the Python reference computes every moment")
+def test_taylor_comes_from_c(monkeypatch):
+    calls = []
+
+    def spy(*args):
+        calls.append(args)
+        return compiled(*args)
+
+    compiled = moments.taylor
+    monkeypatch.setattr(moments, "taylor", spy)
+    routes.taylor(FAR_TAYLOR["logs"], tables.FOLD_TERMS)
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize("change", ["parts", "count", "error"])
+def test_taylor_takes_mpmath_past_the_limits(change, monkeypatch):
+    far = FAR_TAYLOR["pair and a real point"]
+    if change == "parts":
+        monkeypatch.setattr(moments, "MAX_PARTS", 0)
+    if change == "count":
+        monkeypatch.setattr(moments, "MAX_TAYLOR_TERMS", 10)
+    if change == "error":
+        monkeypatch.setattr(moments, "taylor", fail, raising=False)
+    got = routes.taylor(far, tables.FOLD_TERMS)
+    with routes.reference():
+        assert got == routes.taylor(far, tables.FOLD_TERMS)
+
+
+def compiled_taylor(prec):
+    return moments.taylor([(F(20), F(-2), 0, F(1), F(2)), (F(14), -HALF, 1, F(1), F(0))], 40, prec)
+
+
+def test_the_compiled_taylor_gives_the_same_bits_from_threads():
+    precs = [136, 170, 203, 236] * 2
+    alone = {p: compiled_taylor(p) for p in precs}
+    with ThreadPoolExecutor(4) as pool:
+        found = list(pool.map(compiled_taylor, precs))
+    assert found == [alone[p] for p in precs]
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        pytest.param({"count": 0}, id="count 0"),
+        pytest.param({"count": moments.MAX_TAYLOR_TERMS + 1}, id="count"),
+        pytest.param({"prec": moments.MAX_PREC + 1}, id="prec"),
+        pytest.param({"parts": [(F(40), -HALF, 0, F(1), F(0))] * (moments.MAX_PARTS + 1)}, id="parts"),
+        pytest.param({"parts": [(F(40), -HALF, moments.MAX_LOGS + 1, F(1), F(0))]}, id="logs"),
+        pytest.param({"parts": [(F(40), -HALF, 0, F(0), F(0))]}, id="unit"),
+        pytest.param({"parts": [(F(40), -HALF, 0, F(1), F(-1))]}, id="lift"),
+        pytest.param({"parts": [(F(0), -HALF, 0, F(1), F(0))]}, id="d 0"),
+        pytest.param({"parts": [(F(-1), -HALF, 0, F(1), F(0))]}, id="d on the axis"),
+    ],
+)
+def test_the_compiled_taylor_rejects_inputs_outside_its_rule(change):
+    args = {"parts": [(F(40), -HALF, 0, F(1), F(0))], "count": 40, "prec": 136}
+    with pytest.raises(ValueError):
+        moments.taylor(**(args | change))
 
 
 OFF_AXIS = [(F(30), F(1, 2)), (F(5), F(30)), (F(1, 3), F(31)), (F(-1, 2), F(31)), (F(-20), F(30))]

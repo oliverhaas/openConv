@@ -224,6 +224,25 @@ def expansion(f: Factor, d: Mp, count: int = SERIES_TERMS) -> list[Mp]:
     return [x / rho**r for r, x in enumerate(c[:count])]
 
 
+def taylor(far: Sequence[tuple[Fraction, Factor]], count: int) -> tuple[list[Mp], Mp]:
+    """The first count Taylor coefficients in x of the product of expansion(f, d) over the far factors (d, f), and that
+    of size(f, d), from moments.taylor in C within its limits."""
+    if (
+        COMPILED
+        and CTX.prec <= moments.MAX_PREC
+        and len(far) <= moments.MAX_PARTS
+        and count <= moments.MAX_TAYLOR_TERMS
+    ):
+        parts = [(d, f.alpha, f.logs, f.unit, f.lift) for d, f in far]
+        with contextlib.suppress(ArithmeticError):
+            terms, scale = moments.taylor(parts, count, CTX.prec)
+            return [CTX.mpf(x) for x in terms], CTX.mpf(scale)
+    if not far:
+        return [CTX.one] + [CTX.zero] * (count - 1), CTX.one
+    terms = functools.reduce(functools.partial(product, count=count), (expansion(f, num(d), count) for d, f in far))
+    return terms, math.prod(size(f, num(d)) for d, f in far)
+
+
 def series(own: Factor, far: Sequence[tuple[Fraction, Factor]], a: Fraction, sgn: int) -> list[Mp | None]:
     """T_l, l < COUNT, of sgn x^alpha (log x)^logs prod F_d(x) x^l from the Taylor series of the far factors at 0, None
     where cut_sum finds no sum; from moments.series in C within its limits, where it finds the digits."""
