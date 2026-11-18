@@ -952,6 +952,48 @@ Cold first plans of `oc.Conv(oc.kernels.abel(), grid)` from an empty cache folde
 
 The gate holds at 0.11. The results of `execute` at DoubleExp 64 and 91 and Atomic 91 equal master's bit for bit. The cold cost of Atomic plans lies in Abel-Plana and the series on the axis, which M9d1 leaves. Under the prototype rule, 81 Euler-Maclaurin calls take 0.44 of 1.05 s of the DoubleExp 256 plan under cProfile, 0.31 s of it in `head` over lifted factors, by tanh-sinh in C: `moments.head_series` does not take lifted factors.
 
+### 8.39 The far preimage of $-y$ at M9d2 (2026-11-18)
+
+Until M9d2, range ends and one-sided sites left a real point that a map sends off the axis in $u$ (core spec Section 4.2); since M8e the other sites within reach hold it. On DoubleExp grids the preimage of $-y$ lies 4.7 to 12 steps off the axis near the first node, and the first outputs of `stieltjes()` stalled near $5 \times 10^{-8}$ (chains spec, M8e and M9b).
+
+M9d2:
+
+- `Sites.pairable(power)`: not a log, not odd, and not a power that an extra family mixes. `positions` puts a far point with a position into `distant`, which range ends hold within end reach, where the point is complex or its power is pairable. The core sets `pdist` where `pfar` and the lift are nonzero and the point is complex or `plan_t.pairable` (one flag per located power) is set. Logs, odd signs and families stay in $u$: $\log\lvert\varphi - \sigma\rvert = 2\log\lvert t - \tau\rvert$ plus a smooth part that $W$ cannot hold, a lifted factor has no odd form, and an absorber mixes its family with the factor as it stands. `located` raises its `NotImplementedError` for near points with the same test.
+- `moments.taylor(parts, count, prec)`: the first `count` Taylor coefficients of the product of the far factors $(d, e, \text{logs}, \text{unit}, \lambda)$ and the product of their sizes, by Arb's series products, as (mantissa, exponent) pairs. `routes.taylor` takes it for `tables.fold` within `MAX_TAYLOR_TERMS`, `MAX_PARTS` and `MAX_PREC`, and mpmath past them, in pure mode and where a value is not finite. Under the prototype rule, `fold` took 13.3 of 15.6 s of a cold plan of `abel()` on Log 2000 at order 2 under cProfile, its Taylor products in mpmath 12.2 s.
+
+Accuracy, against master (`b91450c`), with the data $e^{-r^2}$:
+
+| case | master | M9d2 |
+|---|---|---|
+| `stieltjes()` on DoubleExp($r_0 = 1/2$, $h = 1/64$, $n = 360$), first 12 and 12 spread outputs, relative | 7.3e-8 | 4.2e-10 |
+| `stieltjes()` on Log($r_0 = 10^{-4}$, $h = 1/16$, $n = 208$), the same outputs | 2.2e-12 | 6.6e-15 |
+| `abel()` on Log($r_0 = 0.01$, 8 in $t$), $k = 2$, $h = 1/32$: first eighth / the rest | 7.0e-7 / 1.8e-5 | 7.3e-7 / 1.8e-5 |
+| the same, $k = 2$, $h = 1/64$ | 1.2e-7 / 3.2e-6 | 1.3e-7 / 3.1e-6 |
+| the same, $k = 6$, $h = 1/16$ | 1.1e-11 / 5.9e-8 | 2.2e-11 / 5.8e-8 |
+| the same, $k = 6$, $h = 1/32$ | 1.1e-13 / 6.7e-10 | 2.2e-13 / 6.5e-10 |
+
+Two findings bound what holding one pair can give:
+
+- **One pair of a chain.** On Log grids the preimages of $-y$ form a chain $t_y + \mathrm{i}\pi(2m + 1)$. The derivatives of the whole factor $\lvert\varphi(t) + y\rvert^{\alpha} = y^{\alpha}\lvert e^{t - s} + 1\rvert^{\alpha}$ stay small away from $t = s$, where the chain's terms cancel. Holding the nearest pair moves $(x^2 + \pi^2)^{-\alpha}$, $x = t - s$, into $u$. Where the data vary as fast as the factor, the error of a site then changes by a constant factor of 0.4 to 1.5, either way and the same at every $h$: `abel()` loses a factor 2 on its first outputs at $k = 6$, `kramers_kronig()` 1.2 to 1.5 at the start and middle at $k = 6$ and 1.4 at the end at $k = 2$, and gains 2 to 2.5 at the end at $k = 6$. Where the factor is the kernel and the data are smooth, as for `stieltjes()`, the gain is 170 to 330 times. Holding the whole factor by its Taylor series in $t$ holds every preimage at once and leaves $u$ the data: on Log grids the factor is a function of $t - s$, so its weights do not depend on the output. That is M9d3.
+- **End reach next to the point $y$.** A far sent pair at a range end next to the site $y$ costs about $100\,\rho^{-6}$ of the result, against the model's $10\,\rho^{-7}$ (Section 9.1 of the core spec), so the error jumps where $\pi/h$ crosses the end reach: an observed order of 4.99 for `kramers_kronig()` on Log at $k = 6$ between $h = 1/32$ and $1/64$, of which only the first holds the pair. The test now takes $h = 1/26$ and $1/52$, both within reach (order 5.75, master 5.9). M9d2 keeps the model.
+
+Gate: the cases the rule changes take at most 0.4 of the prototype's time; Log 2000 and 10000 at order 6 and Atomic 2000 stay within 5 % of master; `lorentzian()` on Log 2000 at order 2 is faster than master.
+
+Cold first plans from an empty cache folder, `grid_of` of `benchmarks/tables.py`, master (`b91450c`) against the prototype rule and M9d2, best of two interleaved rounds on a quiet machine (load 1.6); the errors are those of `abel()` with $e^{-r^2}$, the largest and, in parentheses, that of the first and last 12 outputs:
+
+| case | master | prototype | M9d2 | of prototype | of master | error, master | error, M9d2 |
+|---|---|---|---|---|---|---|---|
+| `abel()`, Log 256, $k = 2$ | 37 ms | 741 ms | 263 ms | 0.36 | 7.1 | 1.0e-4 (1.2e-8) | 1.0e-4 (1.2e-8) |
+| `abel()`, Log 2000, $k = 2$ | 47 ms | 5.41 s | 1.63 s | 0.30 | 35 | 5.9e-7 (9.4e-13) | 5.8e-7 (9.8e-13) |
+| `abel()`, Log 2000, $k = 6$ | 16 ms | 17 ms | 17 ms | 1.00 | 1.02 | 9.3e-14 | 9.3e-14 |
+| `abel()`, Log 10000, $k = 6$ | 53 ms | 56 ms | 55 ms | 0.98 | 1.04 | 2.9e-15 | 2.9e-15 |
+| `abel()`, DoubleExp 256, $k = 6$ | 5.1 ms | 696 ms | 694 ms | 1.00 | 137 | 3.0e-10 (2.4e-14) | 2.9e-10 (6.4e-14) |
+| `abel()`, DoubleExp 2000, $k = 6$ | 28 ms | 614 ms | 614 ms | 1.00 | 22 | 3.1e-15 | 3.1e-15 |
+| `abel()`, Atomic 2000, $k = 6$ | 561 ms | 559 ms | 559 ms | 1.00 | 1.00 | 5.3e-15 | 5.3e-15 |
+| `lorentzian(1e-3)`, Log 2000, $k = 2$ | 13.98 s | 13.98 s | 10.49 s | 0.75 | 0.75 | | |
+
+The gate holds on Log at $k = 2$ (0.30 and 0.36), for the cases the rule leaves (1.00 to 1.04 of master) and for the Lorentzian (0.75), whose folds now take their Taylor products from C. It misses on DoubleExp, at 1.00 of the prototype: there the cost is not the fold but one Euler-Maclaurin problem per output at the site $y$, which holds the lifted pair, 255 problems at $n = 256$. `lifted_sums` takes 0.45 of 1.07 s of that plan under cProfile, mostly the head over lifted factors by tanh-sinh, since `moments.head_series` does not take lifted factors (Section 8.38). A later plan from the cache folder takes 6.4 ms on DoubleExp 256 (master 5.0) and 25 ms on Log 2000 at $k = 2$ (master 14). On DoubleExp 2000 and on Log at $k = 2$ the rule changes the errors of `abel()` by under 5 %, and on DoubleExp 256 the ends lose a factor 2.7 at the level of $10^{-14}$.
+
 ## 9. Stages
 
 - **M7b, the slice.** The core's modules and data, exact numbers, the caches and the shipped core table, the analysis of the sites, the assembly of C, the C FMM and dense backends, the built-ins' C kernels and `execute`, with the gates of Section 8. M7b can take several plans. M7b1 to M7b4 leave goal 1 open at $n = 2000$ and for first plans, and M7b closed with M7b4 (Section 8.1).
@@ -959,6 +1001,7 @@ The gate holds at 0.11. The results of `execute` at DoubleExp 64 and 91 and Atom
 - **M7d, everything else**, in thirteen plans: M7d1, mapped grids with real points, and points that are not affine in $y$ (Section 8.12); M7d2 in two plans, M7d2a, complex points beyond the range, the kernel at complex points and the complex offsets of the Toeplitz form (Section 8.13), and M7d2b in two plans, M7d2b1, pairs within the range and the folded class (Section 8.14), and M7d2b2, complex points on mapped grids (Section 8.15); M7d3 in four plans, M7d3a, far points whose point is real (Section 8.16), M7d3b, distant points, the complex far points that range ends hold within end reach (Section 8.18), M7d3c, every "a number past int64" fallback, with the exact numbers past int64 in GMP (Section 8.17), and M7d3d, complex points within the range of a term next to extra families, whose absorbers carry the lifted pairs of the usual sites, and complex far points with no finite position (Section 8.19); M7d4, the parity fold (Section 8.20); M7d5 in four plans, M7d5a, `Sampled` and `Bound` kernels, the extra families of a kernel and the FMM's warning on its interpolation of `Sampled` kernels (Section 8.21), M7d5b, split kernels (Section 8.22), M7d5c, the near blocks of the Toeplitz form in one pass (Section 8.23), and M7d5d, the interpolation of `Sampled` kernels in C (Section 8.24); `Fitted` kernels reach the core as kernels with `Piece` coefficients (Section 7). After M7d the core plans every plan, and the Python planner runs only under `OPENCONV_PURE=1` and in the tests.
 - **M7e, the cold path.** Moments and solves in C, with a C library such as FLINT/Arb if a measurement favors it over series in double-double, so that a first plan of a new kernel or order costs little. mpmath stays for the Python reference and for building the shipped tables. M7e1, the quadratures of Abel-Plana in C with Arb (Section 8.25); M7e2, the integrals of `routes.head` in C (Section 8.26); M7e3, the series of `routes.series` in C (Section 8.27); M7e4, the zeta values of `side` with no far factor in C (Section 8.28); M7e5, the tails of Abel-Plana by Gauss-Legendre (Section 8.29); M7e6, the node sums of later problems in C (Section 8.30); M7e7, the weights and powers of the integrands by products and roots (Section 8.31); M7e8, the solves in C (Section 8.32); M7e9, the node sets and the tail integrand of Abel-Plana (Section 8.33); M7e10, first plans in the core (Section 8.34); M7e11, families of one site (Section 8.35); M7e12, the sums of later problems in C (Section 8.36); M7e13, head integrals by series (Section 8.37).
 - **M9d1, far factors off the axis.** The large-gap series off the axis and the Taylor products and Bernoulli tail of Euler-Maclaurin in C (Section 8.38), for M9d of the chains spec.
+- **M9d2, the far preimage of $-y$.** Range ends and one-sided sites hold it within end reach where $W$ can pair it, and folded range ends take their Taylor products from C (Section 8.39).
 - **M7f, threads.** Outputs in parallel under free-threaded Python, if a measurement after M7e shows a need.
 
 ## 10. Who decided what

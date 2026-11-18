@@ -203,6 +203,16 @@
   n = 91 went from 1.12 to 0.12 s. The core now takes the Taylor products and the Euler-Maclaurin tail of these sums
   in C, and points off the axis far enough behind a site take the large-gap series. The results of these plans are
   the same bit for bit. No action is needed.
+- The first outputs of `stieltjes()` near the start of DoubleExp grids erred by up to 7e-8 relative at h = 1/64, and
+  by 2e-12 on Log grids, where the map sends the point r = -y off the axis close to a range end. Range ends and the
+  site at y now hold that point within end reach, and these errors are 4e-10 and 7e-15. Kernels with the point -y and
+  no log, sign or family there, such as `abel()`, then solve more weights on DoubleExp grids, and on Log and Atomic
+  grids where pi/h is under 172 steps at order 6, or at any step at order 3 or less. Cold first plans of `abel()` from
+  an empty cache take 0.26 s instead of 37 ms on Log 256 at order 2, 1.6 s instead of 47 ms on Log 2000 at order 2,
+  and 0.6 to 0.7 s instead of 5 to 28 ms on DoubleExp 256 and 2000 at order 6. Later plans from the cache take 6 to
+  25 ms, against 5 to 14 ms before. The errors of `abel()` there change by under 5 %, up to a factor 2 on the first or
+  last outputs. Cold plans of `lorentzian()` on Log at order 2 are 25 % faster, since the Taylor products of folded
+  range ends now run in C. No action is needed.
 
 ### Kernels
 
