@@ -90,7 +90,7 @@ estimate = conv.estimate_error(f)
 print(f"largest estimate {estimate.error.max():.1e}, median order {np.nanmedian(estimate.order):.1f}")
 ```
 
-It prints a largest estimate of $1.4 \times 10^{-9}$ and the median order 6.8. `estimate_error` returns
+It prints a largest estimate of $1.4 \times 10^{-9}$ and the median order 6.7. `estimate_error` returns
 `Estimate(y, error, order)`, a named tuple of three arrays at every fourth output: the outputs, the estimated error and
 the observed order, which is NaN where the differences reach the rounding of the result. The plans on every second and
 every fourth node are built at the first call and kept. Raises `ValueError` below $4k + 5$ nodes, and under parity on
@@ -113,17 +113,17 @@ abel() on Log(r0=0.001, h=0.03125, n=289): order 6, output_shift 0, eps 2.22e-15
 T: dense, a 289 x 289 matrix, 668 kB
 C: 3,423 entries, 57.6 kB
 sites by weight class (spec 9.3):
-  universal                            413
-  table in n                           163
+  universal                            125
+  table in n                            24
   per site                               0
-  per site, Euler-Maclaurin              0
-  folded                                 0
+  per site, Euler-Maclaurin            299
+  folded                               128
   mixed                                  0
-weights: 38 shipped, 0 cached, 0 computed
+weights: 2 shipped, 0 cached, 144 computed
 planner: core
 meeting points (spec 8), where the result can carry the terms |y - y*|^e:
   y* = 8.10308: kernel point y, grid end 8.10308, support r > y; e = 1/2, 3/2, 5/2, 7/2, 9/2, 11/2; warning: no family declared
-plan time 0.00429 s: sites 0.00277 s, weights and C 0.00075 s, T 0.000762 s
+plan time 0.206 s: sites 0.204 s, weights and C 0.000801 s, T 0.000749 s
 estimate_error: plans on every second and every fourth node, 254 kB
 ```
 

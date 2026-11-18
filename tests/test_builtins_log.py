@@ -427,6 +427,25 @@ def test_stieltjes_on_doubleexp_holds_minus_y_within_reach(theta):
     assert np.max(np.abs(got / np.array(want, float) - 1)) < 1e-5
 
 
+@pytest.mark.parametrize(
+    ("grid", "bound"),
+    [
+        pytest.param(oc.grids.DoubleExp(r0=0.5, h=1 / 64, n=360), 2e-9, id="doubleexp"),
+        pytest.param(oc.grids.Log(r0=1e-4, h=1 / 16, n=208), 5e-14, id="log"),
+    ],
+)
+def test_stieltjes_holds_minus_y_within_end_reach(grid, bound):
+    conv = oc.Conv(oc.kernels.stieltjes(), grid)
+    pick = np.unique(np.r_[np.arange(12), np.linspace(0, conv.y.size - 1, 12).astype(int)])
+    got = conv.execute(np.exp(-(grid.r**2)))[pick]
+    with mp.workdps(30):
+        start = mp.mpf(grid.r[0])
+        want = [
+            mp.quad(lambda r, v=v: mp.exp(-(r**2)) / (r + v), [start, v, 1, mp.inf]) for v in map(mp.mpf, conv.y[pick])
+        ]
+    assert np.max(np.abs(got / np.array(want, float) - 1)) < bound
+
+
 def test_stieltjes_warns_where_a_second_preimage_of_minus_y_comes_within_reach():
     """Near the first node of a coarse DoubleExp grid, -y has a second preimage within reach, which u takes."""
     grid = oc.grids.DoubleExp(r0=0.5, h=1 / 8, n=40)

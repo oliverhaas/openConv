@@ -555,9 +555,9 @@ ROOT = oc.Kernel(oc.Term(lambda y, r: np.sqrt(np.abs(r)) * np.exp(-((y - r) ** 2
         ),
         (
             oc.Kernel(oc.Term(1.0, oc.power(124.25, at=300.0))),
-            GRIDS["atomic"](1 / 32),
+            GRIDS["sinh"](1 / 32),
             1,
-            r"the factor with exponent 124\.25 at r = 300 overflows at y = 0, r = -5\.32019: start the grid farther",
+            r"the factor with exponent 124\.25 at r = 300 overflows at y = 0, r = -5\.86149: start the grid farther",
         ),
         (
             oc.Kernel(oc.Term(overflowing_below_0)),
@@ -585,7 +585,7 @@ ROOT = oc.Kernel(oc.Term(lambda y, r: np.sqrt(np.abs(r)) * np.exp(-((y - r) ** 2
 )
 def test_parity_names_the_kernel_at_r_below_0_in_its_errors(kernel, grid, sign, message):
     """Parity takes the kernel at r < 0, and its errors name that r: there the thin disc and a value for r >= 0 only are
-    not finite, |r - 300|^124.25 and e^{-800 r} overflow at r = -5.32 and -14.6 but not at 5.32 and 14.6, and
+    not finite, |r - 300|^124.25 and e^{-800 r} overflow at r = -5.86 and -14.6 but not at 5.86 and 14.6, and
     multipole(1), r / y^2 at r < 0, has no value at y = 0, also where the fold takes it at -r = 0 (spec 7)."""
     with pytest.raises(ValueError, match=message):
         oc.Conv(kernel, grid, parity=NAMES[sign])

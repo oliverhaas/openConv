@@ -1327,6 +1327,8 @@ SENT_CASES: dict[str, tuple[oc.Kernel, oc.grids.Grid, dict[str, Any]]] = {
         oc.grids.Log(r0=0.1, h=1.0, n=9),
         {"data": oc.Form(oc.power(-0.5, at=-0.05))},
     ),
+    "abel-log-ends": (oc.kernels.abel(), oc.grids.Log(r0=0.01, h=1 / 32, n=129), {}),
+    "stieltjes-de-ends": (oc.kernels.stieltjes(), oc.grids.DoubleExp(r0=0.5, h=1 / 64, n=200), {}),
 }
 
 
@@ -1358,6 +1360,18 @@ def test_a_plan_with_a_real_point_sent_off_the_axis_plans_in_the_core(monkeypatc
     f = np.exp(-(grid.r**2))[:, None] * np.array([1, 1j, 2])
     want = python.execute(f)
     np.testing.assert_allclose(conv.execute(f), want, rtol=0, atol=1e-13 * np.abs(want).max())
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+@pytest.mark.parametrize(
+    ("flag", "order"),
+    [({"logs": 1}, 6), ({"odd": True}, 6), ({}, 0)],
+    ids=["logs", "odd", "order-0"],
+)
+def test_the_core_finds_the_sites_where_range_ends_leave_a_sent_point_in_u(flag, order):
+    kernel = oc.Kernel(oc.Term(1.0, oc.power(1, at=0), oc.power(-0.5, at=lambda y: -y, **flag)), support="r > y")
+    sites = Sites(kernel, oc.grids.Log(r0=0.01, h=1 / 32, n=129), order=order)
+    same_sites(sites)
 
 
 def full_line(name, n, start, sign):

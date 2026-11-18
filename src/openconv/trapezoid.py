@@ -347,14 +347,14 @@ class Sites:
                 f"the grid's map cannot send the point r = {sigma[lost][0]:.6g} to t, at y = {y[lost][0]:.6g}",
             )
         lifted = np.imag(tau) != 0
-        sent = lifted & ~pair  # singular at tau and its conjugate with the whole exponent, of which a pair holds half
+        sent = lifted & ~pair  # singular at tau and its conjugate: W pairs them at sites near y, at range ends far off
         mapped = not isinstance(self.grid, Uniform)
         alpha = float(power.alpha)
         steps = np.where(pair, alias_reach(-alpha / 2, self.eps), alias_reach(-alpha, self.eps))
         beyond = mapped & (np.abs(np.imag(tau)) >= steps * self.grid.h)
         near = sent & ~beyond
         cause = " with log factors" if power.logs else " with an odd sign" if power.odd else ""
-        if self.order and near.any() and (cause or power in self.mixing):
+        if self.order and near.any() and not self.pairable(power):
             raise NotImplementedError(
                 f"the grid's map sends the real point r = {sigma[near][0]:.6g} off the axis within reach"
                 f"{cause or ' for a family'}, at y = {y[near][0]:.6g}: a step h below"
@@ -374,6 +374,11 @@ class Sites:
         far = (lifted & (not self.order or beyond)) | np.isinf(tau)
         return sigma, tau, far, self.window(np.real(tau), size, lifted=lifted)
 
+    def pairable(self, power: Power) -> bool:
+        """Whether W can hold a real point that the map sends off the axis as one pair factor |t - tau|^(2 alpha): not
+        with log factors, an odd sign or for a family."""
+        return not power.logs and not power.odd and power not in self.mixing
+
     def window(self, t: np.ndarray, size: np.ndarray, *, lifted: np.ndarray | bool = False) -> np.ndarray:
         """The distance in steps within which a position at t snaps: SNAP, or NOISE for a complex one, or the rounding
         that t, t0 and size = |r / phi'(t)| carry into it where that is larger (spec 10, steps 6 and 7)."""
@@ -383,8 +388,8 @@ class Sites:
 
     def positions(self, i: int) -> tuple[dict[Power, Point | None], dict[Power, Point]]:
         """The exact positions in steps of the points at output i with their lifts, None for far ones and those past the
-        floats in steps, and those of the far complex points, which range ends hold within end reach (spec 10, step
-        5)."""
+        floats in steps, and those of the far points off the axis, complex or sent ones that W can pair, which range
+        ends hold within end reach (spec 10, step 5)."""
         h, t0 = self.grid.h, self.grid.t0
         known = [self.at(i)]
         out: dict[Power, Point | None] = {}
@@ -408,7 +413,7 @@ class Sites:
             point = (at, Fraction(lift))
             if not far.item(i):
                 out[power] = point
-            elif point[1] and sigma.item(i).imag:  # range ends leave a far real point off the axis in u
+            elif point[1] and (sigma.item(i).imag or self.pairable(power)):
                 distant[power] = point
         return out, distant
 

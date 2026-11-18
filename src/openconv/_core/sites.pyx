@@ -265,10 +265,11 @@ ctypedef struct plan_t:
     double *plift  # per located power: its lift at the output in planning
     const uint8_t *isfar  # (located, output): Sites.locate marks the point far, and u takes it
     const uint8_t *called  # per located power: its point is callable
+    const uint8_t *pairable  # per located power: Sites.pairable, W holds it sent off the axis as one pair factor
     uint8_t *pfar  # per located power: far at the output in planning
     int *farl  # the declared factors of the term in grouped() that are far, in declared order
     int nfarl
-    uint8_t *pdist  # per located power: a far complex point at a position, distant at the output in planning
+    uint8_t *pdist  # per located power: a far complex or pairable sent point at a position, distant at the output
     uint8_t *psent  # per located power: a real point that the map sends off the axis, at the output in planning
     place_t *dpl  # the distant places of the term in grouped(), which correct() puts after the range ends
     int *dist  # their places in pl
@@ -743,7 +744,7 @@ cdef int positions(plan_t *P, Py_ssize_t i) except -1 nogil:
             P.nknown += 1
         P.pos[loc] = at
         P.plift[loc] = lift
-        P.pdist[loc] = P.pfar[loc] != 0 and lift != 0 and P.sigma_im[loc * P.nout + i] != 0
+        P.pdist[loc] = P.pfar[loc] != 0 and lift != 0 and (P.sigma_im[loc * P.nout + i] != 0 or P.pairable[loc] != 0)
         P.psent[loc] = lift != 0 and P.sigma_im[loc * P.nout + i] == 0
         if P.pfar[loc] and not loose and not P.pdist[loc]:
             fail(b"a far point")  # u takes a called far point at its real sigma
@@ -3633,7 +3634,7 @@ def analyse(sites):
     cdef const uint8_t[::1] limit
     cdef const double[::1] sampled
     cdef const uint8_t[:, ::1] isfar
-    cdef const uint8_t[::1] called
+    cdef const uint8_t[::1] called, pairable
     cdef int d, m, size
     cdef q_t alpha
     store = stored.store()
@@ -3651,6 +3652,7 @@ def analyse(sites):
     shape = (len(located), nout)
     isfar = np.ascontiguousarray([a[2] for a in arrays], np.uint8).reshape(shape)
     called = np.array([callable(p.at) for p in located] + [False], np.uint8)
+    pairable = np.array([sites.pairable(p) for p in located] + [False], np.uint8)
     sigma = np.ascontiguousarray(np.real([a[0] for a in arrays]), float).reshape(shape)
     tau = np.ascontiguousarray(np.real([a[1] for a in arrays]), float).reshape(shape)
     sigma_im = np.ascontiguousarray(np.imag([a[0] for a in arrays]), float).reshape(shape)
@@ -3720,6 +3722,7 @@ def analyse(sites):
         P.window = &window[0, 0] if P.nloc else NULL
         P.isfar = &isfar[0, 0] if P.nloc else NULL
         P.called = &called[0]
+        P.pairable = &pairable[0]
         size = P.size = 2 * max(len(term) for term in sites.declared) + 2  # the groups, the new hosts and the ends
         P.decl_loc = <int *>malloc(P.ndecl * sizeof(int) + 1)
         P.decl_alpha = <q_t *>malloc(P.ndecl * sizeof(q_t) + 1)

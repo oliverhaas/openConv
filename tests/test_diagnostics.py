@@ -297,11 +297,11 @@ def test_summary_reports_a_dense_plan():
     assert text.startswith("abel() on Log(r0=0.001, h=0.0625, n=129): order 6, output_shift 0")
     assert "T: dense, a 129 x 129 matrix, 133 kB" in text
     assert classes(text) == {
-        "universal": "128",
-        "table in n": "128",
+        "universal": "0",
+        "table in n": "0",
         "per site": "0",
-        "per site, Euler-Maclaurin": "0",
-        "folded": "0",
+        "per site, Euler-Maclaurin": "139",
+        "folded": "117",
         "mixed": "0",
     }
     assert "plan time " in text

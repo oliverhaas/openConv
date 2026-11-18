@@ -20,6 +20,7 @@ L, TOP = 3.0, 0.8
 ORDER = 10
 UNIFORM = oc.grids.Uniform(h=L / 300, n=301)
 LOG = oc.grids.Log(r0=TOP * math.exp(-8), h=1 / 16, n=129)
+FINE = oc.grids.Log(r0=TOP * math.exp(-8), h=1 / 32, n=257)
 WIDE = oc.grids.Uniform(h=0.1, n=21)  # the fit of a kernel's family takes 16 samples a side: the kernel is smooth there
 
 
@@ -43,7 +44,8 @@ def hilbert(grid, _theta):
 
 
 def abel(grid, theta):
-    """K(1, rho) = 2 rho / sqrt(rho^2 - 1) on rho > 1: the form takes |rho - 1|^(-1/2), the samples the rest."""
+    """K(1, rho) = 2 rho / sqrt(rho^2 - 1) on rho > 1: the form takes |rho - 1|^(-1/2), the samples the rest. On FINE,
+    -y lies past end reach, so the built-in leaves it in u as the samples do."""
     rho = np.exp(lattice(grid, -theta))
     return Sampled(2 * rho / np.sqrt(rho + 1), homogeneous=0, support="r > y", form=oc.Form(oc.power(-0.5, at=1)))
 
@@ -52,7 +54,7 @@ CASES = {  # a built-in, the same kernel as a Sampled one on a grid and an outpu
     "gaussian": (oc.kernels.gaussian(0.5), gaussian, UNIFORM, (0.0, 0.5)),
     "causal_exponential": (oc.kernels.causal_exponential(0.5), causal_exponential, UNIFORM, (0.0, 0.5)),
     "hilbert": (oc.kernels.hilbert(), hilbert, UNIFORM, (0.5,)),
-    "abel": (oc.kernels.abel(), abel, LOG, (0.0, 0.5)),
+    "abel": (oc.kernels.abel(), abel, FINE, (0.0, 0.5)),
 }
 
 

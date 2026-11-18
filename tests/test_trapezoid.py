@@ -367,11 +367,20 @@ def test_only_range_ends_within_end_reach_hold_far_complex_points():
     assert held(ROTATED, 1 / 64, 6, 513) == set()
 
 
-def test_range_ends_leave_real_points_off_the_axis_in_u():
-    """Abel's -y lies pi / h steps above y on a Log grid. A real point is singular at tau and at its conjugate with its
-    whole exponent, of which a pair would hold half. So no range end holds it, even at order 2, where end reach is
-    7.7e4 steps, and like a real point outside the range it costs order k + 1 there (spec 9.1 and 10)."""
-    assert held(ABEL, 1 / 32, 2, 257) == set()
+def test_range_ends_hold_real_points_off_the_axis_within_end_reach():
+    assert held(ABEL, 1 / 32, 6, 257) == set(range(256))
+    assert held(ABEL, 1 / 64, 6, 513) == set()
+
+
+def test_a_range_end_holds_minus_y_as_one_pair_factor():
+    sites = every_site(ABEL, grids.Log(r0=0.01, h=1 / 32, n=257), order=6)
+    assert {q.factor.alpha for s in sites for q in s.held if q.factor.lift} == {-1}
+
+
+@pytest.mark.parametrize("flag", [{"logs": 1}, {"odd": True}], ids=["logs", "odd"])
+def test_range_ends_leave_real_points_off_the_axis_with_logs_or_a_sign_in_u(flag):
+    kernel = Kernel(Term(1.0, power(1, at=0), power(-0.5, at=lambda y: -y, **flag)), support="r > y")
+    assert held(kernel, 1 / 32, 6, 257) == set()
 
 
 ROOT = Kernel(Term(1.0, power(-0.5, at=lambda y: y)))
@@ -1383,7 +1392,8 @@ def test_the_planner_holds_its_sites_in_arrays():
 
 def test_the_sites_of_a_family_with_rows_take_their_weights_at_once(monkeypatch):
     """On a Log grid the far grid end of each output beyond 31 steps holds the point y: one family, whose weights
-    rule() interpolates from the rows in double for all its sites in one call (spec 9.3 and 10)."""
+    rule() interpolates from the rows in double for all its sites in one call (spec 9.3 and 10). Without -y, which
+    range ends hold within end reach."""
     calls = []
     batch = tables.batch
 
@@ -1396,7 +1406,8 @@ def test_the_sites_of_a_family_with_rows_take_their_weights_at_once(monkeypatch)
 
     monkeypatch.setattr(tables, "batch", counted)
     monkeypatch.setattr(tables, "interpolated", fail)
-    planned(builtin.abel(), grids.Log(r0=0.01, h=1 / 16, n=100))
+    kernel = Kernel(Term(1.0, power(-0.5, at=lambda y: y)), support="r > y")
+    planned(kernel, grids.Log(r0=0.01, h=1 / 16, n=100))
     assert calls == [100 - 32]
 
 

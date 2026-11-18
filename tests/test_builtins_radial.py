@@ -218,7 +218,7 @@ CASES = {
         lambda y, a, b: principal(lambda r: 2 / mp.pi * r**2 * mp.exp(-r) / (r + y), y, a, b),
         -1.0,
         {
-            "log": {2: 1 / 8, 6: 1 / 32},
+            "log": {2: 1 / 8, 6: 1 / 26},
             "uniform": {2: 1 / 8, 6: 1 / 8},
             "sinh": {2: 1 / 8, 6: 1 / 8},
             "sinh_half": {2: 1 / 8, 6: 1 / 16},

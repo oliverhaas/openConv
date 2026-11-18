@@ -101,12 +101,14 @@ def test_help_prints_the_default_eps_as_a_number():
     assert repr(default) == repr(10 * sys.float_info.epsilon)
 
 
+@pytest.mark.usefixtures("forget_moments")
 @pytest.mark.parametrize("page", PAGES, ids=lambda page: page.stem)
 def test_page_code_prints_what_the_page_quotes(page, tmp_path, monkeypatch, capsys):
-    """The code blocks of a page run in order, as one script. The numbers of the lines of output that give a largest
-    error or estimate agree, in order, with the numbers of the paragraph after the block. Each line of a text block, but
-    the plan time, and in pure mode the weights and planner lines, is a line of the output of the block before it."""
+    """The code blocks of a page run in order, as one script, from an empty cache. The numbers of the lines of output
+    that give a largest error or estimate agree, in order, with those of the paragraph after the block. Each line of a
+    text block, but the plan time, and in pure mode the weights and planner lines, is a line of the block's output."""
     monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("OPENCONV_CACHE_DIR", str(tmp_path / "cache"))
     text, namespace, output = page.read_text(), {}, []
     checked, stale = 0, []
     for kind, code, end in [(block[1], block[2], block.end()) for block in BLOCK.finditer(text)]:
