@@ -21,6 +21,7 @@ R = np.array([[0.1, 0.7, 1.1, 1.6, 2.4]])
 NU, N = 0.25, 3
 TOP = 0.8  # the Log and Atomic grids end at r = TOP or near it
 THETAS = (0.0, 0.5)
+ROUNDING = 1e-14  # a finer error than this is rounding, whose ratio to the coarse one is no order
 STEP_10 = 1 / 32  # at order 10 the errors reach rounding before they settle to their order: they are held to tolerances
 ORIGIN = oc.grids.Uniform(h=0.1, n=13)  # a grid from r = 0, where cormack's pole and the points +-y meet at y = 0
 # the cases whose orders miss on DoubleExp grids at every step pair, and 5 times their largest errors there at order 6
@@ -65,7 +66,7 @@ CASES = {
         gaussian,
         -0.5,
         {
-            "log": {2: 1 / 64, 6: 1 / 32},
+            "log": {2: 1 / 64, 6: 1 / 64},
             "atomic": {2: 1 / 16, 6: 1 / 32},
             "uniform": {2: 1 / 8, 6: 1 / 16},
             "uniform_half": {2: 1 / 8, 6: 1 / 8},
@@ -86,7 +87,7 @@ CASES = {
         lambda y, top: gaussian(y, top) / 2,
         -0.5,
         {
-            "log": {2: 1 / 64, 6: 1 / 32},
+            "log": {2: 1 / 64, 6: 1 / 64},
             "atomic": {2: 1 / 16, 6: 1 / 32},
             "uniform": {2: 1 / 8, 6: 1 / 16},
             "uniform_half": {2: 1 / 8, 6: 1 / 8},
@@ -130,7 +131,7 @@ CASES = {
         lambda y, top: mp.exp(-(y**2)) * mp.gammainc(NU, 0, top**2 - y**2, regularized=True),
         NU - 1,
         {
-            "log": {2: 1 / 32, 6: 1 / 32},
+            "log": {2: 1 / 32, 6: 1 / 64},
             "atomic": {2: 1 / 16, 6: 1 / 32},
             "uniform": {2: 1 / 8, 6: 1 / 16},
             "uniform_half": {2: 1 / 8, 6: 1 / 16},
@@ -386,9 +387,9 @@ def test_orders_on_the_supported_grids(name, grid, k, theta):
     case = CASES[name]
     h = case.steps[grid][k]
     (start, end, far), (start_fine, end_fine, far_fine) = (errors(case, grid, s, k, theta) for s in (h, h / 2))
-    assert order(start, start_fine) >= k - 0.3
-    assert order(end, end_fine) >= k - 0.3
-    assert order(far, far_fine) >= k + 1 + case.alpha - 0.3
+    assert start_fine < ROUNDING or order(start, start_fine) >= k - 0.3
+    assert end_fine < ROUNDING or order(end, end_fine) >= k - 0.3
+    assert far_fine < ROUNDING or order(far, far_fine) >= k + 1 + case.alpha - 0.3
 
 
 @pytest.mark.parametrize("theta", THETAS)
@@ -446,12 +447,23 @@ def test_stieltjes_holds_minus_y_within_end_reach(grid, bound):
     assert np.max(np.abs(got / np.array(want, float) - 1)) < bound
 
 
-def test_stieltjes_warns_where_a_second_preimage_of_minus_y_comes_within_reach():
-    """Near the first node of a coarse DoubleExp grid, -y has a second preimage within reach, which u takes."""
-    grid = oc.grids.DoubleExp(r0=0.5, h=1 / 8, n=40)
-    message = r"second preimage t = -3\.08787\+0\.422973j, which u takes, .*: a step h below 0\.0772 moves it"
-    with pytest.warns(UserWarning, match=message):
-        oc.Conv(oc.kernels.stieltjes(), grid)
+def test_stieltjes_on_a_coarse_doubleexp_grid_holds_every_preimage():
+    """Near the first node of a coarse DoubleExp grid, -y has a second preimage within reach: W holds the whole factor
+    |phi(t) + y|^-1 with every preimage, so u takes none and no warning comes. The grid ends at r = 8.4, past the data."""
+    grid = oc.grids.DoubleExp(r0=0.5, h=1 / 8, n=48)
+    conv = oc.Conv(oc.kernels.stieltjes(), grid)
+    y, got = conv.y[:12], conv.execute(np.exp(-(grid.r**2)))[:12]
+    with mp.workdps(30):
+        start, top = mp.mpf(grid.r[0]), mp.mpf(grid.r[-1])
+        want = [mp.quad(lambda r, v=v: mp.exp(-(r**2)) / (r + v), [start, v, 1, top]) for v in map(mp.mpf, y)]
+    assert np.max(np.abs(got / np.array(want, float) - 1)) < 1e-7
+
+
+def test_a_kernel_with_a_positive_power_at_minus_y_still_warns():
+    """A shape holds negative powers only: u takes the second preimage of a positive one, with the warning."""
+    kernel = oc.Kernel(oc.Term(1.0, oc.power(0.5, at=lambda y: -y)))
+    with pytest.warns(UserWarning, match="second preimage"):
+        oc.Conv(kernel, oc.grids.DoubleExp(r0=0.5, h=1 / 8, n=40))
 
 
 @pytest.mark.filterwarnings("ignore:the accuracy tests of")

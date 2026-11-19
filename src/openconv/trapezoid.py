@@ -20,7 +20,7 @@ from scipy.special import gammaln, kve
 from openconv import limits
 from openconv.backends import Curve, Layout, Points, Toeplitz
 from openconv.forms import Form
-from openconv.grids import Log, Sinh, Uniform
+from openconv.grids import Atomic, DoubleExp, Log, Sinh, Uniform
 from openconv.kernels.sampled import Bound
 from openconv.kernels.terms import BIG, TINY, TOLERANCE, FoldedValue, Kernel, Power, Term, inside, wide_product
 from openconv.meetings import constant
@@ -44,6 +44,7 @@ if TYPE_CHECKING:
     from collections.abc import Iterable, Iterator, Sequence
 
     from openconv.grids import Grid, Map
+    from openconv.weights.problem import Shape
 
 EPS = float(10 * np.finfo(float).eps)
 MAX_EXP = math.log(np.finfo(float).max)  # e^u is finite below this
@@ -77,6 +78,7 @@ LEAVE = (  # C_k for k = 1 to 19: a real point rho steps away that u takes costs
 )
 KERNEL, DATA, KINK, END = 0, 1, 2, 3  # the ranks of sites: kernel points, data points, kinks, range ends (spec 9.1)
 SENT = 2  # Place.kind of a real point that the map sends off the axis: 0 is a real place, 1 a pair
+SHAPED = 3  # Place.kind of a sent point whose factor W holds whole, with every preimage, by its shape (M9d3)
 NEWTON = 50  # steps of preimage(): Newton converges quadratically from a start where log phi has grown by 2 pi i
 CHUNK = 1 << 14  # sites of a group that rule() computes at once: its arrays take a few MB each
 MAX_FAMILIES = 8  # extra families of a data form with mirror images, which add absorber rows, or of a result form
@@ -117,12 +119,17 @@ class Place:
     def power(self, factor: Factor | None = None) -> Power:
         """A product of the factors here, by default all of them, as one power to evaluate in u."""
         f = self.factor if factor is None else factor
-        return Power(float(f.alpha) / 2 if self.kind == SENT else float(f.alpha), self.sigma, f.odd, f.logs)
+        return Power(float(f.alpha) / 2 if self.kind in (SENT, SHAPED) else float(f.alpha), self.sigma, f.odd, f.logs)
 
     @property
     def kind(self) -> int:
-        """0 on the axis, 1 for a pair, SENT for a real sigma off the axis, whose factor holds its exponent twice."""
-        return 0 if not self.factor.lift else 1 if complex(self.sigma).imag else SENT
+        """0 on the axis, 1 for a pair, SENT for a real sigma off the axis, whose factor holds its exponent twice, and
+        SHAPED for one whose factor has a shape."""
+        if not self.factor.lift:
+            return 0
+        if complex(self.sigma).imag:
+            return 1
+        return SENT if self.factor.shape is None else SHAPED
 
     @cached_property
     def kernel(self) -> Factor:
@@ -324,10 +331,9 @@ class Sites:
                 g.rows, g.direct = False, True
 
     def locate(self, power: Power) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-        """The point in r and in t at every output, where it is far (at infinite t, or off the axis at order 0 or beyond
-        reach of a mapped grid, as the rule takes it in u) and the window in which it snaps (spec 10). W holds a real point
-        that the map sends off the axis within reach, but with log factors, an odd sign or for a family, which raise;
-        u takes a second preimage within reach, with a warning."""
+        """The point in r and t at every output, where it is far (at infinite t, or off the axis at order 0 or beyond
+        reach of a mapped grid) and its snap window (spec 10). W holds a real point sent off the axis within reach; log
+        factors, an odd sign or a family raise, and a second preimage within reach of a pair, not whole, warns."""
         y = self.y
         sigma = power.point(y)
         bad = ~np.isfinite(sigma)
@@ -360,7 +366,8 @@ class Sites:
                 f"{cause or ' for a family'}, at y = {y[near][0]:.6g}: a step h below"
                 f" {abs(np.imag(tau[near][0])) / steps[near][0]:.3g} moves it beyond reach",
             )
-        if self.order and near.any():  # W holds tau and its conjugate, so u must not take another zero of phi - sigma
+        # W holds tau and its conjugate, so u must not take another zero of phi - sigma, unless W holds them all
+        if self.order and near.any() and not whole(self.grid, alpha, power.logs, odd=power.odd):
             other = preimage(self.grid.map, sigma[near], tau[near])
             close = np.abs(np.imag(other)) < steps[near] * self.grid.h
             if close.any():
@@ -522,6 +529,10 @@ class Sites:
             )
         sent = bool(lift) and not complex(r).imag
         factor, data = product(group, x, lift=lift, sent=sent), product(group, x, data=True, lift=lift, sent=sent)
+        shape = shape_of(self.grid, complex(where), abs(r), factor) if sent else None
+        if shape is not None:  # W holds the whole factor of the sent point, every preimage at once (M9d3, spec 10)
+            factor = replace(factor, shape=shape)
+            data = data if data.trivial or data.odd else replace(data, shape=shape)
         place = Place(x, where, r, factor, data, DATA)
         if factor.trivial:
             rank = END
@@ -1315,6 +1326,9 @@ class Sites:
             for (alpha, kind), tau in zip(group.held, held.T, strict=True):
                 z = (tau if kind else tau.real)[:, None]
                 ratio = np.abs(grid.map.ratio(t, z))
+                if kind == SHAPED:
+                    factors.append(sent_column(grid, alpha, ratio, t, z))
+                    continue
                 factors.append((np.sqrt(ratio / np.abs(t - z)) if kind == SENT else ratio) ** alpha)
             points = iter(loose.T)
             for power, lifted in group.loose:
@@ -1972,6 +1986,38 @@ def product(
         unit=ONE,
         lift=exact(lift),
     )
+
+
+def whole(grid: Grid, alpha: float | Fraction, logs: int, *, odd: bool) -> bool:
+    """Whether W holds the factor of a sent point whole, every zero of phi - sigma at once, by a shape: for alpha < 0
+    without logs or an odd sign, on Log, Atomic and DoubleExp grids (M9d3, spec 10)."""
+    return alpha < 0 and not logs and not odd and isinstance(grid, Log | Atomic | DoubleExp)
+
+
+def shape_of(grid: Grid, tau: complex, sigma: float, factor: Factor) -> Shape | None:
+    """The shape of the factor of a sent point sigma at tau that W holds whole, with e^g = phi(t) / |sigma|: ('exp', h)
+    with g = h d on Log and Atomic grids, ('de', h, t_at, c) on DoubleExp ones, None where W holds a pair."""
+    if not whole(grid, factor.alpha, factor.logs, odd=factor.odd):
+        return None
+    if isinstance(grid, DoubleExp):
+        return ("de", exact(grid.h), exact(float(tau.real)), exact(math.log(abs(sigma) / grid.r0)))
+    return ("exp", exact(grid.h))
+
+
+def sent_exponent(grid: Grid, t: np.ndarray, z: np.ndarray) -> np.ndarray:
+    """g at t of the sent point at z that a shape holds: t - Re z on Log and Atomic grids, t - e^-t - c on DoubleExp
+    ones, with c = Re(z - e^-z) = log(|sigma| / r0)."""
+    if isinstance(grid, DoubleExp):
+        return t - np.exp(-t) - np.real(z - np.exp(-z))
+    return t - np.real(z)
+
+
+def sent_column(grid: Grid, alpha: float, ratio: np.ndarray, t: np.ndarray, z: np.ndarray) -> np.ndarray:
+    """u's factor of a sent point at z whose shape W holds, [sqrt(|ratio| |t - z| / (1 + e^-g)) / h]^alpha: |phi(t) -
+    sigma|^(alpha / 2) over the shape (1 + e^-g)^(alpha / 2) and h^alpha, which the weights carry."""
+    with np.errstate(divide="ignore"):
+        logs = np.log(np.abs(ratio)) + np.log(np.abs(t - z)) - np.logaddexp(0.0, -sent_exponent(grid, t, z))
+    return np.exp(alpha * (logs / 2 - math.log(grid.h)))
 
 
 @lru_cache(maxsize=MAX_EXPONENTS)

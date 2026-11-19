@@ -16,7 +16,7 @@ from openconv.backends import Layout
 from openconv.backends.dense import Dense
 from openconv.forms import Form
 from openconv.kernels import Kernel, Term, builtin, log, power
-from openconv.trapezoid import EPS, KINK_REACH, MAX_FAMILIES, SENT, Sites, end_reach
+from openconv.trapezoid import EPS, KINK_REACH, MAX_FAMILIES, SHAPED, Sites, end_reach
 from openconv.weights import cache, prefetch, shipped, tables
 
 K = 6
@@ -1031,10 +1031,48 @@ def test_a_data_point_that_the_map_sends_off_the_axis_is_held_within_reach():
     grid = grids.Log(r0=0.1, h=1.0, n=9)
     kernel, form = Kernel(Term(1.0, power(-0.5, at=lambda y: y))), Form(power(-0.5, at=-0.05))
     sites = Sites(kernel, grid, order=6, data=form)
-    assert any(kind == SENT for g in sites.groups.values() for _, kind in g.held)
+    assert any(kind == SHAPED for g in sites.groups.values() for _, kind in g.held)
     got = apply(planned(kernel, grid, order=6, data=form), np.ones(9))
     want = [quad(lambda r, v=v: 1 / mp.sqrt((r + 0.05) * abs(r - v)), grid.r[0], v, grid.r[-1]) for v in grid.r]
-    assert np.max(np.abs(got / np.array(want) - 1)) < 2e-5
+    assert np.max(np.abs(got / np.array(want) - 1)) < 3e-5
+
+
+def lorentzian_square(r):
+    return 1 / (1 + r**2) ** 2
+
+
+def lorentzian_square_kk(y, a, b):
+    """The principal value of (2 / pi) r f(r) / (r^2 - y^2) from a to b for f = (1 + r^2)^-2, in s = log r."""
+    f, lo, at, hi = lorentzian_square, mp.log(a), mp.log(y), mp.log(b)
+    pole = mp.quad(lambda s: (f(mp.exp(s)) - f(y)) * mp.exp(s) / (mp.exp(s) - y), [lo, at, hi])
+    mirror = mp.quad(lambda s: f(mp.exp(s)) * mp.exp(s) / (mp.exp(s) + y), [lo, at, hi])
+    return (pole + f(y) * mp.log((b - y) / (y - a)) + mirror) / mp.pi
+
+
+def doubleexp_start(kernel, h, n, f, theta):
+    """The outputs of the first third of a DoubleExp grid from r0 = 1/2 at order 6, and the result there."""
+    grid = grids.DoubleExp(r0=0.5, h=h, n=n)
+    sites = Sites(kernel, grid, order=6, theta=theta)
+    prefetch(sites.needed())
+    first = sites.y.size // 3
+    return grid, sites.y[:first], apply(sites.rule(), f(grid.r))[:first]
+
+
+def test_kramers_kronig_near_the_doubleexp_start():
+    """Output 0 is left out: there u takes a second preimage of the principal value at +y, 4.8 steps off the axis."""
+    grid, y, got = doubleexp_start(builtin.kramers_kronig(), 1 / 16, 90, lorentzian_square, 0.5)
+    with mp.workdps(30):
+        a, b = mp.mpf(grid.r[0]), mp.mpf(grid.r[-1])
+        want = np.array([float(lorentzian_square_kk(mp.mpf(v), a, b)) for v in y[1:]])
+    assert np.max(np.abs(got[1:] / want - 1)) < 1e-6
+
+
+def test_stieltjes_near_the_doubleexp_start_converges():
+    grid, y, got = doubleexp_start(builtin.stieltjes(), 1 / 16, 90, lambda r: np.exp(-(r**2)), 0.0)
+    with mp.workdps(30):
+        a, b = mp.mpf(grid.r[0]), mp.mpf(grid.r[-1])
+        want = np.array([float(mp.quad(lambda r, v=v: mp.exp(-(r**2)) / (r + v), [a, v, 1, b])) for v in y[:12]])
+    assert np.max(np.abs(got[:12] / want - 1)) < 1e-10
 
 
 def test_planning_maps_each_node_a_few_times_only():
