@@ -155,11 +155,14 @@ cdef extern from "flint/arb.h" nogil:
     void arb_bernoulli_ui(arb_t, ulong, slong)
     void arb_dot(arb_t, arb_ptr, int, arb_ptr, slong, arb_ptr, slong, slong, slong)
     void _arb_vec_set(arb_ptr, arb_ptr, slong)
+    void _arb_vec_scalar_mul(arb_ptr, arb_ptr, slong, const arb_t, slong)
 
 cdef extern from "flint/arb_poly.h" nogil:
     void _arb_poly_zeta_series(arb_ptr, arb_ptr, slong, const arb_t, int, slong, slong)
     void _arb_poly_gamma_series(arb_ptr, arb_ptr, slong, slong, slong)
     void _arb_poly_mullow(arb_ptr, arb_ptr, slong, arb_ptr, slong, slong, slong)
+    void _arb_poly_exp_series(arb_ptr, arb_ptr, slong, slong, slong)
+    void _arb_poly_pow_arb_series(arb_ptr, arb_ptr, slong, const arb_t, slong, slong)
 
 cdef extern from "flint/acb.h" nogil:
     ctypedef struct acb_struct:
@@ -219,6 +222,7 @@ cdef enum:  # the kinds of a factor of head
     ODD = 2
     SINGULAR = 4
     POSITIVE = 8
+    SHAPED = 16  # a lifted factor whose value is the whole factor of a shape
 
 MAX_PREC = 2048  # bits: 616 digits, far past the 40 of the moments and the guard digits of later problems
 MAX_PARTS = 256  # far factors of one sum
@@ -385,7 +389,11 @@ cdef struct Sum:
     arb_struct twopi
     arb_ptr lead  # origin^l G(0) of the finite part at alpha = -1
     arb_ptr at  # the points of the factors of head
-    int *kind  # their LIFTED, ODD, SINGULAR and POSITIVE flags
+    int *kind  # their LIFTED, ODD, SINGULAR, POSITIVE and SHAPED flags
+    int *shape  # the kind of a shape: 1 for 'exp', 2 for 'de'
+    arb_ptr sh  # its step h
+    arb_ptr st  # its t_at
+    arb_ptr sc  # its c
     int hit  # 1 + the index of a factor whose point a node of head hit, else 0
     arb_ptr gap  # scratch: the gaps x - at of weight
     int root  # D where each exponent is an integer over D, see set_root; 0 for one exp of the logs
@@ -620,6 +628,83 @@ cdef bint weight(Sum *S, const arb_t x, arb_t g) noexcept nogil:
     return gap_weight(S, S.gap, g)
 
 
+cdef void minus_g(arb_t out, const arb_t d, int kind, const arb_t h, const arb_t tat, const arb_t c,
+                  slong p) noexcept nogil:
+    """-g(d) of a shape: -h d for kind 1, e^-t + c - t at t = t_at + h d for kind 2."""
+    cdef arb_t m
+    arb_mul(out, h, d, p)
+    if kind == 2:
+        arb_init(m)
+        arb_add(out, out, tat, p)
+        arb_neg(m, out)
+        arb_exp(m, m, p)
+        arb_sub(out, out, m, p)
+        arb_sub(out, out, c, p)
+        arb_clear(m)
+    arb_neg(out, out)
+
+
+cdef void shape_z(arb_t z, const arb_t d, int kind, const arb_t h, const arb_t tat, const arb_t c,
+                  slong p) noexcept nogil:
+    """z = 1 + e^-g(d) of a shape, whose weight is z^(alpha / 2)."""
+    minus_g(z, d, kind, h, tat, c, p)
+    arb_exp(z, z, p)
+    arb_add_ui(z, z, 1, p)
+
+
+cdef void shaped_expansion(arb_ptr b, arb_ptr G, arb_ptr E, arb_t t, slong n, const arb_t d, const arb_t e, int kind,
+                           const arb_t h, const arb_t tat, const arb_t c, slong p) noexcept nogil:
+    """The Taylor coefficients in x of W(d + x) / W(d), W = (1 + e^-g)^(e / 2), to n terms, as routes.shape_expansion,
+    and t with e t = log W(d); G and E are scratch of n terms."""
+    cdef slong r, glen = 2 if kind == 1 else n
+    cdef arb_t m, a
+    arb_init(m); arb_init(a)
+    minus_g(G, d, kind, h, tat, c, p)
+    if n > 1:
+        arb_neg(G + 1, h)
+    if kind == 2:  # -g = e^-t + c - t: m = e^-t0 gives -g_1 = -h (1 + m), -g_r = m (-h)^r / r! for r > 1
+        arb_mul(m, h, d, p)
+        arb_add(m, m, tat, p)
+        arb_neg(m, m)
+        arb_exp(m, m, p)
+        if n > 1:
+            arb_mul(a, m, h, p)
+            arb_sub(G + 1, G + 1, a, p)
+        arb_set(a, m)
+        for r in range(1, n):
+            arb_mul(a, a, h, p)
+            arb_neg(a, a)
+            arb_div_ui(a, a, r, p)
+            if r > 1:
+                arb_set(G + r, a)
+    _arb_poly_exp_series(E, G, min(glen, n), n, p)
+    arb_add_ui(E, E, 1, p)
+    arb_log(t, E, p)
+    arb_mul_2exp_si(t, t, -1)
+    arb_mul_2exp_si(a, e, -1)
+    _arb_poly_pow_arb_series(b, E, n, a, n, p)
+    arb_inv(m, b, p)
+    _arb_vec_scalar_mul(b, b, n, m, p)
+    arb_clear(m); arb_clear(a)
+
+
+cdef void far_expansion(arb_ptr b, arb_ptr L, arb_ptr rev, arb_ptr out, arb_t t, slong n, const arb_t d,
+                        const arb_t lift, const arb_t e, arb_t logdu, const arb_t unit, int logs, int kind,
+                        const arb_t h, const arb_t tat, const arb_t c, slong p) noexcept nogil:
+    """The Taylor coefficients in x of a far factor at d + x over its value at d, to n terms, and t with e t the log
+    of that value: a shape of kind 1 or 2, lifted, or on the axis, where logdu holds d / unit and turns into its log."""
+    if kind:
+        shaped_expansion(b, L, rev, t, n, d, e, kind, h, tat, c, p)
+    elif arb_is_zero(lift):
+        arb_log(logdu, logdu, p)
+        expansion(b, L, rev, out, n, d, e, logdu, logs, p)
+        arb_log(t, d, p)
+    else:
+        lifted_expansion(b, L, rev, out, n, d, lift, e, unit, logs, p)
+        arb_hypot(t, d, lift, p)
+        arb_log(t, t, p)
+
+
 cdef bint gap_weight(Sum *S, arb_ptr gaps, arb_t g) noexcept nogil:
     """weight from the gaps x - at of the factors, which it spends."""
     cdef arb_struct *d
@@ -634,8 +719,11 @@ cdef bint gap_weight(Sum *S, arb_ptr gaps, arb_t g) noexcept nogil:
         k = S.kind[j]
         d = gaps + j
         if k & LIFTED:
-            arb_mul(z, d, d, p)
-            arb_add(z, z, S.d + j, p)
+            if k & SHAPED:
+                shape_z(z, d, S.shape[j], S.sh + j, S.st + j, S.sc + j, p)
+            else:
+                arb_mul(z, d, d, p)
+                arb_add(z, z, S.d + j, p)
             if S.root:
                 raise_into(top, bot, z, S.pw[j], t, p)
                 if not S.logs[j]:
@@ -1221,19 +1309,42 @@ cdef void check_log(lg, unit) except *:
         raise ValueError("a unit must be above 0")
 
 
+cdef object checked_shape(shape, e, lg, lift):
+    """A shape (kind, h, t_at, c) as an int and Fractions, kind 1 for 'exp' and 2 for 'de', None for None, or
+    ValueError where it leaves the rule: a step other than 0 on a lifted factor with alpha < 0 and no logs."""
+    if shape is None:
+        return None
+    kind, h, tat, c = shape
+    kind, h, tat, c = int(kind), Fraction(h), Fraction(tat), Fraction(c)
+    if kind not in {1, 2} or not h:
+        raise ValueError(f"a shape needs kind 1 or 2 and a step other than 0, got kind {kind} and step {h}")
+    if e >= 0 or lg or lift <= 0:
+        raise ValueError("a shape needs alpha < 0, no logs and a lift above 0")
+    return kind, h, tat, c
+
+
+cdef tuple split_shape(part, slong size):
+    """A tuple of size entries and an optional shape last, as (entries, shape or None)."""
+    part = tuple(part)
+    if not size <= len(part) <= size + 1:
+        raise ValueError(f"a factor of {len(part)} entries, not {size} or {size + 1}")
+    return part[:size], part[size] if len(part) > size else None
+
+
 cdef list checked_rest(rest):
-    """The factors (at, alpha, logs, unit, lift, odd) of head and node_sums as Fractions, ints and bools, or ValueError
-    where they leave the rule."""
+    """The factors (at, alpha, logs, unit, lift, odd[, shape]) of head and node_sums as Fractions, ints and bools with
+    the shape of checked_shape last, or ValueError where they leave the rule."""
     if len(rest) > MAX_PARTS:
         raise ValueError(f"{len(rest)} factors, past MAX_PARTS = {MAX_PARTS}")
-    rest = [
-        (Fraction(at), Fraction(e), int(lg), Fraction(u), Fraction(lift), bool(odd)) for at, e, lg, u, lift, odd in rest
-    ]
-    for _, _, lg, u, lift, odd in rest:
+    out = []
+    for part in rest:
+        (at, e, lg, u, lift, odd), shape = split_shape(part, 6)
+        at, e, lg, u, lift, odd = Fraction(at), Fraction(e), int(lg), Fraction(u), Fraction(lift), bool(odd)
         check_log(lg, u)
         if lift < 0 or (lift and odd):
             raise ValueError("a lift must be 0 or more, and 0 for an odd factor")
-    return rest
+        out.append((at, e, lg, u, lift, odd, checked_shape(shape, e, lg, lift)))
+    return out
 
 
 cdef void open_rest(Sum *S, int n) noexcept:
@@ -1249,6 +1360,10 @@ cdef void open_rest(Sum *S, int n) noexcept:
     S.logs = <int *>flint_malloc(max(1, n) * sizeof(int))
     S.kind = <int *>flint_malloc(max(1, n) * sizeof(int))
     S.pw = <int *>flint_malloc(max(1, n) * sizeof(int))
+    S.shape = <int *>flint_malloc(max(1, n) * sizeof(int))
+    S.sh = _arb_vec_init(n)
+    S.st = _arb_vec_init(n)
+    S.sc = _arb_vec_init(n)
 
 
 cdef void fill_rest(Sum *S, list rest, slong p) except *:
@@ -1256,7 +1371,7 @@ cdef void fill_rest(Sum *S, list rest, slong p) except *:
     cdef arb_t tmp
     cdef int j
     arb_init(tmp)
-    for j, (at, e, lg, u, lift, odd) in enumerate(rest):
+    for j, (at, e, lg, u, lift, odd, shape) in enumerate(rest):
         exact(S.at + j, at, p)
         exact(S.e + j, e / 2 if lift else e, p)
         exact(S.d + j, lift * lift, p)
@@ -1266,7 +1381,14 @@ cdef void fill_rest(Sum *S, list rest, slong p) except *:
         singular = not lift and (e < 0 or (e == 0 and (odd or lg > 0)))
         S.kind[j] = (LIFTED if lift else 0) | (ODD if odd else 0) | (SINGULAR if singular else 0)
         S.kind[j] |= POSITIVE if e > 0 else 0
-    set_root(S, [e / 2 if lift else e for _, e, _, _, lift, _ in rest])
+        S.shape[j] = 0
+        if shape is not None:
+            S.kind[j] |= SHAPED
+            S.shape[j] = shape[0]
+            exact(S.sh + j, shape[1], p)
+            exact(S.st + j, shape[2], p)
+            exact(S.sc + j, shape[3], p)
+    set_root(S, [e / 2 if lift else e for _, e, _, _, lift, _, _ in rest])
     arb_clear(tmp)
 
 
@@ -1274,8 +1396,8 @@ cdef void clear_rest(Sum *S) noexcept:
     """Frees the arrays of open_rest."""
     cdef int n = S.nparts
     _arb_vec_clear(S.at, n); _arb_vec_clear(S.d, n); _arb_vec_clear(S.e, n); _arb_vec_clear(S.logunit, n)
-    _arb_vec_clear(S.gap, n)
-    flint_free(S.logs); flint_free(S.kind); flint_free(S.pw)
+    _arb_vec_clear(S.gap, n); _arb_vec_clear(S.sh, n); _arb_vec_clear(S.st, n); _arb_vec_clear(S.sc, n)
+    flint_free(S.logs); flint_free(S.kind); flint_free(S.pw); flint_free(S.shape)
 
 
 cdef tuple checked_head(own, rest, points, sgn, prec, degrees):
@@ -1475,7 +1597,7 @@ def head_series(own, rest, end, sgn, prec):
     mag_init(bound); mag_init(lim); mag_init(t1); mag_init(t2)
     try:
         arb_set_si(sc, sgn)
-        for j, (at, e, lg, u, _, odd) in enumerate(factors):
+        for j, (at, e, lg, u, _, odd, _) in enumerate(factors):
             exact(av + j, h / at, w)
             exact(ev + j, e, w)
             lens[j] = min(N, int(e) + 1) if e.denominator == 1 and e >= 0 else N
@@ -2258,16 +2380,27 @@ cdef bint cut_sum(arb_t total, arb_ptr c, arb_ptr v, slong length, slong prec, s
     return found
 
 
+cdef list fractions_of(parts):
+    """The far factors (d, e, logs, unit, lift[, shape]) as Fractions and ints, with the shape of checked_shape last."""
+    out = []
+    for part in parts:
+        (d, e, lg, unit, lift), shape = split_shape(part, 5)
+        d, e, lg, unit, lift = Fraction(d), Fraction(e), int(lg), Fraction(unit), Fraction(lift)
+        out.append((d, e, lg, unit, lift, checked_shape(shape, e, lg, lift)))
+    return out
+
+
 cdef list checked_parts(parts):
-    """The far factors (d, e, logs, unit, lift) as Fractions and ints, or ValueError where they leave the rule."""
-    parts = [(Fraction(d), Fraction(e), int(lg), Fraction(unit), Fraction(lift)) for d, e, lg, unit, lift in parts]
+    """The far factors (d, e, logs, unit, lift[, shape]) as fractions_of gives them, or ValueError where they leave the
+    rule."""
+    parts = fractions_of(parts)
     if len(parts) > MAX_PARTS:
         raise ValueError(f"{len(parts)} far factors, past MAX_PARTS = {MAX_PARTS}")
     if not all(0 <= part[2] <= MAX_LOGS for part in parts):
         raise ValueError(f"a power of a log outside 0 to {MAX_LOGS}")
-    if any(lift < 0 for *_, lift in parts):
+    if any(part[4] < 0 for part in parts):
         raise ValueError("a far factor needs lift >= 0")
-    if any((d <= 0 and not lift) or unit <= 0 for d, _, _, unit, lift in parts):
+    if any((d <= 0 and not lift) or unit <= 0 for d, _, _, unit, lift, _ in parts):
         raise ValueError("a far factor needs unit > 0, and d > 0 on the axis")
     return parts
 
@@ -2287,10 +2420,10 @@ cdef bint at_unit(d, lift, unit):
 
 
 def series(parts, a, alpha, logs, sgn, prec):
-    """T_l, l < 20, of routes.series for the far factors (d, e, logs, unit, lift), as (mantissa, exponent) pairs, None
-    where the cut sum finds none."""
+    """T_l, l < 20, of routes.series for the far factors (d, e, logs, unit, lift[, shape]), as (mantissa, exponent)
+    pairs, None where the cut sum finds none."""
     parts, alpha, a, logs, sgn, prec = checked_series(parts, a, alpha, logs, sgn, prec)
-    cdef int lead = sum(lg for d, _, lg, unit, lift in parts if at_unit(d, lift, unit))
+    cdef int lead = sum(lg for d, _, lg, unit, lift, _ in parts if at_unit(d, lift, unit))
     if lead >= TERMS:
         return [None] * COUNT
     cdef ZetaSet z = zeta_set(alpha, a, logs, ((prec + GUARD + 63) // 64) * 64)
@@ -2304,6 +2437,10 @@ def series(parts, a, alpha, logs, sgn, prec):
     cdef arb_ptr logdu = _arb_vec_init(n + 1)
     cdef arb_ptr lift = _arb_vec_init(n + 1)
     cdef arb_ptr units = _arb_vec_init(n + 1)
+    cdef int *kinds = <int *> flint_malloc((n + 1) * sizeof(int))
+    cdef arb_ptr sh = _arb_vec_init(n + 1)
+    cdef arb_ptr st = _arb_vec_init(n + 1)
+    cdef arb_ptr sc = _arb_vec_init(n + 1)
     cdef arb_ptr c = _arb_vec_init(TERMS)
     cdef arb_ptr b = _arb_vec_init(TERMS)
     cdef arb_ptr L = _arb_vec_init(TERMS)
@@ -2313,7 +2450,7 @@ def series(parts, a, alpha, logs, sgn, prec):
     cdef arb_t scale, t
     arb_init(scale); arb_init(t)
     try:
-        for j, (dd, ee, ll, unit, lf) in enumerate(parts):
+        for j, (dd, ee, ll, unit, lf, shape) in enumerate(parts):
             exact(d + j, dd, p)
             exact(e + j, ee, p)
             exact(lift + j, lf, p)
@@ -2321,18 +2458,17 @@ def series(parts, a, alpha, logs, sgn, prec):
             if not lf:
                 exact(logdu + j, dd / unit, p)
             lg[j] = ll
+            kinds[j] = 0 if shape is None else shape[0]
+            if shape is not None:
+                exact(sh + j, shape[1], p)
+                exact(st + j, shape[2], p)
+                exact(sc + j, shape[3], p)
         with nogil:
             arb_one(c)
             arb_one(scale)
             for j in range(n):
-                if arb_is_zero(lift + j):
-                    arb_log(logdu + j, logdu + j, p)
-                    expansion(b, L, rev, out, TERMS, d + j, e + j, logdu + j, lg[j], p)
-                    arb_log(t, d + j, p)
-                else:
-                    lifted_expansion(b, L, rev, out, TERMS, d + j, lift + j, e + j, units + j, lg[j], p)
-                    arb_hypot(t, d + j, lift + j, p)
-                    arb_log(t, t, p)
+                far_expansion(b, L, rev, out, t, TERMS, d + j, lift + j, e + j, logdu + j, units + j, lg[j], kinds[j],
+                              sh + j, st + j, sc + j, p)
                 product(c, b, rev, out, TERMS, p)
                 arb_mul(t, t, e + j, p)
                 arb_exp(t, t, p)
@@ -2344,9 +2480,10 @@ def series(parts, a, alpha, logs, sgn, prec):
                 nearest(sums + i, bits)
         return [pair(sums + i) if found[i] else None for i in range(COUNT)]
     finally:
-        flint_free(lg)
+        flint_free(lg); flint_free(kinds)
         _arb_vec_clear(d, n + 1); _arb_vec_clear(e, n + 1); _arb_vec_clear(logdu, n + 1)
         _arb_vec_clear(lift, n + 1); _arb_vec_clear(units, n + 1)
+        _arb_vec_clear(sh, n + 1); _arb_vec_clear(st, n + 1); _arb_vec_clear(sc, n + 1)
         _arb_vec_clear(c, TERMS); _arb_vec_clear(b, TERMS); _arb_vec_clear(L, TERMS); _arb_vec_clear(rev, TERMS)
         _arb_vec_clear(out, TERMS); _arb_vec_clear(sums, COUNT)
         arb_clear(scale); arb_clear(t)
@@ -2354,8 +2491,8 @@ def series(parts, a, alpha, logs, sgn, prec):
 
 def taylor(parts, count, prec):
     """The first count Taylor coefficients in x of prod |1 + x / (d + i lift)|^e (log(|x + d + i lift| / unit))^logs over
-    the far factors (d, e, logs, unit, lift), and prod |d + i lift|^e, as (mantissa, exponent) pairs rounded to prec
-    bits: routes.taylor in Arb."""
+    the far factors (d, e, logs, unit, lift[, shape]), a shape's of routes.shape_expansion, and the product of their
+    values at d, as (mantissa, exponent) pairs rounded to prec bits: routes.taylor in Arb."""
     parts = checked_parts(parts)
     if not 1 <= count <= MAX_TAYLOR_TERMS:
         raise ValueError(f"{count} Taylor coefficients outside 1 to MAX_TAYLOR_TERMS = {MAX_TAYLOR_TERMS}")
@@ -2369,6 +2506,10 @@ def taylor(parts, count, prec):
     cdef arb_ptr logdu = _arb_vec_init(m + 1)
     cdef arb_ptr lift = _arb_vec_init(m + 1)
     cdef arb_ptr units = _arb_vec_init(m + 1)
+    cdef int *kinds = <int *> flint_malloc((m + 1) * sizeof(int))
+    cdef arb_ptr sh = _arb_vec_init(m + 1)
+    cdef arb_ptr st = _arb_vec_init(m + 1)
+    cdef arb_ptr sc = _arb_vec_init(m + 1)
     cdef arb_ptr c = _arb_vec_init(n)
     cdef arb_ptr b = _arb_vec_init(n)
     cdef arb_ptr L = _arb_vec_init(n)
@@ -2377,7 +2518,7 @@ def taylor(parts, count, prec):
     cdef arb_t scale, t
     arb_init(scale); arb_init(t)
     try:
-        for j, (dd, ee, ll, unit, lf) in enumerate(parts):
+        for j, (dd, ee, ll, unit, lf, shape) in enumerate(parts):
             exact(d + j, dd, p)
             exact(e + j, ee, p)
             exact(lift + j, lf, p)
@@ -2385,18 +2526,17 @@ def taylor(parts, count, prec):
             if not lf:
                 exact(logdu + j, dd / unit, p)
             lg[j] = ll
+            kinds[j] = 0 if shape is None else shape[0]
+            if shape is not None:
+                exact(sh + j, shape[1], p)
+                exact(st + j, shape[2], p)
+                exact(sc + j, shape[3], p)
         with nogil:
             arb_one(c)
             arb_one(scale)
             for j in range(m):
-                if arb_is_zero(lift + j):
-                    arb_log(logdu + j, logdu + j, p)
-                    expansion(b, L, rev, out, n, d + j, e + j, logdu + j, lg[j], p)
-                    arb_log(t, d + j, p)
-                else:
-                    lifted_expansion(b, L, rev, out, n, d + j, lift + j, e + j, units + j, lg[j], p)
-                    arb_hypot(t, d + j, lift + j, p)
-                    arb_log(t, t, p)
+                far_expansion(b, L, rev, out, t, n, d + j, lift + j, e + j, logdu + j, units + j, lg[j], kinds[j],
+                              sh + j, st + j, sc + j, p)
                 product(c, b, rev, out, n, p)
                 arb_mul(t, t, e + j, p)
                 arb_exp(t, t, p)
@@ -2406,16 +2546,17 @@ def taylor(parts, count, prec):
             nearest(scale, bits)
         return [pair(c + j) for j in range(n)], pair(scale)
     finally:
-        flint_free(lg)
+        flint_free(lg); flint_free(kinds)
         _arb_vec_clear(d, m + 1); _arb_vec_clear(e, m + 1); _arb_vec_clear(logdu, m + 1)
         _arb_vec_clear(lift, m + 1); _arb_vec_clear(units, m + 1)
+        _arb_vec_clear(sh, m + 1); _arb_vec_clear(st, m + 1); _arb_vec_clear(sc, m + 1)
         _arb_vec_clear(c, n); _arb_vec_clear(b, n); _arb_vec_clear(L, n); _arb_vec_clear(rev, n)
         _arb_vec_clear(out, n)
         arb_clear(scale); arb_clear(t)
 
 cdef tuple checked_em(parts, terms, sgn, prec):
     """The inputs as Fractions and ints, or ValueError where they leave the rule."""
-    parts = [(Fraction(d), Fraction(e), int(lg), Fraction(unit), Fraction(lift)) for d, e, lg, unit, lift in parts]
+    parts = fractions_of(parts)
     if not 2 <= prec <= MAX_PREC:
         raise ValueError(f"precision {prec} bits outside 2 to {MAX_PREC}")
     if not 1 <= terms <= MAX_EM_TERMS:
@@ -2426,16 +2567,17 @@ cdef tuple checked_em(parts, terms, sgn, prec):
         raise ValueError(f"{len(parts)} factors, past MAX_PARTS = {MAX_PARTS}")
     if not all(0 <= part[2] <= MAX_LOGS for part in parts):
         raise ValueError(f"a power of a log outside 0 to {MAX_LOGS}")
-    if any(lift < 0 for *_, lift in parts):
+    if any(part[4] < 0 for part in parts):
         raise ValueError("a factor needs lift >= 0")
-    if any((d <= 0 and not lift) or unit <= 0 for d, _, _, unit, lift in parts):
+    if any((d <= 0 and not lift) or unit <= 0 for d, _, _, unit, lift, _ in parts):
         raise ValueError("a factor needs unit > 0, and dist > 0 on the axis")
     return parts, int(terms), int(sgn), int(prec)
 
 
 def em_tail(parts, terms, sgn, prec):
     """Tail_i, i < COUNT, of routes.euler_maclaurin: sgn S ((c_0 / 2 if i = 0) - sum_k B_2k / (2 k) c_(2k-1-i)), c the
-    Taylor series at x0 of the factors (dist, e, logs, unit, lift), dist = x0 - at, over S = prod |dist + i lift|^e."""
+    Taylor series at x0 of the factors (dist, e, logs, unit, lift[, shape]), dist = x0 - at, over S the product of their
+    values at dist."""
     parts, terms, sgn, prec = checked_em(parts, terms, sgn, prec)
     cdef slong p = prec + GUARD, bits = prec, sg = sgn, K = terms, n = 2 * terms, k
     cdef int j, i, m = len(parts)
@@ -2445,6 +2587,10 @@ def em_tail(parts, terms, sgn, prec):
     cdef arb_ptr logdu = _arb_vec_init(m + 1)
     cdef arb_ptr lift = _arb_vec_init(m + 1)
     cdef arb_ptr units = _arb_vec_init(m + 1)
+    cdef int *kinds = <int *> flint_malloc((m + 1) * sizeof(int))
+    cdef arb_ptr sh = _arb_vec_init(m + 1)
+    cdef arb_ptr st = _arb_vec_init(m + 1)
+    cdef arb_ptr sc = _arb_vec_init(m + 1)
     cdef arb_ptr c = _arb_vec_init(n)
     cdef arb_ptr b = _arb_vec_init(n)
     cdef arb_ptr L = _arb_vec_init(n)
@@ -2456,7 +2602,7 @@ def em_tail(parts, terms, sgn, prec):
     cdef arf_t tol, size, last
     arb_init(scale); arb_init(t); arf_init(tol); arf_init(size); arf_init(last)
     try:
-        for j, (dd, ee, ll, unit, lf) in enumerate(parts):
+        for j, (dd, ee, ll, unit, lf, shape) in enumerate(parts):
             exact(d + j, dd, p)
             exact(e + j, ee, p)
             exact(lift + j, lf, p)
@@ -2464,18 +2610,17 @@ def em_tail(parts, terms, sgn, prec):
             if not lf:
                 exact(logdu + j, dd / unit, p)
             lg[j] = ll
+            kinds[j] = 0 if shape is None else shape[0]
+            if shape is not None:
+                exact(sh + j, shape[1], p)
+                exact(st + j, shape[2], p)
+                exact(sc + j, shape[3], p)
         with nogil:
             arb_one(c)
             arb_one(scale)
             for j in range(m):
-                if arb_is_zero(lift + j):
-                    arb_log(logdu + j, logdu + j, p)
-                    expansion(b, L, rev, out, n, d + j, e + j, logdu + j, lg[j], p)
-                    arb_log(t, d + j, p)
-                else:
-                    lifted_expansion(b, L, rev, out, n, d + j, lift + j, e + j, units + j, lg[j], p)
-                    arb_hypot(t, d + j, lift + j, p)
-                    arb_log(t, t, p)
+                far_expansion(b, L, rev, out, t, n, d + j, lift + j, e + j, logdu + j, units + j, lg[j], kinds[j],
+                              sh + j, st + j, sc + j, p)
                 if j:
                     _arb_poly_mullow(out, c, n, b, n, n, p)
                     _arb_vec_set(c, out, n)
@@ -2505,9 +2650,10 @@ def em_tail(parts, terms, sgn, prec):
                 nearest(sums + i, bits)
         return [pair(sums + i) for i in range(COUNT)]
     finally:
-        flint_free(lg)
+        flint_free(lg); flint_free(kinds)
         _arb_vec_clear(d, m + 1); _arb_vec_clear(e, m + 1); _arb_vec_clear(logdu, m + 1)
         _arb_vec_clear(lift, m + 1); _arb_vec_clear(units, m + 1)
+        _arb_vec_clear(sh, m + 1); _arb_vec_clear(st, m + 1); _arb_vec_clear(sc, m + 1)
         _arb_vec_clear(c, n); _arb_vec_clear(b, n); _arb_vec_clear(L, n); _arb_vec_clear(rev, n); _arb_vec_clear(out, n)
         _arb_vec_clear(bern, K); _arb_vec_clear(sums, COUNT)
         arb_clear(scale); arb_clear(t); arf_clear(tol); arf_clear(size); arf_clear(last)

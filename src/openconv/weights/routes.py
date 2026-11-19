@@ -16,7 +16,7 @@ from mpmath.ctx_mp import MPContext
 from openconv._core import moments
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Generator, Iterable, Sequence
+    from collections.abc import Callable, Generator, Sequence
 
     from openconv.weights.problem import Factor
 
@@ -117,14 +117,8 @@ def powers(total: list[Mp], w: Mp, x: Mp) -> None:
 def node_sums(factors: Sequence[Factor], theta: Fraction, j0: int, j1: int) -> list[Mp]:
     """sum_{j0 <= j < j1} W(x) x^m, m < COUNT, x = j + theta, W the product of the factors; from moments.node_sums in
     C unless COMPILED is off or a limit of it is passed (spec 8.30)."""
-    if (
-        COMPILED
-        and CTX.prec <= moments.MAX_PREC
-        and len(factors) <= moments.MAX_PARTS
-        and j1 - j0 <= moments.MAX_NODES
-        and not shaped(factors)
-    ):
-        parts = [(f.at, f.alpha, f.logs, f.unit, f.lift, f.odd) for f in factors]
+    if COMPILED and CTX.prec <= moments.MAX_PREC and len(factors) <= moments.MAX_PARTS and j1 - j0 <= moments.MAX_NODES:
+        parts = [c_factor(f) for f in factors]
         return [CTX.mpf(x) for x in moments.node_sums(parts, theta, j0, j1, CTX.prec)]
     total = [CTX.zero] * COUNT
     for j in range(j0, j1):
@@ -136,14 +130,8 @@ def node_sums(factors: Sequence[Factor], theta: Fraction, j0: int, j1: int) -> l
 def weighted_sums(factors: Sequence[Factor], xs: Sequence[Fraction], weights: Sequence[Mp]) -> list[Mp]:
     """sum_k w_k W(x_k) x_k^m, m < COUNT, W the product of the factors; from moments.weighted_sums in C within the
     limits of node_sums, where the weights are finite (spec 8.36)."""
-    if (
-        COMPILED
-        and CTX.prec <= moments.MAX_PREC
-        and len(factors) <= moments.MAX_PARTS
-        and len(xs) <= moments.MAX_NODES
-        and not shaped(factors)
-    ):
-        parts = [(f.at, f.alpha, f.logs, f.unit, f.lift, f.odd) for f in factors]
+    if COMPILED and CTX.prec <= moments.MAX_PREC and len(factors) <= moments.MAX_PARTS and len(xs) <= moments.MAX_NODES:
+        parts = [c_factor(f) for f in factors]
         with contextlib.suppress(ArithmeticError):
             found = moments.weighted_sums(parts, xs, [pair(w) for w in weights], CTX.prec)
             return [CTX.mpf(x) for x in found]
@@ -214,9 +202,17 @@ def size(f: Factor, d: Mp) -> Mp:
     return (d * d + num(f.lift) ** 2) ** (num(f.alpha) / 2)
 
 
-def shaped(factors: Iterable[Factor]) -> bool:
-    """Whether a factor has a shape, which the C moments do not take yet."""
-    return any(f.shape is not None for f in factors)
+def c_shape(f: Factor) -> tuple[int, Fraction, Fraction, Fraction] | None:
+    """The shape of a factor as the C moments take it: (1, h, 0, 0) for 'exp', (2, h, t_at, c) for 'de'."""
+    if f.shape is None:
+        return None
+    kind, h, *rest = f.shape
+    return (1, h, Fraction(0), Fraction(0)) if kind == "exp" else (2, h, *rest)
+
+
+def c_factor(f: Factor) -> tuple[Any, ...]:
+    """A factor as the C moments take it: (at, alpha, logs, unit, lift, odd, shape)."""
+    return (f.at, f.alpha, f.logs, f.unit, f.lift, f.odd, c_shape(f))
 
 
 def shape_exponent(f: Factor, d: Mp) -> Mp:
@@ -298,9 +294,8 @@ def taylor(far: Sequence[tuple[Fraction, Factor]], count: int) -> tuple[list[Mp]
         and CTX.prec <= moments.MAX_PREC
         and len(far) <= moments.MAX_PARTS
         and count <= moments.MAX_TAYLOR_TERMS
-        and not shaped(f for _, f in far)
     ):
-        parts = [(d, f.alpha, f.logs, f.unit, f.lift) for d, f in far]
+        parts = [(d, f.alpha, f.logs, f.unit, f.lift, c_shape(f)) for d, f in far]
         with contextlib.suppress(ArithmeticError):
             terms, scale = moments.taylor(parts, count, CTX.prec)
             return [CTX.mpf(x) for x in terms], CTX.mpf(scale)
@@ -313,14 +308,8 @@ def taylor(far: Sequence[tuple[Fraction, Factor]], count: int) -> tuple[list[Mp]
 def series(own: Factor, far: Sequence[tuple[Fraction, Factor]], a: Fraction, sgn: int) -> list[Mp | None]:
     """T_l, l < COUNT, of sgn x^alpha (log x)^logs prod F_d(x) x^l from the Taylor series of the far factors at 0, None
     where cut_sum finds no sum; from moments.series in C within its limits, where it finds the digits."""
-    if (
-        COMPILED
-        and CTX.prec <= moments.MAX_PREC
-        and len(far) <= moments.MAX_PARTS
-        and 0 < a <= 1
-        and not shaped(f for _, f in far)
-    ):
-        parts = [(d, f.alpha, f.logs, f.unit, f.lift) for d, f in far]
+    if COMPILED and CTX.prec <= moments.MAX_PREC and len(far) <= moments.MAX_PARTS and 0 < a <= 1:
+        parts = [(d, f.alpha, f.logs, f.unit, f.lift, c_shape(f)) for d, f in far]
         with contextlib.suppress(ArithmeticError):
             found = moments.series(parts, a, own.alpha, own.logs, sgn, CTX.prec)
             return [None if x is None else CTX.mpf(x) for x in found]
@@ -509,10 +498,9 @@ def head(own: Factor, rest: Sequence[Factor], end: Mp, sgn: int) -> list[Mp]:
         and CTX.prec <= moments.MAX_PREC
         and len(rest) <= moments.MAX_PARTS
         and 1 < len(points) <= moments.MAX_POINTS
-        and not shaped([own, *rest])
     ):
         mine = None if own.trivial else (own.alpha, own.logs, own.unit)
-        parts = [(f.at, f.alpha, f.logs, f.unit, f.lift, f.odd) for f in rest]
+        parts = [c_factor(f) for f in rest]
         if not any(f.lift for f in rest):
             with contextlib.suppress(ArithmeticError):
                 series = moments.head_series(mine, parts, fraction(end), sgn, CTX.prec)
@@ -603,14 +591,8 @@ def euler_maclaurin(own: Factor, far: Sequence[tuple[Fraction, Factor]], a: Frac
     nodes = max(0, math.ceil(start - a))
     x0 = num(a + nodes)
     terms = int(math.pi * reach - growth / 2) + 1  # k of the smallest term at that distance: 2 k = 2 pi reach - growth
-    if (
-        COMPILED
-        and CTX.prec <= moments.MAX_PREC
-        and len(local) <= moments.MAX_PARTS
-        and terms <= moments.MAX_EM_TERMS
-        and not shaped(local)
-    ):
-        parts = [(a + nodes - f.at, f.alpha, f.logs, f.unit, f.lift) for f in local]
+    if COMPILED and CTX.prec <= moments.MAX_PREC and len(local) <= moments.MAX_PARTS and terms <= moments.MAX_EM_TERMS:
+        parts = [(a + nodes - f.at, f.alpha, f.logs, f.unit, f.lift, c_shape(f)) for f in local]
         with contextlib.suppress(ArithmeticError):
             tail = shifted([CTX.mpf(x) for x in moments.em_tail(parts, terms, sgn, CTX.prec)], a + nodes)
             sums = node_sums(local, a, 0, nodes)

@@ -1582,3 +1582,59 @@ def test_a_fast_decaying_side_sums_directly(monkeypatch):
             want = brute_side(f, -1, HALF)
         top = max(abs(x) for x in want)
         assert max(abs(g - w) for g, w in zip(got, want, strict=True)) < CTX.mpf(10) ** -30 * top
+
+
+LIFTED = Factor(-HALF, Fraction(5, 2), lift=Fraction(3))
+SHAPE_ROUTES = {
+    "node_sums": lambda f: routes.node_sums([f, LIFTED], HALF, 0, 30),
+    "weighted_sums": lambda f: routes.weighted_sums(
+        [f, LIFTED],
+        [Fraction(k, 3) for k in range(1, 12)],
+        [CTX.one / k for k in range(1, 12)],
+    ),
+    "head": lambda f: routes.head(Factor(-HALF), [f, LIFTED], CTX.mpf(6), 1),
+    "taylor": lambda f: [*(found := routes.taylor([(Fraction(3), f), (Fraction(2), LIFTED)], 12))[0], found[1]],
+    "series": lambda f: routes.series(Factor(-HALF), [(Fraction(60), f), (Fraction(60), LIFTED)], HALF, 1),
+    "em_tail": lambda f: em(Factor(-HALF), [(Fraction(-3), f), (Fraction(2), LIFTED)], HALF, 1),
+}
+
+
+@pytest.mark.parametrize(
+    ("kind", "route"),
+    [(kind, route) for kind in SHAPES for route in SHAPE_ROUTES if (kind, route) != ("de", "series")],
+)
+def test_the_c_moments_of_a_shape_match_python(kind, route, monkeypatch):
+    calls = []
+    real = getattr(moments, route)
+
+    def counted(*args):
+        calls.append(args)
+        return real(*args)
+
+    monkeypatch.setattr(moments, route, counted)
+    with CTX.workdps(40):
+        monkeypatch.setattr(routes, "COMPILED", False)
+        want = SHAPE_ROUTES[route](SHAPES[kind])
+        monkeypatch.setattr(routes, "COMPILED", True)
+        got = SHAPE_ROUTES[route](SHAPES[kind])
+    assert calls
+    assert [x is None for x in got] == [x is None for x in want]
+    pairs = [(g, w) for g, w in zip(got, want, strict=True) if w is not None]
+    top = max(abs(w) for _, w in pairs)
+    assert max(abs(g - w) for g, w in pairs) <= CTX.mpf(10) ** -35 * top
+
+
+@pytest.mark.parametrize(
+    ("alpha", "logs", "shape"),
+    [
+        (-2, 0, (3, HALF, 0, 0)),
+        (-2, 0, (1, 0, 0, 0)),
+        (2, 0, (1, HALF, 0, 0)),
+        (-2, 1, (2, HALF, 0, 0)),
+    ],
+)
+def test_the_c_moments_reject_a_shape_outside_the_rule(alpha, logs, shape):
+    with pytest.raises(ValueError, match="shape needs"):
+        moments.node_sums([(0, alpha, logs, 1, 3, False, shape)], HALF, 0, 4, 128)
+    with pytest.raises(ValueError, match="shape needs"):
+        moments.taylor([(2, alpha, logs, 1, 3, shape)], 4, 128)

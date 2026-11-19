@@ -17,6 +17,16 @@ MAX_ZETA_SETS: int
 MAX_SYSTEM: int
 ZETAS: int
 
+type Shape = tuple[int, Fraction | int, Fraction | int, Fraction | int] | None
+type Rest = (
+    tuple[Fraction | int, Fraction | int, int, Fraction | int, Fraction | int, bool]
+    | tuple[Fraction | int, Fraction | int, int, Fraction | int, Fraction | int, bool, Shape]
+)
+type Far = (
+    tuple[Fraction | int, Fraction | int, int, Fraction | int, Fraction | int]
+    | tuple[Fraction | int, Fraction | int, int, Fraction | int, Fraction | int, Shape]
+)
+
 def abel_plana(
     parts: Sequence[tuple[Fraction | int, Fraction | int, int, Fraction | int]],
     a: Fraction | int,
@@ -31,7 +41,7 @@ def abel_plana(
 ) -> list[tuple[int, int]]: ...
 def head(
     own: tuple[Fraction | int, int, Fraction | int] | None,
-    rest: Sequence[tuple[Fraction | int, Fraction | int, int, Fraction | int, Fraction | int, bool]],
+    rest: Sequence[Rest],
     points: Sequence[Fraction | int],
     sgn: int,
     prec: int,
@@ -39,20 +49,20 @@ def head(
 ) -> list[tuple[int, int]]: ...
 def head_series(
     own: tuple[Fraction | int, int, Fraction | int] | None,
-    rest: Sequence[tuple[Fraction | int, Fraction | int, int, Fraction | int, Fraction | int, bool]],
+    rest: Sequence[Rest],
     end: Fraction | int,
     sgn: int,
     prec: int,
 ) -> list[tuple[int, int]] | None: ...
 def node_sums(
-    rest: Sequence[tuple[Fraction | int, Fraction | int, int, Fraction | int, Fraction | int, bool]],
+    rest: Sequence[Rest],
     theta: Fraction | int,
     j0: int,
     j1: int,
     prec: int,
 ) -> list[tuple[int, int]]: ...
 def weighted_sums(
-    rest: Sequence[tuple[Fraction | int, Fraction | int, int, Fraction | int, Fraction | int, bool]],
+    rest: Sequence[Rest],
     xs: Sequence[Fraction | int],
     weights: Sequence[tuple[int, int]],
     prec: int,
@@ -61,7 +71,7 @@ def beta(a0: Fraction | int, a1: Fraction | int, length: Fraction | int, prec: i
 def shifted(values: Sequence[tuple[int, int]], origin: Fraction | int, prec: int) -> list[tuple[int, int]]: ...
 def hurwitz(alpha: Fraction | int, a: Fraction | int, logs: int, prec: int) -> list[tuple[int, int]]: ...
 def series(
-    parts: Sequence[tuple[Fraction | int, Fraction | int, int, Fraction | int, Fraction | int]],
+    parts: Sequence[Far],
     a: Fraction | int,
     alpha: Fraction | int,
     logs: int,
@@ -69,12 +79,12 @@ def series(
     prec: int,
 ) -> list[tuple[int, int] | None]: ...
 def taylor(
-    parts: Sequence[tuple[Fraction | int, Fraction | int, int, Fraction | int, Fraction | int]],
+    parts: Sequence[Far],
     count: int,
     prec: int,
 ) -> tuple[list[tuple[int, int]], tuple[int, int]]: ...
 def em_tail(
-    parts: Sequence[tuple[Fraction | int, Fraction | int, int, Fraction | int, Fraction | int]],
+    parts: Sequence[Far],
     terms: int,
     sgn: int,
     prec: int,
@@ -86,7 +96,7 @@ class System:
     def solve(self, z: Sequence[tuple[int, int]]) -> list[tuple[int, int]]: ...
 
 def system(
-    rows: Sequence[tuple[tuple[Fraction | int, Fraction | int, int, Fraction | int, Fraction | int, bool] | None, int]],
+    rows: Sequence[tuple[Rest | None, int]],
     nodes: Sequence[Fraction | int],
     prec: int,
     check: int,

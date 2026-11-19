@@ -129,7 +129,7 @@ def fits(rows: int, nodes: int, prec: int) -> bool:
 def compiled(conditions: tuple[Row, ...], nodes: tuple[Fraction, ...], prec: int, check: int) -> Compiled | None:
     """The system of the conditions on the nodes factored in C at prec bits: scaled and checked as solver where check
     is above 0, as solve where it is 0; None where it is singular."""
-    parts = tuple((None if f is None else (f.at, f.alpha, f.logs, f.unit, f.lift, f.odd), m) for f, m in conditions)
+    parts = tuple((None if f is None else routes.c_factor(f), m) for f, m in conditions)
     found = system(parts, nodes, prec, check, MOVED)
     if found is None:
         return None
