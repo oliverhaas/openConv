@@ -16,6 +16,7 @@ from openconv._core.store cimport Store, record_free, record_t
 
 from openconv._core.sites import CLASSES
 from openconv._core.store import ORIGINS
+from openconv.trapezoid import sent_column
 from openconv.weights import mixed, stored
 from openconv.weights.tables import BIG, DEGREE, REFERENCE, ROWS, TINY
 
@@ -429,6 +430,10 @@ def assemble(sites, Analysis analysis not None):
             got[here] = np.abs(grid.map.ratio(tnode.base[part][here], z))
             sent = kinds[part][here] == 2  # Sites.smooth: sqrt(|ratio| / |t - tau|) for a real point off the axis
             got[here] = np.where(sent, np.sqrt(got[here] / np.abs(tnode.base[part][here] - z)), got[here])
+            shaped = kinds[part][here] == 3  # and sent_column's base for one whose shape W holds, raised to alpha below
+            if shaped.any():
+                at = np.flatnonzero(here)[shaped]
+                got[at] = sent_column(grid, 1.0, got[at], tnode.base[part][at], z[shaped])
             table[part] = got
     ratios = table
     y, r_nodes = np.asarray(sites.y, float), np.asarray(grid.r, float)

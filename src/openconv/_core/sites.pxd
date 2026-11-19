@@ -37,7 +37,7 @@ ctypedef struct group_t:
     uint8_t *loose_logs
     uint8_t *loose_pair  # a pair whose point is complex
     int imag  # the pairs in u
-    uint8_t *tau_lift  # per held column with an exponent, then per logged column: 0 real, 1 a pair, 2 sent (Place.kind)
+    uint8_t *tau_lift  # per held column with an exponent, then per logged column: Place.kind, 0 real to 3 shaped
     int tlift  # the lifted columns, whose imaginary parts end the values of each site
     int nlogged  # the factors of Problem.logged, their logs, and |at| over the gap of a group with rows
     int top[LOGGED]

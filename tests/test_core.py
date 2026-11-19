@@ -26,7 +26,7 @@ from openconv.backends.dense import Dense
 from openconv.kernels import builtin
 from openconv.kernels.terms import inside
 from openconv.trapezoid import EPS as PLAN_EPS
-from openconv.trapezoid import SENT, Sites
+from openconv.trapezoid import SENT, SHAPED, Sites
 from openconv.weights import mixed, stored, tables
 
 K, U = oc.kernels, oc.grids.Uniform
@@ -1329,7 +1329,19 @@ SENT_CASES: dict[str, tuple[oc.Kernel, oc.grids.Grid, dict[str, Any]]] = {
     ),
     "abel-log-ends": (oc.kernels.abel(), oc.grids.Log(r0=0.01, h=1 / 32, n=129), {}),
     "stieltjes-de-ends": (oc.kernels.stieltjes(), oc.grids.DoubleExp(r0=0.5, h=1 / 64, n=200), {}),
+    "kk-de": (oc.kernels.kramers_kronig(), oc.grids.DoubleExp(r0=0.5, h=1 / 16, n=90), {"output_shift": 0.5}),
+    "stieltjes-atomic": (oc.kernels.stieltjes(), oc.grids.Atomic(r0=1e-2, h=1 / 8, n=96, t0=1 / 16), {}),
+    "data-de": (
+        oc.Kernel(oc.Term(1.0, oc.power(-0.5, at=lambda y: y))),
+        oc.grids.DoubleExp(r0=0.5, h=1 / 8, n=45),
+        {"data": oc.Form(oc.power(-0.5, at=-0.05))},
+    ),
 }
+
+
+def sent_sites(name: str, theta: float) -> Sites:
+    kernel, grid, options = SENT_CASES[name]
+    return Sites(kernel, grid, order=6, theta=options.get("output_shift", theta), data=options.get("data"))
 
 
 @pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
@@ -1337,11 +1349,19 @@ SENT_CASES: dict[str, tuple[oc.Kernel, oc.grids.Grid, dict[str, Any]]] = {
 @pytest.mark.parametrize("theta", [0.0, 0.5])
 @pytest.mark.parametrize("name", SENT_CASES)
 def test_the_core_finds_the_sites_of_a_real_point_sent_off_the_axis(name, theta):
-    kernel, grid, options = SENT_CASES[name]
-    sites = Sites(kernel, grid, order=6, theta=theta, **options)
-    assert any(kind == SENT for g in sites.groups.values() for _, kind in g.held)
+    sites = sent_sites(name, theta)
+    assert any(kind in (SENT, SHAPED) for g in sites.groups.values() for _, kind in g.held)
     same_sites(sites)
     same_taus(sites)
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+@pytest.mark.filterwarnings("ignore:the accuracy tests of")
+@pytest.mark.parametrize("name", ["stieltjes-de", "stieltjes-log", "kk-de", "data-de"])
+def test_sent_points_on_log_and_doubleexp_grids_hold_shapes(name):
+    sites = sent_sites(name, 0.0)
+    assert any(kind == SHAPED for g in sites.groups.values() for _, kind in g.held)
+    same_sites(sites)
 
 
 @pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")

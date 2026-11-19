@@ -1,4 +1,4 @@
-from libc.math cimport frexp, ldexp
+from libc.math cimport fabs, frexp, ldexp
 from libc.stdint cimport int64_t, uint8_t, uint32_t, uint64_t
 from libc.stdlib cimport free, realloc
 from libc.string cimport memcpy
@@ -130,12 +130,12 @@ cdef inline int doubled(uint8_t *digit, int count, int times) noexcept nogil:
 
 
 cdef inline int buf_dyadic(buf_t *b, double x) except -1 nogil:
-    """The str of Fraction(x) for a finite x >= 0, which is m 2^e with m odd."""
+    """The str of Fraction(x) for a finite x, which is m 2^e with m odd."""
     cdef uint8_t num[400]
     cdef uint8_t den[400]
-    cdef char text[808]
+    cdef char text[809]
     cdef int e, k, nn = 0, nd = 1, used = 0
-    cdef uint64_t m = <uint64_t>ldexp(frexp(x, &e), 53)
+    cdef uint64_t m = <uint64_t>ldexp(frexp(fabs(x), &e), 53)
     e -= 53
     if m == 0:
         return buf_str(b, "0", 1)
@@ -147,6 +147,9 @@ cdef inline int buf_dyadic(buf_t *b, double x) except -1 nogil:
         m //= 10
         nn += 1
     den[0] = 1
+    if x < 0:
+        text[0] = c'-'
+        used = 1
     if e > 0:
         nn = doubled(num, nn, e)
     elif e < 0:
