@@ -4,7 +4,7 @@ import functools
 import hashlib
 import operator
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from fractions import Fraction
 from functools import cached_property
 from numbers import Rational, Real
@@ -25,6 +25,8 @@ MAX_LOG_SETS = (MAX_LOGS + 1) ** 2  # weight sets of one site, one for each tupl
 TIE = 1e-9  # exponents and their sums this near each other are equal
 type Number = float | Fraction | np.integer | np.floating  # exact() takes each of them exactly
 ONE = Fraction(1)
+type Shape = tuple[str, Fraction] | tuple[str, Fraction, Fraction, Fraction]  # (M9d3, Section 8)
+SHAPES = {"exp": 2, "de": 4}  # the length of each kind's tuple
 
 
 def exact(x: object) -> Fraction:
@@ -69,6 +71,7 @@ class Factor:
     """|xi - at - i lift|^alpha (log(|xi - at - i lift| / unit))^logs sign(xi - at)^odd, with xi in steps from the site.
 
     A lift above 0 puts the point lift steps off the axis, as complex points lie. The unit is 1 but in the rows in 1/n.
+    A shape makes the factor (1 + e^-g)^(alpha / 2), with g in xi as shape_exponent of routes.py gives it.
     """
 
     alpha: Fraction  # tied: sums that miss an integer by rounding take that integer
@@ -77,6 +80,7 @@ class Factor:
     odd: bool
     unit: Fraction
     lift: Fraction
+    shape: Shape | None
 
     def __init__(  # noqa: PLR0913
         self,
@@ -87,6 +91,7 @@ class Factor:
         odd: bool = False,
         unit: Number = 1,
         lift: Number = 0,
+        shape: Shape | None = None,
     ) -> None:
         object.__setattr__(self, "alpha", tied(exact(alpha)))
         object.__setattr__(self, "at", exact(at))
@@ -99,16 +104,35 @@ class Factor:
             raise ValueError(f"a lift must be 0 or more, and 0 for an odd factor, got {lift}")
         object.__setattr__(self, "unit", unit if self.logs else Fraction(1))
         object.__setattr__(self, "lift", lift)
+        object.__setattr__(self, "shape", checked_shape(shape, self.logs, odd=self.odd, lift=lift))
 
     @classmethod
-    def of(cls, alpha: Fraction, at: Fraction, logs: int, *, odd: bool, unit: Fraction, lift: Fraction) -> Factor:  # noqa: PLR0913
+    def of(  # noqa: PLR0913
+        cls,
+        alpha: Fraction,
+        at: Fraction,
+        logs: int,
+        *,
+        odd: bool,
+        unit: Fraction,
+        lift: Fraction,
+        shape: Shape | None = None,
+    ) -> Factor:
         """The factor that __init__ makes of exact parts, without converting them: alpha tied, and the unit and the lift
         of a factor that holds them. The planner makes most of its factors so; a log power out of range raises, and so
-        does a lift on an odd factor."""
-        if not 0 <= logs <= MAX_LOGS or (odd and lift):
-            return cls(alpha, at, logs, odd=odd, unit=unit, lift=lift)
+        do a lift on an odd factor and a shape."""
+        if not 0 <= logs <= MAX_LOGS or (odd and lift) or shape is not None:
+            return cls(alpha, at, logs, odd=odd, unit=unit, lift=lift, shape=shape)
         self = object.__new__(cls)
-        self.__dict__.update(alpha=alpha, at=at, logs=logs, odd=bool(odd), unit=unit if logs else ONE, lift=lift)
+        self.__dict__.update(
+            alpha=alpha,
+            at=at,
+            logs=logs,
+            odd=bool(odd),
+            unit=unit if logs else ONE,
+            lift=lift,
+            shape=None,
+        )
         return self
 
     def __hash__(self) -> int:
@@ -117,7 +141,15 @@ class Factor:
     @cached_property
     def hashed(self) -> int:
         """The hash of the fields as dataclass makes it, kept: the planner hashes its factors many times."""
-        return hash((self.alpha, self.at, self.logs, self.odd, self.unit, self.lift))
+        out = (self.alpha, self.at, self.logs, self.odd, self.unit, self.lift)
+        return hash(out if self.shape is None else (*out, self.shape))
+
+    def __repr__(self) -> str:
+        out = (
+            f"Factor(alpha={self.alpha!r}, at={self.at!r}, logs={self.logs!r}, odd={self.odd!r}, "
+            f"unit={self.unit!r}, lift={self.lift!r}"
+        )
+        return f"{out})" if self.shape is None else f"{out}, shape={self.shape!r})"
 
     @property
     def trivial(self) -> bool:
@@ -134,21 +166,55 @@ class Factor:
 
     def moved(self, shift: Fraction) -> Factor:
         """The same factor with xi measured from shift."""
-        return Factor.of(self.alpha, exact(self.at - shift), self.logs, odd=self.odd, unit=self.unit, lift=self.lift)
+        at = exact(self.at - shift)
+        if self.shape is not None:
+            return replace(self, at=at)
+        return Factor.of(self.alpha, at, self.logs, odd=self.odd, unit=self.unit, lift=self.lift)
+
+    def reflected(self) -> Factor:
+        """The factor seen with xi reversed: the step of its shape changes sign; a factor without one stays."""
+        if self.shape is None:
+            return self
+        kind, h, *rest = self.shape
+        return replace(self, shape=(kind, -h, *rest))
 
     def merged(self, other: Factor) -> Factor:
-        """The product with a factor at the same point, whose logs have the same unit."""
+        """The product with a factor at the same point, whose logs have the same unit and whose shape is the same."""
         if self.logs and other.logs and self.unit != other.unit:
             raise ValueError(f"logs with the units {self.unit} and {other.unit} at one point do not merge")
+        shape = joined_shape(self, other)
         unit = self.unit if self.logs else other.unit
         alpha, logs = tied(self.alpha + other.alpha), self.logs + other.logs
-        return Factor.of(alpha, self.at, logs, odd=self.odd != other.odd, unit=unit, lift=self.lift)
+        return Factor.of(alpha, self.at, logs, odd=self.odd != other.odd, unit=unit, lift=self.lift, shape=shape)
 
     def canon(self) -> tuple[object, ...]:
         """The parts the moments depend on; the unit and the lift only where they are not 1 and 0, so older keys stay."""
         out: tuple[object, ...] = (str(self.alpha), str(self.at), self.logs, self.odd)
         out = out if self.unit == 1 else (*out, str(self.unit))
-        return out if not self.lift else (*out, ("lift", str(self.lift)))
+        out = out if not self.lift else (*out, ("lift", str(self.lift)))
+        return out if self.shape is None else (*out, ("shape", *map(str, self.shape)))
+
+
+def checked_shape(shape: object, logs: int, *, odd: bool, lift: Fraction) -> Shape | None:
+    """A shape of exact parts, on a complex point without logs or an odd version, with a step other than 0."""
+    if shape is None:
+        return None
+    if not isinstance(shape, tuple) or not shape or SHAPES.get(shape[0]) != len(shape):
+        raise ValueError(f"a shape is ('exp', h) or ('de', h, t_at, c), got {shape!r}")
+    kind, h, *rest = shape
+    h = exact(h)
+    if logs or odd or not lift or h == 0:
+        raise ValueError("a shape needs a complex point without logs or an odd version, and a step h other than 0")
+    return (kind, h, *map(exact, rest))  # ty: ignore[invalid-return-type]
+
+
+def joined_shape(a: Factor, b: Factor) -> Shape | None:
+    """The shape of a product at one point: a trivial factor takes the other's; others must have the same."""
+    if a.shape == b.shape or b.trivial:
+        return a.shape
+    if a.trivial:
+        return b.shape
+    raise ValueError("factors of two shapes at one point do not merge")
 
 
 def check_convergent(factor: Factor, sides: tuple[int, ...]) -> None:
@@ -318,10 +384,18 @@ def quotient(a: Sequence[Factor], b: Sequence[Factor]) -> list[Factor]:
     mine = {f.point: f for f in merge(a)}
     out = dict(mine)
     for f in merge(b):
-        g = mine.get(f.point, Factor(0, f.at, lift=f.lift))  # merge drops the factors that cancel
+        g = mine.get(f.point, Factor(0, f.at, lift=f.lift, shape=f.shape))  # merge drops the factors that cancel
         if g.logs < f.logs or (f.logs and g.logs > f.logs and g.unit != f.unit):
             raise ValueError(f"an earlier site holds the factor {f} at {f.at}, which the site does not hold")
-        out[f.point] = Factor(g.alpha - f.alpha, g.at, g.logs - f.logs, odd=g.odd != f.odd, unit=g.unit, lift=g.lift)
+        out[f.point] = Factor(
+            g.alpha - f.alpha,
+            g.at,
+            g.logs - f.logs,
+            odd=g.odd != f.odd,
+            unit=g.unit,
+            lift=g.lift,
+            shape=joined_shape(g, f),
+        )
     return [f for f in out.values() if not f.trivial]
 
 

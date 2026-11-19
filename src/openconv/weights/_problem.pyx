@@ -16,7 +16,9 @@ from openconv.weights.problem import (
     RULE,
     TIE,
     canonical_sides,
+    checked_shape,
     exact,
+    joined_shape,
     put_logs,
     quotient,
     sign,
@@ -109,10 +111,10 @@ cdef int fill(Factor f, object alpha, object at, int logs, bint odd, object unit
     return 0
 
 
-cdef Factor of_parts(object alpha, object at, object logs, bint odd, object unit, object lift):
-    """Factor.of: the fields as given, through __init__ where they fail its checks."""
-    if not 0 <= logs <= max_logs or (odd and lift):
-        return Factor(alpha, at, logs, odd=odd, unit=unit, lift=lift)
+cdef Factor of_parts(object alpha, object at, object logs, bint odd, object unit, object lift, object shape=None):
+    """Factor.of: the fields as given, through __init__ where they fail its checks or carry a shape."""
+    if not 0 <= logs <= max_logs or (odd and lift) or shape is not None:
+        return Factor(alpha, at, logs, odd=odd, unit=unit, lift=lift, shape=shape)
     cdef Factor f = Factor.__new__(Factor)
     fill(f, alpha, at, logs, odd, unit if logs else ONE, lift)
     return f
@@ -122,9 +124,10 @@ cdef Factor product_of(Factor a, Factor b):
     """Factor.merged of problem.py."""
     if a.logs and b.logs and not equal(a.qu, a.unit, b.qu, b.unit):
         raise ValueError(f"logs with the units {a.unit} and {b.unit} at one point do not merge")
+    shape = None if a.shape is None and b.shape is None else joined_shape(a, b)
     cdef q_t q = q_add(a.qa, b.qa)
     alpha = tied_q(q, fraction(q) if q.d else a.alpha + b.alpha)
-    return of_parts(alpha, a.at, a.logs + b.logs, a.odd != b.odd, a.unit if a.logs else b.unit, a.lift)
+    return of_parts(alpha, a.at, a.logs + b.logs, a.odd != b.odd, a.unit if a.logs else b.unit, a.lift, shape)
 
 
 cdef inline int point_cmp(Factor a, Factor b) except? -2:
@@ -132,8 +135,8 @@ cdef inline int point_cmp(Factor a, Factor b) except? -2:
     return c if c else compare(a.ql, a.lift, b.ql, b.lift)
 
 
-def rebuild_factor(alpha, at, logs, odd, unit, lift):
-    return Factor(alpha, at, logs, odd=odd, unit=unit, lift=lift)
+def rebuild_factor(alpha, at, logs, odd, unit, lift, shape=None):
+    return Factor(alpha, at, logs, odd=odd, unit=unit, lift=lift, shape=shape)
 
 
 cdef object ZERO = Fraction(0)
@@ -143,7 +146,7 @@ cdef q_t Q_ZERO = q_t(0, 1)
 cdef class Factor:
     """|xi - at - i lift|^alpha (log(|xi - at - i lift| / unit))^logs sign(xi - at)^odd, as Factor of problem.py."""
 
-    def __init__(self, alpha, at=0, logs=0, *, odd=False, unit=1, lift=0):
+    def __init__(self, alpha, at=0, logs=0, *, odd=False, unit=1, lift=0, shape=None):
         cdef int n
         alpha, at = tied(exact(alpha)), exact(at)
         n = count("logs", logs, 0, max_logs)
@@ -154,16 +157,18 @@ cdef class Factor:
         if lift < 0 or (lift and odd):
             raise ValueError(f"a lift must be 0 or more, and 0 for an odd factor, got {lift}")
         fill(self, alpha, at, n, odd, unit if n else ONE, lift)
+        self.shape = checked_shape(shape, n, odd=odd, lift=lift)
 
     @classmethod
-    def of(cls, alpha, at, logs, *, odd, unit, lift):
+    def of(cls, alpha, at, logs, *, odd, unit, lift, shape=None):
         """The factor that __init__ makes of exact parts, without converting them."""
-        return of_parts(alpha, at, logs, odd, unit, lift)
+        return of_parts(alpha, at, logs, odd, unit, lift, shape)
 
     def __hash__(self):
         cdef Py_hash_t h = h_load(&self.hashed)
         if h == 0:
-            h = hash((self.alpha, self.at, self.logs, self.odd, self.unit, self.lift))
+            out = (self.alpha, self.at, self.logs, self.odd, self.unit, self.lift)
+            h = hash(out if self.shape is None else (*out, self.shape))
             h_store(&self.hashed, h)
         return h
 
@@ -179,20 +184,21 @@ cdef class Factor:
             and equal(self.qat, self.at, o.qat, o.at)
             and equal(self.qu, self.unit, o.qu, o.unit)
             and equal(self.ql, self.lift, o.ql, o.lift)
+            and self.shape == o.shape
         )
 
     def __repr__(self):
         return (
             f"Factor(alpha={self.alpha!r}, at={self.at!r}, logs={self.logs!r}, odd={self.odd!r}, "
-            f"unit={self.unit!r}, lift={self.lift!r})"
+            f"unit={self.unit!r}, lift={self.lift!r}" + ("" if self.shape is None else f", shape={self.shape!r}") + ")"
         )
 
     def __reduce__(self):
-        return rebuild_factor, (self.alpha, self.at, self.logs, self.odd, self.unit, self.lift)
+        return rebuild_factor, (self.alpha, self.at, self.logs, self.odd, self.unit, self.lift, self.shape)
 
     def __replace__(self, **changes):
         fields = {"alpha": self.alpha, "at": self.at, "logs": self.logs, "odd": self.odd, "unit": self.unit}
-        return Factor(**(fields | {"lift": self.lift} | changes))
+        return Factor(**(fields | {"lift": self.lift, "shape": self.shape} | changes))
 
     @property
     def trivial(self):
@@ -216,9 +222,16 @@ cdef class Factor:
             q = q_add(self.qat, q_neg(s))
         at = fraction(q) if q.d else exact(self.at - shift)
         f.alpha, f.at, f.unit, f.lift, f.logs, f.odd = self.alpha, at, self.unit, self.lift, self.logs, self.odd
-        f.qa, f.qu, f.ql = self.qa, self.qu, self.ql
+        f.qa, f.qu, f.ql, f.shape = self.qa, self.qu, self.ql, self.shape
         f.qat = q if q.d else shadow(at)
         return f
+
+    def reflected(self):
+        """The factor seen with xi reversed: the step of its shape changes sign; a factor without one stays."""
+        if self.shape is None:
+            return self
+        kind, h, *rest = self.shape
+        return self.__replace__(shape=(kind, -h, *rest))
 
     def merged(self, Factor other not None):
         """The product with a factor at the same point, whose logs have the same unit."""
@@ -229,7 +242,8 @@ cdef class Factor:
         out = (text(self.qa, self.alpha), text(self.qat, self.at), self.logs, self.odd)
         if not (self.qu.d == 1 and self.qu.n == 1):
             out = (*out, text(self.qu, self.unit))
-        return (*out, ("lift", text(self.ql, self.lift))) if lifted(self) else out
+        out = (*out, ("lift", text(self.ql, self.lift))) if lifted(self) else out
+        return out if self.shape is None else (*out, ("shape", *map(str, self.shape)))
 
 
 cpdef tuple merge(factors):

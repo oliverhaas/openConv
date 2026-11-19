@@ -435,3 +435,57 @@ def test_first_reads_from_threads_agree_with_one_thread():
             found = [f.result() for f in [pool.submit(read_all, problems, barrier) for _ in range(8)]]
             assert found == [want] * 8
             assert all(reads[i][1] is p.whole for reads in found for i, p in enumerate(problems))
+
+
+SHAPED = Factor(-2, Fraction(1, 3), lift=Fraction(5), shape=("exp", Fraction(1, 16)))
+DE_SHAPE = ("de", Fraction(1, 8), Fraction(-3, 2), Fraction(-5))
+
+
+def test_a_shape_survives_moved_and_merged():
+    assert SHAPED.moved(Fraction(1)).shape == SHAPED.shape
+    assert SHAPED.merged(Factor(0, Fraction(1, 3), lift=Fraction(5))).shape == SHAPED.shape
+    assert SHAPED.merged(Factor(-1, Fraction(1, 3), lift=Fraction(5), shape=SHAPED.shape)).alpha == -3
+    with pytest.raises(ValueError, match="two shapes"):
+        SHAPED.merged(Factor(-2, Fraction(1, 3), lift=Fraction(5), shape=DE_SHAPE))
+    with pytest.raises(ValueError, match="two shapes"):
+        SHAPED.merged(Factor(-1, Fraction(1, 3), lift=Fraction(5)))
+
+
+def test_reflected_flips_the_step_of_a_shape():
+    assert SHAPED.reflected().shape == ("exp", Fraction(-1, 16))
+    assert Factor(-2, 1, lift=5, shape=DE_SHAPE).reflected().shape == ("de", Fraction(-1, 8), *DE_SHAPE[2:])
+    plain = Factor(-2, Fraction(1, 3), lift=Fraction(5))
+    assert plain.reflected() == plain
+
+
+def test_the_shape_enters_hash_eq_and_canon():
+    plain = Factor(-2, Fraction(1, 3), lift=Fraction(5))
+    assert plain.canon() == ("-2", "1/3", 0, False, ("lift", "5"))
+    assert SHAPED.canon() == (*plain.canon(), ("shape", "exp", "1/16"))
+    assert plain != SHAPED
+    assert hash(SHAPED) != hash(plain)
+    assert hash(plain) == hash((plain.alpha, plain.at, plain.logs, plain.odd, plain.unit, plain.lift))
+    assert Problem(lifted=(SHAPED,)).key != Problem(lifted=(plain,)).key
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"shape": ("exp", Fraction(1))},
+        {"shape": ("exp", Fraction(1)), "lift": 1, "logs": 1},
+        {"shape": ("exp", Fraction(0)), "lift": 1},
+        {"shape": ("sinh", Fraction(1)), "lift": 1},
+        {"shape": ("de", Fraction(1)), "lift": 1},
+    ],
+)
+def test_a_shape_needs_a_complex_point_without_logs_and_a_step(kwargs):
+    with pytest.raises(ValueError, match="a shape"):
+        Factor(-2, 0, **kwargs)
+
+
+@pytest.mark.parametrize("copied", COPIES)
+def test_a_shaped_factor_survives_pickle_copy_and_replace(copied):
+    found = copied(SHAPED)
+    assert found == SHAPED
+    assert found.shape == SHAPED.shape
+    assert found.canon() == SHAPED.canon()

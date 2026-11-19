@@ -98,7 +98,7 @@ def integral(factors: list[Factor], b0: Fraction, b1: Fraction) -> list[Mp]:
         return [c * CTX.fsum(math.comb(m, i) * o ** (m - i) * beta[i] for i in range(m + 1)) for m in range(COUNT)]
     out = [CTX.zero] * COUNT
     for end, s in zip(ends, (1, -1), strict=True):
-        rest = [replace(f, at=s * (f.at - end.at)) for f in factors if f.point != end.point]
+        rest = [replace(f if s > 0 else f.reflected(), at=s * (f.at - end.at)) for f in factors if f.point != end.point]
         v = head(replace(end, at=Fraction(0), odd=False), rest, num(b1 - b0) / 2, s ** sum(f.odd for f in factors))
         out = [a + b for a, b in zip(out, shifted([s**i * x for i, x in enumerate(v)], end.at), strict=True)]
     return out

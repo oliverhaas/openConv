@@ -307,8 +307,11 @@ def batch(
 
 def folds(problem: Problem) -> bool:
     """Whether a grid end that holds complex points takes the folded series: every point it holds lies on its summed
-    side or straight above it, at least FOLD_GAP steps away, and the series falls by FOLD_DIGITS to term FOLD_TERMS."""
+    side or straight above it, at least FOLD_GAP steps away, and the series falls by FOLD_DIGITS to term FOLD_TERMS.
+    A 'de' shape does not fold: its singularities come nearer than its lift (M9d3)."""
     if problem.kind != "boundary" or not any(f.lift for f in problem.product):
+        return False
+    if any(f.shape is not None and f.shape[0] == "de" for f in problem.product):
         return False
     s = -problem.sides[0]
     if any(-s * f.at < 0 for f in problem.product):
@@ -348,7 +351,7 @@ def fold(problem: Problem, stencil: tuple[int, ...], k: int) -> list[Mp]:
     """The weights of a grid end that folds: the Taylor series of the earlier factors at the end, summed term by term
     beyond it as in routes.series, with the weights of each term from bases()."""
     s = -problem.sides[0]
-    terms, scale = routes.taylor([(-s * f.at, f) for f in problem.product], FOLD_TERMS)
+    terms, scale = routes.taylor([(-s * f.at, f if s > 0 else f.reflected()) for f in problem.product], FOLD_TERMS)
     c = -(s ** sum(f.odd for f in problem.product)) * scale
     *by_term, node = bases(problem.theta, s, stencil, k)
     out = [c * CTX.fsum(t * b[j] for t, b in zip(terms, by_term, strict=True)) for j in range(len(stencil))]

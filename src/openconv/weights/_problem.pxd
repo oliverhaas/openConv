@@ -11,7 +11,7 @@ cdef extern from *:
 
 
 cdef class Factor:
-    cdef readonly object alpha, at, unit, lift
+    cdef readonly object alpha, at, unit, lift, shape
     cdef readonly int logs
     cdef readonly bint odd
     cdef q_t qa, qat, qu, ql

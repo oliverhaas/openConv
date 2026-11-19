@@ -1,6 +1,7 @@
 """Weights interpolated in 1/n from the rows, and folded at a grid end after far complex points, against weights solved
 from the moments (spec Section 9.3)."""
 
+import math
 from copy import replace
 from fractions import Fraction
 
@@ -187,6 +188,12 @@ FOLDED = {
     "right end": after(0, Factor(-2, 12, lift=Fraction(1, 3)), side=-1),
     "far pair over the end": Problem(Factor(0), 0, (1,), outside=(Factor(-2, 0, lift=12),)),
     "far pairs, right end": Problem(Factor(0), HALF, (-1,), outside=(Factor(-1, -9, lift=8), Factor(-2, -30, lift=6))),
+    "exp shape": after(HALF, Factor(-2, 13, lift=Fraction(16 * math.pi), shape=("exp", Fraction(1, 16)))),
+    "exp shape, right end": after(
+        0,
+        Factor(-2, 13, lift=Fraction(16 * math.pi), shape=("exp", Fraction(1, 16))),
+        side=-1,
+    ),
 }
 
 
@@ -200,6 +207,12 @@ def test_a_grid_end_after_far_complex_points_folds_their_series(problem):
         direct = solve(z, stencil, problem.theta, k)
         got = tables.fold(problem, stencil, k)
         assert max(abs(a - b) for a, b in zip(got, direct, strict=True)) / max(abs(d) for d in direct) < 1e-20
+
+
+def test_a_grid_end_after_a_doubleexp_shape_does_not_fold():
+    shape = ("de", Fraction(1, 8), Fraction(-1714104154994995, 1125899906842624), Fraction(-6, 1))
+    assert tables.folds(after(HALF, Factor(-2, 13, lift=Fraction(4))))
+    assert not tables.folds(after(HALF, Factor(-2, 13, lift=Fraction(4), shape=shape)))
 
 
 @pytest.mark.usefixtures("nothing_shipped")

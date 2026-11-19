@@ -2,6 +2,7 @@
 the Lorentzian's closed form and Abel-Plana, and 80 digits."""
 
 import contextlib
+import copy
 import math
 import os
 import time
@@ -1485,3 +1486,99 @@ def test_expansion_takes_the_binomials_of_an_exponent_once(monkeypatch):
     routes.expansion(Factor(F(-2, 7), 5), num(5), 8)
     assert len(calls) == 8
     assert first == [binomial(num(F(-2, 7)), r) / 3**r for r in range(8)]
+
+
+EXP_SHAPE = Factor(-2, Fraction(-7, 3), lift=Fraction(4 * math.pi), shape=("exp", Fraction(1, 4)))
+DE_SHAPE = Factor(
+    -2,
+    Fraction(-25254294731059, 140737488355328),
+    lift=Fraction(83081805019989, 17592186044416),
+    shape=(
+        "de",
+        Fraction(1, 8),
+        Fraction(-1714104154994995, 1125899906842624),
+        Fraction(-6001132885800315, 1125899906842624),
+    ),
+)
+SHAPES = {"exp": EXP_SHAPE, "de": DE_SHAPE}
+
+
+def exponent(f, xi):
+    kind, h, *rest = f.shape
+    d = xi - num(f.at)
+    if kind == "exp":
+        return num(h) * d
+    t = num(rest[0]) + num(h) * d
+    return t - CTX.exp(-t) - num(rest[1])
+
+
+def whole(f, xi):
+    return (1 + CTX.exp(-exponent(f, xi))) ** (num(f.alpha) / 2)
+
+
+@pytest.mark.parametrize("kind", SHAPES)
+def test_the_value_of_a_shape_is_the_whole_factor(kind, monkeypatch):
+    monkeypatch.setattr(routes, "COMPILED", False)
+    f = SHAPES[kind]
+    with CTX.workdps(40):
+        for x in map(CTX.mpf, (-200, -3, 0.5, 7, 400)):
+            want = whole(f, x)
+            assert abs(routes.value([f], x) / want - 1) < CTX.mpf(10) ** -35
+
+
+@pytest.mark.parametrize("kind", SHAPES)
+@pytest.mark.parametrize("d", [-40, -2.5, 3, 60])
+def test_the_expansion_of_a_shape_matches_its_taylor_series(kind, d):
+    f = SHAPES[kind]
+    with CTX.workdps(80):
+        x0 = num(f.at) + CTX.mpf(d)
+        ref = CTX.taylor(lambda x: whole(f, x0 + x) / whole(f, x0), 0, 11)
+    with CTX.workdps(40):
+        got = routes.shape_expansion(f, CTX.mpf(d), 12)
+        rate = max(abs(r) ** (CTX.one / k) for k, r in enumerate(ref) if k and r)
+        assert all(abs(g - r) <= CTX.mpf(10) ** -30 * rate**k for k, (g, r) in enumerate(zip(got, ref, strict=True)))
+
+
+def brute_side(f, s, a):
+    tends_to_one = s * f.shape[1] > 0
+
+    def w(x):
+        if tends_to_one:
+            return CTX.expm1(num(f.alpha) / 2 * CTX.log1p(CTX.exp(-exponent(f, s * x))))
+        return whole(f, s * x)
+
+    n = 0
+    while n < 20 + abs(float(f.at)) + float(f.lift) or abs(w(num(a) + n)) * (num(a) + n) ** 7 > CTX.mpf(10) ** -45:
+        n += 1
+    sums = [CTX.fsum(w(num(a) + j) * (s * (num(a) + j)) ** m for j in range(n)) for m in range(8)]
+    cuts = sorted({*CTX.linspace(0, num(a) + n, max(2, n // 4)), *(CTX.mpf(2) ** -k for k in range(1, 40))})
+    scale = max(abs(w(x)) for x in cuts)
+    out = [p - scale * CTX.quad(lambda x, m=m: w(x) / scale * (s * x) ** m, cuts) for m, p in enumerate(sums)]
+    if tends_to_one:
+        out = [p + q for p, q in zip(out, routes.side(Fraction(0), s, a, Factor(0), []), strict=False)]
+    return out
+
+
+@pytest.mark.parametrize("kind", SHAPES)
+@pytest.mark.parametrize("s", [1, -1])
+@pytest.mark.parametrize("gap", [0, 40])
+def test_a_side_of_a_shape_matches_brute_force_sums(kind, s, gap, monkeypatch):
+    monkeypatch.setattr(routes, "COMPILED", False)
+    f = SHAPES[kind] if not gap else copy.replace(SHAPES[kind], at=Fraction(-gap * s))
+    with CTX.workdps(40):
+        got = routes.side(Fraction(0), s, HALF, Factor(0), [f])[:8]
+        with CTX.workdps(50):
+            want = brute_side(f, s, HALF)
+        top = max(abs(x) for x in want)
+        assert max(abs(g - w) for g, w in zip(got, want, strict=True)) < CTX.mpf(10) ** -30 * top
+
+
+def test_a_fast_decaying_side_sums_directly(monkeypatch):
+    monkeypatch.setattr(routes, "COMPILED", False)
+    f = Factor(-12, Fraction(-7, 3), lift=Fraction(math.pi), shape=("exp", Fraction(1)))
+    with CTX.workdps(40):
+        got = routes.side(Fraction(0), -1, HALF, Factor(0), [f])[:8]
+        with CTX.workdps(50):
+            want = brute_side(f, -1, HALF)
+        top = max(abs(x) for x in want)
+        assert max(abs(g - w) for g, w in zip(got, want, strict=True)) < CTX.mpf(10) ** -30 * top
