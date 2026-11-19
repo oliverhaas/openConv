@@ -237,7 +237,14 @@ On a Log grid the kernel is $(1 - e^{-2\tau})^{-1/2}$ with $\tau = t - s$, a fun
 $\sigma$ that a map sends off the axis has its exponent $\alpha$ at $\tau$ and at $\bar\tau$, since
 $\varphi(\bar\tau) = \varphi(\tau)$. Beyond reach it stays in $u$. Within reach $W$ holds it as a pair factor
 $\lvert t - \tau \rvert^{2\alpha}$, and $u$ takes the smooth factor
-$\bigl(\lvert \varphi(t) - \sigma \rvert / \lvert t - \tau \rvert^2\bigr)^{\alpha}$.
+$\bigl(\lvert \varphi(t) - \sigma \rvert / \lvert t - \tau \rvert^2\bigr)^{\alpha}$. A map can send $\sigma$ to more
+points than $\tau$ and $\bar\tau$: on Log and Atomic grids to $\tau + 2\pi\mathrm{i}m$, on DoubleExp grids to the
+other branches of the Lambert W, which near the first node lie about three times as far off the axis. For
+$\alpha < 0$ without logs or an odd sign, on these grids $W$ holds the whole factor, every such point at once. With
+$\varphi(t) - \sigma = c\,(e^{g} + 1)$ and $g$ real on the axis, $W$ holds $(1 + e^{-g})^{\alpha}$ and $u$ takes
+$(c\,e^{g})^{\alpha}$. On Log and Atomic grids $g = t - \operatorname{Re}\tau$, a function of the distance in steps,
+and on Log grids, where $\operatorname{Re}\tau = s$, all outputs share the weights. On DoubleExp grids
+$g = t - e^{-t} - \log(\lvert\sigma\rvert / r_0)$.
 
 **Toeplitz forms.** Where $K\bigl(\varphi(s), \varphi(t)\bigr)\, \varphi'(t)$ is a function of $t - s$ times factors of
 each output and each node, the matrix of $T$ is Toeplitz. That holds for difference kernels, functions of $y - r$, on

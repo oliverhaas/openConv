@@ -241,6 +241,18 @@
   grids. No action is needed. Where the map also sends $-y$ to a second point within reach, near the first node of a
   DoubleExp grid from $h = 0.077$ at $t_0 = -3$, the plan leaves that point far and warns. Such a point with log
   factors, an odd sign or an extra family still raises with the bound.
+- The first outputs of `stieltjes()`, `kramers_kronig()` and `abel()` near the start of DoubleExp grids lost digits, and
+  from $h = 0.077$ at $t_0 = -3$ their plans warned of a second preimage: the map sends $r = -y$ to more than one point
+  within reach of the nodes, and the plan held only the nearest. Where the power at $-y$ is negative, the plan now holds
+  the whole factor $\lvert r + y \rvert^{\alpha}$, every such point at once, on Log, Atomic and DoubleExp grids, and
+  does not warn. With the data $e^{-r^2}$ on DoubleExp grids with $r_0 = 1/2$, the first 12 outputs of `stieltjes()` err
+  by $1.9 \times 10^{-11}$ instead of $3.0 \times 10^{-6}$ at $h = 1/16$ and by $1.2 \times 10^{-15}$ instead of
+  $4.2 \times 10^{-10}$ at $h = 1/64$, those of `abel()` by $1.7 \times 10^{-10}$ instead of $1.0 \times 10^{-9}$ at
+  $h = 1/16$, and outputs 2 to 12 of `kramers_kronig()` by $4.7 \times 10^{-7}$ instead of $1.2 \times 10^{-5}$. Cold
+  first plans of these kernels take 2 to 5.4 times longer on DoubleExp grids, such as 3.3 s instead of 0.6 s for
+  `abel()` at $n = 2000$, and up to 1.2 times longer on Log grids; later plans from the cache take as long as before.
+  No action is needed. A positive power at $-y$, such as that of `erdelyi_kober(nu)` with $\nu > 1$, is still held at
+  the nearest point alone and warns.
 
 ### Forms and chains
 

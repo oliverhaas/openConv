@@ -994,6 +994,34 @@ Cold first plans from an empty cache folder, `grid_of` of `benchmarks/tables.py`
 
 The gate holds on Log at $k = 2$ (0.30 and 0.36), for the cases the rule leaves (1.00 to 1.04 of master) and for the Lorentzian (0.75), whose folds now take their Taylor products from C. It misses on DoubleExp, at 1.00 of the prototype: there the cost is not the fold but one Euler-Maclaurin problem per output at the site $y$, which holds the lifted pair, 255 problems at $n = 256$. `lifted_sums` takes 0.45 of 1.07 s of that plan under cProfile, mostly the head over lifted factors by tanh-sinh, since `moments.head_series` does not take lifted factors (Section 8.38). A later plan from the cache folder takes 6.4 ms on DoubleExp 256 (master 5.0) and 25 ms on Log 2000 at $k = 2$ (master 14). On DoubleExp 2000 and on Log at $k = 2$ the rule changes the errors of `abel()` by under 5 %, and on DoubleExp 256 the ends lose a factor 2.7 at the level of $10^{-14}$.
 
+### 8.40 Whole-factor shapes at M9d3 (2026-11-20)
+
+Until M9d3, $W$ held a real point $\sigma$ that a map sends off the axis as the pair $\lvert t - \tau\rvert^{2\alpha}$ of its nearest preimage $\tau$ (Section 8.39), and the other preimages stayed in $u$: on DoubleExp grids the other branches of the Lambert W near the first node, 6.8 to 12 steps off the axis at $h = 1/16$, and on Log grids the chain $\tau + 2\pi\mathrm{i}m$. Near the DoubleExp start a second preimage within reach warned (chains spec, M8e).
+
+M9d3:
+
+- `Factor.shape`: `("exp", h)` on Log and Atomic grids, with $g = h\,d$, and `("de", h, t_at, c)` on DoubleExp grids, with $g = t - e^{-t} - c$ at $t = t_{at} + h\,d$ and $c = \log(\lvert\sigma\rvert / r_0)$, where $d$ is the distance in steps from the factor's point; all entries are exact Fractions. The held weight is $(1 + e^{-g})^{\alpha/2}$, with `Factor.alpha` twice the power, as for every sent factor. A shape needs a lifted factor with $\alpha < 0$ and no logs. It enters the hash, equality and `canon`, so no problem cached before M9d3 serves a shaped one, and `reflected()` flips the sign of $h$. `trapezoid.shape_of` gives the shape to a sent place where `whole()` holds ($\alpha < 0$, no logs, not odd, on Log, Atomic and DoubleExp grids), and `trapezoid.sent_column` gives $u$ its factor, $\lvert\varphi(t) - \sigma\rvert^{\alpha/2}$ over the shape.
+- Weights. `routes.shape_size` and `routes.shape_expansion` give the shape's value and its Taylor coefficients in steps. The C moments `head`, `node_sums`, `weighted_sums`, `system`, `series`, `taylor` and `em_tail` take a shape as the factor's last entry, with the flag `SHAPED`, and raise `ValueError` outside the rule. A side where the shape decays, $h < 0$ after reflection, sums its nodes directly (`routes.decaying_sums`) where the shape is "de" or $\lvert\alpha h\rvert \ge 2$ in `Factor.alpha`, since the terms of Euler-Maclaurin's Bernoulli series fall only for decay rates below $2\pi$; otherwise it takes Euler-Maclaurin. A "de" shape takes neither the large-gap series nor a folded range end: near the first node the other branches of the Lambert W lie nearer the axis than its lift, so its Taylor radius is not $\lvert d + \mathrm{i}\,\mathrm{lift}\rvert$. An "exp" shape keeps both, as its singular points $d = \mathrm{i}\,\mathrm{lift}\,(2k + 1)$ give that radius exactly.
+- Core. `fshape_t` (kind, $h$, $t_{at}$, $c$) sits in `fac_t` and `place_t`. `grouped()` gives sent places their shape, `moved()` keeps it on the data part unless that part is trivial or odd, and `merge()` joins shapes as `joined_shape` does; where two differ it hands the plan to Python, whose `joined_shape` raises. `write_factor` writes the shape into the key, with `buf_dyadic` now taking negative values. `tau_lift` marks a shaped column with 3, and `assemble` raises the base of `sent_column` to $\alpha$.
+
+Gate: cold first plans of `stieltjes()`, `kramers_kronig()` and `abel()` on DoubleExp($r_0 = 1/2$, $h = 1/16$, $n = 90$) and of `stieltjes()` on Log($r_0 = 10^{-3}$, $h = 1/16$, $n = 224$) take at most 1.5 times master's.
+
+Cold first plans from an empty cache folder, master (`540b5c8`) against M9d3, interleaved on a quiet machine (load 1.0 to 2.9), best of 5 rounds for the first four rows and of 2 for the rest, which take `grid_of` of `benchmarks/tables.py` and order 6 unless the row says otherwise:
+
+| case | master | M9d3 | ratio |
+|---|---|---|---|
+| `stieltjes()`, DoubleExp 90 | 0.399 s | 1.237 s | 3.10 |
+| `kramers_kronig()`, DoubleExp 90, `output_shift=0.5` | 1.083 s | 2.274 s | 2.10 |
+| `abel()`, DoubleExp 90 | 0.386 s | 0.783 s | 2.03 |
+| `stieltjes()`, Log 224 | 0.253 s | 0.286 s | 1.13 |
+| `abel()`, Log 256, $k = 2$ | 0.261 s | 0.319 s | 1.22 |
+| `abel()`, Log 2000, $k = 2$ | 1.650 s | 1.922 s | 1.16 |
+| `abel()`, DoubleExp 256 | 0.689 s | 1.997 s | 2.90 |
+| `abel()`, DoubleExp 2000 | 0.611 s | 3.291 s | 5.39 |
+| `abel()`, Atomic 2000 | 0.558 s | 0.559 s | 1.00 |
+
+The gate misses on DoubleExp grids, and M9d3 merged with the miss (the builder's ruling). Later plans from the cache folder take 0.84 to 1.03 of master's time in the first four rows. For `stieltjes()` at $n = 90$, M9d3 solves 193 problems against master's 26, since range ends with a "de" shape do not fold: 178 boundary problems against 11. For `abel()` at $n = 2000$, both solve the same 476 problems under cProfile: master by the large-gap series in 0.17 s, M9d3 by Euler-Maclaurin in 3.1 s, 1.3 s of it in heads by tanh-sinh, since `moments.head_series` takes no lifted or shaped factors. The next stage gives a "de" shape the large-gap series and the fold with its true radius, the nearest root of $t - e^{-t} = c + \mathrm{i}\pi(2k + 1)$, and `head_series` lifted and shaped factors.
+
 ## 9. Stages
 
 - **M7b, the slice.** The core's modules and data, exact numbers, the caches and the shipped core table, the analysis of the sites, the assembly of C, the C FMM and dense backends, the built-ins' C kernels and `execute`, with the gates of Section 8. M7b can take several plans. M7b1 to M7b4 leave goal 1 open at $n = 2000$ and for first plans, and M7b closed with M7b4 (Section 8.1).
