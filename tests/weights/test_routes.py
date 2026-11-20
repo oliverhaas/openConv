@@ -1762,7 +1762,8 @@ AXIS_KINDS = {"expm1": ("expm1", Fraction(1, 4)), "dem1": ("dem1", Fraction(1, 1
 
 def axis_factor(kind, alpha, at=Fraction(-7, 3)):
     base = AXIS_KINDS[kind.removeprefix("q")]
-    return Factor(alpha, at, odd=alpha == -1 and not kind.startswith("q"), shape=(kind, *base[1:]))
+    shape = (kind, base[1]) if len(base) == 2 else (kind, base[1], base[2])
+    return Factor(alpha, at, odd=alpha == -1 and not kind.startswith("q"), shape=shape)
 
 
 def axis_parts(shape, d):

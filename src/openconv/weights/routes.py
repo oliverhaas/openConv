@@ -244,7 +244,7 @@ def shape_exponent(f: Factor, d: Mp) -> Mp:
 def shape_size(f: Factor, d: Mp) -> Mp:
     """(1 + e^-g)^(alpha / 2) at d steps from the point of a shape, by log1p on the side where it does not overflow;
     axis_size for an axis shape."""
-    if f.shape[0] in AXIS:
+    if shape_entries(f)[0] in AXIS:
         return axis_size(f, d)
     g = shape_exponent(f, d)
     lz = CTX.log1p(CTX.exp(-g)) if CTX.re(g) >= 0 else CTX.log1p(CTX.exp(g)) - g
@@ -254,7 +254,7 @@ def shape_size(f: Factor, d: Mp) -> Mp:
 def shape_expansion(f: Factor, d: Mp, count: int) -> list[Mp]:
     """The Taylor coefficients in x of shape_size(f, d + x) / shape_size(f, d): the series of g, of e^-g by its
     exponential recurrence, then of (1 + e^-g)^(alpha / 2) by J. C. P. Miller's recurrence."""
-    if f.shape[0] in AXIS:
+    if shape_entries(f)[0] in AXIS:
         return axis_expansion(f, d, count)
     kind, h, t_at, c = shape_entries(f)
     hh = num(h)
@@ -300,7 +300,7 @@ def axis_size(f: Factor, d: Mp) -> Mp:
     """W = e^g J |expm1(g) / g'(0)|^alpha at d steps from the point of an axis shape, by logs; its q kind divides by
     |d|^alpha and is 1 at d = 0 (M9e)."""
     g, g1 = axis_g(f, d)
-    if f.shape[0].startswith("q"):
+    if shape_entries(f)[0].startswith("q"):
         if d == 0:
             return CTX.one
         g1 *= d
@@ -601,7 +601,8 @@ def head(own: Factor, rest: Sequence[Factor], end: Mp, sgn: int) -> list[Mp]:
     the roots of every axis shape (M9e).
     """
     if axis(own):
-        q = replace(own, at=Fraction(0), odd=False, shape=("q" + own.shape[0], *own.shape[1:]))
+        kind, h, t_at, _ = shape_entries(own)
+        q = replace(own, at=Fraction(0), odd=False, shape=("qexpm1", h) if kind == "expm1" else ("qdem1", h, t_at))
         own, rest = replace(own, shape=None), [q, *rest]
     if (
         own.trivial
@@ -774,7 +775,8 @@ def sums_directly(f: Factor) -> bool:
     only for rates below 2 pi: a 'de' shape decays doubly exponentially, an 'exp' one at |alpha h| / 2 (M9d3); an
     axis shape decays where h < 0, 'dem1' doubly, 'expm1' at |h|, which sums directly from |h| = 1 on (M9e)."""
     if axis(f):
-        return f.shape[1] < 0 and (f.shape[0].endswith("dem1") or f.shape[1] <= -1)
+        kind, h, _, _ = shape_entries(f)
+        return h < 0 and (kind.endswith("dem1") or h <= -1)
     if f.shape is None or f.shape[1] > 0 or f.alpha >= 0:
         return False
     return f.shape[0] == "de" or abs(f.alpha * f.shape[1]) >= 2  # noqa: PLR2004

@@ -510,6 +510,6 @@ def test_an_axis_shape_takes_a_real_point():
 
 
 def test_a_problem_of_an_axis_shape_is_outside():
-    own = copy.replace(AXIS_SHAPED, at=0)
+    own = copy.replace(AXIS_SHAPED, at=Fraction(0))
     assert Problem(own).kind == "outside"
     assert Problem(copy.replace(own, shape=None)).kind == "universal"
