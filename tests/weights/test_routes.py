@@ -1584,6 +1584,96 @@ def test_a_fast_decaying_side_sums_directly(monkeypatch):
         assert max(abs(g - w) for g, w in zip(got, want, strict=True)) < CTX.mpf(10) ** -30 * top
 
 
+ROW = Factor(
+    -2,
+    13,
+    lift=Fraction(4),
+    shape=("de", Fraction(1, 8), Fraction(-1714104154994995, 1125899906842624), Fraction(-6)),
+)
+ROOT_CASES = [(ROW, -13), (ROW, 0), (ROW, 13), (ROW, 40), (DE_SHAPE, 0), (DE_SHAPE, 60)]
+
+
+def site_of(f, d):
+    _, h, t_at, _ = f.shape
+    return num(t_at) + num(h) * d
+
+
+@pytest.mark.parametrize(("f", "d"), ROOT_CASES)
+def test_shape_roots_are_roots_of_the_weight(f, d):
+    h, c = num(f.shape[1]), num(f.shape[3])
+    roots = routes.shape_roots(f, Fraction(d), 30)
+    assert roots
+    with CTX.workdps(30):
+        site = site_of(f, d)
+        for x in roots:
+            t = site + h * CTX.mpc(x)
+            found = CTX.findroot(lambda u: 1 + CTX.exp(-(u - CTX.exp(-u) - c)), t)
+            assert abs(found - t) / h < 1e-8
+
+
+def brute_ladders(f, d, reach):
+    h, c = num(f.shape[1]), num(f.shape[3])
+    with CTX.workdps(30):
+        site = site_of(f, d)
+        branches = 2 + int(CTX.exp(reach * h - site) / (2 * CTX.pi))
+        for k in range(-4 * branches - 10, 4 * branches + 11):
+            w = CTX.lambertw(-CTX.exp(-c), k)
+            j0 = int(CTX.nint(-w.imag / (2 * CTX.pi)))
+            ladder = [(c + w + CTX.j * CTX.pi * (2 * j + 1) - site) / h for j in range(j0 - 3, j0 + 4)]
+            if any(abs(x) <= reach or x.real >= 0 for x in ladder):
+                x = min(ladder, key=abs)
+                yield complex(x.real, abs(x.imag))
+
+
+@pytest.mark.parametrize("d", [-13, 0, 13])
+def test_shape_roots_hold_every_root_within_reach_and_ahead(d):
+    roots = routes.shape_roots(ROW, Fraction(d), 30)
+    want = list(brute_ladders(ROW, d, 30))
+    assert want
+    assert all(min(abs(x - r) for r in roots) < 1e-8 for x in want)
+
+
+@pytest.mark.parametrize(
+    ("f", "d"),
+    [
+        (ROW.reflected(), 0),
+        (copy.replace(ROW, shape=(*ROW.shape[:3], Fraction(701))), 0),
+        (ROW, -200),
+    ],
+)
+def test_shape_roots_refuse_what_they_cannot_bound(f, d):
+    assert routes.shape_roots(f, Fraction(d), 30) is None
+
+
+@pytest.mark.parametrize(
+    ("d", "f", "serves"),
+    [
+        (40, ROW, True),
+        (60, DE_SHAPE, True),
+        (13, ROW, False),
+        (-13, ROW, False),
+        (40, ROW.reflected(), False),
+    ],
+)
+def test_the_large_gap_series_serves_a_de_shape_by_its_roots(d, f, serves):
+    assert routes.serves(Fraction(d), f) is serves
+
+
+@pytest.mark.parametrize("compiled", [True, False])
+def test_a_side_by_the_series_of_a_de_shape_matches_euler_maclaurin(compiled, monkeypatch):
+    monkeypatch.setattr(routes, "COMPILED", compiled)
+    far = copy.replace(DE_SHAPE, at=Fraction(-60))
+    calls = []
+    real = routes.series
+    monkeypatch.setattr(routes, "series", lambda *args: calls.append(args) or real(*args))
+    with CTX.workdps(40):
+        got = routes.side(Fraction(0), 1, HALF, Factor(0), [far])
+        want = routes.lifted_sums(Factor(0), [(Fraction(60), far)], HALF, 1)
+        top = max(abs(w) for w in want)
+        assert calls
+        assert max(abs(g - w) for g, w in zip(got, want, strict=True)) < CTX.mpf(10) ** -30 * top
+
+
 LIFTED = Factor(-HALF, Fraction(5, 2), lift=Fraction(3))
 SHAPE_ROUTES = {
     "node_sums": lambda f: routes.node_sums([f, LIFTED], HALF, 0, 30),

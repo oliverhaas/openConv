@@ -10,8 +10,10 @@ from fractions import Fraction
 from itertools import pairwise
 from typing import TYPE_CHECKING, Any
 
+import numpy as np
 from mpmath.calculus.quadrature import GaussLegendre, TanhSinh
 from mpmath.ctx_mp import MPContext
+from scipy.special import lambertw
 
 from openconv._core import moments
 
@@ -36,6 +38,8 @@ CANCEL = 4  # digits the hump of an asymptotic series may cancel before Abel-Pla
 EM_GAP = 20  # the Euler-Maclaurin route sums about 2 dps / 5 steps past every point, which costs extra_digits of that
 TAIL = [CTX.ldexp(1, k) for k in range(-2, 7)]  # Abel-Plana's tail in octaves of t: all of [0, inf] keeps 32 digits
 MAX_BINOMIALS = 256  # binomial rows kept, one per exponent, count and precision
+MAX_BRANCHES = 4096  # Lambert W branches shape_roots takes; past them a side of a 'de' shape takes the other routes
+MAX_ROOT_SETS = 4096  # root sets of shapes kept, one per shape, distance and reach
 LOG_HUGE = 700.0  # e^-t past this overflows a float: a 'de' shape is 0 there
 COMPILED = os.environ.get("OPENCONV_PURE") != "1"  # Abel-Plana's sums in C (spec 8.25); reference() turns it off
 
@@ -694,12 +698,31 @@ def decaying_sums(own: Factor, rest: list[Factor], a: Fraction, sgn: int) -> lis
     return [sgn * x - y for x, y in zip(sums, head(own, rest, num(a + n), sgn), strict=True)]
 
 
+@functools.lru_cache(maxsize=MAX_ROOT_SETS)
+def shape_roots(f: Factor, d: Fraction, reach: int) -> tuple[complex, ...] | None:
+    """The singular points of a 'de' shape d steps behind the site, in steps from it, one per ladder, the one nearest
+    the axis: all within reach and all ahead. None where h <= 0, which has roots ahead without end (M9d4)."""
+    _, h, t_at, c = shape_entries(f)
+    if h <= 0 or abs(c) > LOG_HUGE:
+        return None
+    site = float(t_at + h * d)
+    reach_t = reach * float(h) - site
+    if reach_t > math.log(2 * math.pi * MAX_BRANCHES):
+        return None
+    # Branch k has Re t <= -log((2|k| - 2) pi): past this bound a root lies over reach behind (M9d4, Section 8.41).
+    count = 2 + int(math.exp(reach_t) / (2 * math.pi))
+    w = lambertw(-math.exp(-float(c)), np.arange(-count, count + 1), tol=1e-14)
+    x = (float(c) + w.real - site + 1j * np.abs(np.remainder(w.imag, 2 * math.pi) - math.pi)) / float(h)
+    return tuple(complex(v) for v in x)
+
+
 def serves(d: Fraction, f: Factor) -> bool:
     """Whether the large-gap series serves a far factor d steps behind the site. From a point off the axis ahead of
-    the site or level with it, it misses a term of about exp(-2 pi lift) lift^m at any lift. A 'de' shape has
-    singularities all along the side where t falls, not at its point alone, so it takes the other routes (M9d3)."""
+    the site or level with it, it misses a term of about exp(-2 pi lift) lift^m at any lift. A 'de' shape needs all
+    its roots behind the site and SERIES_GAP away (M9d4)."""
     if f.shape is not None and f.shape[0] == "de":
-        return False
+        roots = shape_roots(f, d, SERIES_GAP)
+        return roots is not None and all(x.real < 0 and abs(x) >= SERIES_GAP for x in roots)
     if not f.lift:
         return d >= SERIES_GAP
     return d > 0 and d * d + f.lift**2 >= SERIES_GAP**2
