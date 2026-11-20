@@ -223,7 +223,7 @@ but the point $r = -y$ moves with the map:
 |---|---|---|---|
 | Uniform | $r = t$ | $t = -s$, $2n$ steps away | tables in $n$ |
 | Sinh | $r = r_0 \sinh t$ | $t = -s$ | the same tables in $n$, with smooth factors in $u$ |
-| Log | $r = r_0 e^t$ | $t = s + \mathrm{i}\pi$, $\pi/h$ steps off the axis | universal weights at every $y$ where $\pi/h$ lies past end reach, 172 steps at the default order and `eps`; nearer, by Euler-Maclaurin at $y$ and folded at the far end, with weights that all outputs share, since $\varphi(t) + y = y\,(e^{t - s} + 1)$ |
+| Log | $r = r_0 e^t$ | $t = s + \mathrm{i}\pi$, $\pi/h$ steps off the axis | universal weights at every $y$ where $\pi/h$ lies past end reach, 172 steps at the default order and `eps`; nearer, by Euler-Maclaurin at $y$ and folded at the far end, with weights that all outputs share, since $\varphi(t) + y = y\,(e^{t - s} + 1)$. From $h = 0.0365$ the point $r = y$ takes an axis shape, and the weights at $y$ and at the far end come from Euler-Maclaurin per output |
 | Atomic | $r = r_0 (e^t - 1)$ | $t = \ln(1 - y/r_0)$: between nodes for $y < r_0$, off the axis for $y > r_0$ | per output for $y < r_0$; for $y > r_0$ with the reaches of the Log row, per output |
 
 On a Sinh grid $\sinh^2 t - \sinh^2 s = \sinh(t - s) \sinh(t + s)$, so with $t = h (n + \xi)$ and $s = h n$ the kernel

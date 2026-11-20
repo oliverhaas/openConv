@@ -31,6 +31,7 @@ STEPS = dict.fromkeys(GRIDS, 1 / 32) | {"log": 1 / 16}  # h; the tests also take
 # On DoubleExp grids the image point of the even Hilbert case lies close to r = y in t next to the start: its error at
 # order 10 is 8.5e-9 at h = 1/64 and 1.6e-13 at 1/256, while the odd case meets rounding below h = 1/32
 CASE_STEPS = {("doubleexp", "hilbert", 1): 1 / 128}
+ORDER_STEPS = {("log", "hilbert", 6): 1 / 8}
 
 
 def step(grid, name, sign):
@@ -127,6 +128,7 @@ def fold(request):
     job also a DoubleExp and a Mapped one (spec Section 14)."""
     steps = {STEPS[request.param]} | {h for (grid, _, _), h in CASE_STEPS.items() if grid == request.param}
     plans = [(k, s) for h in steps for k in (2, 6) for s in (h, h / 2)] + [(10, h / 2) for h in steps]
+    plans += [(k, s) for (grid, _, k), h in ORDER_STEPS.items() if grid == request.param for s in (h, h / 2)]
     return prefetched(request.param, plans, CASES)
 
 
@@ -164,8 +166,9 @@ def test_parity_starts_a_doubleexp_grid_like_a_log_grid():
 @pytest.mark.parametrize("sign", [1, -1], ids=["even", "odd"])
 @pytest.mark.parametrize("name", CASES)
 def test_parity_converges_at_order_k(name, fold, sign, k):
-    """Criterion 3: the order between the steps h and h/2, with the fold's mirrored points."""
-    h = step(fold, name, sign)
+    """Criterion 3: the order between the steps h and h/2, with the fold's mirrored points. The order-6 Hilbert case on
+    Log takes both steps where its kernel point holds an axis shape, h >= 0.0365 (M9e): below it h/2 meets rounding."""
+    h = ORDER_STEPS.get((fold, name, k), step(fold, name, sign))
     coarse, fine = error(name, fold, sign, k, h), error(name, fold, sign, k, h / 2)
     assert math.log2(coarse / fine) >= k - 0.3
 

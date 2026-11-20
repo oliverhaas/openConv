@@ -300,8 +300,8 @@ def test_summary_reports_a_dense_plan():
         "universal": "0",
         "table in n": "0",
         "per site": "0",
-        "per site, Euler-Maclaurin": "139",
-        "folded": "117",
+        "per site, Euler-Maclaurin": "256",
+        "folded": "0",
         "mixed": "0",
     }
     assert "plan time " in text
@@ -414,12 +414,14 @@ def test_estimate_error_follows_the_true_error(name):
 
 
 def test_estimate_error_follows_the_true_error_on_a_log_grid():
+    """The error comes from the grid end at r = 2.98, where e^-r^2 falls by e^-4.4 per step on every fourth node: there
+    the estimate can fall to a quarter of the error (docs, the error estimate)."""
     conv = oc.Conv(oc.kernels.abel(), LOG)
     estimate = conv.estimate_error(np.exp(-(LOG.r**2)))
     top = LOG.r[-1]
     exact = np.sqrt(np.pi) * np.exp(-(estimate.y**2)) * special.erf(np.sqrt(top**2 - estimate.y**2))
     true = np.abs(conv.execute(np.exp(-(LOG.r**2)))[::4] - exact)
-    assert 0.5 < estimate.error.max() / true.max() < 5
+    assert 0.25 < estimate.error.max() / true.max() < 5
 
 
 def test_a_missing_declaration_shows_as_a_low_order():
