@@ -249,8 +249,8 @@
   by $1.9 \times 10^{-11}$ instead of $3.0 \times 10^{-6}$ at $h = 1/16$ and by $1.2 \times 10^{-15}$ instead of
   $4.2 \times 10^{-10}$ at $h = 1/64$, those of `abel()` by $1.7 \times 10^{-10}$ instead of $1.0 \times 10^{-9}$ at
   $h = 1/16$, and outputs 2 to 12 of `kramers_kronig()` by $4.7 \times 10^{-7}$ instead of $1.2 \times 10^{-5}$. Cold
-  first plans of these kernels take 2 to 5.4 times longer on DoubleExp grids, such as 3.3 s instead of 0.6 s for
-  `abel()` at $n = 2000$, and up to 1.2 times longer on Log grids; later plans from the cache take as long as before.
+  first plans of these kernels take 1.2 to 2.2 times longer on DoubleExp grids, such as 0.9 s instead of 0.4 s for
+  `stieltjes()` at $n = 90$, and up to 1.2 times longer on Log grids; later plans from the cache take as long as before.
   No action is needed. A power at $-y$ above $0$, such as that of `erdelyi_kober(nu)` with $\nu > 1$, or below $-1$ is
   still held at the nearest point alone and warns.
 

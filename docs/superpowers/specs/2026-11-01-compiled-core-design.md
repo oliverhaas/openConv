@@ -1038,6 +1038,22 @@ M9d4:
 
 Gate: cold first plans of the five DoubleExp rows of Section 8.40 take at most 0.9 of M9d3's time, `abel()` on DoubleExp 2000 at most 1.0 s, and the results of `execute` in those rows differ from M9d3's by at most $10^{-13}$ of their largest.
 
+Cold first plans from an empty cache folder, master (`5c3185e`, M9d3) against M9d4, interleaved on a quiet machine (load 1.6 to 2.8), best of 5 rounds for the first four rows and of 2 for the rest, the cases of Section 8.40:
+
+| case | master | M9d4 | ratio | before M9d3 (Section 8.40) |
+|---|---|---|---|---|
+| `stieltjes()`, DoubleExp 90 | 1.234 s | 0.885 s | 0.72 | 0.399 s |
+| `kramers_kronig()`, DoubleExp 90, `output_shift=0.5` | 2.269 s | 1.936 s | 0.85 | 1.083 s |
+| `abel()`, DoubleExp 90 | 0.783 s | 0.586 s | 0.75 | 0.386 s |
+| `stieltjes()`, Log 224 | 0.285 s | 0.289 s | 1.02 | 0.253 s |
+| `abel()`, Log 256, $k = 2$ | 0.320 s | 0.321 s | 1.00 | 0.261 s |
+| `abel()`, Log 2000, $k = 2$ | 1.938 s | 1.968 s | 1.02 | 1.650 s |
+| `abel()`, DoubleExp 256 | 2.004 s | 1.022 s | 0.51 | 0.689 s |
+| `abel()`, DoubleExp 2000 | 3.284 s | 0.709 s | 0.22 | 0.611 s |
+| `abel()`, Atomic 2000 | 0.559 s | 0.562 s | 1.01 | 0.558 s |
+
+`execute` gives M9d3's results bit for bit in all nine rows, since each route computes the moments to more digits than a float holds.
+
 ## 9. Stages
 
 - **M7b, the slice.** The core's modules and data, exact numbers, the caches and the shipped core table, the analysis of the sites, the assembly of C, the C FMM and dense backends, the built-ins' C kernels and `execute`, with the gates of Section 8. M7b can take several plans. M7b1 to M7b4 leave goal 1 open at $n = 2000$ and for first plans, and M7b closed with M7b4 (Section 8.1).
