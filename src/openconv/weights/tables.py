@@ -7,7 +7,7 @@ import operator
 import os
 from copy import replace
 from fractions import Fraction
-from functools import partial
+from functools import lru_cache, partial
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -16,7 +16,7 @@ from openconv._core.keys import encode
 from openconv.weights import routes, stored
 from openconv.weights.cache import moments
 from openconv.weights.problem import FORMAT, RULE, Earlier, Factor, Problem
-from openconv.weights.routes import CTX, Mp, expansion, first_node, hurwitz, num, value
+from openconv.weights.routes import CTX, LOCK, Mp, expansion, first_node, hurwitz, num, value
 from openconv.weights.solve import solve
 
 if TYPE_CHECKING:
@@ -29,6 +29,8 @@ FIRST_ROW_GAP = 32  # times c: tables in n run up to n = 32 c - 1
 FOLD_GAP = 12  # the least distance of the points whose series a grid end folds, on its summed side or above it
 FOLD_TERMS = 40  # Lorentzian terms fall like (m + r)! / (2 pi rho)^(m + r): 2e-21 of the weights at rho = 12, k = 19
 FOLD_DIGITS = 25  # the fall of the majorant to term FOLD_TERMS that folds: the weights at k = 19 then keep 1e-20
+FOLD_PREC = 128  # bits of the Taylor coefficients whose fall decides the fold of a 'de' shape (M9d4)
+MAX_FOLD_SETS = 4096  # fold decisions kept, one per product and summed side
 TINY, BIG = np.finfo(float).tiny, np.finfo(float).max  # the normal floats
 _ROWS: dict[tuple[str, tuple[int, ...], int], list[list[Mp]]] = {}
 _FLOAT_ROWS: dict[bytes, tuple[tuple[int], np.ndarray]] = {}
@@ -307,17 +309,44 @@ def batch(
 
 def folds(problem: Problem) -> bool:
     """Whether a grid end that holds complex points takes the folded series: every point it holds lies on its summed
-    side or straight above it, at least FOLD_GAP steps away, and the series falls by FOLD_DIGITS to term FOLD_TERMS.
-    A 'de' shape does not fold: its singularities come nearer than its lift (M9d3)."""
+    side or straight above it, at least FOLD_GAP steps away, and the series falls by FOLD_DIGITS to term FOLD_TERMS."""
     if problem.kind != "boundary" or not any(f.lift for f in problem.product):
         return False
-    if any(f.shape is not None and f.shape[0] == "de" for f in problem.product):
-        return False
-    s = -problem.sides[0]
-    if any(-s * f.at < 0 for f in problem.product):
-        return False
-    rho = [math.hypot(-s * f.at, f.lift) for f in problem.product]
-    return min(rho) >= FOLD_GAP and fall(problem.product, rho) >= FOLD_DIGITS
+    return folds_at(tuple(problem.product), -problem.sides[0])
+
+
+@lru_cache(maxsize=MAX_FOLD_SETS)
+def folds_at(product: tuple[Factor, ...], s: int) -> bool:
+    """folds() for the factors of a grid end summed on side s. A 'de' shape folds by its roots, all behind the end,
+    and the fall of the actual Taylor coefficients; other products by their points and the majorant of fall()."""
+    if not any(f.shape is not None and f.shape[0] == "de" for f in product):
+        if any(-s * f.at < 0 for f in product):
+            return False
+        rho = [math.hypot(-s * f.at, f.lift) for f in product]
+        return min(rho) >= FOLD_GAP and fall(product, rho) >= FOLD_DIGITS
+    far = [(-s * f.at, f if s > 0 else f.reflected()) for f in product]
+    rho = []
+    for d, f in far:
+        if f.shape is not None and f.shape[0] == "de":
+            roots = routes.shape_roots(f, d, FOLD_GAP)
+            if roots is None or any(x.real >= 0 for x in roots):
+                return False
+            rho.append(min(map(abs, roots)))
+        elif d < 0:
+            return False
+        else:
+            rho.append(math.hypot(d, f.lift))
+    return min(rho) >= FOLD_GAP and shaped_fall(far) >= FOLD_DIGITS
+
+
+def shaped_fall(far: Sequence[tuple[Fraction, Factor]]) -> float:
+    """Digits from the first term of the folded series to the largest of its last five to term FOLD_TERMS: the Taylor
+    coefficients c_r of the factors at the end times r! / (2 pi)^r of the sums of x^r beyond it (M9d4)."""
+    with LOCK, CTX.workprec(FOLD_PREC):
+        terms, _ = routes.taylor(far, FOLD_TERMS + 1)
+        size = [abs(float(c)) * math.exp(math.lgamma(r + 1) - r * math.log(2 * math.pi)) for r, c in enumerate(terms)]
+    last = max(size[-5:])
+    return math.log10(size[0] / last) if last else math.inf
 
 
 def fall(factors: Sequence[Factor], rho: Sequence[float]) -> float:

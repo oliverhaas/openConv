@@ -50,9 +50,9 @@ from openconv._core.store cimport Store, record_free, record_t
 from openconv.grids import Atomic, DoubleExp, Log
 from openconv.trapezoid import CARRY, DENOMINATOR, KINK_REACH, LEAVE, family
 from openconv.weights import mixed, stored
-from openconv.weights.problem import FORMAT, MAX_LOG_SETS, MAX_LOGS, RULE
+from openconv.weights.problem import FORMAT, MAX_LOG_SETS, MAX_LOGS, RULE, Factor
 from openconv.weights.routes import COUNT
-from openconv.weights.tables import FIRST_ROW_GAP, FOLD_DIGITS, FOLD_GAP, FOLD_TERMS
+from openconv.weights.tables import FIRST_ROW_GAP, FOLD_DIGITS, FOLD_GAP, FOLD_TERMS, folds_at
 
 MAX_CORE_SITES = 2**26  # sites of a plan: their numbers, outputs, nodes and points take 8 bytes each
 MAX_CORE_GROUPS = 2**20
@@ -3008,6 +3008,25 @@ cdef double fall(const fac_t *f, const double *rho, int count) noexcept nogil:
     return log10(first) - log10(c[terms - 1]) - tail / C_LN10 if first else 0.0
 
 
+cdef object py_factor(const fac_t *f):
+    """The Factor of f, with unit 1 and the parts of its shape as Fractions."""
+    shape = None
+    if f.fshape.kind == DE_SHAPE:
+        shape = ("de", Fraction(f.fshape.h), Fraction(f.fshape.t_at), Fraction(f.fshape.c))
+    elif f.fshape.kind == EXP_SHAPE:
+        shape = ("exp", Fraction(f.fshape.h))
+    return Factor(q_fraction(f.alpha), q_fraction(f.at), f.logs, odd=f.odd, lift=Fraction(f.lift), shape=shape)
+
+
+cdef bint shaped_folds(plan_t *P, site_t *s) except -1 with gil:
+    """tables.folds_at, in Python, for a site whose problem holds a 'de' shape: it folds by its roots (M9d4)."""
+    cdef int j
+    product = []
+    for j in range(s.nproduct):
+        product.append(py_factor(&P.facs[s.product + j]))
+    return bool(folds_at(tuple(product), -first_side(s.on)))
+
+
 cdef bint folds(plan_t *P, site_t *s) except -1 nogil:
     """tables.folds of the site's problem; a lift or a fall that rounding could put past its bound falls back."""
     cdef const fac_t *f = &P.facs[s.product]
@@ -3019,6 +3038,9 @@ cdef bint folds(plan_t *P, site_t *s) except -1 nogil:
         lifted = lifted or f[j].lift != 0
     if s.kind != BOUNDARY or not lifted:
         return False
+    for j in range(count):
+        if f[j].fshape.kind == DE_SHAPE:
+            return shaped_folds(P, s)
     for j in range(count):
         if (f[j].at.n < 0) if side > 0 else (f[j].at.n > 0):
             return False

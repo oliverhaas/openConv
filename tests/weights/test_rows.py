@@ -180,6 +180,12 @@ def after(theta, *factors, side=1):
     return Problem(Factor(0), theta, (side,), [site(f) for f in factors])
 
 
+ROW = Factor(
+    -2,
+    13,
+    lift=Fraction(4),
+    shape=("de", Fraction(1, 8), Fraction(-1714104154994995, 1125899906842624), Fraction(-6)),
+)
 FOLDED = {
     "Lorentzian at the fold gap": after(0, Factor(-2, 12, lift=Fraction(1, 10**4))),
     "soft Coulomb": after(HALF, Factor(-1, 15, lift=1)),
@@ -194,6 +200,7 @@ FOLDED = {
         Factor(-2, 13, lift=Fraction(16 * math.pi), shape=("exp", Fraction(1, 16))),
         side=-1,
     ),
+    "de shape, right end": after(HALF, ROW, side=-1),
 }
 
 
@@ -209,10 +216,17 @@ def test_a_grid_end_after_far_complex_points_folds_their_series(problem):
         assert max(abs(a - b) for a, b in zip(got, direct, strict=True)) / max(abs(d) for d in direct) < 1e-20
 
 
-def test_a_grid_end_after_a_doubleexp_shape_does_not_fold():
-    shape = ("de", Fraction(1, 8), Fraction(-1714104154994995, 1125899906842624), Fraction(-6, 1))
-    assert tables.folds(after(HALF, Factor(-2, 13, lift=Fraction(4))))
-    assert not tables.folds(after(HALF, Factor(-2, 13, lift=Fraction(4), shape=shape)))
+@pytest.mark.parametrize(
+    ("problem", "folds"),
+    [
+        (after(HALF, ROW, side=-1), True),
+        (after(HALF, ROW), False),
+        (after(HALF, replace(ROW, at=Fraction(8)), side=-1), False),
+        (after(HALF, replace(ROW, shape=(*ROW.shape[:3], Fraction(6))), side=-1), False),
+    ],
+)
+def test_a_grid_end_folds_a_doubleexp_shape_by_its_roots(problem, folds):
+    assert tables.folds(problem) is folds
 
 
 @pytest.mark.usefixtures("nothing_shipped")

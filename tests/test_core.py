@@ -1366,6 +1366,24 @@ def test_sent_points_on_log_and_doubleexp_grids_hold_shapes(name):
 
 @pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
 @pytest.mark.filterwarnings("ignore:the accuracy tests of")
+@pytest.mark.parametrize("name", ["stieltjes-de", "kk-de"])
+def test_the_core_labels_doubleexp_range_ends_as_python(name):
+    kernel, grid, options = SENT_CASES[name]
+    python = sent_sites(name, 0.0)
+    sites = core.CoreSites(
+        kernel,
+        grid,
+        order=6,
+        theta=options.get("output_shift", 0.0),
+        data=options.get("data"),
+    )
+    sites.rule()
+    assert python.classes().get("folded", 0) > 0
+    assert sites.classes() == python.classes()
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+@pytest.mark.filterwarnings("ignore:the accuracy tests of")
 @pytest.mark.parametrize("backend", ["dense", "fmm"])
 @pytest.mark.parametrize("name", SENT_CASES)
 def test_a_plan_with_a_real_point_sent_off_the_axis_plans_in_the_core(monkeypatch, name, backend):
