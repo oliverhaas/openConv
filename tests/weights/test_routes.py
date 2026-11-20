@@ -1584,13 +1584,23 @@ def test_a_fast_decaying_side_sums_directly(monkeypatch):
         assert max(abs(g - w) for g, w in zip(got, want, strict=True)) < CTX.mpf(10) ** -30 * top
 
 
-ROW = Factor(
-    -2,
-    13,
-    lift=Fraction(4),
-    shape=("de", Fraction(1, 8), Fraction(-1714104154994995, 1125899906842624), Fraction(-6)),
-)
-ROOT_CASES = [(ROW, -13), (ROW, 0), (ROW, 13), (ROW, 40), (DE_SHAPE, 0), (DE_SHAPE, 60)]
+ROW_T_AT = Fraction(-1714104154994995, 1125899906842624)
+
+
+def de_row(c):
+    return Factor(-2, 13, lift=Fraction(4), shape=("de", Fraction(1, 8), ROW_T_AT, c))
+
+
+ROW = de_row(Fraction(-6))
+ROOT_CASES = [
+    (ROW, -13),
+    (ROW, 0),
+    (ROW, 13),
+    (ROW, 40),
+    (DE_SHAPE, 0),
+    (DE_SHAPE, 60),
+    (de_row(Fraction(1)), 13),
+]
 
 
 def site_of(f, d):
@@ -1629,6 +1639,7 @@ def brute_ladders(f, d, reach):
 def test_shape_roots_hold_every_root_within_reach_and_ahead(d):
     roots = routes.shape_roots(ROW, Fraction(d), 30)
     want = list(brute_ladders(ROW, d, 30))
+    assert roots is not None
     assert want
     assert all(min(abs(x - r) for r in roots) < 1e-8 for x in want)
 
@@ -1637,7 +1648,7 @@ def test_shape_roots_hold_every_root_within_reach_and_ahead(d):
     ("f", "d"),
     [
         (ROW.reflected(), 0),
-        (copy.replace(ROW, shape=(*ROW.shape[:3], Fraction(701))), 0),
+        (de_row(Fraction(701)), 0),
         (ROW, -200),
     ],
 )

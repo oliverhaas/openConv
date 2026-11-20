@@ -711,7 +711,14 @@ def shape_roots(f: Factor, d: Fraction, reach: int) -> tuple[complex, ...] | Non
         return None
     # Branch k has Re t <= -log((2|k| - 2) pi): past this bound a root lies over reach behind (M9d4, Section 8.41).
     count = 2 + int(math.exp(reach_t) / (2 * math.pi))
-    w = lambertw(-math.exp(-float(c)), np.arange(-count, count + 1), tol=1e-14)
+    branches = np.arange(-count, count + 1)
+    w = lambertw(-math.exp(-float(c)), branches, tol=1e-14)
+    lost = ~np.isfinite(w)
+    if lost.any():
+        # scipy gives NaN for W_0 and W_-1 within about 1e-5 of their branch point -1/e: mpmath takes them from exact c.
+        with LOCK, CTX.workdps(DPS):
+            z = -CTX.exp(-CTX.mpf(c.numerator) / c.denominator)
+            w[lost] = [complex(CTX.lambertw(z, int(k))) for k in branches[lost]]
     x = (float(c) + w.real - site + 1j * np.abs(np.remainder(w.imag, 2 * math.pi) - math.pi)) / float(h)
     return tuple(complex(v) for v in x)
 

@@ -180,11 +180,12 @@ def after(theta, *factors, side=1):
     return Problem(Factor(0), theta, (side,), [site(f) for f in factors])
 
 
+ROW_T_AT = Fraction(-1714104154994995, 1125899906842624)
 ROW = Factor(
     -2,
     13,
     lift=Fraction(4),
-    shape=("de", Fraction(1, 8), Fraction(-1714104154994995, 1125899906842624), Fraction(-6)),
+    shape=("de", Fraction(1, 8), ROW_T_AT, Fraction(-6)),
 )
 FOLDED = {
     "Lorentzian at the fold gap": after(0, Factor(-2, 12, lift=Fraction(1, 10**4))),
@@ -222,7 +223,8 @@ def test_a_grid_end_after_far_complex_points_folds_their_series(problem):
         (after(HALF, ROW, side=-1), True),
         (after(HALF, ROW), False),
         (after(HALF, replace(ROW, at=Fraction(8)), side=-1), False),
-        (after(HALF, replace(ROW, shape=(*ROW.shape[:3], Fraction(6))), side=-1), False),
+        (after(HALF, replace(ROW, shape=("de", Fraction(1, 8), ROW_T_AT, Fraction(6))), side=-1), False),
+        (after(HALF, replace(ROW, shape=("de", Fraction(1, 8), Fraction(-69, 40), Fraction(1))), side=-1), False),
     ],
 )
 def test_a_grid_end_folds_a_doubleexp_shape_by_its_roots(problem, folds):
