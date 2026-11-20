@@ -41,6 +41,7 @@ TAIL = [CTX.ldexp(1, k) for k in range(-2, 7)]  # Abel-Plana's tail in octaves o
 MAX_BINOMIALS = 256  # binomial rows kept, one per exponent, count and precision
 MAX_BRANCHES = 4096  # Lambert W branches shape_roots takes; past them a side of a 'de' shape takes the other routes
 MAX_ROOT_SETS = 4096  # root sets of shapes kept, one per shape, distance and reach
+MAX_HALVINGS = 64  # halvings of a head panel towards a root of an axis shape, which lies off the axis
 SHAPE_CODES = {"exp": 1, "de": 2, "expm1": 3, "dem1": 4, "qexpm1": 5, "qdem1": 6}  # a shape's kind in the C moments
 POINTED = ("expm1", "dem1")  # axis shapes with the point's power, which is 0 or infinite there
 LOG_HUGE = 700.0  # e^-t past this overflows a float: a 'de' shape is 0 there
@@ -655,24 +656,29 @@ def head(own: Factor, rest: Sequence[Factor], end: Mp, sgn: int) -> list[Mp]:
 
 
 def graded_cuts(rest: Sequence[Factor], end: Mp) -> set[Mp]:
-    """The ends of head's tanh-sinh panels: 0, end, and cuts graded towards each point off the axis by powers of 10,
-    and by powers of 2 towards each root of an axis shape, around the place p on [0, end] nearest it; of the roots
-    nearest an end only the nearest one (M9e)."""
+    """The ends of head's tanh-sinh panels: 0, end, cuts graded towards each point off the axis by powers of 10, and
+    halvings of [0, end] until each panel lies at least its length from every root of an axis shape (M9e)."""
     cuts = {CTX.zero, end}
     for f in (f for f in rest if f.lift):
         c, lam = num(f.at), num(f.lift)
         cuts |= {c} | {c + sg * lam * 10**i for i in range(int(CTX.log10(end / lam)) + 2) for sg in (1, -1)}
-    span, graded = float(end), {}
-    for f in filter(axis, rest):
-        for z in axis_roots(f, 2 * span):
-            root = complex(float(f.at) + z.real, z.imag)
-            p = min(max(root.real, 0.0), span)
-            delta = abs(root - p)
-            if delta < span and (p not in (0.0, span) or delta < graded.get(p, math.inf)):
-                graded[p] = delta
-    for p, delta in graded.items():
-        steps = range(-1, math.ceil(math.log2(span / delta)) + 2)
-        cuts |= {CTX.mpf(p)} | {CTX.mpf(p + sg * delta * 2.0**i) for i in steps for sg in (1, -1)}
+    span = float(end)
+    roots = np.array([float(f.at) + z for f in filter(axis, rest) for z in axis_roots(f, 2 * span)], dtype=complex)
+    if not roots.size:
+        return cuts
+    panels = [(0.0, span, 0)]
+    while panels:
+        a, b, depth = panels.pop()
+        gap = np.hypot(np.maximum(np.maximum(a - roots.real, roots.real - b), 0.0), roots.imag)
+        if gap.min() >= b - a:
+            continue
+        if depth == MAX_HALVINGS:
+            raise ValueError(
+                f"a root of an axis shape lies within {gap.min():.3g} of [0, {span:.6g}]: too near the axis",
+            )
+        mid = (a + b) / 2
+        cuts.add(CTX.mpf(mid))
+        panels += [(a, mid, depth + 1), (mid, b, depth + 1)]
     return cuts
 
 

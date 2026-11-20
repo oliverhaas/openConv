@@ -11,6 +11,7 @@ from concurrent.futures import ThreadPoolExecutor
 from fractions import Fraction
 from typing import Any
 
+import numpy as np
 import pytest
 
 from openconv._core import moments
@@ -1896,6 +1897,25 @@ def test_a_fast_decaying_axis_side_sums_directly(monkeypatch):
     assert routes.sums_directly(Factor(-1, shape=("dem1", Fraction(-1, 16), Fraction(-3))))
     assert not routes.sums_directly(Factor(-1, shape=("expm1", Fraction(-1, 2))))
     assert_side_matches_brute_force(Factor(-1, odd=True, shape=("expm1", Fraction(1))), -1)
+
+
+@pytest.mark.parametrize("t_at", [-3, 0, 3])
+def test_head_panels_keep_their_length_from_every_root_of_an_axis_shape(t_at):
+    f = Factor(-1, Fraction(0), shape=("qdem1", Fraction(-1, 16), Fraction(t_at)))
+    with CTX.workdps(30):
+        cuts = sorted(float(x) for x in routes.graded_cuts([f], CTX.mpf(120)))
+    roots = np.array(routes.axis_roots(f, 240))
+    assert len(cuts) <= 16
+    for a, b in itertools.pairwise(cuts):
+        gap = np.hypot(np.maximum(np.maximum(a - roots.real, roots.real - b), 0), roots.imag)
+        assert gap.min() >= b - a
+
+
+def test_head_cuts_refuse_a_root_of_an_axis_shape_on_the_axis(monkeypatch):
+    monkeypatch.setattr(routes, "axis_roots", lambda _f, _reach: (complex(7, 1e-30),))
+    f = Factor(-1, Fraction(0), shape=("qexpm1", Fraction(1, 4)))
+    with CTX.workdps(30), pytest.raises(ValueError, match="too near the axis"):
+        routes.graded_cuts([f], CTX.mpf(20))
 
 
 def axis_route(kind, alpha, route):
