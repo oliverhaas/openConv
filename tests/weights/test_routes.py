@@ -1674,6 +1674,20 @@ def test_a_side_by_the_series_of_a_de_shape_matches_euler_maclaurin(compiled, mo
         assert max(abs(g - w) for g, w in zip(got, want, strict=True)) < CTX.mpf(10) ** -30 * top
 
 
+@pytest.mark.parametrize(("d", "prec"), [(60, 133), (60, 233), (100, 333)])
+def test_the_c_series_of_a_de_shape_matches_python(d, prec, monkeypatch):
+    far = [(Fraction(d), DE_SHAPE)]
+    with CTX.workprec(prec):
+        monkeypatch.setattr(routes, "COMPILED", False)
+        want = routes.series(Factor(0), far, HALF, 1)
+        monkeypatch.setattr(routes, "COMPILED", True)
+        got = routes.series(Factor(0), far, HALF, 1)
+        assert [x is None for x in got] == [x is None for x in want]
+        pairs = [(g, w) for g, w in zip(got, want, strict=True) if w is not None]
+        top = max(abs(w) for _, w in pairs)
+        assert max(abs(g - w) for g, w in pairs) <= CTX.mpf(2) ** (8 - prec) * top
+
+
 LIFTED = Factor(-HALF, Fraction(5, 2), lift=Fraction(3))
 SHAPE_ROUTES = {
     "node_sums": lambda f: routes.node_sums([f, LIFTED], HALF, 0, 30),

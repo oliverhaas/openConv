@@ -207,6 +207,7 @@ cdef enum:
     OCTAVES = 10  # the points 0 and 2^-2 .. 2^6 of routes.TAIL
     DEGREES = 16  # tanh-sinh degrees: guess_degree(2048) + 2 is 12
     TERMS = 200  # the terms of the large-gap series, routes.SERIES_TERMS
+    FIRST_TERMS = 64  # the first pass of a series with a shape, whose Taylor products cost most (M9d4)
     VALUES = TERMS + COUNT - 1  # the zeta values one series takes
     FORMULA = 4096  # the most terms of Hurwitz's formula
     EXTRA = 4096  # the most extra bits of a zeta value from Arb
@@ -2431,9 +2432,12 @@ def series(parts, a, alpha, logs, sgn, prec):
     cdef slong p = prec + GUARD, bits = prec, sg = sgn
     cdef int j, i, n = len(parts)
     cdef bint found[COUNT]
+    cdef bint missing
+    cdef slong length = FIRST_TERMS if lead < FIRST_TERMS and any(part[5] is not None for part in parts) else TERMS
     cdef int *lg = <int *> flint_malloc((n + 1) * sizeof(int))
     cdef arb_ptr d = _arb_vec_init(n + 1)
     cdef arb_ptr e = _arb_vec_init(n + 1)
+    cdef arb_ptr logq = _arb_vec_init(n + 1)
     cdef arb_ptr logdu = _arb_vec_init(n + 1)
     cdef arb_ptr lift = _arb_vec_init(n + 1)
     cdef arb_ptr units = _arb_vec_init(n + 1)
@@ -2456,32 +2460,45 @@ def series(parts, a, alpha, logs, sgn, prec):
             exact(lift + j, lf, p)
             exact(units + j, unit, p)
             if not lf:
-                exact(logdu + j, dd / unit, p)
+                exact(logq + j, dd / unit, p)
             lg[j] = ll
             kinds[j] = 0 if shape is None else shape[0]
             if shape is not None:
                 exact(sh + j, shape[1], p)
                 exact(st + j, shape[2], p)
                 exact(sc + j, shape[3], p)
+        for i in range(COUNT):
+            found[i] = False
         with nogil:
-            arb_one(c)
-            arb_one(scale)
-            for j in range(n):
-                far_expansion(b, L, rev, out, t, TERMS, d + j, lift + j, e + j, logdu + j, units + j, lg[j], kinds[j],
-                              sh + j, st + j, sc + j, p)
-                product(c, b, rev, out, TERMS, p)
-                arb_mul(t, t, e + j, p)
-                arb_exp(t, t, p)
-                arb_mul(scale, scale, t, p)
-            arb_mul_si(scale, scale, sg, p)
-            for i in range(COUNT):
-                found[i] = cut_sum(sums + i, c + lead, v + i + lead, TERMS - lead, bits, p)
-                arb_mul(sums + i, sums + i, scale, p)
-                nearest(sums + i, bits)
+            while True:
+                # A sum found within the first terms decides from them alone, as it would at TERMS (M9d4, Section 8.41).
+                _arb_vec_set(logdu, logq, n)
+                for i in range(1, length):
+                    arb_zero(c + i)
+                arb_one(c)
+                arb_one(scale)
+                for j in range(n):
+                    far_expansion(b, L, rev, out, t, length, d + j, lift + j, e + j, logdu + j, units + j, lg[j],
+                                  kinds[j], sh + j, st + j, sc + j, p)
+                    product(c, b, rev, out, length, p)
+                    arb_mul(t, t, e + j, p)
+                    arb_exp(t, t, p)
+                    arb_mul(scale, scale, t, p)
+                arb_mul_si(scale, scale, sg, p)
+                missing = False
+                for i in range(COUNT):
+                    if not found[i]:
+                        found[i] = cut_sum(sums + i, c + lead, v + i + lead, length - lead, bits, p)
+                        arb_mul(sums + i, sums + i, scale, p)
+                        nearest(sums + i, bits)
+                        missing = missing or not found[i]
+                if not missing or length == TERMS:
+                    break
+                length = TERMS
         return [pair(sums + i) if found[i] else None for i in range(COUNT)]
     finally:
         flint_free(lg); flint_free(kinds)
-        _arb_vec_clear(d, n + 1); _arb_vec_clear(e, n + 1); _arb_vec_clear(logdu, n + 1)
+        _arb_vec_clear(d, n + 1); _arb_vec_clear(e, n + 1); _arb_vec_clear(logdu, n + 1); _arb_vec_clear(logq, n + 1)
         _arb_vec_clear(lift, n + 1); _arb_vec_clear(units, n + 1)
         _arb_vec_clear(sh, n + 1); _arb_vec_clear(st, n + 1); _arb_vec_clear(sc, n + 1)
         _arb_vec_clear(c, TERMS); _arb_vec_clear(b, TERMS); _arb_vec_clear(L, TERMS); _arb_vec_clear(rev, TERMS)
