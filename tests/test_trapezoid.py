@@ -17,7 +17,7 @@ from openconv.backends.dense import Dense
 from openconv.forms import Form
 from openconv.kernels import Kernel, Term, builtin, log, power
 from openconv.trapezoid import AXIS, EPS, KINK_REACH, MAX_FAMILIES, SHAPED, Sites, axis_gap, axis_limit, end_reach
-from openconv.weights import cache, prefetch, shipped, tables
+from openconv.weights import cache, prefetch, routes, shipped, tables
 
 K = 6
 GRID = grids.Uniform(h=0.05, n=21)
@@ -1121,6 +1121,22 @@ def test_the_axis_limit_splits_a_doubleexp_grid():
     assert axis_limit(grid, end_reach(6, EPS)) == math.inf
     assert axis_limit(grids.Log(r0=1e-3, h=1 / 32, n=80), end_reach(6, EPS)) == -math.inf
     assert axis_limit(grids.Log(r0=1e-3, h=1 / 4, n=80), end_reach(6, EPS)) == math.inf
+
+
+def test_the_axis_limit_takes_the_roots_within_reach_only(monkeypatch):
+    grid = grids.DoubleExp(h=1 / 256, n=2000)
+    reach = end_reach(6, EPS)
+    want = axis_limit(grid, reach)
+    reaches = []
+
+    def recorded(f, within):
+        reaches.append(within)
+        return routes.axis_roots(f, within)
+
+    monkeypatch.setattr(trapezoid, "axis_roots", recorded)
+    assert math.isfinite(want)
+    assert axis_limit(grid, reach) == want
+    assert max(reaches) <= reach * (1 + trapezoid.BISECTION)
 
 
 def test_stieltjes_near_the_doubleexp_start_converges():

@@ -2003,14 +2003,14 @@ def whole(grid: Grid, power: float | Fraction, logs: int, *, odd: bool) -> bool:
     return -1 <= power < 0 and not logs and not odd and isinstance(grid, Log | Atomic | DoubleExp)
 
 
-def axis_gap(grid: Grid, t_at: float) -> float:
+def axis_gap(grid: Grid, t_at: float, reach: float = math.inf) -> float:
     """The steps from a real place at t_at to the nearest other root of phi(t) = phi(t_at): 2 pi / h on Log and Atomic
-    grids, on DoubleExp ones growing with t_at towards that (M9e)."""
+    grids, on DoubleExp ones growing with t_at towards that (M9e). Roots past reach count as 2 pi / h."""
     full = 2 * math.pi / grid.h
     if not isinstance(grid, DoubleExp):
         return full
     f = Factor(-1, 0, shape=("dem1", exact(grid.h), exact(t_at)))
-    return min(abs(z) for z in axis_roots(f, full * (1 + BISECTION)))  # with the root 2 pi i / h of every t_at
+    return min((abs(z) for z in axis_roots(f, min(reach, full) * (1 + BISECTION))), default=full)
 
 
 def axis_limit(grid: Grid, reach: float) -> float:
@@ -2019,12 +2019,12 @@ def axis_limit(grid: Grid, reach: float) -> float:
     if not isinstance(grid, Log | Atomic | DoubleExp):
         return -math.inf
     lo, hi = grid.t0 - grid.h, grid.t0 + grid.n * grid.h
-    if axis_gap(grid, hi) < reach:
+    if axis_gap(grid, hi, reach) < reach:
         return math.inf
-    if axis_gap(grid, lo) >= reach:
+    if axis_gap(grid, lo, reach) >= reach:
         return -math.inf
     while hi - lo > BISECTION and lo < (mid := (lo + hi) / 2) < hi:
-        lo, hi = (mid, hi) if axis_gap(grid, mid) < reach else (lo, mid)
+        lo, hi = (mid, hi) if axis_gap(grid, mid, reach) < reach else (lo, mid)
     return lo
 
 
