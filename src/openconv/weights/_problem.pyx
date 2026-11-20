@@ -157,7 +157,7 @@ cdef class Factor:
         if lift < 0 or (lift and odd):
             raise ValueError(f"a lift must be 0 or more, and 0 for an odd factor, got {lift}")
         fill(self, alpha, at, n, odd, unit if n else ONE, lift)
-        self.shape = checked_shape(shape, n, odd=odd, lift=lift)
+        self.shape = checked_shape(shape, n, odd=odd, lift=lift, alpha=alpha)
 
     @classmethod
     def of(cls, alpha, at, logs, *, odd, unit, lift, shape=None):
@@ -706,7 +706,7 @@ cdef class Problem:
         if end and not carried and (self.earlier or alone):
             return "boundary"
         if not self.earlier:
-            return "outside" if self.outside or self.lifted or self.families else "universal"
+            return "outside" if self.outside or self.lifted or self.families or self.factor.shape else "universal"
         return "later"
 
     def rest(self, idx):

@@ -83,10 +83,10 @@ def segment(factors: list[Factor], b0: Fraction, b1: Fraction, theta: Fraction) 
 
 
 def integral(factors: list[Factor], b0: Fraction, b1: Fraction) -> list[Mp]:
-    """int_b0^b1 W xi^m: Beta functions if only the ends hold factors, without logs, principal values or points off
-    the axis, else routes.head from each end to the middle."""
+    """int_b0^b1 W xi^m: Beta functions if only the ends hold factors, without logs, principal values, shapes or points
+    off the axis, else routes.head from each end to the middle."""
     ends = [next((f for f in factors if f.point == (b, 0)), Factor(0, b)) for b in (b0, b1)]
-    plain = all(f.point in ((b0, 0), (b1, 0)) for f in factors)
+    plain = all(f.point in ((b0, 0), (b1, 0)) and f.shape is None for f in factors)
     if plain and not any(f.logs or f.alpha == -1 for f in ends):
         t = beta_moments(ends[0].alpha, ends[1].alpha, b1 - b0)
         if t is not None:
@@ -99,7 +99,8 @@ def integral(factors: list[Factor], b0: Fraction, b1: Fraction) -> list[Mp]:
     out = [CTX.zero] * COUNT
     for end, s in zip(ends, (1, -1), strict=True):
         rest = [replace(f if s > 0 else f.reflected(), at=s * (f.at - end.at)) for f in factors if f.point != end.point]
-        v = head(replace(end, at=Fraction(0), odd=False), rest, num(b1 - b0) / 2, s ** sum(f.odd for f in factors))
+        mine = replace(end if s > 0 else end.reflected(), at=Fraction(0), odd=False)
+        v = head(mine, rest, num(b1 - b0) / 2, s ** sum(f.odd for f in factors))
         out = [a + b for a, b in zip(out, shifted([s**i * x for i, x in enumerate(v)], end.at), strict=True)]
     return out
 

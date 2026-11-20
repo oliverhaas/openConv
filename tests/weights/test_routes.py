@@ -3,6 +3,7 @@ the Lorentzian's closed form and Abel-Plana, and 80 digits."""
 
 import contextlib
 import copy
+import itertools
 import math
 import os
 import time
@@ -1753,3 +1754,145 @@ def test_the_c_moments_reject_a_shape_outside_the_rule(alpha, logs, shape):
         moments.node_sums([(0, alpha, logs, 1, 3, False, shape)], HALF, 0, 4, 128)
     with pytest.raises(ValueError, match="shape needs"):
         moments.taylor([(2, alpha, logs, 1, 3, shape)], 4, 128)
+
+
+AXIS_KINDS = {"expm1": ("expm1", Fraction(1, 4)), "dem1": ("dem1", Fraction(1, 16), Fraction(-3))}
+
+
+def axis_factor(kind, alpha, at=Fraction(-7, 3)):
+    base = AXIS_KINDS[kind.removeprefix("q")]
+    return Factor(alpha, at, odd=alpha == -1 and not kind.startswith("q"), shape=(kind, *base[1:]))
+
+
+def axis_parts(shape, d):
+    kind, h, *rest = shape
+    hh = num(h)
+    if kind.endswith("expm1"):
+        return hh * d, hh, hh, CTX.one
+    e = CTX.exp(-num(rest[0]))
+    q = e * CTX.exp(-hh * d)
+    return hh * d - e * CTX.expm1(-hh * d), hh * (1 + q), hh * (1 + e), (1 + q) / (1 + e)
+
+
+def axis_whole(f, xi):
+    d = xi - num(f.at)
+    if f.shape[0].startswith("q") and d == 0:
+        return CTX.one
+    g, _, slope, jac = axis_parts(f.shape, d)
+    w = CTX.exp(g) * jac * abs(CTX.expm1(g) / slope) ** num(f.alpha)
+    if f.shape[0].startswith("q"):
+        return w / abs(d) ** num(f.alpha)
+    return w * (CTX.sign(d) if f.odd else 1)
+
+
+@pytest.mark.parametrize("kind", AXIS_KINDS)
+@pytest.mark.parametrize("alpha", [-HALF, -1])
+def test_the_value_of_an_axis_shape_is_the_whole_factor(kind, alpha, monkeypatch):
+    monkeypatch.setattr(routes, "COMPILED", False)
+    f = axis_factor(kind, alpha)
+    with CTX.workdps(40):
+        for x in map(CTX.mpf, (-200, -3, 0.5, 7, 400)):
+            got = routes.value([f], x)
+            with CTX.workdps(60):
+                want, g = axis_whole(f, x), axis_parts(f.shape, x - num(f.at))[0]
+            assert abs(got / want - 1) < CTX.mpf(10) ** -35 * (1 + abs(g))
+        with pytest.raises(ValueError, match="lies on a point"):
+            routes.value([f], num(f.at))
+
+
+@pytest.mark.parametrize(
+    ("kind", "d"),
+    [(k, d) for k in ("expm1", "dem1", "qexpm1", "qdem1") for d in (-40, -2.5, 3, 60)] + [("qexpm1", 0), ("qdem1", 0)],
+)
+@pytest.mark.parametrize("alpha", [-HALF, -1])
+def test_the_expansion_of_an_axis_shape_matches_its_taylor_series(kind, d, alpha):
+    f = axis_factor(kind, alpha)
+    with CTX.workdps(80):
+        x0 = num(f.at) + CTX.mpf(d)
+        ref = CTX.taylor(lambda x: axis_whole(f, x0 + x) / axis_whole(f, x0), 0, 11)
+    with CTX.workdps(40):
+        got = routes.shape_expansion(f, CTX.mpf(d), 12)
+        rate = max(abs(r) ** (CTX.one / k) for k, r in enumerate(ref) if k and r)
+        assert all(abs(g - r) <= CTX.mpf(10) ** -30 * rate**k for k, (g, r) in enumerate(zip(got, ref, strict=True)))
+
+
+@pytest.mark.parametrize("kind", AXIS_KINDS)
+def test_the_roots_of_an_axis_shape_are_zeros(kind):
+    f = axis_factor(kind, -1)
+    roots = routes.axis_roots(f, 200)
+    assert roots
+    assert all(z != 0 for z in roots)
+    with CTX.workdps(40):
+        for z in roots:
+            g, slope, _, _ = axis_parts(f.shape, CTX.mpc(z))
+            assert abs(CTX.expm1(g) / (CTX.exp(g) * slope)) < 1e-10 * (1 + abs(z))
+    if kind == "expm1":
+        assert min(roots, key=abs) == pytest.approx(2j * math.pi / float(f.shape[1]))
+
+
+def gauss_panels(w, s, lo, hi, count=8):
+    cuts = [lo, *(x for x in (2, 4, 8, 16) if lo < x < hi)]
+    while cuts[-1] + 16 < hi:
+        cuts.append(cuts[-1] + 16)
+    cuts.append(hi)
+    nodes = routes.GAUSS_LEGENDRE.get_nodes(-1, 1, 6, CTX.prec)
+    out = [CTX.zero] * count
+    for p, q in itertools.pairwise(cuts):
+        half, mid = (q - p) / 2, (q + p) / 2
+        for t, wt in nodes:
+            x = mid + half * t
+            y = wt * half * w(x)
+            for m in range(count):
+                out[m] += y * (s * x) ** m
+    return out
+
+
+def axis_brute_side(f, s, a):
+    sign, al = s if f.odd else 1, num(f.alpha)
+    level = sign * abs(num(f.shape[1])) if s * f.shape[1] > 0 else CTX.zero
+
+    def w(x):
+        return axis_whole(f, s * x) - level
+
+    n = 20
+    while abs(w(num(a) + n)) * (num(a) + n) ** 19 > CTX.mpf(10) ** -45:
+        n += 1
+    xs = [num(a) + j for j in range(n)]
+    ws = [w(x) for x in xs]
+    sums = [CTX.fsum(y * (s * x) ** m for x, y in zip(xs, ws, strict=True)) for m in range(8)]
+    far = gauss_panels(w, s, CTX.one, xs[-1] + 1)
+    near = []
+    for m in range(8):
+        q = CTX.quad(lambda x, m=m: x ** (al + m) * (axis_whole(f, s * x) / (sign * x**al) - 1), [0, 1])
+        pole = 0 if al + m == -1 else 1 / (al + m + 1)
+        near.append(sign * s**m * (q + pole) - level * s**m / (m + 1))
+    out = [p - u - v for p, u, v in zip(sums, near, far, strict=True)]
+    if level:
+        out = [p + level * q for p, q in zip(out, routes.side(Fraction(0), s, a, Factor(0), []), strict=False)]
+    return out
+
+
+def assert_side_matches_brute_force(f, s):
+    with CTX.workdps(40):
+        got = routes.side(Fraction(0), s, HALF, f, [])[:8]
+        with CTX.workdps(70):
+            want = axis_brute_side(f, s, HALF)
+        top = max(abs(x) for x in want)
+        assert max(abs(g - w) for g, w in zip(got, want, strict=True)) < CTX.mpf(10) ** -30 * top
+
+
+@pytest.mark.parametrize(
+    ("kind", "s", "alpha"),
+    [(k, -1, a) for k in AXIS_KINDS for a in (-HALF, -1)] + [(k, 1, -1) for k in AXIS_KINDS],
+)
+def test_a_side_of_an_axis_shape_matches_brute_force_sums(kind, s, alpha, monkeypatch):
+    monkeypatch.setattr(routes, "COMPILED", False)
+    assert_side_matches_brute_force(axis_factor(kind, alpha, Fraction(0)), s)
+
+
+def test_a_fast_decaying_axis_side_sums_directly(monkeypatch):
+    monkeypatch.setattr(routes, "COMPILED", False)
+    assert routes.sums_directly(Factor(-1, shape=("expm1", Fraction(-1))))
+    assert routes.sums_directly(Factor(-1, shape=("dem1", Fraction(-1, 16), Fraction(-3))))
+    assert not routes.sums_directly(Factor(-1, shape=("expm1", Fraction(-1, 2))))
+    assert_side_matches_brute_force(Factor(-1, odd=True, shape=("expm1", Fraction(1))), -1)

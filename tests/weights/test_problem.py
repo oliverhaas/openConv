@@ -489,3 +489,27 @@ def test_a_shaped_factor_survives_pickle_copy_and_replace(copied):
     assert found == SHAPED
     assert found.shape == SHAPED.shape
     assert found.canon() == SHAPED.canon()
+
+
+AXIS_SHAPED = Factor(-1, Fraction(1, 3), odd=True, shape=("dem1", Fraction(1, 16), Fraction(-3)))
+
+
+def test_an_axis_shape_takes_a_real_point():
+    assert AXIS_SHAPED.reflected().shape == ("dem1", Fraction(-1, 16), Fraction(-3))
+    with pytest.raises(ValueError, match="axis shape"):
+        Factor(-1, Fraction(1, 3), lift=Fraction(2), shape=("expm1", Fraction(1, 4)))
+    with pytest.raises(ValueError, match="axis shape"):
+        Factor(-1, Fraction(1, 3), logs=1, shape=("expm1", Fraction(1, 4)))
+    for alpha in (Fraction(-3, 2), 0, Fraction(1, 2)):
+        with pytest.raises(ValueError, match="axis shape"):
+            Factor(alpha, Fraction(1, 3), shape=("expm1", Fraction(1, 4)))
+    plain = copy.replace(AXIS_SHAPED, shape=None)
+    assert plain != AXIS_SHAPED
+    assert hash(plain) != hash(AXIS_SHAPED)
+    assert plain.canon() != AXIS_SHAPED.canon()
+
+
+def test_a_problem_of_an_axis_shape_is_outside():
+    own = copy.replace(AXIS_SHAPED, at=0)
+    assert Problem(own).kind == "outside"
+    assert Problem(copy.replace(own, shape=None)).kind == "universal"

@@ -25,8 +25,9 @@ MAX_LOG_SETS = (MAX_LOGS + 1) ** 2  # weight sets of one site, one for each tupl
 TIE = 1e-9  # exponents and their sums this near each other are equal
 type Number = float | Fraction | np.integer | np.floating  # exact() takes each of them exactly
 ONE = Fraction(1)
-type Shape = tuple[str, Fraction] | tuple[str, Fraction, Fraction, Fraction]  # (M9d3, Section 8)
-SHAPES = {"exp": 2, "de": 4}  # the length of each kind's tuple
+type Shape = tuple[str, Fraction] | tuple[str, Fraction, Fraction] | tuple[str, Fraction, Fraction, Fraction]
+SHAPES = {"exp": 2, "de": 4, "expm1": 2, "dem1": 3, "qexpm1": 2, "qdem1": 3}  # the length of each kind's tuple
+AXIS = ("expm1", "dem1", "qexpm1", "qdem1")  # shapes of a real point: the whole factor of a map with a root there
 
 
 def exact(x: object) -> Fraction:
@@ -71,7 +72,8 @@ class Factor:
     """|xi - at - i lift|^alpha (log(|xi - at - i lift| / unit))^logs sign(xi - at)^odd, with xi in steps from the site.
 
     A lift above 0 puts the point lift steps off the axis, as complex points lie. The unit is 1 but in the rows in 1/n.
-    A shape makes the factor (1 + e^-g)^(alpha / 2), with g in xi as shape_exponent of routes.py gives it.
+    A shape makes the factor (1 + e^-g)^(alpha / 2), with g in xi as shape_exponent of routes.py gives it. An axis
+    shape makes it the whole weight that shape_size of routes.py gives.
     """
 
     alpha: Fraction  # tied: sums that miss an integer by rounding take that integer
@@ -104,7 +106,7 @@ class Factor:
             raise ValueError(f"a lift must be 0 or more, and 0 for an odd factor, got {lift}")
         object.__setattr__(self, "unit", unit if self.logs else Fraction(1))
         object.__setattr__(self, "lift", lift)
-        object.__setattr__(self, "shape", checked_shape(shape, self.logs, odd=self.odd, lift=lift))
+        object.__setattr__(self, "shape", checked_shape(shape, self.logs, odd=self.odd, lift=lift, alpha=self.alpha))
 
     @classmethod
     def of(  # noqa: PLR0913
@@ -195,14 +197,19 @@ class Factor:
         return out if self.shape is None else (*out, ("shape", *map(str, self.shape)))
 
 
-def checked_shape(shape: object, logs: int, *, odd: bool, lift: Fraction) -> Shape | None:
-    """A shape of exact parts, on a complex point without logs or an odd version, with a step other than 0."""
+def checked_shape(shape: object, logs: int, *, odd: bool, lift: Fraction, alpha: Fraction) -> Shape | None:
+    """A shape of exact parts, on a complex point without logs or an odd version, with a step other than 0; an axis
+    shape on a real point without logs, with -1 <= alpha < 0."""
     if shape is None:
         return None
     if not isinstance(shape, tuple) or not shape or SHAPES.get(shape[0]) != len(shape):
-        raise ValueError(f"a shape is ('exp', h) or ('de', h, t_at, c), got {shape!r}")
+        raise ValueError(f"a shape is ('exp', h), ('de', h, t_at, c), ('expm1', h) or ('dem1', h, t_at), got {shape!r}")
     kind, h, *rest = shape
     h = exact(h)
+    if kind in AXIS:
+        if logs or lift or h == 0 or not -1 <= alpha < 0:
+            raise ValueError("an axis shape needs a real point without logs, -1 <= alpha < 0 and a step h other than 0")
+        return (kind, h, *map(exact, rest))  # ty: ignore[invalid-return-type]
     if logs or odd or not lift or h == 0:
         raise ValueError("a shape needs a complex point without logs or an odd version, and a step h other than 0")
     return (kind, h, *map(exact, rest))  # ty: ignore[invalid-return-type]
@@ -557,7 +564,7 @@ class Problem:
         if end and (self.earlier or alone):
             return "boundary"
         if not self.earlier:
-            return "outside" if self.outside or self.lifted or self.families else "universal"
+            return "outside" if self.outside or self.lifted or self.families or self.factor.shape else "universal"
         return "later"
 
     def canon(self) -> tuple[object, ...]:

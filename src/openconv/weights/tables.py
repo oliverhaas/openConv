@@ -42,9 +42,9 @@ _SPACED: dict[tuple[str | None, tuple[tuple[Fraction, Fraction, int, bool], ...]
 def far_points(problem: Problem) -> tuple[Factor, ...]:
     """The points that set the gap of a problem with rows: outside points, or the one factor that a grid end holds.
 
-    Complex points have no rows.
+    Complex points and shapes have no rows.
     """
-    if any(f.lift for f in (*problem.outside, *problem.lifted, *problem.product)):
+    if any(f.lift or f.shape for f in (problem.factor, *problem.outside, *problem.lifted, *problem.product)):
         return ()
     if problem.kind == "outside":
         return problem.outside
@@ -318,7 +318,10 @@ def folds(problem: Problem) -> bool:
 @lru_cache(maxsize=MAX_FOLD_SETS)
 def folds_at(product: tuple[Factor, ...], s: int) -> bool:
     """folds() for the factors of a grid end summed on side s. A 'de' shape folds by its roots, all behind the end,
-    and the fall of the actual Taylor coefficients; other products by their points and the majorant of fall()."""
+    and the fall of the actual Taylor coefficients; other products by their points and the majorant of fall(). Axis
+    shapes do not fold (M9e)."""
+    if any(routes.axis(f) for f in product):
+        return False
     if not any(f.shape is not None and f.shape[0] == "de" for f in product):
         if any(-s * f.at < 0 for f in product):
             return False

@@ -16,6 +16,7 @@ from mpmath.ctx_mp import MPContext
 from scipy.special import lambertw
 
 from openconv._core import moments
+from openconv.weights.problem import AXIS
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Sequence
@@ -40,6 +41,8 @@ TAIL = [CTX.ldexp(1, k) for k in range(-2, 7)]  # Abel-Plana's tail in octaves o
 MAX_BINOMIALS = 256  # binomial rows kept, one per exponent, count and precision
 MAX_BRANCHES = 4096  # Lambert W branches shape_roots takes; past them a side of a 'de' shape takes the other routes
 MAX_ROOT_SETS = 4096  # root sets of shapes kept, one per shape, distance and reach
+SHAPE_CODES = {"exp": 1, "de": 2, "expm1": 3, "dem1": 4, "qexpm1": 5, "qdem1": 6}  # a shape's kind in the C moments
+POINTED = ("expm1", "dem1")  # axis shapes with the point's power, which is 0 or infinite there
 LOG_HUGE = 700.0  # e^-t past this overflows a float: a 'de' shape is 0 there
 COMPILED = os.environ.get("OPENCONV_PURE") != "1"  # Abel-Plana's sums in C (spec 8.25); reference() turns it off
 
@@ -90,8 +93,8 @@ def value(factors: Sequence[Factor], x: Mp) -> Mp:
     v = CTX.one
     for f in factors:
         d = x - num(f.at)
-        if f.shape is not None:
-            v *= shape_size(f, d)
+        if f.shape is not None and (d != 0 or f.shape[0] not in POINTED):
+            v *= shape_size(f, d) * (CTX.sign(d) if f.odd else 1)
             continue
         if f.lift:
             r2 = d * d + num(f.lift) ** 2
@@ -121,7 +124,13 @@ def powers(total: list[Mp], w: Mp, x: Mp) -> None:
 def node_sums(factors: Sequence[Factor], theta: Fraction, j0: int, j1: int) -> list[Mp]:
     """sum_{j0 <= j < j1} W(x) x^m, m < COUNT, x = j + theta, W the product of the factors; from moments.node_sums in
     C unless COMPILED is off or a limit of it is passed (spec 8.30)."""
-    if COMPILED and CTX.prec <= moments.MAX_PREC and len(factors) <= moments.MAX_PARTS and j1 - j0 <= moments.MAX_NODES:
+    if (
+        COMPILED
+        and CTX.prec <= moments.MAX_PREC
+        and len(factors) <= moments.MAX_PARTS
+        and j1 - j0 <= moments.MAX_NODES
+        and not any(map(axis, factors))
+    ):
         parts = [c_factor(f) for f in factors]
         return [CTX.mpf(x) for x in moments.node_sums(parts, theta, j0, j1, CTX.prec)]
     total = [CTX.zero] * COUNT
@@ -207,20 +216,20 @@ def size(f: Factor, d: Mp) -> Mp:
 
 
 def shape_entries(f: Factor) -> tuple[str, Fraction, Fraction, Fraction]:
-    """kind, h, t_at and c of the shape of a factor, with t_at = c = 0 for 'exp' (M9d3)."""
+    """kind, h, t_at and c of the shape of a factor, 0 where its kind has none (M9d3, M9e)."""
     if f.shape is None:
         raise ValueError("the factor has no shape")
     kind, h, *rest = f.shape
-    t_at, c = rest or (Fraction(0), Fraction(0))
+    t_at, c = (*rest, Fraction(0), Fraction(0))[:2]
     return kind, h, t_at, c
 
 
 def c_shape(f: Factor) -> tuple[int, Fraction, Fraction, Fraction] | None:
-    """The shape of a factor as the C moments take it: (1, h, 0, 0) for 'exp', (2, h, t_at, c) for 'de'."""
+    """The shape of a factor as the C moments take it: (code, h, t_at, c) with the codes of SHAPE_CODES."""
     if f.shape is None:
         return None
     kind, h, t_at, c = shape_entries(f)
-    return (1 if kind == "exp" else 2, h, t_at, c)
+    return (SHAPE_CODES[kind], h, t_at, c)
 
 
 def c_factor(f: Factor) -> tuple[Any, ...]:
@@ -238,7 +247,10 @@ def shape_exponent(f: Factor, d: Mp) -> Mp:
 
 
 def shape_size(f: Factor, d: Mp) -> Mp:
-    """(1 + e^-g)^(alpha / 2) at d steps from the point of a shape, by log1p on the side where it does not overflow."""
+    """(1 + e^-g)^(alpha / 2) at d steps from the point of a shape, by log1p on the side where it does not overflow;
+    axis_size for an axis shape."""
+    if f.shape[0] in AXIS:
+        return axis_size(f, d)
     g = shape_exponent(f, d)
     lz = CTX.log1p(CTX.exp(-g)) if CTX.re(g) >= 0 else CTX.log1p(CTX.exp(g)) - g
     return CTX.exp(num(f.alpha) / 2 * lz)
@@ -247,6 +259,8 @@ def shape_size(f: Factor, d: Mp) -> Mp:
 def shape_expansion(f: Factor, d: Mp, count: int) -> list[Mp]:
     """The Taylor coefficients in x of shape_size(f, d + x) / shape_size(f, d): the series of g, of e^-g by its
     exponential recurrence, then of (1 + e^-g)^(alpha / 2) by J. C. P. Miller's recurrence."""
+    if f.shape[0] in AXIS:
+        return axis_expansion(f, d, count)
     kind, h, t_at, c = shape_entries(f)
     hh = num(h)
     if kind == "exp":
@@ -266,6 +280,109 @@ def shape_expansion(f: Factor, d: Mp, count: int) -> list[Mp]:
     for n in range(1, count):
         q.append(CTX.fsum(((a + 1) * k - n) * e[k] * q[n - k] for k in range(1, n + 1)) / (n * u0))
     return q[:count]
+
+
+def axis(f: Factor) -> bool:
+    """Whether a factor has an axis shape (M9e)."""
+    return f.shape is not None and f.shape[0] in AXIS
+
+
+def axis_g(f: Factor, d: Mp) -> tuple[Mp, Mp]:
+    """g at d steps from the point of an axis shape, h d or h d - E expm1(-h d) with E = e^-t_at, and g'(0)."""
+    kind, h, t_at, _ = shape_entries(f)
+    hh = num(h)
+    if kind.endswith("expm1"):
+        return hh * d, hh
+    e = CTX.exp(-num(t_at))
+    return hh * d - e * CTX.expm1(-hh * d), hh * (1 + e)
+
+
+def axis_jac(f: Factor, d: Mp) -> Mp:
+    """J = (1 + E e^-(h d)) / (1 + E) of a 'dem1' shape, g'(d) / g'(0); 1 for 'expm1'."""
+    kind, h, t_at, _ = shape_entries(f)
+    if kind.endswith("expm1"):
+        return CTX.one
+    e = CTX.exp(-num(t_at))
+    return (1 + e * CTX.exp(-num(h) * d)) / (1 + e)
+
+
+def axis_size(f: Factor, d: Mp) -> Mp:
+    """W = e^g J |expm1(g) / g'(0)|^alpha at d steps from the point of an axis shape, by logs; its q kind divides by
+    |d|^alpha and is 1 at d = 0 (M9e)."""
+    g, g1 = axis_g(f, d)
+    if f.shape[0].startswith("q"):
+        if d == 0:
+            return CTX.one
+        g1 *= d
+    return axis_jac(f, d) * CTX.exp(g + num(f.alpha) * (CTX.log(abs(CTX.expm1(g))) - CTX.log(abs(g1))))
+
+
+def axis_expansion(f: Factor, d: Mp, count: int) -> list[Mp]:
+    """The Taylor coefficients in x of axis_size(f, d + x) / axis_size(f, d): the series of g, of e^g by its
+    exponential recurrence, of expm1(g)^alpha by J. C. P. Miller's recurrence, times those of e^g and J; a q kind takes
+    expm1(g) / x at d = 0 and the binomial series of (1 + x / d)^-alpha elsewhere."""
+    kind, h, t_at, _ = shape_entries(f)
+    hh, al = num(h), num(f.alpha)
+    q = CTX.exp(-num(t_at) - hh * d)
+    if kind.endswith("expm1"):
+        g = [hh * d, hh] + [CTX.zero] * max(0, count - 1)
+    else:
+        g = [hh * d - CTX.exp(-num(t_at)) * CTX.expm1(-hh * d)]
+        term = -q
+        for n in range(1, count + 1):
+            term = term * -hh / n
+            g.append(term + hh if n == 1 else term)
+    big = [CTX.exp(g[0])]
+    for n in range(1, count + 1):
+        big.append(CTX.fsum(k * g[k] * big[n - k] for k in range(1, n + 1)) / n)
+    z = [CTX.expm1(g[0]), *big[1:]]
+    quotient = kind.startswith("q")
+    if quotient and d == 0:
+        z = z[1:]
+    out = [CTX.one]
+    for n in range(1, count):
+        out.append(CTX.fsum(((al + 1) * k - n) * z[k] * out[n - k] for k in range(1, n + 1)) / (n * z[0]))
+    out = product(out, [b / big[0] for b in big], count)
+    if not kind.endswith("expm1"):
+        jc, term = [CTX.one], q / (1 + q)
+        for n in range(1, count):
+            term = term * -hh / n
+            jc.append(term)
+        out = product(out, jc, count)
+    if quotient and d != 0:
+        out = product(out, [CTX.binomial(-al, n) / d**n for n in range(count)], count)
+    return out
+
+
+@functools.lru_cache(maxsize=MAX_ROOT_SETS)
+def axis_roots(f: Factor, reach: float) -> tuple[complex, ...]:
+    """The zeros of expm1(g) of an axis shape other than its point, within reach, in steps from it: of each conjugate
+    pair the one above the axis, one per Lambert W branch k >= 0, the nearest the axis; 'expm1' has 2 pi i / |h| (M9e).
+
+    'dem1' has t - e^-t = c' + 2 pi i j, c' = t_at - e^-t_at, so t = c' + W_k(e^-c') + 2 pi i j. Branch k has
+    Re t <= -log((2k - 2) pi), so k <= 1 + e^(reach |h| - t_at) / (2 pi) holds every root within reach; at most
+    MAX_BRANCHES, whose roots lie furthest behind.
+    """
+    kind, h, t_at, _ = shape_entries(f)
+    hh = abs(float(h))
+    if kind.endswith("expm1"):
+        return (2j * math.pi / hh,) if 2 * math.pi / hh <= reach else ()
+    reach_t = min(reach * hh - float(t_at), math.log(2 * math.pi * MAX_BRANCHES))
+    branches = np.arange(min(MAX_BRANCHES, 2 + int(math.exp(reach_t) / (2 * math.pi))) + 1)
+    with LOCK, CTX.workdps(DPS):
+        e = CTX.exp(-num(t_at))
+        c = num(t_at) - e
+        if -c < LOG_HUGE:
+            w = lambertw(math.exp(-float(c)), branches, tol=1e-14)
+            re = w.real - float(e)  # Re t - t_at = Re W_k - E
+        else:
+            x = CTX.exp(-c)
+            ws = [CTX.lambertw(x, int(k)) for k in branches]
+            w = np.array([complex(v) for v in ws])
+            re = np.array([float(CTX.re(v) - e) for v in ws])
+    im = np.where(branches == 0, 2 * math.pi, np.abs(np.remainder(w.imag + math.pi, 2 * math.pi) - math.pi))
+    roots = re / float(h) + 1j * im / hh
+    return tuple(complex(z) for z in roots if abs(z) <= reach)
 
 
 @functools.lru_cache(maxsize=MAX_BINOMIALS)
@@ -490,8 +607,12 @@ def head(own: Factor, rest: Sequence[Factor], end: Mp, sgn: int) -> list[Mp]:
     towards the points off the axis, and x = v^q or the finite part at alpha = -1 near 0 as in abel_plana. The
     tanh-sinh sums come from moments.head in C unless COMPILED is off or a limit of it is passed (spec 8.26); in C,
     moments.head_series takes the head first where no factor is lifted and the Taylor series of the rest reaches end
-    (spec 8.37).
+    (spec 8.37). An axis shape on own splits into own's power and its q kind, and the tanh-sinh panels halve towards
+    the roots of every axis shape (M9e).
     """
+    if axis(own):
+        q = replace(own, at=Fraction(0), odd=False, shape=("q" + own.shape[0], *own.shape[1:]))
+        own, rest = replace(own, shape=None), [q, *rest]
     if (
         own.trivial
         and len(rest) == 1
@@ -501,20 +622,17 @@ def head(own: Factor, rest: Sequence[Factor], end: Mp, sgn: int) -> list[Mp]:
         and 0 <= num(rest[0].at) <= end
     ):
         return [sgn * x for x in lifted_integral(rest[0], end)]
-    cuts = {CTX.zero, end}
-    for f in (f for f in rest if f.lift):
-        c, lam = num(f.at), num(f.lift)
-        cuts |= {c} | {c + sg * lam * 10**i for i in range(int(CTX.log10(end / lam)) + 2) for sg in (1, -1)}
-    points = sorted(x for x in cuts if 0 <= x <= end)
+    points = sorted(x for x in graded_cuts(rest, end) if 0 <= x <= end)
     if (
         COMPILED
         and CTX.prec <= moments.MAX_PREC
         and len(rest) <= moments.MAX_PARTS
         and 1 < len(points) <= moments.MAX_POINTS
+        and not any(map(axis, rest))
     ):
         mine = None if own.trivial else (own.alpha, own.logs, own.unit)
         parts = [c_factor(f) for f in rest]
-        if not any(f.lift for f in rest):
+        if not any(f.lift or f.shape for f in rest):
             with contextlib.suppress(ArithmeticError):
                 series = moments.head_series(mine, parts, fraction(end), sgn, CTX.prec)
                 if series is not None:
@@ -546,6 +664,28 @@ def head(own: Factor, rest: Sequence[Factor], end: Mp, sgn: int) -> list[Mp]:
             [CTX.zero, first ** (1 / q)],
         )
     return [a + b for a, b in zip(near, tail, strict=True)]
+
+
+def graded_cuts(rest: Sequence[Factor], end: Mp) -> set[Mp]:
+    """The ends of head's tanh-sinh panels: 0, end, and cuts graded towards each point off the axis by powers of 10,
+    and by powers of 2 towards each root of an axis shape, around the place p on [0, end] nearest it; of the roots
+    nearest an end only the nearest one (M9e)."""
+    cuts = {CTX.zero, end}
+    for f in (f for f in rest if f.lift):
+        c, lam = num(f.at), num(f.lift)
+        cuts |= {c} | {c + sg * lam * 10**i for i in range(int(CTX.log10(end / lam)) + 2) for sg in (1, -1)}
+    span, graded = float(end), {}
+    for f in filter(axis, rest):
+        for z in axis_roots(f, 2 * span):
+            root = complex(float(f.at) + z.real, z.imag)
+            p = min(max(root.real, 0.0), span)
+            delta = abs(root - p)
+            if delta < span and (p not in (0.0, span) or delta < graded.get(p, math.inf)):
+                graded[p] = delta
+    for p, delta in graded.items():
+        steps = range(-1, math.ceil(math.log2(span / delta)) + 2)
+        cuts |= {CTX.mpf(p)} | {CTX.mpf(p + sg * delta * 2.0**i) for i in steps for sg in (1, -1)}
+    return cuts
 
 
 def lifted_integral(f: Factor, end: Mp) -> list[Mp]:
@@ -604,7 +744,13 @@ def euler_maclaurin(own: Factor, far: Sequence[tuple[Fraction, Factor]], a: Frac
     nodes = max(0, math.ceil(start - a))
     x0 = num(a + nodes)
     terms = int(math.pi * reach - growth / 2) + 1  # k of the smallest term at that distance: 2 k = 2 pi reach - growth
-    if COMPILED and CTX.prec <= moments.MAX_PREC and len(local) <= moments.MAX_PARTS and terms <= moments.MAX_EM_TERMS:
+    if (
+        COMPILED
+        and CTX.prec <= moments.MAX_PREC
+        and len(local) <= moments.MAX_PARTS
+        and terms <= moments.MAX_EM_TERMS
+        and not any(map(axis, local))
+    ):
         parts = [(a + nodes - f.at, f.alpha, f.logs, f.unit, f.lift, c_shape(f)) for f in local]
         with contextlib.suppress(ArithmeticError):
             tail = shifted([CTX.mpf(x) for x in moments.em_tail(parts, terms, sgn, CTX.prec)], a + nodes)
@@ -637,18 +783,27 @@ def euler_maclaurin(own: Factor, far: Sequence[tuple[Fraction, Factor]], a: Frac
 
 def sums_directly(f: Factor) -> bool:
     """Whether a shape decays on the summed side too fast for Euler-Maclaurin's Bernoulli series, whose terms fall
-    only for rates below 2 pi: a 'de' shape decays doubly exponentially, an 'exp' one at |alpha h| / 2 (M9d3)."""
+    only for rates below 2 pi: a 'de' shape decays doubly exponentially, an 'exp' one at |alpha h| / 2 (M9d3); an
+    axis shape decays where h < 0, 'dem1' doubly, 'expm1' at |h|, which sums directly from |h| = 1 on (M9e)."""
+    if axis(f):
+        return f.shape[1] < 0 and (f.shape[0].endswith("dem1") or f.shape[1] <= -1)
     if f.shape is None or f.shape[1] > 0 or f.alpha >= 0:
         return False
     return f.shape[0] == "de" or abs(f.alpha * f.shape[1]) >= 2  # noqa: PLR2004
 
 
 def float_shape(f: Factor, x: float) -> tuple[float, float]:
-    """g and dg/dx of a shape at x in floats; past a float's range of e^-t a 'de' shape has g = dg/dx = -inf."""
+    """g and dg/dx of a shape at x in floats; past a float's range of e^-t a 'de' or 'dem1' shape has g = dg/dx =
+    -inf."""
     kind, h, t_at, c = shape_entries(f)
     d, hh = x - float(f.at), float(h)
-    if kind == "exp":
+    if kind in ("exp", "expm1", "qexpm1"):
         return hh * d, hh
+    if axis(f):
+        m = -float(t_at) - hh * d  # log(E e^(-h d))
+        if m > LOG_HUGE:
+            return -math.inf, -math.inf
+        return hh * d - math.exp(-float(t_at)) * math.expm1(-hh * d), hh * (1 + math.exp(m))
     t = float(t_at) + hh * d
     if -t > LOG_HUGE:
         return -math.inf, -math.inf
@@ -658,6 +813,8 @@ def float_shape(f: Factor, x: float) -> tuple[float, float]:
 
 def float_level(f: Factor, x: float) -> tuple[float, float]:
     """log |F(x)| of a factor F with its logs, x past its point, and an upper bound of its slope from x on."""
+    if axis(f):
+        return axis_level(f, x)
     if f.shape is not None:
         g, dg = float_shape(f, x)
         a = float(f.alpha) / 2
@@ -670,6 +827,23 @@ def float_level(f: Factor, x: float) -> tuple[float, float]:
     r = math.hypot(d, float(f.lift))
     level = float(f.alpha) * math.log(r) + f.logs * math.log1p(abs(math.log(r / float(f.unit))))
     return level, max(0.0, float(f.alpha) * d / (r * r)) + f.logs / r
+
+
+def axis_level(f: Factor, x: float) -> tuple[float, float]:
+    """float_level of an axis shape past its point: log W = g + log J + alpha (log |expm1(g)| - log |g'(0)|). With
+    alpha < 0 its slope from x on is at most g'(x) (1 + alpha) on the growing side, g'(x) + (log J)'(x) on the
+    decaying one, h (1 + q^2 / (1 + q)) with q = E e^(-h d) (M9e)."""
+    g, dg = float_shape(f, x)
+    if g == -math.inf:
+        return -math.inf, -math.inf
+    lz = g + math.log(-math.expm1(-g)) if g > 0 else math.log(-math.expm1(g))
+    kind, h, t_at, _ = shape_entries(f)
+    hh, a, g1, lj, sj = float(h), float(f.alpha), abs(float(h)), 0.0, 0.0
+    if kind.endswith("dem1"):
+        e, q = math.exp(-float(t_at)), math.exp(-float(t_at) - hh * (x - float(f.at)))
+        g1 *= 1 + e
+        lj, sj = math.log1p(q) - math.log1p(e), -hh * q / (1 + q)
+    return g + lj + a * (lz - math.log(g1)), dg * (1 + a) if hh > 0 else dg + sj
 
 
 def decay_nodes(local: Sequence[Factor], a: Fraction) -> int:
@@ -737,7 +911,7 @@ def serves(d: Fraction, f: Factor) -> bool:
 
 def lifted_sums(own: Factor, far: Sequence[tuple[Fraction, Factor]], a: Fraction, sgn: int) -> list[Mp]:
     """T_l, l < COUNT, of euler_maclaurin with the guard digits of the points ahead of the site, past which it sums."""
-    ahead = max(0, *(-d for d, f in far if f.lift))
+    ahead = max([0, *(-d for d, f in far if f.lift)])
     with CTX.extradps(extra_digits(math.ceil(ahead) + EM_GAP)):
         return [+x for x in euler_maclaurin(own, far, a, sgn)]
 
@@ -748,9 +922,12 @@ def side(origin: Fraction, s: int, a: Fraction, own: Factor, others: Sequence[Fa
     own is the factor at origin, and the others lie behind it, s (origin - at) > 0, or off the axis anywhere.
     """
     far = [(s * (origin - f.at), f if s > 0 else f.reflected()) for f in others]
+    own = own if s > 0 else own.reflected()
     if any(d <= 0 for d, f in far if not f.lift):
         raise ValueError("a point lies in the summed range: it is a site of its own")
     sgn = s ** (own.odd + sum(f.odd for _, f in far))
+    if axis(own) or any(axis(f) for _, f in far):
+        return shifted([s**i * x for i, x in enumerate(lifted_sums(own, far, a, sgn))], origin)
     if not far:
         t = [sgn * s**i * x for i, x in enumerate(zeta_values(own.alpha, a, own.logs))]
         return shifted(t, origin)
