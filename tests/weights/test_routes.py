@@ -1896,3 +1896,44 @@ def test_a_fast_decaying_axis_side_sums_directly(monkeypatch):
     assert routes.sums_directly(Factor(-1, shape=("dem1", Fraction(-1, 16), Fraction(-3))))
     assert not routes.sums_directly(Factor(-1, shape=("expm1", Fraction(-1, 2))))
     assert_side_matches_brute_force(Factor(-1, odd=True, shape=("expm1", Fraction(1))), -1)
+
+
+def axis_route(kind, alpha, route):
+    f, plain = axis_factor(kind, alpha), Factor(-HALF, Fraction(-16, 3))
+    grows = Factor(alpha, shape=AXIS_KINDS[kind.removeprefix("q")])
+    quotient = kind.startswith("q")
+    if route == "node_sums":
+        return routes.node_sums([f, plain], HALF, -10, 10)
+    if route == "weighted_sums":
+        xs = [Fraction(j, 3) + Fraction(1, 7) for j in range(-12, 12)]
+        return routes.weighted_sums([f, plain], xs, [1 / CTX.mpf(2 + j * j) for j in range(-12, 12)])
+    if route == "head":
+        own, rest = (grows, [plain]) if quotient else (Factor(-HALF), [f, plain])
+        return routes.head(own, rest, CTX.mpf(5) / 2, 1)
+    if route == "taylor":
+        terms, scale = routes.taylor([(Fraction(5, 2), f), (Fraction(3), plain)], 12)
+        return [*terms, scale]
+    own, far = (Factor(-HALF), [(Fraction(7, 3), f)]) if quotient else (grows, [(Fraction(3), plain)])
+    return em(own, far, HALF, 1)
+
+
+@pytest.mark.skipif(os.environ.get("OPENCONV_PURE") == "1", reason="the Python reference computes every moment")
+@pytest.mark.parametrize("route", ["node_sums", "weighted_sums", "head", "taylor", "em_tail"])
+@pytest.mark.parametrize("kind", ["expm1", "dem1", "qexpm1", "qdem1"])
+@pytest.mark.parametrize("alpha", [-HALF, -1])
+def test_the_c_moments_of_an_axis_shape_match_python(alpha, kind, route, monkeypatch):
+    calls = []
+    compiled = getattr(moments, route)
+
+    def spy(*args):
+        calls.append(args)
+        return compiled(*args)
+
+    monkeypatch.setattr(moments, route, spy)
+    with CTX.workdps(40):
+        got = axis_route(kind, alpha, route)
+        with routes.reference():
+            want = axis_route(kind, alpha, route)
+        top = max(abs(w) for w in want)
+        assert calls
+        assert max(abs(g - w) for g, w in zip(got, want, strict=True)) < CTX.mpf(10) ** -35 * top

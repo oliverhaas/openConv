@@ -124,13 +124,7 @@ def powers(total: list[Mp], w: Mp, x: Mp) -> None:
 def node_sums(factors: Sequence[Factor], theta: Fraction, j0: int, j1: int) -> list[Mp]:
     """sum_{j0 <= j < j1} W(x) x^m, m < COUNT, x = j + theta, W the product of the factors; from moments.node_sums in
     C unless COMPILED is off or a limit of it is passed (spec 8.30)."""
-    if (
-        COMPILED
-        and CTX.prec <= moments.MAX_PREC
-        and len(factors) <= moments.MAX_PARTS
-        and j1 - j0 <= moments.MAX_NODES
-        and not any(map(axis, factors))
-    ):
+    if COMPILED and CTX.prec <= moments.MAX_PREC and len(factors) <= moments.MAX_PARTS and j1 - j0 <= moments.MAX_NODES:
         parts = [c_factor(f) for f in factors]
         return [CTX.mpf(x) for x in moments.node_sums(parts, theta, j0, j1, CTX.prec)]
     total = [CTX.zero] * COUNT
@@ -628,7 +622,6 @@ def head(own: Factor, rest: Sequence[Factor], end: Mp, sgn: int) -> list[Mp]:
         and CTX.prec <= moments.MAX_PREC
         and len(rest) <= moments.MAX_PARTS
         and 1 < len(points) <= moments.MAX_POINTS
-        and not any(map(axis, rest))
     ):
         mine = None if own.trivial else (own.alpha, own.logs, own.unit)
         parts = [c_factor(f) for f in rest]
@@ -744,13 +737,7 @@ def euler_maclaurin(own: Factor, far: Sequence[tuple[Fraction, Factor]], a: Frac
     nodes = max(0, math.ceil(start - a))
     x0 = num(a + nodes)
     terms = int(math.pi * reach - growth / 2) + 1  # k of the smallest term at that distance: 2 k = 2 pi reach - growth
-    if (
-        COMPILED
-        and CTX.prec <= moments.MAX_PREC
-        and len(local) <= moments.MAX_PARTS
-        and terms <= moments.MAX_EM_TERMS
-        and not any(map(axis, local))
-    ):
+    if COMPILED and CTX.prec <= moments.MAX_PREC and len(local) <= moments.MAX_PARTS and terms <= moments.MAX_EM_TERMS:
         parts = [(a + nodes - f.at, f.alpha, f.logs, f.unit, f.lift, c_shape(f)) for f in local]
         with contextlib.suppress(ArithmeticError):
             tail = shifted([CTX.mpf(x) for x in moments.em_tail(parts, terms, sgn, CTX.prec)], a + nodes)

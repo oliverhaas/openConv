@@ -223,7 +223,7 @@ cdef enum:  # the kinds of a factor of head
     ODD = 2
     SINGULAR = 4
     POSITIVE = 8
-    SHAPED = 16  # a lifted factor whose value is the whole factor of a shape
+    SHAPED = 16  # a factor whose value is the whole factor of a shape
 
 MAX_PREC = 2048  # bits: 616 digits, far past the 40 of the moments and the guard digits of later problems
 MAX_PARTS = 256  # far factors of one sum
@@ -391,7 +391,7 @@ cdef struct Sum:
     arb_ptr lead  # origin^l G(0) of the finite part at alpha = -1
     arb_ptr at  # the points of the factors of head
     int *kind  # their LIFTED, ODD, SINGULAR, POSITIVE and SHAPED flags
-    int *shape  # the kind of a shape: 1 for 'exp', 2 for 'de'
+    int *shape  # the kind of a shape: 1 'exp', 2 'de', 3 'expm1', 4 'dem1', 5 'qexpm1', 6 'qdem1'
     arb_ptr sh  # its step h
     arb_ptr st  # its t_at
     arb_ptr sc  # its c
@@ -653,12 +653,125 @@ cdef void shape_z(arb_t z, const arb_t d, int kind, const arb_t h, const arb_t t
     arb_add_ui(z, z, 1, p)
 
 
+cdef void axis_g(arb_t g, arb_t q, const arb_t d, int kind, const arb_t h, const arb_t tat, slong p) noexcept nogil:
+    """g of an axis shape at d: h d, or h d - E expm1(-h d) with E = e^-t_at, and then q = E e^-(h d) (M9e)."""
+    cdef arb_t m, E
+    arb_mul(g, h, d, p)
+    if kind == 4 or kind == 6:
+        arb_init(m); arb_init(E)
+        arb_neg(m, g)
+        arb_sub(q, m, tat, p)
+        arb_exp(q, q, p)
+        arb_expm1(m, m, p)
+        arb_neg(E, tat)
+        arb_exp(E, E, p)
+        arb_submul(g, E, m, p)
+        arb_clear(m); arb_clear(E)
+
+
+cdef void axis_log(arb_t out, const arb_t d, int kind, const arb_t h, const arb_t tat, const arb_t e,
+                   slong p) noexcept nogil:
+    """log W(d) of an axis shape, g + log J + e (log |expm1(g)| - log |g'(0)|), as routes.axis_size; a q kind takes
+    g'(0) d there and is 0 at d = 0 (M9e)."""
+    cdef arb_t g, q, z, s
+    if kind >= 5 and arb_is_zero(d):
+        arb_zero(out)
+        return
+    arb_init(g); arb_init(q); arb_init(z); arb_init(s)
+    axis_g(g, q, d, kind, h, tat, p)
+    arb_expm1(z, g, p)
+    arb_abs(z, z)
+    arb_log(z, z, p)
+    arb_abs(s, h)
+    if kind == 4 or kind == 6:  # g'(0) = h (1 + E) and J = (1 + q) / (1 + E)
+        arb_neg(out, tat)
+        arb_exp(out, out, p)
+        arb_add_ui(out, out, 1, p)
+        arb_mul(s, s, out, p)
+        arb_add_ui(q, q, 1, p)
+        arb_div(q, q, out, p)
+        arb_log(q, q, p)
+        arb_add(g, g, q, p)
+    if kind >= 5:
+        arb_mul(s, s, d, p)
+        arb_abs(s, s)
+    arb_log(s, s, p)
+    arb_sub(z, z, s, p)
+    arb_mul(z, z, e, p)
+    arb_add(out, g, z, p)
+    arb_clear(g); arb_clear(q); arb_clear(z); arb_clear(s)
+
+
+cdef void axis_expansion(arb_ptr b, arb_t t, slong n, const arb_t d, const arb_t e, int kind, const arb_t h,
+                         const arb_t tat, slong p) noexcept nogil:
+    """shaped_expansion of an axis shape, as routes.axis_expansion: the series of g and of e^g, expm1(g)^e by
+    Arb's power series, times e^g, J on 'dem1' kinds, and (1 + x / d)^-e on a q kind away from 0 (M9e)."""
+    cdef bint dem = kind == 4 or kind == 6, zero = kind >= 5 and arb_is_zero(d)
+    cdef slong r, glen = n + 1 if dem else 2
+    cdef arb_ptr G = _arb_vec_init(n + 1)
+    cdef arb_ptr B = _arb_vec_init(n + 1)
+    cdef arb_ptr Z = _arb_vec_init(n)
+    cdef arb_ptr T = _arb_vec_init(n)
+    cdef arb_t q, a, m
+    arb_init(q); arb_init(a); arb_init(m)
+    axis_g(G, q, d, kind, h, tat, p)
+    arb_set(G + 1, h)
+    if dem:  # g_r = -q (-h)^r / r! past the constant, plus h at r = 1
+        arb_neg(a, q)
+        for r in range(1, n + 1):
+            arb_mul(a, a, h, p)
+            arb_neg(a, a)
+            arb_div_ui(a, a, r, p)
+            if r == 1:
+                arb_add(G + 1, G + 1, a, p)
+            else:
+                arb_set(G + r, a)
+    _arb_poly_exp_series(B, G, glen, n + 1, p)
+    if zero:  # expm1(g) / x, as g(0) = 0
+        _arb_vec_set(Z, B + 1, n)
+    else:
+        _arb_vec_set(Z, B, n)
+        arb_expm1(Z, G, p)
+    arb_inv(m, Z, p)
+    _arb_vec_scalar_mul(Z, Z, n, m, p)
+    _arb_poly_pow_arb_series(b, Z, n, e, n, p)
+    arb_inv(m, B, p)
+    _arb_vec_scalar_mul(Z, B, n, m, p)
+    _arb_poly_mullow(T, b, n, Z, n, n, p)
+    _arb_vec_set(b, T, n)
+    if dem:  # J(d + x) / J(d) = 1 + q / (1 + q) (e^(-h x) - 1)
+        arb_one(Z)
+        arb_add_ui(m, q, 1, p)
+        arb_div(a, q, m, p)
+        for r in range(1, n):
+            arb_mul(a, a, h, p)
+            arb_neg(a, a)
+            arb_div_ui(a, a, r, p)
+            arb_set(Z + r, a)
+        _arb_poly_mullow(T, b, n, Z, n, n, p)
+        _arb_vec_set(b, T, n)
+    if kind >= 5 and not zero and n > 1:
+        arb_one(G)
+        arb_inv(G + 1, d, p)
+        arb_neg(a, e)
+        _arb_poly_pow_arb_series(Z, G, 2, a, n, p)
+        _arb_poly_mullow(T, b, n, Z, n, n, p)
+        _arb_vec_set(b, T, n)
+    axis_log(t, d, kind, h, tat, e, p)
+    arb_div(t, t, e, p)
+    _arb_vec_clear(G, n + 1); _arb_vec_clear(B, n + 1); _arb_vec_clear(Z, n); _arb_vec_clear(T, n)
+    arb_clear(q); arb_clear(a); arb_clear(m)
+
+
 cdef void shaped_expansion(arb_ptr b, arb_ptr G, arb_ptr E, arb_t t, slong n, const arb_t d, const arb_t e, int kind,
                            const arb_t h, const arb_t tat, const arb_t c, slong p) noexcept nogil:
     """The Taylor coefficients in x of W(d + x) / W(d), W = (1 + e^-g)^(e / 2), to n terms, as routes.shape_expansion,
-    and t with e t = log W(d); G and E are scratch of n terms."""
+    and t with e t = log W(d); G and E are scratch of n terms. Axis kinds take axis_expansion."""
     cdef slong r, glen = 2 if kind == 1 else n
     cdef arb_t m, a
+    if kind >= 3:
+        axis_expansion(b, t, n, d, e, kind, h, tat, p)
+        return
     arb_init(m); arb_init(a)
     minus_g(G, d, kind, h, tat, c, p)
     if n > 1:
@@ -719,6 +832,17 @@ cdef bint gap_weight(Sum *S, arb_ptr gaps, arb_t g) noexcept nogil:
     for j in range(S.nparts):
         k = S.kind[j]
         d = gaps + j
+        if k & SHAPED and not k & LIFTED:  # an axis shape adds log W to L
+            if k & SINGULAR and arf_is_zero(arb_midref(d)):
+                S.hit = j + 1
+                ok = False
+                arb_zero(P)
+                break
+            if k & ODD and arf_sgn(arb_midref(d)) < 0:
+                neg = not neg
+            axis_log(z, d, S.shape[j], S.sh + j, S.st + j, S.e + j, p)
+            arb_add(L, L, z, p)
+            continue
         if k & LIFTED:
             if k & SHAPED:
                 shape_z(z, d, S.shape[j], S.sh + j, S.st + j, S.sc + j, p)
@@ -1311,12 +1435,17 @@ cdef void check_log(lg, unit) except *:
 
 
 cdef object checked_shape(shape, e, lg, lift):
-    """A shape (kind, h, t_at, c) as an int and Fractions, kind 1 for 'exp' and 2 for 'de', None for None, or
-    ValueError where it leaves the rule: a step other than 0 on a lifted factor with alpha < 0 and no logs."""
+    """A shape (kind, h, t_at, c) as an int and Fractions, None for None, or ValueError where it leaves the rule: a
+    step other than 0 on a lifted factor with alpha < 0 and no logs for kinds 1 'exp' and 2 'de'; on a factor on the
+    axis with -1 <= alpha < 0 and no logs for the axis kinds 3 to 6 (M9e)."""
     if shape is None:
         return None
     kind, h, tat, c = shape
     kind, h, tat, c = int(kind), Fraction(h), Fraction(tat), Fraction(c)
+    if kind in {3, 4, 5, 6}:
+        if not h or lg or lift or not -1 <= e < 0:
+            raise ValueError("an axis shape needs a step other than 0, no logs, no lift and -1 <= alpha < 0")
+        return kind, h, tat, c
     if kind not in {1, 2} or not h:
         raise ValueError(f"a shape needs kind 1 or 2 and a step other than 0, got kind {kind} and step {h}")
     if e >= 0 or lg or lift <= 0:
@@ -1379,7 +1508,8 @@ cdef void fill_rest(Sum *S, list rest, slong p) except *:
         exact(tmp, u, p)
         arb_log(S.logunit + j, tmp, p)
         S.logs[j] = lg
-        singular = not lift and (e < 0 or (e == 0 and (odd or lg > 0)))
+        quotient = shape is not None and shape[0] >= 5
+        singular = not lift and not quotient and (e < 0 or (e == 0 and (odd or lg > 0)))
         S.kind[j] = (LIFTED if lift else 0) | (ODD if odd else 0) | (SINGULAR if singular else 0)
         S.kind[j] |= POSITIVE if e > 0 else 0
         S.shape[j] = 0
@@ -1390,6 +1520,10 @@ cdef void fill_rest(Sum *S, list rest, slong p) except *:
             exact(S.st + j, shape[2], p)
             exact(S.sc + j, shape[3], p)
     set_root(S, [e / 2 if lift else e for _, e, _, _, lift, _, _ in rest])
+    if any(shape is not None and shape[0] >= 3 for *_, shape in rest):
+        S.root = 0
+        for j in range(len(rest)):
+            S.pw[j] = 0
     arb_clear(tmp)
 
 
@@ -1549,7 +1683,7 @@ def head_series(own, rest, end, sgn, prec):
     alpha, logs, unit = own if own is not None else (Fraction(0), 0, Fraction(1))
     polynomial = [f for f in rest if f[1].denominator == 1 and f[1] >= 0 and not f[2] and (f[1] or f[5])]
     singular = [f for f in rest if f[1].denominator != 1 or f[1] < 0 or f[2]]
-    if any(f[4] for f in rest) or any(abs(f[0]) <= h for f in polynomial):
+    if any(f[4] or f[6] is not None for f in rest) or any(abs(f[0]) <= h for f in polynomial):
         return None
     degree = sum(int(f[1]) for f in polynomial)
     terms = degree + 1
