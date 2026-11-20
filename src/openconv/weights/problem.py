@@ -215,6 +215,11 @@ def checked_shape(shape: object, logs: int, *, odd: bool, lift: Fraction, alpha:
     return (kind, h, *map(exact, rest))  # ty: ignore[invalid-return-type]
 
 
+def axis(f: Factor) -> bool:
+    """Whether a factor has an axis shape, whose value holds the map's derivative once."""
+    return f.shape is not None and f.shape[0] in AXIS
+
+
 def joined_shape(a: Factor, b: Factor) -> Shape | None:
     """The shape of a product at one point: a trivial factor takes the other's; others must have the same."""
     if a.shape == b.shape or b.trivial:
@@ -387,11 +392,18 @@ def merge(factors: Sequence[Factor]) -> tuple[Factor, ...]:
 
 def quotient(a: Sequence[Factor], b: Sequence[Factor]) -> list[Factor]:
     """The factors of a over those of b, point by point: b holds no log that a lacks. A point of b that a lacks has a
-    trivial factor in a, as where a family cancels the factor of a kernel."""
+    trivial factor in a, as where a family cancels the factor of a kernel. An axis shape divides only by itself."""
     mine = {f.point: f for f in merge(a)}
     out = dict(mine)
     for f in merge(b):
-        g = mine.get(f.point, Factor(0, f.at, lift=f.lift, shape=f.shape))  # merge drops the factors that cancel
+        g = mine.get(f.point)
+        if axis(f) or (g is not None and axis(g)):
+            if g != f:
+                raise ValueError(f"an earlier site holds the factor {f} at {f.at}, the site {g}: they do not divide")
+            del out[f.point]
+            continue
+        if g is None:  # merge drops the factors that cancel
+            g = Factor(0, f.at, lift=f.lift, shape=f.shape)
         if g.logs < f.logs or (f.logs and g.logs > f.logs and g.unit != f.unit):
             raise ValueError(f"an earlier site holds the factor {f} at {f.at}, which the site does not hold")
         out[f.point] = Factor(

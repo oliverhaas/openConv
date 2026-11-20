@@ -5,6 +5,10 @@ from openconv._core.ratio cimport q_t
 
 cdef enum:
     LOGGED = 8  # the logged factors of a site at most: MAX_LOG_SETS lets it hold 6
+    PAIR = 1  # Place.kind, 0 on the axis
+    SENT = 2
+    SHAPED = 3
+    AXIS = 4
 
 
 ctypedef struct far_t:
@@ -37,8 +41,8 @@ ctypedef struct group_t:
     uint8_t *loose_logs
     uint8_t *loose_pair  # a pair whose point is complex
     int imag  # the pairs in u
-    uint8_t *tau_lift  # per held column with an exponent, then per logged column: Place.kind, 0 real to 3 shaped
-    int tlift  # the lifted columns, whose imaginary parts end the values of each site
+    uint8_t *tau_lift  # per held column with an exponent, then per logged column: Place.kind, 0 real to 4 axis
+    int tlift  # the lifted columns but axis ones, whose imaginary parts end the values of each site
     int nlogged  # the factors of Problem.logged, their logs, and |at| over the gap of a group with rows
     int top[LOGGED]
     double shift[LOGGED]

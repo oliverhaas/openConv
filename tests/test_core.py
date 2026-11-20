@@ -25,8 +25,8 @@ from openconv.backends import fmm
 from openconv.backends.dense import Dense
 from openconv.kernels import builtin
 from openconv.kernels.terms import inside
+from openconv.trapezoid import AXIS, SENT, SHAPED, Sites
 from openconv.trapezoid import EPS as PLAN_EPS
-from openconv.trapezoid import SENT, SHAPED, Sites
 from openconv.weights import mixed, stored, tables
 
 K, U = oc.kernels, oc.grids.Uniform
@@ -1366,8 +1366,8 @@ def test_sent_points_on_log_and_doubleexp_grids_hold_shapes(name):
 
 @pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
 @pytest.mark.filterwarnings("ignore:the accuracy tests of")
-@pytest.mark.parametrize("name", ["stieltjes-de", "kk-de"])
-def test_the_core_labels_doubleexp_range_ends_as_python(name):
+@pytest.mark.parametrize(("name", "label"), [("stieltjes-de", "folded"), ("kk-de", "per site, Euler-Maclaurin")])
+def test_the_core_labels_doubleexp_range_ends_as_python(name, label):
     kernel, grid, options = SENT_CASES[name]
     python = sent_sites(name, 0.0)
     sites = core.CoreSites(
@@ -1378,7 +1378,7 @@ def test_the_core_labels_doubleexp_range_ends_as_python(name):
         data=options.get("data"),
     )
     sites.rule()
-    assert python.classes().get("folded", 0) > 0
+    assert python.classes().get(label, 0) > 0
     assert sites.classes() == python.classes()
 
 
@@ -1398,6 +1398,35 @@ def test_a_plan_with_a_real_point_sent_off_the_axis_plans_in_the_core(monkeypatc
     f = np.exp(-(grid.r**2))[:, None] * np.array([1, 1j, 2])
     want = python.execute(f)
     np.testing.assert_allclose(conv.execute(f), want, rtol=0, atol=1e-13 * np.abs(want).max())
+
+
+AXIS_CASES: dict[str, tuple[oc.Kernel, oc.grids.Grid, dict[str, Any]]] = {
+    "kk-de": SENT_CASES["kk-de"],
+    "abel-de-208": (oc.kernels.abel(), oc.grids.DoubleExp(r0=0.5, h=1 / 16, n=208), {}),
+    "kk-log": (oc.kernels.kramers_kronig(), oc.grids.Log(r0=1e-3, h=1 / 4, n=80), {"output_shift": 0.5}),
+    "abel-atomic": (oc.kernels.abel(), oc.grids.Atomic(r0=1e-2, h=1 / 8, n=96, t0=1 / 16), {}),
+    "kk-de-loose": (*SENT_CASES["kk-de"][:2], {"output_shift": 0.5, "eps": 1e-8}),
+}
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+@pytest.mark.filterwarnings("ignore:the accuracy tests of")
+@pytest.mark.parametrize("theta", [0.0, 0.5])
+@pytest.mark.parametrize("name", AXIS_CASES)
+def test_the_core_holds_axis_shapes(monkeypatch, name, theta):
+    kernel, grid, options = AXIS_CASES[name]
+    shift, eps = options.get("output_shift", theta), options.get("eps", PLAN_EPS)
+    sites = Sites(kernel, grid, order=6, theta=shift, eps=eps)
+    assert any(kind == AXIS for g in sites.groups.values() for _, kind in g.held)
+    same_sites(sites)
+    same_taus(sites)
+    arguments: dict[str, Any] = {"order": 6, "backend": "dense", "output_shift": shift, "eps": eps}
+    with monkeypatch.context() as m:
+        m.setattr(core, "reason", lambda *_, **__: "forced")
+        python = oc.Conv(kernel, grid, **arguments)
+    conv = oc.Conv(kernel, grid, **arguments)
+    assert planner(conv) == "planner: core"
+    same_matrix(conv._corrections, python._corrections)  # noqa: SLF001
 
 
 @pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")

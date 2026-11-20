@@ -12,6 +12,7 @@ from openconv import grids
 from openconv.kernels import builtin
 from openconv.trapezoid import Sites
 from openconv.weights import cache, tables
+from openconv.weights.problem import axis
 
 if TYPE_CHECKING:
     from openconv.weights.problem import Problem
@@ -48,11 +49,11 @@ CASES = {  # the built-ins whose moments depend on no parameter, on the grids th
 
 def shipping(problem: Problem) -> list[Problem]:
     """The problems of tables.needed(problem) that ship: the rows, and those whose points all lie on the axis within
-    STEPS. Complex points and farther points depend on parameters or on the output."""
+    STEPS. Complex points and farther points depend on parameters or on the output, axis shapes on the step."""
     out = []
     for q in map(problem.reduced, tables.powers(problem)):
         points = [*q.product, *q.lifted, *(f for e in q.earlier for f in (*e.lifted, *e.outside))]
-        if any(f.lift for f in points):
+        if any(f.lift or axis(f) for f in (q.factor, *points)):
             continue
         if tables.by_rows(problem, q):
             out += tables.row_problems(q)

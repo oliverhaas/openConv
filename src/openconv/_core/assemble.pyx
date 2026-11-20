@@ -11,12 +11,12 @@ import numpy as np
 
 from openconv._core import Fallback
 from openconv._core.kernel cimport npow
-from openconv._core.sites cimport LOGGED, Analysis, group_t, result_t
+from openconv._core.sites cimport AXIS, LOGGED, Analysis, group_t, result_t
 from openconv._core.store cimport Store, record_free, record_t
 
 from openconv._core.sites import CLASSES
 from openconv._core.store import ORIGINS
-from openconv.trapezoid import sent_column
+from openconv.trapezoid import axis_column, sent_column
 from openconv.weights import mixed, stored
 from openconv.weights.tables import BIG, DEGREE, REFERENCE, ROWS, TINY
 
@@ -264,8 +264,11 @@ cdef int assemble_group(work_t *W, group_t *g, const size_t *recs, size_t *entry
             mass = mass * frexp(W.scale[i], &fe)
             e += fe
             if W.ratios != NULL:  # Sites.smooth: the held factors, which are 1 on a uniform grid
-                for c in range(g.held):
-                    mass = mass * frexp(pow(fabs(W.ratios[W.at + c]), g.held_alpha[c]), &fe)
+                for c in range(g.held):  # an axis column holds its power already, as axis_column
+                    if g.tau_lift[c] == AXIS:
+                        mass = mass * frexp(W.ratios[W.at + c], &fe)
+                    else:
+                        mass = mass * frexp(pow(fabs(W.ratios[W.at + c]), g.held_alpha[c]), &fe)
                     e += fe
                 W.at += columns
             pair = 0
@@ -378,7 +381,7 @@ def assemble(sites, Analysis analysis not None):
     cdef size_t g, total = 0, e = 0, s, nrecords = 0, listed = 0, most = 1, nratios = 0, filled = 0, lo, step
     cdef int code, m, j, c, im
     cdef int64_t[::1] rows, cols, numbers, terms
-    cdef double[::1] values, weights, tnode, tau, tau_im
+    cdef double[::1] values, weights, tnode, tau, tau_im, alphas
     cdef uint8_t[::1] lifts
     cdef const double[::1] coefficient, dphi, scale, grid_r, grid_t, ratios
     cdef group_t *group
@@ -395,7 +398,7 @@ def assemble(sites, Analysis analysis not None):
     rows, cols, values = np.empty(total, np.int64), np.empty(total, np.int64), np.empty(total)
     numbers, terms = np.empty(total, np.int64), np.empty(total, np.int64)
     tnode, tau, grid_t = np.empty(nratios), np.empty(nratios), np.asarray(grid.t, float)
-    tau_im, lifts = np.zeros(nratios), np.zeros(nratios, np.uint8)
+    tau_im, lifts, alphas = np.zeros(nratios), np.zeros(nratios, np.uint8), np.zeros(nratios)
     for g in range(r.ngroups):  # the outputs and nodes of the entries, for one call of the coefficient
         group = &r.groups[g]
         for s in range(group.count):
@@ -408,14 +411,17 @@ def assemble(sites, Analysis analysis not None):
                     im = group.width - group.tlift
                     for c in range(group.held + group.nlogged):
                         tnode[filled], tau[filled] = grid_t[cols[e]], group.values[s * group.width + 4 + c]
-                        if group.tau_lift[c]:
-                            tau_im[filled], lifts[filled] = group.values[s * group.width + im], group.tau_lift[c]
+                        lifts[filled] = group.tau_lift[c]
+                        if c < group.held:
+                            alphas[filled] = group.held_alpha[c]
+                        if 0 < group.tau_lift[c] < AXIS:
+                            tau_im[filled] = group.values[s * group.width + im]
                             im += 1
                         filled += 1
                 e += 1
     table, step = np.empty(nratios), <size_t>RATIOS
     kinds = lifts.base
-    lifted = kinds != 0
+    lifted, axial = (kinds != 0) & (kinds != AXIS), kinds == AXIS
     with np.errstate(all="ignore"):
         for lo in range(0, nratios, step):
             part = slice(lo, lo + step)
@@ -435,6 +441,8 @@ def assemble(sites, Analysis analysis not None):
                 at = np.flatnonzero(here)[shaped]
                 got[at] = sent_column(grid, 1.0, got[at], tnode.base[part][at], z[shaped])
             table[part] = got
+        if axial.any():  # Sites.smooth: an axis column is axis_column, not a power of a ratio
+            table[axial] = axis_column(grid, alphas.base[axial], tnode.base[axial], tau.base[axial])
     ratios = table
     y, r_nodes = np.asarray(sites.y, float), np.asarray(grid.r, float)
     found, kernel = np.empty(total), sites.kernel

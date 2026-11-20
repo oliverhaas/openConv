@@ -66,8 +66,8 @@ def running(f, y, breaks):
     return quad(f, 0.0, min(y, 1.0), breaks)
 
 
-def abel(f, y, breaks):
-    return quad(lambda r: 2 * r * f(r) / mp.sqrt(r * r - y * y), y, 1.0, breaks)
+def abel(f, y, breaks, hi=1.0):
+    return quad(lambda r: 2 * r * f(r) / mp.sqrt(r * r - y * y), y, hi, breaks)
 
 
 def riemann(f, y, breaks):
@@ -271,3 +271,14 @@ def test_singular_kernels_sum_data_with_families_exactly(kernel, exact, fam, opt
     f = data(fam)
     conv = oc.Conv(kernel, GRID, data=oc.Form(extra=[declared(*fam)]), **options)
     assert error(conv, samples(f, GRID), f, exact, [fam]) < 1e-12
+
+
+@pytest.mark.parametrize("a", [0.02, 0.3], ids=["inside", "past-the-end"])
+def test_abel_sums_data_with_a_family_where_every_kernel_point_holds_an_axis_shape(a):
+    """On a Log grid at h = 1/16 every kernel point holds its whole factor, and earlier sites hold the same (M9e)."""
+    grid = oc.grids.Log(r0=1e-3, h=1 / 16, n=60)
+    f, b = data((-0.5, a)), float(grid.r[-1])
+    conv = oc.Conv(ABEL, grid, output_shift=0.5, data=oc.Form(extra=[declared(-0.5, a)]))
+    got = conv.execute(samples(f, grid))[::10]
+    want = [abel(f, mp.mpf(float(y)), [a], b) for y in conv.y[::10]]
+    assert np.max(np.abs(got - want)) < 1e-10

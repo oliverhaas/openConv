@@ -16,7 +16,7 @@ from mpmath.ctx_mp import MPContext
 from scipy.special import lambertw
 
 from openconv._core import moments
-from openconv.weights.problem import AXIS
+from openconv.weights.problem import AXIS, axis
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Sequence
@@ -274,11 +274,6 @@ def shape_expansion(f: Factor, d: Mp, count: int) -> list[Mp]:
     for n in range(1, count):
         q.append(CTX.fsum(((a + 1) * k - n) * e[k] * q[n - k] for k in range(1, n + 1)) / (n * u0))
     return q[:count]
-
-
-def axis(f: Factor) -> bool:
-    """Whether a factor has an axis shape (M9e)."""
-    return f.shape is not None and f.shape[0] in AXIS
 
 
 def axis_g(f: Factor, d: Mp) -> tuple[Mp, Mp]:

@@ -94,6 +94,8 @@ cdef const char *C_RULE = RULE_BYTES
 cdef int64_t C_FORMAT = FORMAT
 cdef const char *KINDS[4]
 KINDS[:] = [b"universal", b"outside", b"boundary", b"later"]
+cdef const char *SHAPE_NAMES[5]  # by fshape_t.kind
+SHAPE_NAMES[:] = [b"", b"exp", b"de", b"expm1", b"dem1"]
 CLASSES = ("table in n", "universal", "per site", "mixed", "per site, Euler-Maclaurin", "folded")
 
 cdef enum:
@@ -114,6 +116,8 @@ cdef enum:
     LATER = 3
     EXP_SHAPE = 1  # the kinds of Factor.shape: ("exp", h) on Log and Atomic grids, ("de", h, t_at, c) on DoubleExp
     DE_SHAPE = 2
+    EXPM1_SHAPE = 3  # the axis shapes: ("expm1", h) on Log and Atomic grids, ("dem1", h, t_at) on DoubleExp (M9e)
+    DEM1_SHAPE = 4
 
 
 ctypedef struct fshape_t:  # Factor.shape, kind 0 where there is none: each double is exact as a Fraction
@@ -189,8 +193,7 @@ ctypedef struct held_t:  # a held place as shape() reads it: the factor that bui
     bint pure  # its factor is its data part
     double lift
     double tau_im  # the signed imaginary part of its point in t, 0 for a place with no point
-    bint sent
-    bint shaped  # Place.kind SHAPED
+    int kind  # Place.kind of its factor
 
 
 ctypedef struct loose_t:
@@ -266,6 +269,7 @@ ctypedef struct plan_t:
     bint affine  # r is affine in t: a Uniform grid
     int shaping  # the shape kind of sent places that W holds whole, as trapezoid.whole: 0 on other grids
     double r0  # of a DoubleExp grid
+    double axis_limit  # Sites.axis_limit: real kernel places below it in t take an axis shape
     q_t shift
     q_t start  # the range start in steps: 0, or -1/2 on a folded half grid
     q_t reach  # real reach exactly, d == 0 where no distance passes it
@@ -501,6 +505,24 @@ cdef inline fshape_t shape_of(plan_t *P, place_t q) noexcept nogil:
     if P.shaping == DE_SHAPE:
         return fshape_t(DE_SHAPE, P.h, P.tau[at], log(fabs(P.sigma[at]) / P.r0))
     return fshape_t(EXP_SHAPE, P.h, 0.0, 0.0)
+
+
+cdef inline fshape_t axis_shape(plan_t *P, place_t q) noexcept nogil:
+    """trapezoid.axis_shape for the real place q at the output in planning, NOSHAPE for powers past -1 to 0 or logs."""
+    if not P.shaping or q.alpha.n >= 0 or q_cmp(q.alpha, q_of(-1, 1)) < 0 or q.logs:
+        return NOSHAPE
+    if P.shaping == DE_SHAPE:
+        return fshape_t(DEM1_SHAPE, P.h, P.tau[q.loc * P.nout + P.now], 0.0)
+    return fshape_t(EXPM1_SHAPE, P.h, 0.0, 0.0)
+
+
+cdef inline int kind_of(place_t q, fshape_t shape) noexcept nogil:
+    """Place.kind of q with a factor of that shape."""
+    if q.lift == 0:
+        return AXIS if shape.kind else 0
+    if not q.sent:
+        return PAIR
+    return SHAPED if shape.kind else SENT
 
 
 cdef inline bint bare(place_t q) noexcept nogil:
@@ -889,6 +911,8 @@ cdef int grouped(plan_t *P, int t) except -1 nogil:
             fail(b"a complex point")
         if P.pl[g].sent:
             P.pl[g].fshape = shape_of(P, P.pl[g])
+        elif axial(P, P.pl[g]):  # W holds every root of phi(t) = r within end reach (M9e)
+            P.pl[g].fshape = axis_shape(P, P.pl[g])
         if trivial(P.pl[g]):
             P.pl[g].rank = END
         elif P.pl[g].lift:
@@ -901,6 +925,13 @@ cdef int grouped(plan_t *P, int t) except -1 nogil:
     memcpy(P.dpl, P.pl + groups, P.ndist * sizeof(place_t))
     P.ngroups = groups
     return 0
+
+
+cdef inline bint axial(plan_t *P, place_t q) noexcept nogil:
+    """Sites.place: a real place of kernel factors without data ones below the axis limit takes an axis shape."""
+    if q.lift != 0 or q.loc < 0 or not q.kern or q.dalpha.n != 0 or q.dodd or q.dlogs != 0:
+        return False
+    return P.tau[q.loc * P.nout + P.now] < P.axis_limit
 
 
 cdef bint is_kink(plan_t *P, q_t x) noexcept nogil:
@@ -1568,8 +1599,7 @@ cdef inline held_t held_of(plan_t *P, place_t q, fac_t f, Py_ssize_t i) noexcept
         q_eq(f.alpha, q.dalpha) and f.odd == q.dodd and f.logs == q.dlogs,
         q.lift,
         P.tau_im[q.loc * P.nout + i] if q.loc >= 0 else 0.0,
-        q.sent,
-        q.fshape.kind != 0,
+        kind_of(q, q.fshape),
     )
 
 
@@ -1664,11 +1694,15 @@ cdef int build(plan_t *P, Py_ssize_t i, int p, int on, int nearl, int nheld, int
         P.fsrc[m] = moved(P.pl[P.held[m]], place.x, P.cut[P.held[m]])
         good(P.fsrc[m].at)
     count = merge(P, nheld, &start)
-    own = fac_t(place.alpha, q_of(0, 1), place.odd, place.logs, 0.0, NOSHAPE)
+    own = fac_t(place.alpha, q_of(0, 1), place.odd, place.logs, 0.0, place.fshape)
     c = 0
     for j in range(count):  # a factor at the site goes into its own
         f = P.facs[start + j]
         if f.at.n == 0 and f.lift == 0:
+            if not same_shape(own.fshape, f.fshape) and not ftrivial(f):  # joined_shape
+                if not ftrivial(own):
+                    fail(b"a plan the Python planner rejects")
+                own.fshape = f.fshape
             own.alpha = q_tied(q_add(own.alpha, f.alpha))
             good(own.alpha)
             own.odd = own.odd != f.odd
@@ -1715,7 +1749,7 @@ cdef int build(plan_t *P, Py_ssize_t i, int p, int on, int nearl, int nheld, int
             if first_side(on) * qsign(P.facs[s.outside + j].at) < 0:
                 s.kind = -1
     if s.kind != BOUNDARY:
-        s.kind = LATER if nearl else OUTSIDE if s.noutside or s.nlifted else UNIVERSAL
+        s.kind = LATER if nearl else OUTSIDE if s.noutside or s.nlifted or own.fshape.kind else UNIVERSAL
     count = nearl + s.noutside
     for e in range(nearl):
         count += P.earls[s.earlier + e].nlifted
@@ -2442,7 +2476,7 @@ cdef int absorber(plan_t *P, Py_ssize_t i, size_t first, size_t usual, int j) ex
     P.avoid_a, P.avoid_b = P.n, 0
     memset(&s, 0, sizeof(site_t))
     s.term, s.place, s.base, s.on, s.theta, s.extra = P.t, -1, base, on, theta, extra
-    s.own = fac_t(q_of(0, 1), q_of(0, 1), False, 0, 0.0)
+    s.own = fac_t(q_of(0, 1), q_of(0, 1), False, 0, 0.0, NOSHAPE)
     reserve(<void **>&P.offs, &P.coffs, P.noffs + P.nnodes, sizeof(int64_t))
     s.offsets, s.noffsets = P.noffs, P.nnodes
     for m in range(P.nnodes):
@@ -2462,7 +2496,7 @@ cdef int absorber(plan_t *P, Py_ssize_t i, size_t first, size_t usual, int j) ex
             P.fsrc[k].at = q_add(P.fsrc[k].at, at)
             good(P.fsrc[k].at)
         count = merge(P, u.noutside, &start)
-        f = fac_t(u.own.alpha, at, u.own.odd, u.own.logs, 0.0)
+        f = fac_t(u.own.alpha, at, u.own.odd, u.own.logs, 0.0, u.own.fshape)
         e = u.noffsets if n < P.nkept else P.k
         P.earls[P.nearls] = earl_t(
             u.place, f, u.on, start, count, u.offsets, u.noffsets, e, problem_key(P, earlier_site(P, first, usual, n)),
@@ -2558,7 +2592,7 @@ cdef int absorber(plan_t *P, Py_ssize_t i, size_t first, size_t usual, int j) ex
     reserve(<void **>&P.helds, &P.chelds, P.nhelds + 1 + P.nkept + P.ngroups + P.nouter + nd, sizeof(held_t))
     s.held = P.nhelds  # its place, the places of the usual sites each with its pairs, and the outside places
     P.helds[P.nhelds] = held_t(
-        q_of(0, 1), P.t0 + q_to_double(x) * P.h, x, False, 0, q_of(0, 1), False, 0, DATA, True, 0.0, 0.0, False, False
+        q_of(0, 1), P.t0 + q_to_double(x) * P.h, x, False, 0, q_of(0, 1), False, 0, DATA, True, 0.0, 0.0, 0
     )
     P.nhelds += 1
     for n in range(P.nkept):
@@ -2587,8 +2621,7 @@ cdef int absorber(plan_t *P, Py_ssize_t i, size_t first, size_t usual, int j) ex
             q_eq(q.alpha, q.dalpha) and q.odd == q.dodd and q.logs == q.dlogs,
             q.lift,
             P.tau_im[q.loc * P.nout + i] if q.loc >= 0 else 0.0,
-            q.sent,
-            q.fshape.kind != 0,
+            kind_of(q, q.fshape),
         )
         P.nhelds += 1
     s.nheld = P.nhelds - s.held
@@ -2783,13 +2816,14 @@ cdef int write_factor(buf_t *b, fac_t f) except -1 nogil:
         buf_tuple(b, 2)
         write_str(b, b"lift")
         buf_dyadic(b, f.lift)
-    if f.fshape.kind:  # ("shape", kind, h) or ("shape", kind, h, t_at, c), each part as its str
-        buf_tuple(b, 5 if f.fshape.kind == DE_SHAPE else 3)
+    if f.fshape.kind:  # ("shape", kind, h), ("shape", kind, h, t_at) or ("shape", kind, h, t_at, c), parts as str
+        buf_tuple(b, 5 if f.fshape.kind == DE_SHAPE else 4 if f.fshape.kind == DEM1_SHAPE else 3)
         write_str(b, b"shape")
-        write_str(b, b"de" if f.fshape.kind == DE_SHAPE else b"exp")
+        write_str(b, SHAPE_NAMES[f.fshape.kind])
         buf_dyadic(b, f.fshape.h)
-        if f.fshape.kind == DE_SHAPE:
+        if f.fshape.kind == DE_SHAPE or f.fshape.kind == DEM1_SHAPE:
             buf_dyadic(b, f.fshape.t_at)
+        if f.fshape.kind == DE_SHAPE:
             buf_dyadic(b, f.fshape.c)
     return 0
 
@@ -3013,6 +3047,10 @@ cdef object py_factor(const fac_t *f):
     shape = None
     if f.fshape.kind == DE_SHAPE:
         shape = ("de", Fraction(f.fshape.h), Fraction(f.fshape.t_at), Fraction(f.fshape.c))
+    elif f.fshape.kind == DEM1_SHAPE:
+        shape = ("dem1", Fraction(f.fshape.h), Fraction(f.fshape.t_at))
+    elif f.fshape.kind == EXPM1_SHAPE:
+        shape = ("expm1", Fraction(f.fshape.h))
     elif f.fshape.kind == EXP_SHAPE:
         shape = ("exp", Fraction(f.fshape.h))
     return Factor(q_fraction(f.alpha), q_fraction(f.at), f.logs, odd=f.odd, lift=Fraction(f.lift), shape=shape)
@@ -3038,6 +3076,9 @@ cdef bint folds(plan_t *P, site_t *s) except -1 nogil:
         lifted = lifted or f[j].lift != 0
     if s.kind != BOUNDARY or not lifted:
         return False
+    for j in range(count):  # axis shapes do not fold (M9e)
+        if f[j].fshape.kind == EXPM1_SHAPE or f[j].fshape.kind == DEM1_SHAPE:
+            return False
     for j in range(count):
         if f[j].fshape.kind == DE_SHAPE:
             return shaped_folds(P, s)
@@ -3067,7 +3108,6 @@ cdef int new_group(plan_t *P, site_t *s, bint rows, size_t far, size_t nfar, q_t
     cdef fac_t lg[LOGGED]
     cdef q_t at
     cdef bint lifted = False
-    cdef held_t *x
     reserve(<void **>&P.r.groups, &P.r.cgroups, P.r.ngroups + 1, sizeof(group_t))
     g = &P.r.groups[P.r.ngroups]
     memset(g, 0, sizeof(group_t))
@@ -3083,7 +3123,7 @@ cdef int new_group(plan_t *P, site_t *s, bint rows, size_t far, size_t nfar, q_t
         g.weight_class = 3
     elif rows:
         g.weight_class = 0
-    elif lifted:
+    elif lifted or shaped(P, s):
         g.weight_class = 5 if folds(P, s) else 4
     elif s.kind == UNIVERSAL:
         g.weight_class = 1
@@ -3137,13 +3177,12 @@ cdef int new_group(plan_t *P, site_t *s, bint rows, size_t far, size_t nfar, q_t
     m = 0
     for j in range(s.nheld):
         if P.helds[s.held + j].alpha.n != 0:
-            x = &P.helds[s.held + j]
-            g.tau_lift[m] = 3 if x.shaped else 2 if x.sent else x.lift != 0
+            g.tau_lift[m] = P.helds[s.held + j].kind
             m += 1
     for m in range(g.nlogged):
         g.tau_lift[held + m] = lg[m].lift != 0
-    for m in range(held + g.nlogged):
-        g.tlift += g.tau_lift[m] != 0
+    for m in range(held + g.nlogged):  # an axis column has no imaginary part
+        g.tlift += g.tau_lift[m] != 0 and g.tau_lift[m] != AXIS
     g.width = 4 + held + g.nlogged + s.nloose + g.imag + g.tlift
     for m in range(g.nlogged):
         g.top[m] = lg[m].logs
@@ -3254,6 +3293,20 @@ cdef int logged_taus(plan_t *P, site_t *s, double *out, double *im) except -1 no
     return count
 
 
+cdef bint shaped(plan_t *P, site_t *s) noexcept nogil:
+    """Whether a factor of the site's problem has a shape: its own, an outside point or a factor of its product."""
+    cdef size_t j
+    if s.own.fshape.kind:
+        return True
+    for j in range(s.noutside):
+        if P.facs[s.outside + j].fshape.kind:
+            return True
+    for j in range(s.nproduct):
+        if P.facs[s.product + j].fshape.kind:
+            return True
+    return False
+
+
 cdef int keep(plan_t *P, Py_ssize_t i) except -1 nogil:
     """Sites.keep: the sites of the output into their groups, which come in the order of their first sites."""
     cdef size_t n, j, far, nfar
@@ -3280,8 +3333,10 @@ cdef int keep(plan_t *P, Py_ssize_t i) except -1 nogil:
             far, nfar = s.outside, s.noutside
         elif s.kind == BOUNDARY and s.nproduct == 1:
             far, nfar = s.product, 1
+        if nfar and (s.nlifted or shaped(P, s)):
+            nfar = 0
         for j in range(nfar):
-            if P.facs[far + j].lift or s.nlifted:
+            if P.facs[far + j].lift:
                 nfar = 0
                 break
         rows = False
@@ -3336,9 +3391,7 @@ cdef int keep(plan_t *P, Py_ssize_t i) except -1 nogil:
         for j in range(s.nheld):
             if P.helds[s.held + j].alpha.n != 0:
                 buf_q(&P.ident, P.helds[s.held + j].alpha)
-                buf_bool(&P.ident, P.helds[s.held + j].lift != 0)
-                buf_bool(&P.ident, P.helds[s.held + j].sent)
-                buf_bool(&P.ident, P.helds[s.held + j].shaped)
+                buf_int(&P.ident, P.helds[s.held + j].kind)
         logged(P, s, lg, &nlg)
         buf_int(&P.ident, nlg)
         for m in range(nlg):
@@ -3618,7 +3671,7 @@ cdef class Analysis:
         cdef group_t *group = group_at(self, g)
         values = np.array(<double[:group.count * group.width]>group.values).reshape(-1, group.width)
         out = values[:, 4 : 4 + group.held + group.nlogged].astype(complex)
-        lifted = np.array([group.tau_lift[m] for m in range(group.held + group.nlogged)], bool)
+        lifted = np.array([0 < group.tau_lift[m] < AXIS for m in range(group.held + group.nlogged)], bool)
         out.imag[:, lifted] = values[:, group.width - group.tlift :]
         return out
 
@@ -3788,6 +3841,7 @@ def analyse(sites):
         P.shaping = EXP_SHAPE if isinstance(sites.grid, Log | Atomic) else 0
         P.shaping = DE_SHAPE if isinstance(sites.grid, DoubleExp) else P.shaping
         P.r0 = sites.grid.r0 if P.shaping == DE_SHAPE else 0.0
+        P.axis_limit = sites.axis_limit
         P.affine = sites.affine
         ratio(sites.shift, &P.shift)
         ratio(sites.ends[0], &P.start)
