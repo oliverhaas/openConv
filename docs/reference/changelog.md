@@ -253,6 +253,14 @@
   `stieltjes()` at $n = 90$, and up to 1.2 times longer on Log grids; later plans from the cache take as long as before.
   No action is needed. A power at $-y$ above $0$, such as that of `erdelyi_kober(nu)` with $\nu > 1$, or below $-1$ is
   still held at the nearest point alone and warns.
+- The first outputs of `kramers_kronig()` and `abel()` near the start of DoubleExp grids, and of kernels with a point at
+  $r = y$ on Log and Atomic grids with steps from $0.037$, lost digits: the map also sends $r = y$ to points off the
+  axis within reach of the nodes, and the plan held only the point on the axis. Where the power at $y$ lies from $-1$
+  to $0$ without logs, the plan holds the whole factor $\lvert r - y \rvert^{\alpha}$, every such point at once: the first
+  output of `kramers_kronig()` on a DoubleExp grid with $h = 1/16$ errs by $1.2 \times 10^{-11}$ instead of
+  $1.7 \times 10^{-5}$. Data that decay like a power lose up to 4 times in the last third of these grids, and a declared
+  data power at a point the map sends off the axis up to 21 times on Log grids with $h$ from $1/4$ to $1$. A first plan
+  of such a grid takes 3 to 7 times longer; later plans keep their time. No action is needed.
 
 ### Forms and chains
 

@@ -1054,6 +1054,44 @@ Cold first plans from an empty cache folder, master (`5c3185e`, M9d3) against M9
 
 `execute` gives M9d3's results bit for bit in all nine rows, since each route computes the moments to more digits than a float holds.
 
+### 8.42 Axis shapes at M9e (2026-11-20)
+
+A kernel point $y$ stays at $t_y$ on the axis, but $\varphi(t) = y$ has further roots off it: $t_y + 2\pi\mathrm{i}m$ on Log and Atomic grids, and on DoubleExp grids the ladders $c' + W_k(e^{-c'}) + 2\pi\mathrm{i}j$, $c' = t_y - e^{-t_y}$, a few steps off the axis near the first node. A plain place leaves them in $u$, where within end reach they spoil the rule; the first output of `kramers_kronig()` on DoubleExp grids kept this error at M9d3.
+
+An axis shape holds the whole factor. With $\varphi(t) - y = c\,\mathrm{expm1}(g)$, $g$ real on the axis and $d$ the steps from the place:
+
+- `("expm1", h)` on Log and Atomic grids, $g = h d$; `("dem1", h, t_at)` on DoubleExp grids, $g = h d - E\,\mathrm{expm1}(-h d)$, $E = e^{-t_{at}}$. `("qexpm1", h)` and `("qdem1", h, t_at)` are $W/\lvert d\rvert^{\alpha}$, for `routes.head`.
+- $W = e^{g} J\,\lvert\mathrm{expm1}(g)/g'_s\rvert^{\alpha}$, $g'_s = h$ or $h(1 + E)$, $J = (1 + E e^{-h d})/(1 + E)$ on `dem1` and 1 on `expm1`: $W \propto \lvert\varphi - y\rvert^{\alpha}\varphi'(t)/\varphi'(t_{at})$, and $u$ is the data times the rest of the kernel, as on the product route.
+- $W$ holds $\varphi'$ once, so an axis factor with $\alpha = 0$ is not trivial: `checked_shape` takes $-1 \le \alpha < 0$, and `problem.quotient` divides an axis factor only by itself.
+
+The gate, `trapezoid.axis_limit`: a place takes the shape where its nearest other root lies within `end_reach` steps. On Log and Atomic grids that is $2\pi/h$, so every place or none, from $h \approx 0.037$ at order 6 and the default `eps`; such problems depend on $h$, and `shipped.shipping` skips them. On DoubleExp grids the distance grows with $t_{at}$ from 0 to $2\pi/h$ (`routes.axis_roots`, over the branches of Section 8.41), and the places below a $T$ that bisection finds once per grid take it. Only a real place of a kernel point without a data factor there takes a shape, with $-1 \le \alpha < 0$ and no logs, odd or even.
+
+A growing side sums by Euler-Maclaurin, the regularized sum where $W$ grows like $e^{(1 + \alpha) g}$; a decaying side, `dem1` with $h < 0$ or `expm1` with $h \le -1$, sums its nodes directly. Axis shapes take no large-gap series, no fold and no head series. `routes.head` halves its tanh-sinh panels until each lies at least its length from every root. The C moments take the four kinds with Arb power series, and the core has the place kind `AXIS` = 4 and reads `axis_limit` from Python once per plan.
+
+Relative errors at order 6 from `Conv`, master (`aaf86dc`) against M9e:
+
+| case | master | M9e |
+|---|---|---|
+| `kramers_kronig()` on DoubleExp($r_0 = 1/2$, $h = 1/16$, $n = 90$), `output_shift=0.5`, $(1 + r^2)^{-2}$: first output / outputs 2 to 12 / middle third / last third | 1.7e-5 / 5.0e-7 / 7.1e-10 / 2.7e-8 | 1.2e-11 / 2.2e-11 / 1.4e-9 / 8.6e-8 |
+| the same, $e^{-r^2}$ | 1.7e-5 / 5.0e-7 / 1.7e-11 / 2.1e-9 | 3.2e-13 / 5.8e-13 / 1.9e-11 / 2.5e-9 |
+| `kramers_kronig()` on Log($r_0 = 10^{-3}$, $h = 1/4$, $n = 80$), $(1 + r^2)^{-2}$: first / 2 to 12 / middle third | 8.1e-9 / 3.0e-9 / 1.2e-12 | 1.6e-10 / 4.6e-11 / 1.4e-15 |
+| `abel()` on DoubleExp($r_0 = 1/2$, $h = 1/16$, $n = 208$), $(1 + r^2)^{-2}$: first 5 / 6 to 12 / last third | 4.3e-11 / 2.2e-10 / 2.5e-8 | 8.4e-15 / 9.8e-13 / 1.1e-7 |
+| the same, $e^{-r^2}$: first 5 / 6 to 12 | 3.8e-11 / 2.0e-10 | 7.3e-15 / 8.7e-13 |
+
+Ruling (the tilt): the right parts of DoubleExp grids lose 2 to 4 times against power-law data. Keeping $u$ as on master wins there by 2 to 3 times at $h = 1/16$ and up to 7 at $h = 1/8$ in the prototype, but loses 10 to 40 times at Log starts. A data power at a point the map sends off the axis, on Log grids at axis places, errs by 4.3e-4 / 2.0e-6 / 1.7e-8 against master's 2.0e-5 / 3.8e-7 / 3.2e-9 at $h = 1, 1/2, 1/4$. A tilt $e^{\beta g}$ per site from the data's factors is a lead.
+
+Plan times in seconds at $h = 1/16$:
+
+| case | cold, master / M9e | later, master / M9e |
+|---|---|---|
+| `kramers_kronig()`, DoubleExp, $n = 90$ | 1.94 / 7.63 | 0.0059 / 0.0042 |
+| `abel()`, DoubleExp, $n = 90$ / 256 / 2000 | 0.59 / 2.78, 0.83 / 5.71, 11.25 / 30.10 | 0.0031 / 0.0035, 0.0051 / 0.0057, 0.033 / 0.032 |
+| `abel()`, Log, $n = 256$ / 2000 | 0.27 / 1.43, 0.29 / 1.45 | 0.0042 / 0.0043, 0.018 / 0.019 |
+| `abel()`, Atomic, $n = 2000$ | 9.70 / 30.13 | 0.024 / 0.028 |
+| `stieltjes()`, DoubleExp 90 and Log 224 | 0.89 / 0.89, 0.29 / 0.29 | 0.0039 / 0.0039, 0.0028 / 0.0028 |
+
+Ruling (cold plans): cold plans with axis shapes take 2.7 to 6.9 times master's, past the gate of 1.5. Log and Atomic grids compute per-$h$ problems that master shipped, DoubleExp grids a problem per $t_{at}$, and each costs twice master's: Arb power series in `em_tail` and a tanh-sinh head in place of the head series.
+
 ## 9. Stages
 
 - **M7b, the slice.** The core's modules and data, exact numbers, the caches and the shipped core table, the analysis of the sites, the assembly of C, the C FMM and dense backends, the built-ins' C kernels and `execute`, with the gates of Section 8. M7b can take several plans. M7b1 to M7b4 leave goal 1 open at $n = 2000$ and for first plans, and M7b closed with M7b4 (Section 8.1).
@@ -1064,6 +1102,7 @@ Cold first plans from an empty cache folder, master (`5c3185e`, M9d3) against M9
 - **M9d2, the far preimage of $-y$.** Range ends and one-sided sites hold it within end reach where $W$ can pair it, and folded range ends take their Taylor products from C (Section 8.39).
 - **M9d3, whole-factor shapes.** $W$ holds the whole factor of a sent point, every preimage at once (Section 8.40).
 - **M9d4, the roots of a "de" shape.** Series and folds by the roots of $1 + e^{-g}$ (Section 8.41).
+- **M9e, axis shapes.** $W$ holds the whole factor of a kernel point on the axis, every root of $\varphi(t) = y$ at once, where one lies within end reach (Section 8.42).
 - **M7f, threads.** Outputs in parallel under free-threaded Python, if a measurement after M7e shows a need.
 
 ## 10. Who decided what

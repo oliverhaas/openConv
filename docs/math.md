@@ -248,6 +248,13 @@ $(c\,e^{g})^{\alpha}$. On Log and Atomic grids $g = t - \operatorname{Re}\tau$, 
 and on Log grids, where $\operatorname{Re}\tau = s$, all outputs share the weights. On DoubleExp grids
 $g = t - e^{-t} - \log(\lvert\sigma\rvert / r_0)$.
 
+The point $r = y$ that stays at $t = s$ has further preimages off the axis: $\varphi(t) = y$ at $t = s + 2\pi\mathrm{i}m$
+on Log and Atomic grids, $2\pi/h$ steps apart, and on DoubleExp grids at roots that near the first node come as close
+to the axis as a few steps. Where one lies within end reach, a kernel point with $-1 \le \alpha < 0$ and no logs, odd
+or not, takes an axis shape: with $\varphi(t) - y = c\,(e^{g} - 1)$, $g = t - s$ on Log and Atomic grids and
+$g = t - e^{-t} - (s - e^{-s})$ on DoubleExp grids, $W$ holds $\lvert\varphi(t) - y\rvert^{\alpha}\varphi'(t)/\varphi'(s)$
+up to a constant, every root at once, and $u$ takes the rest of the kernel times the data.
+
 **Toeplitz forms.** Where $K\bigl(\varphi(s), \varphi(t)\bigr)\, \varphi'(t)$ is a function of $t - s$ times factors of
 each output and each node, the matrix of $T$ is Toeplitz. That holds for difference kernels, functions of $y - r$, on
 Uniform grids, and for homogeneous kernels of degree $q$, with $K(c y, c r) = c^q K(y, r)$, on Log grids, with the

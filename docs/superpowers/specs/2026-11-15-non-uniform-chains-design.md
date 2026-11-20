@@ -215,7 +215,8 @@ New `MAX_` limits, each with a `ValueError` that names it: the interpolation deg
   | `abel()` on Log($r_0 = 0.01$, 8 in $t$), $k = 6$ and $h = 1/16$ / $k = 2$ and $h = 1/32$ | 2.2e-11 / 3.9e-7 | 7.4e-12 / 2.7e-7 |
   | `stieltjes()` on Atomic($r_0 = 0.01$, $h = 1/8$), `output_shift=0.5` | 1.1e-10 | 1.1e-10 |
 
-  Elsewhere on these grids the errors fall by up to 50 times, in the middle third of `stieltjes()` on DoubleExp at $h = 1/16$, or rise by at most 1.2 times, in the last third of `kramers_kronig()` there. Data that decay slowly towards the last node can lose more: `stieltjes()` against $e^{-r/50}$ on Log($r_0 = 0.1$, $h = 1/16$, $n = 129$) errs by 1.2e-9 at the last output with a shape and by 1.6e-10 without, while against $e^{-r}$ there and at $h = 1/8$ the shape does better. The first output of `kramers_kronig()` keeps most of its error: there the principal value at $+y$ lies next to the grid start, and the map sends that point to complex preimages within reach too, which no rule holds yet. Cold first plans on DoubleExp grids take 2 to 5.4 times longer (Section 8.40 of the compiled-core spec).
+  Elsewhere on these grids the errors fall by up to 50 times, in the middle third of `stieltjes()` on DoubleExp at $h = 1/16$, or rise by at most 1.2 times, in the last third of `kramers_kronig()` there. Data that decay slowly towards the last node can lose more: `stieltjes()` against $e^{-r/50}$ on Log($r_0 = 0.1$, $h = 1/16$, $n = 129$) errs by 1.2e-9 at the last output with a shape and by 1.6e-10 without, while against $e^{-r}$ there and at $h = 1/8$ the shape does better. The first output of `kramers_kronig()` keeps most of its error: there the principal value at $+y$ lies next to the grid start, and the map sends that point to complex preimages within reach too, which M9e holds. Cold first plans on DoubleExp grids take 2 to 5.4 times longer (Section 8.40 of the compiled-core spec).
+- **M9e. Axis shapes.** A kernel point $y$ on the axis has further roots of $\varphi(t) = y$ off it, $2\pi/h$ steps off on Log and Atomic grids and a few steps off near the DoubleExp start. Where one lies within end reach, $W$ holds the whole factor $\lvert\varphi(t) - y\rvert^{\alpha}$ for $-1 \le \alpha < 0$ without logs, odd or even, and $u$ the rest of the kernel times the data (Section 8.42 of the compiled-core spec). The first output of `kramers_kronig()` on DoubleExp($r_0 = 1/2$, $h = 1/16$) against $(1 + r^2)^{-2}$ errs by 1.2e-11 instead of 1.7e-5, its first output on Log($h = 1/4$) by 1.6e-10 instead of 8.1e-9, and the first 5 outputs of `abel()` on DoubleExp by 8.4e-15 instead of 4.3e-11. Against power-law data the last third of DoubleExp grids loses up to 4 times.
 
 ## 9. Who decided what
 
@@ -225,6 +226,7 @@ New `MAX_` limits, each with a `ValueError` that names it: the interpolation deg
 - 2026-11-17, the author: robust algorithms, not workarounds ("We don't want workarounds, we want actually robust algorithms"); and benchmark tables "to understand how fast everything is for differently sized problems", one by number of points up to about $10^4$ and one by accuracy.
 - 2026-11-17, the author: the point $r = -y$ of the Abel transform is a near singularity like that of Stieltjes, and "There has to be a way to deal with the "near singularity" similar to actual singularities" (M9d).
 - 2026-11-19, the author: M9d3 first, then the head series with lifted factors for cold plans on DoubleExp grids, then the docs and the benchmarks rerun ("Continue, yes...").
+- 2026-11-20, the author: continue with the leads ("Continue"); the builder took the first output of `kramers_kronig()` (M9e).
 
 ## 10. Left to the builder
 
@@ -233,3 +235,4 @@ New `MAX_` limits, each with a `ValueError` that names it: the interpolation deg
 - The `MAX_` values (end of Section 6).
 - Which tests run in the default suite and which run only as `slow`.
 - The shapes of M9d3: their kinds, the grids and exponents that take them, and the rule for a side whose shape decays (Section 8.40 of the compiled-core spec).
+- The axis shapes of M9e: their kinds, the tilt between $W$ and $u$, the gate by end reach and the rule for decaying sides (Section 8.42 of the compiled-core spec).

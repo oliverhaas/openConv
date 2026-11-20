@@ -29,7 +29,12 @@ dataclasses, and `n` runs from 2 to $10^{11}$.
   factor $\lvert r + y \rvert^{\alpha}$, every such point at once. Other powers it holds at the nearest point alone:
   from $h = 0.077$ at $t_0 = -3$ the second point comes within reach too, and the plan leaves it far and warns with
   the step below which it lies beyond reach. A point off the axis within reach with log factors, an odd sign or an extra
-  family raises `NotImplementedError` with that step.
+  family raises `NotImplementedError` with that step. The kernel point $r = y$ has further preimages off the axis too,
+  which near the first node come within reach. For powers from $-1$ to $0$ without logs, such as the principal value of
+  `kramers_kronig()` and the point of `abel()`, the plan holds the whole factor $\lvert r - y \rvert^{\alpha}$ there.
+  On Log and Atomic grids these preimages lie $2\pi/h$ steps off the axis, within end reach from $h = 0.037$ at the
+  default order and `eps`, and the plan holds the factor at every kernel point. The weights of such a plan depend on
+  $h$, so the package does not ship them and a cold plan computes them.
 - **Sinh and Atomic grids** reach $r = 0$: `t0=0` puts the first node at $r = 0$, and `t0=h / 2` half a step past it in
   $t$. A Sinh grid with a negative `t0` spans a line with $r = 0$ in its middle. For a Uniform grid `start` is $t_0$, so
   `start=0` and `start=h / 2` do the same.
