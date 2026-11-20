@@ -1400,12 +1400,18 @@ def test_a_plan_with_a_real_point_sent_off_the_axis_plans_in_the_core(monkeypatc
     np.testing.assert_allclose(conv.execute(f), want, rtol=0, atol=1e-13 * np.abs(want).max())
 
 
+FAMILY = oc.grids.Log(r0=1e-3, h=1 / 16, n=60)
 AXIS_CASES: dict[str, tuple[oc.Kernel, oc.grids.Grid, dict[str, Any]]] = {
     "kk-de": SENT_CASES["kk-de"],
     "abel-de-208": (oc.kernels.abel(), oc.grids.DoubleExp(r0=0.5, h=1 / 16, n=208), {}),
     "kk-log": (oc.kernels.kramers_kronig(), oc.grids.Log(r0=1e-3, h=1 / 4, n=80), {"output_shift": 0.5}),
     "abel-atomic": (oc.kernels.abel(), oc.grids.Atomic(r0=1e-2, h=1 / 8, n=96, t0=1 / 16), {}),
     "kk-de-loose": (*SENT_CASES["kk-de"][:2], {"output_shift": 0.5, "eps": 1e-8}),
+    "abel-log-family": (
+        oc.kernels.abel(),
+        FAMILY,
+        {"output_shift": 0.0, "data": oc.Form(extra=[oc.power(0.5, at=float(FAMILY.r[5]))])},
+    ),
 }
 
 
@@ -1416,11 +1422,12 @@ AXIS_CASES: dict[str, tuple[oc.Kernel, oc.grids.Grid, dict[str, Any]]] = {
 def test_the_core_holds_axis_shapes(monkeypatch, name, theta):
     kernel, grid, options = AXIS_CASES[name]
     shift, eps = options.get("output_shift", theta), options.get("eps", PLAN_EPS)
-    sites = Sites(kernel, grid, order=6, theta=shift, eps=eps)
+    sites = Sites(kernel, grid, order=6, theta=shift, eps=eps, data=options.get("data"))
     assert any(kind == AXIS for g in sites.groups.values() for _, kind in g.held)
     same_sites(sites)
     same_taus(sites)
     arguments: dict[str, Any] = {"order": 6, "backend": "dense", "output_shift": shift, "eps": eps}
+    arguments["data"] = options.get("data")
     with monkeypatch.context() as m:
         m.setattr(core, "reason", lambda *_, **__: "forced")
         python = oc.Conv(kernel, grid, **arguments)

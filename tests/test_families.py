@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 
 import openconv as oc
+from openconv import core
 from openconv.kernels import builtin, power
 from openconv.weights import mixed
 
@@ -282,3 +283,25 @@ def test_abel_sums_data_with_a_family_where_every_kernel_point_holds_an_axis_sha
     got = conv.execute(samples(f, grid))[::10]
     want = [abel(f, mp.mpf(float(y)), [a], b) for y in conv.y[::10]]
     assert np.max(np.abs(got - want)) < 1e-10
+
+
+LOG = oc.grids.Log(r0=1e-3, h=1 / 16, n=60)
+
+
+@pytest.mark.filterwarnings("ignore:the accuracy tests of")
+@pytest.mark.parametrize("python", [False, True], ids=["planned", "python"])
+@pytest.mark.parametrize(
+    ("grid", "shift", "k"),
+    [(LOG, 0.0, 5), (LOG, 0.0, 30), (LOG, 0.5, 3), (oc.grids.DoubleExp(r0=0.05, h=1 / 16, n=60), 0.0, 30)],
+    ids=["log-node", "log-late-node", "log-output", "doubleexp-node"],
+)
+def test_abel_sums_data_with_a_family_at_a_kernel_point_below_the_axis_limit(monkeypatch, grid, shift, k, python):
+    """A family where an output's kernel point meets it keeps that point plain, as declared data there does (M9e)."""
+    if python:
+        monkeypatch.setattr(core, "reason", lambda *_, **__: "forced")
+    a = float(grid.map.phi(np.array(grid.t0 + (k + shift) * grid.h)))
+    f, b = data((0.5, a)), float(grid.r[-1])
+    conv = oc.Conv(ABEL, grid, output_shift=shift, data=oc.Form(extra=[declared(0.5, a)]))
+    got = conv.execute(samples(f, grid))[::5]
+    want = np.array([abel(f, mp.mpf(float(y)), [a], b) for y in conv.y[::5]])
+    assert np.max(np.abs(got / want - 1)) < 1e-9

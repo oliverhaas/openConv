@@ -503,7 +503,7 @@ class Sites:
             return start, min(end, x_y)
         return start, end
 
-    def place(
+    def place(  # noqa: PLR0913
         self,
         i: int,
         x: Fraction,
@@ -511,6 +511,7 @@ class Sites:
         *,
         kink: bool = False,
         lift: Fraction = Fraction(0),
+        mixing: bool = False,
     ) -> Place:
         """The place of the factors in group at x and lift steps off the axis, or a range end if group is empty.
 
@@ -533,8 +534,11 @@ class Sites:
         sent = bool(lift) and not complex(r).imag
         factor, data = product(group, x, lift=lift, sent=sent), product(group, x, data=True, lift=lift, sent=sent)
         shape = shape_of(self.grid, complex(where), abs(r), factor) if sent else None
-        if group and not lift and data.trivial and any(kernel for _, kernel in group) and where < self.axis_limit:
-            shape = axis_shape(self.grid, where, factor)  # W holds every root of phi(t) = r within end reach (M9e)
+        axial = (
+            not lift and not mixing and data.trivial and where.real < self.axis_limit
+        )  # data or a family keep it plain
+        if group and axial and any(kernel for _, kernel in group):
+            shape = axis_shape(self.grid, where.real, factor)  # W holds every root of phi(t) = r within end reach (M9e)
         if shape is not None:  # W holds the whole factor of the sent point, every preimage at once (M9d3, spec 10)
             factor = replace(factor, shape=shape)
             data = data if data.trivial or data.odd else replace(data, shape=shape)
@@ -569,8 +573,8 @@ class Sites:
         groups, far = grouped(self.declared[index], at)
         far, remote = self.remote(i, far, distant)
         real = {x: group for (x, lift), group in groups.items() if not lift}
-        places = {x: self.place(i, x, group, kink=x in kinks) for x, group in real.items()}
         families = self.families(at)
+        places = {x: self.place(i, x, group, kink=x in kinks, mixing=x in families) for x, group in real.items()}
         meeting = {
             x: [*real.get(x, []), *((p, False) for p in self.mixing if at[p] == (x, False))] for x in {*real, *families}
         }

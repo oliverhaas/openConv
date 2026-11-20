@@ -928,9 +928,14 @@ cdef int grouped(plan_t *P, int t) except -1 nogil:
 
 
 cdef inline bint axial(plan_t *P, place_t q) noexcept nogil:
-    """Sites.place: a real place of kernel factors without data ones below the axis limit takes an axis shape."""
+    """Sites.place: a real place of kernel factors without data ones or a family below the axis limit takes an axis
+    shape."""
+    cdef int m
     if q.lift != 0 or q.loc < 0 or not q.kern or q.dalpha.n != 0 or q.dodd or q.dlogs != 0:
         return False
+    for m in range(P.nfam):
+        if q_eq(P.fam[m].at, q.x):
+            return False
     return P.tau[q.loc * P.nout + P.now] < P.axis_limit
 
 
