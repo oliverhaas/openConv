@@ -37,7 +37,7 @@ from openconv.weights.problem import (
     summed,
     tied,
 )
-from openconv.weights.routes import CTX
+from openconv.weights.routes import CTX, axis_roots
 from openconv.weights.solve import SingularError
 
 if TYPE_CHECKING:
@@ -79,6 +79,8 @@ LEAVE = (  # C_k for k = 1 to 19: a real point rho steps away that u takes costs
 KERNEL, DATA, KINK, END = 0, 1, 2, 3  # the ranks of sites: kernel points, data points, kinks, range ends (spec 9.1)
 SENT = 2  # Place.kind of a real point that the map sends off the axis: 0 is a real place, 1 a pair
 SHAPED = 3  # Place.kind of a sent point whose factor W holds whole, with every preimage, by its shape (M9d3)
+AXIS = 4  # Place.kind of a real place whose factor W holds whole, with every root of phi(t) = y, by its shape (M9e)
+BISECTION = 1e-12  # in t: the accuracy of axis_limit
 NEWTON = 50  # steps of preimage(): Newton converges quadratically from a start where log phi has grown by 2 pi i
 CHUNK = 1 << 14  # sites of a group that rule() computes at once: its arrays take a few MB each
 MAX_FAMILIES = 8  # extra families of a data form with mirror images, which add absorber rows, or of a result form
@@ -123,10 +125,10 @@ class Place:
 
     @property
     def kind(self) -> int:
-        """0 on the axis, 1 for a pair, SENT for a real sigma off the axis, whose factor holds its exponent twice, and
-        SHAPED for one whose factor has a shape."""
+        """0 on the axis, AXIS there with an axis shape, 1 for a pair, SENT for a real sigma off the axis, whose factor
+        holds its exponent twice, and SHAPED for one whose factor has a shape."""
         if not self.factor.lift:
-            return 0
+            return 0 if self.factor.shape is None else AXIS
         if complex(self.sigma).imag:
             return 1
         return SENT if self.factor.shape is None else SHAPED
@@ -195,7 +197,7 @@ def weight_class(group: Group) -> str:
     if tables.folds(problem):
         return "folded"
     factors = (*problem.product, *problem.lifted)
-    if any(f.lift for f in factors):
+    if any(f.lift or f.shape for f in (problem.factor, *factors)):
         return "per site, Euler-Maclaurin"
     if problem.kind == "universal":
         return "universal"
@@ -297,6 +299,7 @@ class Sites:
         self.y = grid.map.phi(self.targets)
         self.scale, self.limits = limits.scale(self)
         self.end_reach = end_reach(order, eps)  # in steps: range ends hold the farther ones nearer than this
+        self.axis_limit = axis_limit(grid, self.end_reach)  # in t: kernel places below it take an axis shape
         self.real_reach = real_reach(order, eps)  # in steps: range ends leave real points past this
         self.eps = eps
         split = isinstance(kernel, Bound) and kernel.reach is not None
@@ -530,6 +533,8 @@ class Sites:
         sent = bool(lift) and not complex(r).imag
         factor, data = product(group, x, lift=lift, sent=sent), product(group, x, data=True, lift=lift, sent=sent)
         shape = shape_of(self.grid, complex(where), abs(r), factor) if sent else None
+        if group and not lift and data.trivial and any(kernel for _, kernel in group) and where < self.axis_limit:
+            shape = axis_shape(self.grid, where, factor)  # W holds every root of phi(t) = r within end reach (M9e)
         if shape is not None:  # W holds the whole factor of the sent point, every preimage at once (M9d3, spec 10)
             factor = replace(factor, shape=shape)
             data = data if data.trivial or data.odd else replace(data, shape=shape)
@@ -1324,7 +1329,10 @@ class Sites:
             k = self.kernel(y, r) if term is None else term.coefficient_at(y, r)
             factors = [grid.map.dphi(t), self.scale[chunk.output][:, None]]
             for (alpha, kind), tau in zip(group.held, held.T, strict=True):
-                z = (tau if kind else tau.real)[:, None]
+                z = (tau.real if kind in (0, AXIS) else tau)[:, None]
+                if kind == AXIS:
+                    factors.append(axis_column(grid, alpha, t, z))
+                    continue
                 ratio = np.abs(grid.map.ratio(t, z))
                 if kind == SHAPED:
                     factors.append(sent_column(grid, alpha, ratio, t, z))
@@ -1993,6 +2001,58 @@ def whole(grid: Grid, power: float | Fraction, logs: int, *, odd: bool) -> bool:
     -1 to 0 without logs or an odd sign, on Log, Atomic and DoubleExp grids (M9d3, spec 10). Below -1, u = phi^power
     times phi' would grow towards the start faster than the data's corrections can follow."""
     return -1 <= power < 0 and not logs and not odd and isinstance(grid, Log | Atomic | DoubleExp)
+
+
+def axis_gap(grid: Grid, t_at: float) -> float:
+    """The steps from a real place at t_at to the nearest other root of phi(t) = phi(t_at): 2 pi / h on Log and Atomic
+    grids, on DoubleExp ones growing with t_at towards that (M9e)."""
+    full = 2 * math.pi / grid.h
+    if not isinstance(grid, DoubleExp):
+        return full
+    f = Factor(-1, 0, shape=("dem1", exact(grid.h), exact(t_at)))
+    return min(abs(z) for z in axis_roots(f, full * (1 + BISECTION)))  # with the root 2 pi i / h of every t_at
+
+
+def axis_limit(grid: Grid, reach: float) -> float:
+    """T in t: places below it have another root of phi(t) = y within reach steps, which an axis shape holds; inf where
+    every place of the grid has one, -inf where none has or the grid takes no axis shapes (M9e)."""
+    if not isinstance(grid, Log | Atomic | DoubleExp):
+        return -math.inf
+    lo, hi = grid.t0 - grid.h, grid.t0 + grid.n * grid.h
+    if axis_gap(grid, hi) < reach:
+        return math.inf
+    if axis_gap(grid, lo) >= reach:
+        return -math.inf
+    while hi - lo > BISECTION and lo < (mid := (lo + hi) / 2) < hi:
+        lo, hi = (mid, hi) if axis_gap(grid, mid) < reach else (lo, mid)
+    return lo
+
+
+def axis_shape(grid: Grid, t_at: float, factor: Factor) -> Shape | None:
+    """The axis shape of a real place's factor: ('expm1', h) on Log and Atomic grids, ('dem1', h, t_at) on DoubleExp
+    ones, for powers from -1 to 0 without logs, else None (M9e)."""
+    if not (-1 <= factor.alpha < 0 and not factor.logs and isinstance(grid, Log | Atomic | DoubleExp)):
+        return None
+    if isinstance(grid, DoubleExp):
+        return ("dem1", exact(grid.h), exact(t_at))
+    return ("expm1", exact(grid.h))
+
+
+def axis_exponent(grid: Grid, t: np.ndarray, z: np.ndarray) -> np.ndarray:
+    """g at t of the axis shape of a real place at z: t - z on Log and Atomic grids, t - e^-t - (z - e^-z) on DoubleExp
+    ones, with phi(t) / phi(z) = e^g there (M9e)."""
+    if isinstance(grid, DoubleExp):
+        return t - np.exp(-t) - (z - np.exp(-z))
+    return t - z
+
+
+def axis_column(grid: Grid, alpha: float, t: np.ndarray, z: np.ndarray) -> np.ndarray:
+    """u's factor of a real place at z whose axis shape W holds: |phi'(z)|^alpha e^-g, over J = (1 + e^-t) / (1 + e^-z)
+    on DoubleExp grids, so that W times it is |phi(t) - phi(z)|^alpha / h^alpha (M9e)."""
+    column = np.abs(grid.map.dphi(z)) ** alpha * np.exp(-axis_exponent(grid, t, z))
+    if isinstance(grid, DoubleExp):
+        column *= (1 + np.exp(-z)) / (1 + np.exp(-t))
+    return column
 
 
 def shape_of(grid: Grid, tau: complex, sigma: float, factor: Factor) -> Shape | None:
