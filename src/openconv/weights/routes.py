@@ -202,12 +202,21 @@ def size(f: Factor, d: Mp) -> Mp:
     return (d * d + num(f.lift) ** 2) ** (num(f.alpha) / 2)
 
 
+def shape_entries(f: Factor) -> tuple[str, Fraction, Fraction, Fraction]:
+    """kind, h, t_at and c of the shape of a factor, with t_at = c = 0 for 'exp' (M9d3)."""
+    if f.shape is None:
+        raise ValueError("the factor has no shape")
+    kind, h, *rest = f.shape
+    t_at, c = rest or (Fraction(0), Fraction(0))
+    return kind, h, t_at, c
+
+
 def c_shape(f: Factor) -> tuple[int, Fraction, Fraction, Fraction] | None:
     """The shape of a factor as the C moments take it: (1, h, 0, 0) for 'exp', (2, h, t_at, c) for 'de'."""
     if f.shape is None:
         return None
-    kind, h, *rest = f.shape
-    return (1, h, Fraction(0), Fraction(0)) if kind == "exp" else (2, h, *rest)
+    kind, h, t_at, c = shape_entries(f)
+    return (1 if kind == "exp" else 2, h, t_at, c)
 
 
 def c_factor(f: Factor) -> tuple[Any, ...]:
@@ -217,11 +226,11 @@ def c_factor(f: Factor) -> tuple[Any, ...]:
 
 def shape_exponent(f: Factor, d: Mp) -> Mp:
     """g at d steps from the point of a shape: h d for 'exp', t - e^-t - c at t = t_at + h d for 'de' (M9d3)."""
-    kind, h, *rest = f.shape
+    kind, h, t_at, c = shape_entries(f)
     if kind == "exp":
         return num(h) * d
-    t = num(rest[0]) + num(h) * d
-    return t - CTX.exp(-t) - num(rest[1])
+    t = num(t_at) + num(h) * d
+    return t - CTX.exp(-t) - num(c)
 
 
 def shape_size(f: Factor, d: Mp) -> Mp:
@@ -234,14 +243,14 @@ def shape_size(f: Factor, d: Mp) -> Mp:
 def shape_expansion(f: Factor, d: Mp, count: int) -> list[Mp]:
     """The Taylor coefficients in x of shape_size(f, d + x) / shape_size(f, d): the series of g, of e^-g by its
     exponential recurrence, then of (1 + e^-g)^(alpha / 2) by J. C. P. Miller's recurrence."""
-    kind, h, *rest = f.shape
+    kind, h, t_at, c = shape_entries(f)
     hh = num(h)
     if kind == "exp":
         g = [hh * d, hh] + [CTX.zero] * max(0, count - 2)
     else:
-        t = num(rest[0]) + hh * d
+        t = num(t_at) + hh * d
         term = -CTX.exp(-t)
-        g = [t + term - num(rest[1])]
+        g = [t + term - num(c)]
         for n in range(1, count):
             term = term * -hh / n
             g.append(term + hh if n == 1 else term)
@@ -632,15 +641,15 @@ def sums_directly(f: Factor) -> bool:
 
 def float_shape(f: Factor, x: float) -> tuple[float, float]:
     """g and dg/dx of a shape at x in floats; past a float's range of e^-t a 'de' shape has g = dg/dx = -inf."""
-    kind, h, *rest = f.shape
+    kind, h, t_at, c = shape_entries(f)
     d, hh = x - float(f.at), float(h)
     if kind == "exp":
         return hh * d, hh
-    t = float(rest[0]) + hh * d
+    t = float(t_at) + hh * d
     if -t > LOG_HUGE:
         return -math.inf, -math.inf
     m = math.exp(-t)
-    return t - m - float(rest[1]), hh * (1 + m)
+    return t - m - float(c), hh * (1 + m)
 
 
 def float_level(f: Factor, x: float) -> tuple[float, float]:
