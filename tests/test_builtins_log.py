@@ -466,6 +466,29 @@ def test_a_kernel_with_a_positive_power_at_minus_y_still_warns():
         oc.Conv(kernel, oc.grids.DoubleExp(r0=0.5, h=1 / 8, n=40))
 
 
+def test_a_kernel_with_a_power_below_minus_one_at_minus_y_still_warns():
+    """A shape holds powers from -1 to 0 only: below -1, u would take phi^(p + 1) steep near the start."""
+    kernel = oc.Kernel(oc.Term(1.0, oc.power(-3, at=lambda y: -y)))
+    with pytest.warns(UserWarning, match="second preimage"):
+        oc.Conv(kernel, oc.grids.DoubleExp(r0=0.5, h=1 / 8, n=48))
+
+
+@pytest.mark.filterwarnings("ignore::UserWarning")
+@pytest.mark.parametrize(
+    ("grid", "scale", "count"),
+    [(oc.grids.DoubleExp(r0=0.5, h=1 / 16, n=96), 1, 12), (oc.grids.Log(r0=0.1, h=1 / 2, n=17), 50, 17)],
+)
+def test_a_power_below_minus_one_at_minus_y_keeps_its_digits_near_the_start(grid, scale, count):
+    """|r + y|^-3 against e^(-r / scale) over the grid: e^(y / s) s^-2 Gamma(-2, a / s, b / s) with s the scale."""
+    kernel = oc.Kernel(oc.Term(1.0, oc.power(-3, at=lambda y: -y)))
+    conv = oc.Conv(kernel, grid)
+    got = conv.execute(np.exp(-grid.r / scale))[:count]
+    with mp.workdps(30):
+        a, b, s = mp.mpf(grid.r[0]), mp.mpf(grid.r[-1]), mp.mpf(scale)
+        want = [mp.exp(v / s) / s**2 * mp.gammainc(-2, (v + a) / s, (v + b) / s) for v in map(mp.mpf, conv.y[:count])]
+    assert np.max(np.abs(got / np.array(want, float) - 1)) < 3e-3
+
+
 @pytest.mark.filterwarnings("ignore:the accuracy tests of")
 @pytest.mark.parametrize("name", ["abel", "abel_inverse_kernel", "erdelyi_kober"])
 def test_kernels_with_minus_y_plan_on_doubleexp_at_a_coarse_step(name):

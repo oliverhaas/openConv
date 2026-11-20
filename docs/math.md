@@ -240,7 +240,9 @@ $\lvert t - \tau \rvert^{2\alpha}$, and $u$ takes the smooth factor
 $\bigl(\lvert \varphi(t) - \sigma \rvert / \lvert t - \tau \rvert^2\bigr)^{\alpha}$. A map can send $\sigma$ to more
 points than $\tau$ and $\bar\tau$: on Log and Atomic grids to $\tau + 2\pi\mathrm{i}m$, on DoubleExp grids to the
 other branches of the Lambert W, which near the first node lie about three times as far off the axis. For
-$\alpha < 0$ without logs or an odd sign, on these grids $W$ holds the whole factor, every such point at once. With
+$-1 \le \alpha < 0$ without logs or an odd sign, on these grids $W$ holds the whole factor, every such point at once.
+Below $-1$, $u\,\varphi'$ would grow like $\varphi^{\alpha + 1}$ towards the start, faster than the corrections follow,
+and $W$ holds the pair alone. With
 $\varphi(t) - \sigma = c\,(e^{g} + 1)$ and $g$ real on the axis, $W$ holds $(1 + e^{-g})^{\alpha}$ and $u$ takes
 $(c\,e^{g})^{\alpha}$. On Log and Atomic grids $g = t - \operatorname{Re}\tau$, a function of the distance in steps,
 and on Log grids, where $\operatorname{Re}\tau = s$, all outputs share the weights. On DoubleExp grids

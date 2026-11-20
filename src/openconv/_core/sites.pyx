@@ -493,9 +493,10 @@ cdef inline bint same_shape(fshape_t a, fshape_t b) noexcept nogil:
 
 
 cdef inline fshape_t shape_of(plan_t *P, place_t q) noexcept nogil:
-    """trapezoid.shape_of for the sent place q at the output in planning, NOSHAPE where W holds a pair."""
+    """trapezoid.shape_of for the sent place q at the output in planning, NOSHAPE where W holds a pair: q.alpha is
+    twice the power, so powers from -1 to 0 take a shape."""
     cdef Py_ssize_t at = q.loc * P.nout + P.now
-    if not P.shaping or q.alpha.n >= 0 or q.logs or q.odd:
+    if not P.shaping or q.alpha.n >= 0 or q_cmp(q.alpha, q_of(-2, 1)) < 0 or q.logs or q.odd:
         return NOSHAPE
     if P.shaping == DE_SHAPE:
         return fshape_t(DE_SHAPE, P.h, P.tau[at], log(fabs(P.sigma[at]) / P.r0))

@@ -1988,16 +1988,17 @@ def product(
     )
 
 
-def whole(grid: Grid, alpha: float | Fraction, logs: int, *, odd: bool) -> bool:
-    """Whether W holds the factor of a sent point whole, every zero of phi - sigma at once, by a shape: for alpha < 0
-    without logs or an odd sign, on Log, Atomic and DoubleExp grids (M9d3, spec 10)."""
-    return alpha < 0 and not logs and not odd and isinstance(grid, Log | Atomic | DoubleExp)
+def whole(grid: Grid, power: float | Fraction, logs: int, *, odd: bool) -> bool:
+    """Whether W holds the factor of a sent point whole, every zero of phi - sigma at once, by a shape: for powers from
+    -1 to 0 without logs or an odd sign, on Log, Atomic and DoubleExp grids (M9d3, spec 10). Below -1, u = phi^power
+    times phi' would grow towards the start faster than the data's corrections can follow."""
+    return -1 <= power < 0 and not logs and not odd and isinstance(grid, Log | Atomic | DoubleExp)
 
 
 def shape_of(grid: Grid, tau: complex, sigma: float, factor: Factor) -> Shape | None:
     """The shape of the factor of a sent point sigma at tau that W holds whole, with e^g = phi(t) / |sigma|: ('exp', h)
     with g = h d on Log and Atomic grids, ('de', h, t_at, c) on DoubleExp ones, None where W holds a pair."""
-    if not whole(grid, factor.alpha, factor.logs, odd=factor.odd):
+    if not whole(grid, factor.alpha / 2, factor.logs, odd=factor.odd):
         return None
     if isinstance(grid, DoubleExp):
         return ("de", exact(grid.h), exact(float(tau.real)), exact(math.log(abs(sigma) / grid.r0)))

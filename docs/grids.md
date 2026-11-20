@@ -24,11 +24,11 @@ dataclasses, and `n` runs from 2 to $10^{11}$.
   first node lies at $9.4 \times 10^{-11} r_0$, and the part $[0, r_0]$ that a Log grid misses shrinks to
   $[0, \varphi(t_0)]$. Far out they step like a Log grid. Kernels 12 to 17 have a point at $r = -y$, which the map
   sends off the axis, and near the first outputs it comes within reach of the nodes. Near the first node the map
-  also sends $-y$ to further points, about three times as far off the axis. Where the power at $-y$ is negative, as
-  for kernels 12, 13, 14, 16 and 17 and for `erdelyi_kober(nu)` with $\nu < 1$, the plan holds the whole factor
-  $\lvert r + y \rvert^{\alpha}$, every such point at once. A positive power it holds at the nearest point alone: from
-  $h = 0.077$ at $t_0 = -3$ the second point comes within reach too, and the plan leaves it far and warns with the
-  step below which it lies beyond reach. A point off the axis within reach with log factors, an odd sign or an extra
+  also sends $-y$ to further points, about three times as far off the axis. Where the power at $-y$ lies from $-1$
+  to $0$, as for kernels 12, 13, 14, 16 and 17 and for `erdelyi_kober(nu)` with $\nu < 1$, the plan holds the whole
+  factor $\lvert r + y \rvert^{\alpha}$, every such point at once. Other powers it holds at the nearest point alone:
+  from $h = 0.077$ at $t_0 = -3$ the second point comes within reach too, and the plan leaves it far and warns with
+  the step below which it lies beyond reach. A point off the axis within reach with log factors, an odd sign or an extra
   family raises `NotImplementedError` with that step.
 - **Sinh and Atomic grids** reach $r = 0$: `t0=0` puts the first node at $r = 0$, and `t0=h / 2` half a step past it in
   $t$. A Sinh grid with a negative `t0` spans a line with $r = 0$ in its middle. For a Uniform grid `start` is $t_0$, so
