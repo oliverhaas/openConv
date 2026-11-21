@@ -77,7 +77,7 @@ def setup(Kern kern, points, double eps):
         right = np.asarray(points.weights, float)
     if python.outer(left, right, points) is not None:
         raise Fallback("a term that is not finite")
-    size = python._largest(left) * python._largest(right)
+    size = python.largest(left) * python.largest(right)
     far, own, near = traverse(kern, points, tree, chebyshev, rates, sides, size, eps)
     slots = python.Slots(lay, tree, chebyshev, rates)
     used = [[level for level, groups in enumerate(far) if len(groups[r]["ops"])] for r in range(len(rates))]

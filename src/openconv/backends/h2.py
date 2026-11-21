@@ -1,0 +1,680 @@
+"""The H² backend (M10a, Section 6): nested bases of the far field from kernel values, checked against exact terms;
+pairs that fail split, and at the leaves they are near."""
+
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
+
+import numpy as np
+from scipy import sparse
+
+from openconv.backends import fmm, skeleton
+from openconv.backends.dense import NotFiniteError
+from openconv.backends.fmm import MACHINE, SPAN, TINY, Pairs, largest, pair_key
+from openconv.backends.skeleton import GOLDEN, Basis, basis, draw, frame, key, mix, rank, scaled
+from openconv.kernels.terms import inside
+
+if TYPE_CHECKING:
+    from openconv.backends import Points
+
+Q0 = 4  # first rows of a block
+QC = 8  # stratified rows of a box in a pair check
+MAX_ROWS = 512
+MAX_ROUNDS = 8
+CALL = 2**22  # kernel values per call
+SOURCE, TARGET = 0, 1
+SEPARATED = 2  # far boxes differ by at least this in index, so far pairs start at level 2
+EMPTY = np.zeros(0, int)
+
+
+@dataclass(frozen=True)
+class Far:
+    """The far pairs of a level that passed their checks, and the CHECK each met."""
+
+    a: np.ndarray
+    b: np.ndarray
+    check: np.ndarray
+
+
+@dataclass(frozen=True)
+class Report:
+    """What the plan found (M10a, Section 6.13); boxes are (level, box, side) whose own basis failed."""
+
+    levels: int
+    ranks: tuple[int, int]  # median and largest
+    checked: int
+    failed: int
+    largest: float  # the largest scaled error of a check that passed
+    bound: float  # the largest entry of a scaled table
+    exact: float  # the share of the terms summed exactly where checks failed or bases are full rank
+    boxes: tuple[tuple[int, int, int], ...]
+    limits: tuple[str, ...]
+    values: int
+
+
+@dataclass
+class Bases:
+    """The bases of one level, role and side: per box its rank (-1 without), skeleton as positions in the role's sorted
+    points, table, bound and the table composed down to the box's points."""
+
+    rank: np.ndarray
+    skeleton: dict[int, np.ndarray] = field(default_factory=dict)
+    table: dict[int, np.ndarray] = field(default_factory=dict)
+    bound: dict[int, float] = field(default_factory=dict)
+    composed: dict[int, np.ndarray] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class Groups:
+    """The far rows of one level, role and side by box and block, as pieces of positions in the partner's points."""
+
+    box: np.ndarray
+    block: np.ndarray
+    size: np.ndarray
+    base: np.ndarray  # the row of each group's first piece, counted over all pieces
+    first: np.ndarray  # per piece, its first position
+    begin: np.ndarray  # per piece, its first row, counted over all pieces
+    ends: np.ndarray
+
+    def positions(self, g: int, r: np.ndarray) -> np.ndarray:
+        """The positions of the rows r of group g."""
+        at = self.base[g] + r
+        piece = np.searchsorted(self.ends, at, side="right")
+        return self.first[piece] + at - self.begin[piece]
+
+
+@dataclass
+class Work:
+    """The bases of one level, role and side while they are built: candidates, groups, samples, bases and failures."""
+
+    level: int
+    role: int
+    side: int
+    groups: Groups
+    cands: dict[int, np.ndarray]
+    edge: np.ndarray  # per box, the larger size of its two edges
+    mine: dict[int, list[int]]
+    samples: dict[int, np.ndarray]
+    values: dict[int, np.ndarray]
+    found: dict[int, Basis] = field(default_factory=dict)
+    failed: dict[int, str] = field(default_factory=dict)
+
+    def state(self, groups: np.ndarray, r: int, use: int) -> np.ndarray:
+        """The states of the draws of the given groups in round r for the use."""
+        return key(self.level, self.groups.box[groups], self.side, self.role, self.groups.block[groups], r, use)
+
+
+def children(a: np.ndarray, b: np.ndarray) -> Pairs:
+    return (2 * a[:, None] + np.array([0, 0, 1, 1])).ravel(), (2 * b[:, None] + np.array([0, 1, 0, 1])).ravel()
+
+
+def checked(m: int, state: np.ndarray) -> np.ndarray:
+    """The rows of a box of m points that a pair check takes: graded from both ends, and QC stratified."""
+    if m <= QC:
+        return np.arange(m)
+    off = [0]
+    while 2 * off[-1] < m // 2:
+        off.append(max(1, 2 * off[-1]))
+    i = np.arange(QC)
+    lo, hi = i * m // QC, (i + 1) * m // QC
+    with np.errstate(over="ignore"):
+        drawn = mix(state + i.astype(np.uint64) * GOLDEN) % (hi - lo).astype(np.uint64)
+    graded = np.array(off)
+    return np.unique(np.concatenate([graded, m - 1 - graded, lo + drawn.astype(np.int64)]))
+
+
+def compare(
+    exact: np.ndarray,
+    approx: np.ndarray,
+    check: np.ndarray,
+    cols: np.ndarray | None = None,
+) -> tuple[np.ndarray, float]:
+    """Rows with an entry off by more than CHECK_i r_i c_j + TINY, or not finite, and the largest scaled error past TINY
+    of the others (M10a, Section 6.5); c_j is cols where given, else taken over these rows."""
+    finite = np.isfinite(exact).all(axis=1) & np.isfinite(approx).all(axis=1)
+    e = np.where(np.isfinite(exact) & (np.abs(exact) >= TINY), exact, 0)
+    r = np.abs(e).max(axis=1, initial=0.0)[:, None]
+    with np.errstate(all="ignore"):
+        unit = np.where(r > 0, np.abs(e) / np.where(r > 0, r, 1.0), 0.0)
+        c = unit.max(axis=0, initial=0.0) if cols is None else np.maximum(cols, unit)
+        scale = r * c
+        err = np.abs(e - np.where(np.isfinite(approx), approx, 0))
+        ratio = np.where(scale > 0, np.maximum(err - TINY, 0) / np.where(scale > 0, scale, 1.0), 0.0)
+        fail = ~finite | (err > np.reshape(check, (-1, 1)) * scale + TINY).any(axis=1)
+    return fail, float(ratio[~fail].max(initial=0.0))
+
+
+def grid(rows: np.ndarray, cols: np.ndarray) -> Pairs:
+    return np.repeat(rows, len(cols)), np.tile(cols, len(rows))
+
+
+def stack(pieces: list[tuple[int, int, np.ndarray]], shape: tuple[int, int], dtype: type) -> sparse.csr_array:
+    """A sparse matrix of dense blocks, each at its first row and column."""
+    if not pieces:
+        return sparse.csr_array(shape, dtype=dtype)
+    r = np.concatenate([r0 + np.repeat(np.arange(v.shape[0]), v.shape[1]) for r0, _, v in pieces])
+    c = np.concatenate([c0 + np.tile(np.arange(v.shape[1]), v.shape[0]) for _, c0, v in pieces])
+    v = np.concatenate([v.ravel() for _, _, v in pieces]).astype(dtype)
+    return sparse.csr_array((v, (r, c)), shape=shape)
+
+
+def ldexp(x: np.ndarray, k: np.ndarray) -> np.ndarray:
+    if not np.iscomplexobj(x):
+        return np.ldexp(x, k)
+    out = np.empty(x.shape, x.dtype)
+    out.real, out.imag = np.ldexp(x.real, k), np.ldexp(x.imag, k)
+    return out
+
+
+class Planner:
+    """The state of one plan while it is built; H2 keeps only what apply needs."""
+
+    def __init__(self, points: Points, eps: float, tree: fmm.Tree) -> None:
+        self.points, self.eps, self.tree = points, eps, tree
+        self.kernel = fmm.General(points, tree)
+        self.s, self.t = np.asarray(points.targets, float), np.asarray(points.sources, float)
+        self.left = np.ones(len(self.s)) if points.scale is None else np.asarray(points.scale, float)
+        self.right = np.asarray(points.weights, float)
+        self.size = largest(self.left) * largest(self.right)
+        with np.errstate(all="ignore"):
+            first = np.asarray(points.kernel(self.s[:1], self.t[:1]))
+        self.dtype: type = complex if np.iscomplexobj(first) else float
+        self.supported = fmm.supported(points, tree)
+        self.nodes = fmm.Chebyshev(fmm.order(eps)).nodes
+        leaves = np.arange(2**tree.depth + 1)
+        self.order: list[np.ndarray] = []  # per role, the points of nonzero factor sorted by leaf
+        self.start: list[np.ndarray] = []  # per role, where each leaf's points start in that order
+        for boxes, factor in ((tree.source_boxes, self.right), (tree.target_boxes, self.left)):
+            live = np.flatnonzero(factor != 0)
+            ordered = live[np.argsort(boxes[live], kind="stable")]
+            self.order.append(ordered)
+            self.start.append(np.searchsorted(boxes[ordered], leaves))
+        rows, cols = (np.asarray(x, int) for x in points.left_out)
+        self.held = (tree.target_boxes[rows], tree.source_boxes[cols])
+        self.bases: dict[tuple[int, int, int], Bases] = {}
+        self.couplings: dict[int, list[tuple[int, int, int, np.ndarray]]] = {}
+        self.values = self.checked = self.failed = 0
+        self.largest = 0.0
+        self.boxes: set[tuple[int, int, int]] = set()
+        self.limits: set[str] = set()
+
+    def value(self, i: np.ndarray, j: np.ndarray) -> np.ndarray:
+        """The kernel at targets i and sources j, zero outside the support, CALL values at a time."""
+        out = np.empty(len(i), self.dtype)
+        for lo in range(0, len(i), CALL):
+            s, t = self.s[i[lo : lo + CALL]], self.t[j[lo : lo + CALL]]
+            with np.errstate(all="ignore"):
+                v = np.broadcast_to(np.asarray(self.points.kernel(s, t), self.dtype), s.shape)
+            out[lo : lo + CALL] = np.where(inside(self.points.support, s, t), v, 0)
+        self.values += len(i)
+        return out
+
+    def entries(self, role: int, rows: np.ndarray, cols: np.ndarray) -> np.ndarray:
+        """The kernel at rows in the partner's sorted points and columns in the role's."""
+        if role == SOURCE:
+            return self.value(self.order[TARGET][rows], self.order[SOURCE][cols])
+        return self.value(self.order[TARGET][cols], self.order[SOURCE][rows])
+
+    def admit(self, level: int, a: np.ndarray, b: np.ndarray) -> tuple[Pairs, Pairs]:
+        """The far and the split pairs among those given (M10a, Section 6.1); pairs without points, outside the support
+        or negligible drop."""
+        if not len(a):
+            return (EMPTY, EMPTY), (EMPTY, EMPTY)
+        shift = self.tree.depth - level
+        targets = np.bincount(self.tree.target_boxes >> shift, minlength=2**level) > 0
+        sources = np.bincount(self.tree.source_boxes >> shift, minlength=2**level) > 0
+        keep = targets[a] & sources[b]
+        keep[keep] = self.supported(level, a[keep], b[keep])
+        a, b = a[keep], b[keep]
+        held = np.isin(pair_key(level, a, b), pair_key(level, self.held[0] >> shift, self.held[1] >> shift))
+        todo = np.flatnonzero(~held)
+        todo = todo[self.kernel.clear(level, a[todo], b[todo])]
+        drop = np.zeros(len(a), bool)
+        x = self.tree.w(level) / 2 * self.nodes
+        for lo in range(0, len(todo), fmm.CHUNK):
+            j = todo[lo : lo + fmm.CHUNK]
+            with np.errstate(all="ignore"):
+                k = self.kernel.at(level, (a[j], b[j]), x, x, self.dtype)
+            self.values += k.size
+            drop[j] = fmm.negligible(self.kernel, level, (a[j], b[j]), k, self.size)
+        far = np.zeros(len(a), bool)
+        far[todo] = np.abs(a[todo] - b[todo]) >= SEPARATED
+        far &= ~drop
+        split = ~far & ~drop
+        return (a[far], b[far]), (a[split], b[split])
+
+    def structure(self) -> tuple[list[Pairs], Pairs]:
+        """The far pairs of every level and the near pairs, from admission alone."""
+        far, a, b = [], np.zeros(1, int), np.zeros(1, int)
+        for level in range(self.tree.depth + 1):
+            pairs, (a, b) = self.admit(level, a, b)
+            far.append(pairs)
+            if level < self.tree.depth:
+                a, b = children(a, b)
+        return far, (a, b)
+
+    def far_rows(self, far: list[Pairs]) -> dict[tuple[int, int, int], tuple[np.ndarray, ...]]:
+        """Per (level, role, side), the leaf ranges (box, lo, hi) of the partners of the far pairs of each box and of its
+        ancestors (M10a, Section 6.2); side 0 holds the partners before the box."""
+        depth = self.tree.depth
+        out = {}
+        prev = {(role, side): (EMPTY, EMPTY, EMPTY) for role in (SOURCE, TARGET) for side in (0, 1)}
+        for level in range(depth + 1):
+            m = 2 ** (depth - level)
+            a, b = far[level]
+            for role in (SOURCE, TARGET):
+                box, partner = (b, a) if role == SOURCE else (a, b)
+                for side in (0, 1):
+                    x, lo, hi = prev[role, side]
+                    new = partner < box if side == 0 else partner > box
+                    x = np.concatenate([2 * x, 2 * x + 1, box[new]])
+                    lo = np.concatenate([lo, lo, partner[new] * m])
+                    hi = np.concatenate([hi, hi, (partner[new] + 1) * m])
+                    order = np.lexsort((lo, x))
+                    prev[role, side] = out[level, role, side] = (x[order], lo[order], hi[order])
+        return out
+
+    def groups(self, level: int, role: int, side: int, rows: tuple[np.ndarray, ...]) -> Groups:
+        """The far rows by block: block m holds the partners 2^m to 2^(m+1) box widths past the box's edge."""
+        m = 2 ** (self.tree.depth - level)
+        start = self.start[1 - role]
+        x, lo, hi = rows
+        found = []
+        for block in range(level + 1):
+            near, far = 2**block, 2 ** (block + 1)
+            edges = ((x - far) * m, (x - near) * m) if side == 0 else ((x + 1 + near) * m, (x + 1 + far) * m)
+            first, last = np.maximum(lo, edges[0]), np.minimum(hi, edges[1])
+            ok = first < last
+            found.append((x[ok], np.full(ok.sum(), block), start[first[ok]], start[last[ok]]))
+        box, blocks, first, last = (np.concatenate(f) for f in zip(*found, strict=True))
+        keep = np.flatnonzero(last > first)
+        order = keep[np.lexsort((first[keep], blocks[keep], box[keep]))]
+        box, blocks, first, last = box[order], blocks[order], first[order], last[order]
+        ends = np.cumsum(last - first)
+        begin = ends - (last - first)
+        _, at = np.unique(box * (level + 2) + blocks, return_index=True)
+        size = np.add.reduceat(last - first, at) if len(at) else EMPTY
+        return Groups(box[at], blocks[at], size, begin[at], first, begin, ends)
+
+    def edges(self, level: int) -> np.ndarray:
+        """Per box of the level, the larger size of its two edges."""
+        leaf, m = self.tree.w(self.tree.depth), 2 ** (self.tree.depth - level)
+        boxes = np.arange(2**level)
+        return np.maximum(np.abs(self.tree.start + boxes * m * leaf), np.abs(self.tree.start + (boxes + 1) * m * leaf))
+
+    def conditions(self, w: Work, g: int, rows: np.ndarray) -> np.ndarray:
+        """Per row of group g, the size of the coordinates in box widths: the larger of the box's edges and the row's
+        point, plus a width, over a width."""
+        partner = self.order[1 - w.role][w.groups.positions(g, rows)]
+        coords = self.s[partner] if w.role == SOURCE else self.t[partner]
+        width = self.tree.w(w.level)
+        return (np.maximum(w.edge[w.groups.box[g]], np.abs(coords)) + width) / width
+
+    def evaluate(self, w: Work, wanted: dict[int, np.ndarray]) -> dict[int, np.ndarray]:
+        """The rows wanted of each group against its box's candidates, from one batch of kernel values."""
+        gs = [g for g, r in wanted.items() if len(r)]
+        if not gs:
+            return {}
+        rows = [w.groups.positions(g, wanted[g]) for g in gs]
+        cols = [w.cands[int(w.groups.box[g])] for g in gs]
+        pairs = [grid(r, c) for r, c in zip(rows, cols, strict=True)]
+        v = self.entries(w.role, np.concatenate([p[0] for p in pairs]), np.concatenate([p[1] for p in pairs]))
+        out, at = {}, 0
+        for g, r, c in zip(gs, rows, cols, strict=True):
+            out[g] = v[at : at + len(r) * len(c)].reshape(len(r), len(c))
+            at += len(r) * len(c)
+        return out
+
+    def build(self, far: list[Pairs]) -> None:
+        """The bases of every level, role and side, from the leaves up to level 2."""
+        rows = self.far_rows(far)
+        for level in range(self.tree.depth, 1, -1):
+            for role in (SOURCE, TARGET):
+                for side in (0, 1):
+                    below = self.bases.get((level + 1, role, side))
+                    self.bases[level, role, side] = self.level(level, role, side, rows[level, role, side], below)
+
+    def level(self, level: int, role: int, side: int, rows: tuple[np.ndarray, ...], below: Bases | None) -> Bases:
+        """The bases of one level, role and side from samples and block checks (M10a, Sections 6.3 to 6.6); a box
+        whose child has no basis has none."""
+        cands = self.candidates(role, rows, below)
+        if not cands:
+            return Bases(np.full(2**level, -1))
+        groups = self.groups(level, role, side, rows)
+        mine: dict[int, list[int]] = {x: [] for x in cands}
+        for g, x in enumerate(groups.box.tolist()):
+            if x in mine:
+                mine[x].append(g)
+        samples = {g: EMPTY for gx in mine.values() for g in gx}
+        values = {g: np.zeros((0, len(cands[int(groups.box[g])])), self.dtype) for g in samples}
+        w = Work(level, role, side, groups, cands, self.edges(level), mine, samples, values)
+        self.sample(w)
+        for x in cands:
+            if x not in w.failed:
+                self.decompose(w, x)
+        pending = [x for x in w.found if x not in w.failed]
+        for r in range(1, MAX_ROUNDS + 1):
+            if not pending:
+                break
+            pending = self.block_checks(w, r, pending)
+        return self.finish(w, below)
+
+    def candidates(self, role: int, rows: tuple[np.ndarray, ...], below: Bases | None) -> dict[int, np.ndarray]:
+        """Per box with far rows, its points at the leaves and above them its children's skeletons where both have
+        bases."""
+        start = self.start[role]
+        cands = {}
+        for x in np.unique(rows[0]).tolist():
+            if below is None:
+                cands[x] = np.arange(start[x], start[x + 1])
+            elif below.rank[2 * x] >= 0 and below.rank[2 * x + 1] >= 0:
+                cands[x] = np.concatenate([below.skeleton[2 * x], below.skeleton[2 * x + 1]])
+        return cands
+
+    def finish(self, w: Work, below: Bases | None) -> Bases:
+        """The bases that passed, with their tables composed down to the points; the failures go to the report."""
+        out = Bases(np.full(2**w.level, -1))
+        for x, reason in w.failed.items():
+            self.boxes.add((w.level, x, w.side))
+            if reason.startswith("MAX_"):
+                self.limits.add(reason)
+        for x, b in w.found.items():
+            if x in w.failed:
+                continue
+            out.rank[x] = len(b.skeleton)
+            out.skeleton[x] = w.cands[x][b.skeleton]
+            out.table[x], out.bound[x] = b.table, b.bound
+            if below is None:
+                out.composed[x] = b.table
+            else:
+                k0 = below.rank[2 * x]
+                parts = (b.table[:, :k0] @ below.composed[2 * x], b.table[:, k0:] @ below.composed[2 * x + 1])
+                out.composed[x] = np.hstack(parts)
+        return out
+
+    def sample(self, w: Work) -> None:
+        """Q0 rows per block, doubled while the block's rows alone have rank at least rows - 1, up to MAX_ROWS."""
+        count, active = Q0, np.array(sorted(w.samples), int)
+        while len(active):
+            drawn = draw(w.state(active, 0, 0), w.groups.size[active], count)
+            new = {g: np.setdiff1d(d[d >= 0], w.samples[g]) for g, d in zip(active.tolist(), drawn, strict=True)}
+            self.merge(w, self.evaluate(w, new), new)
+            more = []
+            for g in active.tolist():
+                x, block = int(w.groups.box[g]), w.values[g]
+                if w.groups.size[g] <= count or x in w.failed or not np.isfinite(block).all():
+                    continue
+                m, _, least = frame(block, self.eps, self.conditions(w, g, w.samples[g]))
+                if rank(m, least) >= len(block) - 1:
+                    if 2 * count > MAX_ROWS:
+                        w.failed[x] = "MAX_ROWS"
+                    else:
+                        more.append(g)
+            active, count = np.array(more, int), 2 * count
+
+    @staticmethod
+    def merge(w: Work, found: dict[int, np.ndarray], new: dict[int, np.ndarray]) -> None:
+        """New rows join their groups' samples, in the order of their rows."""
+        for g, block in found.items():
+            rows = np.concatenate([w.samples[g], new[g]])
+            order = np.argsort(rows, kind="stable")
+            w.samples[g], w.values[g] = rows[order], np.concatenate([w.values[g], block])[order]
+
+    def decompose(self, w: Work, x: int) -> None:
+        """The basis of box x from its samples, or the reason it has none."""
+        parts = [w.values[g] for g in w.mine[x]]
+        block = np.concatenate(parts) if parts else np.zeros((0, len(w.cands[x])), self.dtype)
+        conds = [self.conditions(w, g, w.samples[g]) for g in w.mine[x]]
+        b = basis(block, self.eps, np.concatenate(conds) if conds else np.zeros(0))
+        if isinstance(b, str):
+            w.failed[x] = b
+        else:
+            w.found[x] = b
+
+    def block_checks(self, w: Work, r: int, pending: list[int]) -> list[int]:
+        """Round r of the checks: a fresh row per block; a box with a failed row takes it into its samples and decomposes
+        again, and after MAX_ROUNDS rounds has no basis. The boxes to check again."""
+        gs = np.array([g for x in pending for g in w.mine[x] if w.groups.size[g] > len(w.samples[g])], int)
+        wanted = {}
+        if len(gs):
+            rest = w.groups.size[gs] - np.array([len(w.samples[g]) for g in gs.tolist()])
+            drawn = draw(w.state(gs, r, 1), rest, 1)[:, 0]
+            for g, d in zip(gs.tolist(), drawn.tolist(), strict=True):
+                taken = w.samples[g]
+                wanted[g] = np.array([d + np.searchsorted(taken - np.arange(len(taken)), d, side="right")])
+        rows = self.evaluate(w, wanted)
+        again = []
+        for x in pending:
+            mine = [g for g in w.mine[x] if g in rows]
+            if not mine:
+                continue
+            e = np.concatenate([rows[g] for g in mine])
+            b = w.found[x]
+            cols = scaled(np.concatenate([w.values[g] for g in w.mine[x]]))[2]
+            e0 = np.where(np.isfinite(e) & (np.abs(e) >= TINY), e, 0)
+            conds = np.concatenate([self.conditions(w, g, wanted[g]) for g in mine])
+            check = np.maximum(max(self.eps / 10, 2 * (len(b.skeleton) + 1) * MACHINE), skeleton.floor(e, conds))
+            fail, worst = compare(e, e0[:, b.skeleton] @ b.table, check, cols)
+            self.checked += len(e)
+            self.failed += int(fail.sum())
+            if not fail.any():
+                self.largest = max(self.largest, worst)
+            elif r == MAX_ROUNDS:
+                w.failed[x] = "MAX_ROUNDS"
+            else:
+                bad = [g for g, f in zip(mine, fail.tolist(), strict=True) if f]
+                self.merge(w, {g: rows[g] for g in bad}, {g: wanted[g] for g in bad})
+                self.decompose(w, x)
+                if x not in w.failed:
+                    again.append(x)
+        return again
+
+    def descend(self, far: list[Pairs]) -> tuple[list[Far], Pairs]:
+        """Every far pair checked through the composed tables, top down (M10a, Section 6.5): a pair that fails or whose
+        box has no basis splits, and at the leaves it is near."""
+        depth = self.tree.depth
+        out, extra = [], (EMPTY, EMPTY)
+        near: Pairs = (EMPTY, EMPTY)
+        for level in range(depth + 1):
+            (fa, fb), (sa, sb) = self.admit(level, *extra)
+            a, b = np.concatenate([far[level][0], fa]), np.concatenate([far[level][1], fb])
+            passed, check = self.check_pairs(level, a, b)
+            order = np.lexsort((b[passed], a[passed]))
+            out.append(Far(a[passed][order], b[passed][order], check[passed][order]))
+            split = np.concatenate([a[~passed], sa]), np.concatenate([b[~passed], sb])
+            if level == depth:
+                near = split
+            else:
+                extra = children(*split)
+        return out, near
+
+    def check_pairs(self, level: int, a: np.ndarray, b: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """Which pairs pass the checks of their rows against all points of the source box and of their columns against
+        all points of the target box, and their CHECK; keeps the couplings of those that pass."""
+        passed, check = np.zeros(len(a), bool), np.zeros(len(a))
+        self.couplings[level] = []
+        if not len(a):
+            return passed, check
+        m = 2 ** (self.tree.depth - level)
+        side_b = (a > b).astype(int)
+        side_a = 1 - side_b
+        tb = [self.bases[level, TARGET, side] for side in (0, 1)]
+        sb = [self.bases[level, SOURCE, side] for side in (0, 1)]
+        ra = np.where(side_a == 0, tb[0].rank[a], tb[1].rank[a])
+        rb = np.where(side_b == 0, sb[0].rank[b], sb[1].rank[b])
+        cond = self.kernel.condition(level, a, b)
+        st, ss = self.start[TARGET], self.start[SOURCE]
+        jobs, ti, sj = [], [], []
+        for p in np.flatnonzero((ra >= 0) & (rb >= 0)).tolist():
+            x, y, u, v = int(a[p]), int(b[p]), int(side_a[p]), int(side_b[p])
+            lo_a, hi_a, lo_b, hi_b = int(st[x * m]), int(st[(x + 1) * m]), int(ss[y * m]), int(ss[(y + 1) * m])
+            rows = checked(hi_a - lo_a, key(level, x, u, TARGET, y, 0, 2))
+            cols = checked(hi_b - lo_b, key(level, y, v, SOURCE, x, 0, 2))
+            for i, j in (
+                grid(tb[u].skeleton[x], sb[v].skeleton[y]),
+                grid(lo_a + rows, np.arange(lo_b, hi_b)),
+                grid(np.arange(lo_a, hi_a), lo_b + cols),
+            ):
+                ti.append(i)
+                sj.append(j)
+            jobs.append((p, x, y, u, v, rows, cols))
+        if not jobs:
+            return passed, check
+        values = self.value(self.order[TARGET][np.concatenate(ti)], self.order[SOURCE][np.concatenate(sj)])
+        at = 0
+        for p, x, y, u, v, rows, cols in jobs:
+            ua, vb = tb[u].composed[x].T, sb[v].composed[y]
+            ka, kb, na, nb = ua.shape[1], vb.shape[0], ua.shape[0], vb.shape[1]
+            c = values[at : at + ka * kb].reshape(ka, kb)
+            e_rows = values[at + ka * kb : at + ka * kb + len(rows) * nb].reshape(len(rows), nb)
+            at += ka * kb + len(rows) * nb
+            e_cols = values[at : at + na * len(cols)].reshape(na, len(cols)).T
+            at += na * len(cols)
+            base = max(self.eps / 10, 2 * (max(ka, kb) + 1) * MACHINE)
+            check_r = np.maximum(base, skeleton.floor(e_rows, cond[p]))
+            check_c = np.maximum(base, skeleton.floor(e_cols, cond[p]))
+            check[p] = max(check_r.max(initial=base), check_c.max(initial=base))
+            if not np.isfinite(c).all():
+                continue
+            fail_r, worst_r = compare(e_rows, ua[rows] @ c @ vb, check_r)
+            fail_c, worst_c = compare(e_cols, (ua @ c @ vb[:, cols]).T, check_c)
+            self.checked += len(rows) + len(cols)
+            self.failed += int(fail_r.sum() + fail_c.sum())
+            if not (fail_r.any() or fail_c.any()):
+                passed[p] = True
+                self.largest = max(self.largest, worst_r, worst_c)
+                self.couplings[level].append((x, y, v, c))
+        return passed, check
+
+
+class H2:
+    """T by the H² (M10a, Section 6), set up once; apply changes no state."""
+
+    def __init__(self, points: Points, eps: float) -> None:
+        if points.layout is not None and points.toeplitz is not None:
+            raise NotImplementedError("backend h2 does not take a Toeplitz form yet")
+        self.eps = eps
+        self.tree = fmm.tree(points, fmm.order(eps))
+        self.shared = False
+        plan = Planner(points, eps, self.tree)
+        structure, near = plan.structure()
+        plan.build(structure)
+        self.far, failed = plan.descend(structure)
+        self.near = (np.concatenate([near[0], failed[0]]), np.concatenate([near[1], failed[1]]))
+        self.dtype = plan.dtype
+        self.left, self.right = plan.left, plan.right
+        self.close: fmm.Blocks | fmm.Sparse
+        if points.layout is None:
+            self.close, bad = fmm.scattered(points, self.tree, self.near, self.dtype)
+        else:
+            self.close, bad = fmm.blocks(points, self.tree, self.near, self.dtype)
+        found = [x for x in (bad, fmm.outer(self.left, self.right, points)) if x is not None]
+        if found:
+            raise NotFiniteError(*min(found))
+        self.targets, self.sources = plan.order[TARGET], plan.order[SOURCE]
+        self.ranks = {
+            (level, side, role): plan.bases[level, role, side].rank.copy()
+            for level in range(2, self.tree.depth + 1)
+            for side in (0, 1)
+            for role in (SOURCE, TARGET)
+        }
+        self.up, self.down, self.across = self.operators(plan)
+        self.report = self.summary(plan, failed)
+        self.messages: list[str] = []
+
+    def operators(self, plan: Planner) -> tuple[dict, dict, dict]:
+        """The tables of each role and side per level as block-diagonal matrices, and the couplings per level and
+        source side."""
+        depth, dtype = self.tree.depth, self.dtype
+        offsets, tables = {}, {}
+        for level in range(depth, 1, -1):
+            for role in (SOURCE, TARGET):
+                for side in (0, 1):
+                    bases = plan.bases[level, role, side]
+                    off = np.concatenate([[0], np.cumsum(np.maximum(bases.rank, 0))])
+                    offsets[level, role, side] = off
+                    if level == depth:
+                        width, col = len(plan.order[role]), plan.start[role]
+                    else:
+                        below = offsets[level + 1, role, side]
+                        width, col = int(below[-1]), below[::2]
+                    pieces = [(int(off[x]), int(col[x]), t) for x, t in bases.table.items()]
+                    tables[level, role, side] = stack(pieces, (int(off[-1]), width), dtype)
+        up = {k: m for k, m in tables.items() if k[1] == SOURCE}
+        down = {k: m.T.tocsr() for k, m in tables.items() if k[1] == TARGET}
+        across = {}
+        for level in range(2, depth + 1):
+            for v in (0, 1):
+                rows, cols = offsets[level, TARGET, 1 - v], offsets[level, SOURCE, v]
+                pieces = [(int(rows[x]), int(cols[y]), c) for x, y, w, c in plan.couplings[level] if w == v]
+                across[level, v] = stack(pieces, (int(rows[-1]), int(cols[-1])), dtype)
+        return up, down, across
+
+    def summary(self, plan: Planner, failed: Pairs) -> Report:
+        """The report, with the terms of the near pairs whose far parents failed and of far pairs of full rank."""
+        depth = self.tree.depth
+        targets = np.bincount(self.tree.target_boxes, minlength=2**depth)
+        sources = np.bincount(self.tree.source_boxes, minlength=2**depth)
+        near = int((targets[self.near[0]] * sources[self.near[1]]).sum())
+        exact = int((targets[failed[0]] * sources[failed[1]]).sum())
+        for level, far in enumerate(self.far):
+            if not len(far.a):
+                continue
+            m = 2 ** (depth - level)
+            t0, t1 = (plan.bases[level, TARGET, side].rank for side in (0, 1))
+            s0, s1 = (plan.bases[level, SOURCE, side].rank for side in (0, 1))
+            source_side = far.a > far.b
+            ra = np.where(source_side, t0[far.a], t1[far.a])
+            rb = np.where(source_side, s1[far.b], s0[far.b])
+            live_a = plan.start[TARGET][(far.a + 1) * m] - plan.start[TARGET][far.a * m]
+            live_b = plan.start[SOURCE][(far.b + 1) * m] - plan.start[SOURCE][far.b * m]
+            full = (ra == live_a) & (rb == live_b) & (ra > 0) & (rb > 0)
+            terms = targets.reshape(2**level, -1).sum(1)[far.a] * sources.reshape(2**level, -1).sum(1)[far.b]
+            exact += int(terms[full].sum())
+        ranks = np.concatenate([r[r >= 0] for r in self.ranks.values()] or [EMPTY])
+        bound = max((v for bases in plan.bases.values() for v in bases.bound.values()), default=0.0)
+        return Report(
+            levels=depth,
+            ranks=(int(np.median(ranks)), int(ranks.max())) if len(ranks) else (0, 0),
+            checked=plan.checked,
+            failed=plan.failed,
+            largest=plan.largest,
+            bound=bound,
+            exact=exact / max(1, len(plan.s) * len(plan.t)),
+            boxes=tuple(sorted(plan.boxes)),
+            limits=tuple(sorted(plan.limits)),
+            values=plan.values + near,
+        )
+
+    def apply(self, f: np.ndarray) -> np.ndarray:
+        """T f for f of shape (n,) or (n, m), real or complex."""
+        f = np.asarray(f)
+        x = f.reshape(len(f), -1)
+        if np.iscomplexobj(x):
+            x = np.concatenate([x.real, x.imag], axis=1)
+        _, e = np.frexp(np.abs(x).max(axis=0))
+        k = e - np.clip(e, -SPAN, SPAN)
+        g = self.right[:, None] * np.ldexp(x, -k)
+        out = self.close.apply(g) + self.far_field(g)
+        out = ldexp(out * self.left[:, None], k)
+        if np.iscomplexobj(f):
+            out = out[:, : x.shape[1] // 2] + 1j * out[:, x.shape[1] // 2 :]
+        return out.reshape((len(out), *f.shape[1:]))
+
+    def far_field(self, g: np.ndarray) -> np.ndarray:
+        """Up the tables of the sources, across the couplings, down the tables of the targets (M10a, Section 6.10)."""
+        depth = self.tree.depth
+        out = np.zeros((len(self.left), g.shape[1]), np.result_type(self.dtype, g))
+        if depth < SEPARATED:
+            return out
+        moments = {}
+        for side in (0, 1):
+            m = g[self.sources]
+            for level in range(depth, 1, -1):
+                m = self.up[level, SOURCE, side] @ m
+                moments[level, side] = m
+        for side in (0, 1):
+            loc = self.across[2, 1 - side] @ moments[2, 1 - side]
+            for level in range(3, depth + 1):
+                loc = self.down[level - 1, TARGET, side] @ loc + self.across[level, 1 - side] @ moments[level, 1 - side]
+            out[self.targets] += self.down[depth, TARGET, side] @ loc
+        return out

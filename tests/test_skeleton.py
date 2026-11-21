@@ -1,6 +1,7 @@
 """The generator and the decomposition of the H² backend (M10a, Sections 6.3 to 6.5)."""
 
 import numpy as np
+import pytest
 from scipy import linalg
 
 from openconv.backends import skeleton
@@ -137,7 +138,31 @@ def test_complex_blocks_take_a_basis():
 
 def test_the_floor_grows_with_the_spread_of_samples_of_one_sign():
     k = cauchy()[:60]
-    assert skeleton.floor(k, 1.0) == 4 * np.finfo(float).eps
-    assert skeleton.floor(k, 1e6) > 1e3 * skeleton.floor(k, 1.0)
-    assert skeleton.floor(-k, 1e6) == skeleton.floor(k, 1e6)
-    assert skeleton.floor(k * np.exp(1j), 1e6) == 4 * np.finfo(float).eps
+    u = np.finfo(float).eps
+    assert np.all(skeleton.floor(k, 1.0) == 4 * u)
+    assert skeleton.floor(k, 1e6).min() > 1e3 * 4 * u
+    assert np.array_equal(skeleton.floor(-k, 1e6), skeleton.floor(k, 1e6))
+    assert np.all(skeleton.floor(k * np.exp(1j), 1e6) == 4 * u)
+
+
+def test_the_floor_takes_the_spread_of_each_row_across_the_candidates_at_its_own_condition():
+    u = np.finfo(float).eps
+    k = np.exp(-np.linspace(0, 20, 30))[:, None] * np.ones(8)
+    k[3, 0] *= np.e
+    condition = np.full(30, 1e6)
+    condition[5] = 1e9
+    floor = skeleton.floor(k, condition)
+    assert floor[3] == pytest.approx((1e6 + 1) * u, rel=1e-9)
+    assert np.all(np.delete(floor, 3) == 4 * u)
+
+
+def test_each_row_is_resolved_to_its_own_rounding():
+    k = cauchy()
+    noisy = k[:60] * (1 + 1e-9 * np.random.default_rng(4).standard_normal((60, 40)))
+    block = np.concatenate([noisy, k[60:90]])
+    condition = np.concatenate([np.full(60, 1e9), np.ones(30)])
+    found = basis(block, 1e-14, condition)
+    assert isinstance(found, Basis)
+    assert len(found.skeleton) < 30
+    assert held_out(k[60:90], found) <= 1e-14
+    assert held_out(noisy, found) <= 1e-7

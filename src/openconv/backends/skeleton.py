@@ -60,12 +60,14 @@ def draw(state: np.ndarray, size: np.ndarray, count: int) -> np.ndarray:
     return out
 
 
-def scaled(block: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """The block over its row maxima, then over its column maxima, and both divisors (0 for zero rows and columns);
-    entries below TINY count as zero."""
+def scaled(block: np.ndarray, weights: np.ndarray | None = None) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """The block over its row maxima times the row weights, then over its column maxima, and both divisors (0 for zero
+    rows and columns); entries below TINY count as zero."""
     a = np.where(np.abs(block) < TINY, 0, block)
     rows = np.abs(a).max(axis=1, initial=0.0)
     m = a / np.where(rows > 0, rows, 1.0)[:, None]
+    if weights is not None:
+        m = m * weights[:, None]
     cols = np.abs(m).max(axis=0, initial=0.0)
     return m / np.where(cols > 0, cols, 1.0), rows, cols
 
@@ -101,18 +103,28 @@ def identify(m: np.ndarray, tau: float) -> tuple[np.ndarray, np.ndarray] | None:
     return None
 
 
-def floor(block: np.ndarray, condition: float) -> float:
-    """The rounding of the samples relative to their size: the FMM's noise of samples of one sign, at least 4u; 4u for
-    complex blocks."""
-    if np.iscomplexobj(block):
-        return 4 * MACHINE
-    return max(4 * MACHINE, float(noise(block[None], np.asarray(condition))[0]))
+def floor(block: np.ndarray, condition: float | np.ndarray) -> np.ndarray:
+    """Per row, the rounding of the samples relative to their size: the FMM's noise of the row across the candidates at
+    the row's condition, at least 4u; 4u in complex blocks."""
+    if np.iscomplexobj(block) or block.size == 0:
+        return np.full(len(block), 4 * MACHINE)
+    rows = np.broadcast_to(np.asarray(condition, float), (len(block),))
+    return np.maximum(4 * MACHINE, noise(block[:, None, :], rows))
+
+
+def frame(block: np.ndarray, eps: float, condition: float | np.ndarray) -> tuple[np.ndarray, np.ndarray, float]:
+    """The block as the decomposition takes it, its column divisors and the tolerance: each row over its maximum and
+    weighted by the least row tolerance over its own, so that every row's rounding sits at the least."""
+    tol = np.maximum(1e-3 * eps, floor(block, condition))
+    least = float(tol.min()) if tol.size else max(1e-3 * eps, 4 * MACHINE)
+    m, _, cols = scaled(block, least / tol)
+    return m, cols, least
 
 
 @dataclass(frozen=True, eq=False)
 class Basis:
-    """Skeleton columns of a block and the table with block = block[:, skeleton] table; bound is the largest scaled
-    |Ts|."""
+    """Skeleton columns of a block and the table with block = block[:, skeleton] table; floor is the least row tolerance
+    and bound the largest scaled |Ts|."""
 
     skeleton: np.ndarray
     table: np.ndarray
@@ -120,21 +132,20 @@ class Basis:
     bound: float
 
 
-def basis(block: np.ndarray, eps: float, condition: float) -> Basis | str:
-    """The basis of the block's columns at eps, or the reason there is none: "not finite", "MAX_SPREAD", "MAX_RANK" or
-    "MAX_SWAPS"."""
+def basis(block: np.ndarray, eps: float, condition: float | np.ndarray) -> Basis | str:
+    """The basis of the block's columns at eps, each row to its own rounding, or the reason there is none: "not
+    finite", "MAX_SPREAD", "MAX_RANK" or "MAX_SWAPS"."""
     if not np.isfinite(block).all():
         return "not finite"
-    m, _, cols = scaled(block)
+    m, cols, least = frame(block, eps, condition)
     nonzero = cols[cols > 0]
     if nonzero.size and nonzero.max() > MAX_SPREAD * nonzero.min():
         return "MAX_SPREAD"
-    level = floor(block, condition)
-    found = identify(m, max(1e-3 * eps, level))
+    found = identify(m, least)
     if found is None:
         return "MAX_SWAPS"
     skeleton, ts = found
     if len(skeleton) > MAX_RANK:
         return "MAX_RANK"
     table = ts * cols / cols[skeleton][:, None]
-    return Basis(skeleton, table, level, float(np.abs(ts).max(initial=0.0)))
+    return Basis(skeleton, table, least, float(np.abs(ts).max(initial=0.0)))

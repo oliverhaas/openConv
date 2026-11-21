@@ -11,7 +11,7 @@ from openconv.backends.dense import NotFiniteError
 from openconv.kernels.terms import inside
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Callable, Sequence
 
     from openconv.backends import Curve, Layout, Points, Toeplitz
 
@@ -122,12 +122,12 @@ class General:
         self.targets = np.asarray(points.targets, float)
         self.tree = tree
 
-    def at(self, level: int, pairs: Pairs, x: np.ndarray, y: np.ndarray) -> np.ndarray:
+    def at(self, level: int, pairs: Pairs, x: np.ndarray, y: np.ndarray, dtype: type = float) -> np.ndarray:
         """The kernel at s = centre(a) + x and t = centre(b) + y, over the pairs (a, b) on the first axis."""
         a, b = pairs
         s = self.tree.centre(level, a)[:, None, None] + x[:, None]
         t = self.tree.centre(level, b)[:, None, None] + y
-        return np.broadcast_to(np.asarray(self.kernel(s, t), float), (len(a), len(x), len(y)))
+        return np.broadcast_to(np.asarray(self.kernel(s, t), dtype), (len(a), len(x), len(y)))
 
     def line(self, side: int, u: np.ndarray) -> np.ndarray:
         """The kernel at t = s + u, from the outermost target on the other side."""
@@ -166,11 +166,11 @@ class Shared:
         self.offsets = toeplitz.offsets
         self.tree = tree
 
-    def at(self, level: int, pairs: Pairs, x: np.ndarray, y: np.ndarray) -> np.ndarray:
+    def at(self, level: int, pairs: Pairs, x: np.ndarray, y: np.ndarray, dtype: type = float) -> np.ndarray:
         """The kernel at t - s = (b - a) w + y - x, over the pairs (a, b) on the first axis."""
         a, b = pairs
         u = (b - a)[:, None, None] * self.tree.w(level) + (y - x[:, None])
-        return np.broadcast_to(np.asarray(self.core(u), float), u.shape)
+        return np.broadcast_to(np.asarray(self.core(u), dtype), u.shape)
 
     def line(self, _side: int, u: np.ndarray) -> np.ndarray:
         return np.broadcast_to(np.asarray(self.core(u), float), u.shape)
@@ -198,6 +198,38 @@ def bernstein(z: np.ndarray) -> np.ndarray:
     return np.abs(z + np.sqrt(z - 1) * np.sqrt(z + 1))
 
 
+def negligible(kernel: General | Shared, level: int, pairs: Pairs, k: np.ndarray, size: float) -> np.ndarray:
+    """Pairs whose terms lie below TINY at the samples k, at nodes inside the boxes, and at their edges and centres:
+    they drop out. size is the largest factor of the terms around the kernel."""
+    a, b = pairs
+    with np.errstate(all="ignore"):
+        zero = (np.abs(k) * size < TINY).all(axis=(1, 2))
+    zero &= np.isfinite(k).all(axis=(1, 2))
+    edges = kernel.tree.w(level) / 2 * np.array([-1.0, 0.0, 1.0])
+    with np.errstate(all="ignore"):
+        k = kernel.at(level, (a[zero], b[zero]), edges, edges, k.dtype.type)
+        flat = (np.abs(k) * size < TINY).all(axis=(1, 2))
+    out = np.zeros(len(a), bool)
+    out[np.flatnonzero(zero)[flat]] = True
+    return out
+
+
+def supported(points: Points, tree: Tree) -> Callable[[int, np.ndarray, np.ndarray], np.ndarray]:
+    """Whether pairs of boxes at a level hold points inside the support: not where sign t <= sign s at all of them, sign
+    1 for r > y and -1 for r < y."""
+    sign = {"r > y": 1.0, "r < y": -1.0}.get(points.support)
+    if sign is None:
+        return lambda _level, a, _b: np.ones(len(a), bool)
+    least, most = np.full(2**tree.depth, np.inf), np.full(2**tree.depth, -np.inf)
+    np.minimum.at(least, tree.target_boxes, sign * np.asarray(points.targets, float))
+    np.maximum.at(most, tree.source_boxes, sign * np.asarray(points.sources, float))
+
+    def inside_support(level: int, a: np.ndarray, b: np.ndarray) -> np.ndarray:
+        return most.reshape(2**level, -1).max(1)[b] > least.reshape(2**level, -1).min(1)[a]
+
+    return inside_support
+
+
 def rates(kernel: General | Shared, tree: Tree) -> tuple[float, float]:
     """The rate of decay in t on each side, left (t < s) first, from a line fit of log |K| far out."""
     out = []
@@ -223,9 +255,9 @@ def rates(kernel: General | Shared, tree: Tree) -> tuple[float, float]:
 def noise(k: np.ndarray, condition: np.ndarray) -> np.ndarray:
     """The float64 noise of samples of one sign, relative to their size; samples with zeros or both signs get none."""
     one = np.all(k > 0, axis=(1, 2)) | np.all(k < 0, axis=(1, 2))
-    with np.errstate(divide="ignore"):
+    with np.errstate(divide="ignore", invalid="ignore"):
         log = np.log(np.abs(k))
-    spread = np.where(one, log.max(axis=(1, 2)) - log.min(axis=(1, 2)), 0.0)
+        spread = np.where(one, log.max(axis=(1, 2)) - log.min(axis=(1, 2)), 0.0)
     return np.where(one, (condition * spread + 1) * MACHINE, 0.0)
 
 
@@ -292,7 +324,7 @@ class FMM:
             self.right = np.asarray(points.weights, float)
         else:
             self.left, self.right = np.asarray(form.left, float), np.asarray(form.right, float)
-        self.size = _largest(self.left) * _largest(self.right)  # the largest factors of the terms around the kernel
+        self.size = largest(self.left) * largest(self.right)  # the largest factors of the terms around the kernel
         self.far, self.own, self.near = self.traverse(points)
         del self.kernel  # it serves the setup only, and a method of the planner would keep the planner alive
         self.close: Blocks | Sparse | Diagonals
@@ -365,11 +397,7 @@ class FMM:
         """
         tree = self.tree
         rows, cols = (np.asarray(x, int) for x in points.left_out)
-        sign = {"r > y": 1.0, "r < y": -1.0}.get(points.support)
-        least, most = np.full(2**tree.depth, np.inf), np.full(2**tree.depth, -np.inf)
-        if sign is not None:  # the least sign s of each target leaf and the largest sign t of each source leaf
-            np.minimum.at(least, tree.target_boxes, sign * np.asarray(points.targets, float))
-            np.maximum.at(most, tree.source_boxes, sign * np.asarray(points.sources, float))
+        inside_support = supported(points, tree)
         a, b = np.zeros(1, int), np.zeros(1, int)
         far, own = [], []
         for level in range(tree.depth + 1):
@@ -377,11 +405,10 @@ class FMM:
             targets = np.bincount(tree.target_boxes >> shift, minlength=2**level) > 0
             sources = np.bincount(tree.source_boxes >> shift, minlength=2**level) > 0
             keep = targets[a] & sources[b]
-            if sign is not None:
-                keep &= most.reshape(2**level, -1).max(1)[b] > least.reshape(2**level, -1).min(1)[a]
+            keep[keep] = inside_support(level, a[keep], b[keep])
             a, b = a[keep], b[keep]
-            held = _key(level, tree.target_boxes[rows] >> shift, tree.source_boxes[cols] >> shift)
-            code, level_far, level_own = self.admit(level, a, b, np.isin(_key(level, a, b), held))
+            held = pair_key(level, tree.target_boxes[rows] >> shift, tree.source_boxes[cols] >> shift)
+            code, level_far, level_own = self.admit(level, a, b, np.isin(pair_key(level, a, b), held))
             far.append(level_far)
             own.append(level_own)
             a, b = a[code == SPLIT], b[code == SPLIT]
@@ -453,10 +480,7 @@ class FMM:
             zero = (np.abs(k) * self.size < TINY).all(axis=(1, 2))
         finite = np.isfinite(k).all(axis=(1, 2))
         zero &= finite
-        edges = half * np.array([-1.0, 0.0, 1.0])
-        with np.errstate(all="ignore"):
-            flat = (np.abs(self.kernel.at(level, (a[zero], b[zero]), edges, edges)) * self.size < TINY).all(axis=(1, 2))
-        code[clear[zero][flat]] = DROP
+        code[clear[negligible(self.kernel, level, (a, b), k, self.size)]] = DROP
         good = finite & ~zero & usable
         k, lam = k[good], lam[good]
         m = k * np.exp(lam[:, None, None] * (x[None, :] - x[:, None]))
@@ -475,14 +499,14 @@ class FMM:
         return code, m[far], (lam_a[own], lam_b[own], tilted[own])
 
 
-def _largest(x: np.ndarray) -> float:
+def largest(x: np.ndarray) -> float:
     """The largest finite size of a factor, 1 where there is none."""
     a = np.abs(x)
     a = a[np.isfinite(a)]
     return float(a.max()) if len(a) else 1.0
 
 
-def _key(level: int, a: np.ndarray, b: np.ndarray) -> np.ndarray:
+def pair_key(level: int, a: np.ndarray, b: np.ndarray) -> np.ndarray:
     return a.astype(np.int64) * 2**level + b
 
 
@@ -697,7 +721,7 @@ def _index(*sizes: int) -> type[np.signedinteger]:
 
 
 def _pad(g: np.ndarray, leaves: int, size: int) -> np.ndarray:
-    out = np.zeros((leaves * size, g.shape[1]))
+    out = np.zeros((leaves * size, g.shape[1]), g.dtype)
     out[: len(g)] = g
     return out.reshape(leaves, size, -1)
 
@@ -715,14 +739,14 @@ class Blocks:
 
     def apply(self, g: np.ndarray) -> np.ndarray:
         size = self.values.shape[1]
-        out = np.zeros((self.leaves, size, g.shape[1]))
+        out = np.zeros((self.leaves, size, g.shape[1]), np.result_type(self.values, g))
         if len(self.b):
             y = np.matmul(self.values, _pad(g, self.leaves, size)[self.b])
             out[self.boxes] = np.add.reduceat(y, self.starts, axis=0)
         return out.reshape(self.leaves * size, -1)[self.targets]
 
 
-def blocks(points: Points, tree: Tree, near: Pairs) -> tuple[Blocks, Pair | None]:
+def blocks(points: Points, tree: Tree, near: Pairs, dtype: type = float) -> tuple[Blocks, Pair | None]:
     """Kernel values on a layout's near pairs, zero at padding, zero weights, left-out pairs and outside the support."""
     order = np.lexsort(near[::-1])
     a, b = near[0][order], near[1][order]
@@ -730,17 +754,17 @@ def blocks(points: Points, tree: Tree, near: Pairs) -> tuple[Blocks, Pair | None
     first, m = (0 if points.layout is None else points.layout.first), len(points.targets)
     s, t, w = (np.asarray(x, float) for x in (points.targets, points.sources, points.weights))
     k = np.arange(size)
-    values = np.empty((len(a), size, size))
+    values = np.empty((len(a), size, size), dtype)
     for lo in range(0, len(a), CHUNK):
         i, j = a[lo : lo + CHUNK, None] * size + k - first, b[lo : lo + CHUNK, None] * size + k
         keep = ((i >= 0) & (i < m))[:, :, None] & ((j < n) & (w[np.minimum(j, n - 1)] != 0))[:, None, :]
         i, j = np.clip(i, 0, m - 1), np.minimum(j, n - 1)
         keep &= inside(points.support, s[i][:, :, None], t[j][:, None, :])
         with np.errstate(all="ignore"):
-            v = points.kernel(s[i][:, :, None], t[j][:, None, :])
+            v = np.asarray(points.kernel(s[i][:, :, None], t[j][:, None, :]), dtype)
         values[lo : lo + CHUNK] = np.where(keep, v, 0.0)
     rows, cols = (np.asarray(x, int) for x in points.left_out)
-    keys, held = _key(tree.depth, a, b), _key(tree.depth, (rows + first) // size, cols // size)
+    keys, held = pair_key(tree.depth, a, b), pair_key(tree.depth, (rows + first) // size, cols // size)
     kept = np.isin(held, keys)  # a pair outside the support drops out, and its terms are zero already
     values[np.searchsorted(keys, held[kept]), (rows[kept] + first) % size, cols[kept] % size] = 0.0
     pair, ii, jj = np.nonzero(~np.isfinite(values))
@@ -763,13 +787,13 @@ class Diagonals:
 
     def apply(self, g: np.ndarray) -> np.ndarray:
         padded = _pad(g, self.leaves, self.size)
-        out = np.zeros_like(padded)
+        out = np.zeros(padded.shape, np.result_type(padded, self.left_out.dtype, *self.values))
         for d, a, v in zip(self.d, self.a, self.values, strict=True):
             out[a] += np.matmul(v, padded[a + d])
         return out.reshape(self.leaves * self.size, -1)[self.targets] + self.left_out @ g
 
 
-def diagonals(points: Points, tree: Tree, near: Pairs) -> tuple[Diagonals, Pair | None]:
+def diagonals(points: Points, tree: Tree, near: Pairs, dtype: type = float) -> tuple[Diagonals, Pair | None]:
     """Blocks of the Toeplitz form, zero outside the support; a term that is not finite is zero, which needs every pair
     that has it left out."""
     z, lay = points.toeplitz, points.layout
@@ -790,7 +814,7 @@ def diagonals(points: Points, tree: Tree, near: Pairs) -> tuple[Diagonals, Pair 
         at = a[lo:hi]
         u = (e * size + k[None, :] - k[:, None] - lay.theta) * lay.h  # t - s, the same at every target leaf
         with np.errstate(all="ignore"):
-            v = np.array(np.broadcast_to(z.core(u), (size, size)), float)
+            v = np.array(np.broadcast_to(z.core(u), (size, size)), dtype)
         v[~inside(points.support, np.zeros_like(u), u)] = 0.0
         bad = np.argwhere(~np.isfinite(v))
         step = max(1, BAD // len(at))
@@ -810,7 +834,7 @@ def diagonals(points: Points, tree: Tree, near: Pairs) -> tuple[Diagonals, Pair 
     u = (cols - rows - first - lay.theta) * lay.h
     keep = (w[cols] != 0) & inside(points.support, np.zeros_like(u), u)
     with np.errstate(all="ignore"):
-        u = np.asarray(z.core(u[keep]), float)
+        u = np.asarray(z.core(u[keep]), dtype)
     fin = np.isfinite(u)
     minus = sparse.csr_array((-u[fin], (rows[keep][fin], cols[keep][fin])), shape=(m, n))
     field = Diagonals(
@@ -835,7 +859,7 @@ class Sparse:
         return self.matrix @ g
 
 
-def scattered(points: Points, tree: Tree, near: Pairs) -> tuple[Sparse, Pair | None]:
+def scattered(points: Points, tree: Tree, near: Pairs, dtype: type = float) -> tuple[Sparse, Pair | None]:
     """Kernel values on the near pairs off a layout, but at zero weights, left-out pairs and pairs outside the support.
 
     A first pass counts the terms of each row, so that the second writes each value once, in place.
@@ -869,12 +893,12 @@ def scattered(points: Points, tree: Tree, near: Pairs) -> tuple[Sparse, Pair | N
     index = _index(int(counts.sum()), len(s), len(t))
     indptr = np.zeros(len(s) + 1, index)
     np.cumsum(counts, out=indptr[1:])
-    indices, values = np.empty(indptr[-1], index), np.empty(indptr[-1])
+    indices, values = np.empty(indptr[-1], index), np.empty(indptr[-1], dtype)
     cursor, bad = indptr[:-1].astype(np.int64), []
     for lo in chunks:
         i, j = terms(lo)
         with np.errstate(all="ignore"):
-            v = np.broadcast_to(np.asarray(points.kernel(s[i], t[j]), float), i.shape)
+            v = np.broadcast_to(np.asarray(points.kernel(s[i], t[j]), dtype), i.shape)
         at = cursor[i] + np.arange(len(i)) - np.searchsorted(i, i)
         indices[at], values[at] = j, v
         row, n = np.unique(i, return_counts=True)
