@@ -5,24 +5,36 @@ from dataclasses import replace
 import numpy as np
 import pytest
 from test_fmm import (
+    BUILT_INS,
     EPS,
+    FIRST,
+    IDS,
     MACHINE,
     NONE,
+    RESULT,
+    SHARED,
+    UNIFORM,
+    N,
     Reference,
     bad,
     data,
     exponential,
     gabor,
     gauss,
+    left_out_twice,
     one_sided,
     pole,
     random_points,
+    rule,
     singular,
 )
 
+from openconv import grids
 from openconv.backends import Layout, Points
 from openconv.backends.dense import Dense, NotFiniteError
 from openconv.backends.h2 import H2
+from openconv.kernels import builtin
+from openconv.trapezoid import Sites
 
 
 def leaf_cover(h2):
@@ -109,7 +121,7 @@ def test_data_near_the_ends_of_float64_give_the_result_at_unit_scale_times_their
     np.testing.assert_allclose(h2.apply(scale * f) / scale, h2.apply(f), rtol=1e-15)
 
 
-@pytest.mark.parametrize("case", ["kernel", "weight", "scale"])
+@pytest.mark.parametrize("case", ["kernel", "weight", "scale", "toeplitz", "toeplitz far"])
 def test_terms_that_are_not_finite_raise_at_the_same_pair_as_dense(case):
     with pytest.raises(NotFiniteError) as dense:
         Dense(bad(case))
@@ -118,12 +130,62 @@ def test_terms_that_are_not_finite_raise_at_the_same_pair_as_dense(case):
     assert (h2.value.target, h2.value.source) == (dense.value.target, dense.value.source)
 
 
-@pytest.mark.parametrize("kind", ["random", "layout"])
+@pytest.mark.parametrize("kind", ["random", "layout", "toeplitz"])
 def test_terms_outside_the_support_are_zero_whatever_the_kernel_gives_there(kind):
     points = one_sided(kind)
     h2 = H2(points, EPS)
     Reference(points, data(3000)).check(h2.apply(data(3000)))
     assert h2.report.boxes == ()
+
+
+def test_an_infinite_term_off_the_diagonal_raises_at_the_first_pair_not_left_out():
+    with pytest.raises(NotFiniteError) as h2:
+        H2(bad("toeplitz far"), EPS)
+    assert (h2.value.target, h2.value.source) == (10, 110)
+
+
+def test_a_toeplitz_form_leaves_out_pairs_like_dense():
+    points = left_out_twice()
+    Reference(points, data(3000)).check(H2(points, EPS).apply(data(3000)))
+
+
+@pytest.mark.parametrize(("kernel", "grid", "theta"), SHARED, ids=IDS)
+def test_shared_bases_give_the_dense_sum(kernel, grid, theta):
+    points = rule(kernel, grid, theta)
+    h2 = H2(points, EPS)
+    assert h2.shared
+    assert all(len(ranks) == 1 for ranks in h2.ranks.values())
+    Reference(points, data(grid.n)).check(h2.apply(data(grid.n)))
+
+
+@pytest.mark.parametrize(("kernel", "grid", "theta"), BUILT_INS.values(), ids=BUILT_INS.keys())
+def test_every_output_meets_criterion_4_on_the_built_ins(kernel, grid, theta):
+    points = rule(kernel, grid, theta)
+    f = data(N)
+    reference = Reference(points, f)
+    for eps in (MACHINE, 1e-8):
+        reference.check(H2(points, eps).apply(f), eps)
+
+
+@pytest.mark.parametrize(("kernel", "grid", "theta"), FIRST.values(), ids=FIRST.keys())
+def test_outputs_from_a_later_node_meet_criterion_4(kernel, grid, theta):
+    points = Sites(kernel, grid, order=0, theta=theta, result=RESULT, first=N // 3).rule().points
+    Reference(points, data(N)).check(H2(points, EPS).apply(data(N)))
+
+
+@pytest.mark.parametrize("shared", [True, False], ids=["shared", "per-box"])
+def test_bases_of_a_steep_kernel_pass_their_checks_at_machine_eps(shared):
+    points = rule(builtin.exponential(20.0), UNIFORM, 0.0)
+    h2 = H2(points if shared else replace(points, toeplitz=None), MACHINE)
+    assert (h2.report.boxes, h2.report.limits) == ((), ())
+
+
+def test_shared_bases_hold_partial_boxes_at_the_grid_end():
+    grid = grids.Uniform(h=1 / 2999, n=2999)
+    points = Sites(builtin.gaussian(0.05), grid, order=0, theta=0.25, result=RESULT, first=1000).rule().points
+    h2 = H2(points, EPS)
+    assert h2.shared
+    Reference(points, data(grid.n)).check(h2.apply(data(grid.n)))
 
 
 def test_a_kernel_that_changes_sign_meets_criterion_4():

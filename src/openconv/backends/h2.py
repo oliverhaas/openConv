@@ -2,7 +2,7 @@
 pairs that fail split, and at the leaves they are near."""
 
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, override
 
 import numpy as np
 from scipy import sparse
@@ -128,23 +128,41 @@ def compare(
     check: np.ndarray,
     cols: np.ndarray | None = None,
 ) -> tuple[np.ndarray, float]:
-    """Rows with an entry off by more than CHECK_i r_i c_j + TINY, or not finite, and the largest scaled error past TINY
-    of the others (M10a, Section 6.5); c_j is cols where given, else taken over these rows."""
+    """Rows with an entry off by more than CHECK_i s_ij + TINY, or not finite, and the largest scaled error past TINY
+    of the others (M10a, Section 6.5): s_ij = |e_ij| on real rows of one sign, else r_i c_j, c_j from cols if given."""
     finite = np.isfinite(exact).all(axis=1) & np.isfinite(approx).all(axis=1)
     e = np.where(np.isfinite(exact) & (np.abs(exact) >= TINY), exact, 0)
     r = np.abs(e).max(axis=1, initial=0.0)[:, None]
     with np.errstate(all="ignore"):
         unit = np.where(r > 0, np.abs(e) / np.where(r > 0, r, 1.0), 0.0)
         c = unit.max(axis=0, initial=0.0) if cols is None else np.maximum(cols, unit)
-        scale = r * c
+        one = np.isrealobj(exact) & (np.all(exact > 0, axis=1) | np.all(exact < 0, axis=1))
+        scale = np.where(one[:, None], np.abs(e), r * c)
         err = np.abs(e - np.where(np.isfinite(approx), approx, 0))
         ratio = np.where(scale > 0, np.maximum(err - TINY, 0) / np.where(scale > 0, scale, 1.0), 0.0)
         fail = ~finite | (err > np.reshape(check, (-1, 1)) * scale + TINY).any(axis=1)
     return fail, float(ratio[~fail].max(initial=0.0))
 
 
+def tolerance(eps: float, rank: int, floor: np.ndarray) -> np.ndarray:
+    """CHECK_i: eps / 10, or where larger the floor of the fresh entry and of the skeleton entries and the rounding of
+    the rank's products."""
+    return np.maximum(eps / 10, 2 * (rank + 1) * MACHINE + 2 * floor)
+
+
 def grid(rows: np.ndarray, cols: np.ndarray) -> Pairs:
     return np.repeat(rows, len(cols)), np.tile(cols, len(rows))
+
+
+def union(lo: np.ndarray, hi: np.ndarray) -> Pairs:
+    keep = lo < hi
+    order = np.argsort(lo[keep], kind="stable")
+    lo, hi = lo[keep][order], hi[keep][order]
+    if not len(lo):
+        return EMPTY, EMPTY
+    reach = np.maximum.accumulate(hi)
+    start = np.flatnonzero(np.concatenate([[True], lo[1:] > reach[:-1]]))
+    return lo[start], reach[np.concatenate([start[1:], [len(lo)]]) - 1]
 
 
 def stack(pieces: list[tuple[int, int, np.ndarray]], shape: tuple[int, int], dtype: type) -> sparse.csr_array:
@@ -170,7 +188,7 @@ class Planner:
 
     def __init__(self, points: Points, eps: float, tree: fmm.Tree) -> None:
         self.points, self.eps, self.tree = points, eps, tree
-        self.kernel = fmm.General(points, tree)
+        self.kernel: fmm.General | fmm.Shared = fmm.General(points, tree)
         self.s, self.t = np.asarray(points.targets, float), np.asarray(points.sources, float)
         self.left = np.ones(len(self.s)) if points.scale is None else np.asarray(points.scale, float)
         self.right = np.asarray(points.weights, float)
@@ -227,8 +245,17 @@ class Planner:
         a, b = a[keep], b[keep]
         held = np.isin(pair_key(level, a, b), pair_key(level, self.held[0] >> shift, self.held[1] >> shift))
         todo = np.flatnonzero(~held)
-        todo = todo[self.kernel.clear(level, a[todo], b[todo])]
-        drop = np.zeros(len(a), bool)
+        clear, drop_todo = self.screen(level, a[todo], b[todo])
+        drop, far = np.zeros(len(a), bool), np.zeros(len(a), bool)
+        drop[todo] = drop_todo
+        far[todo] = clear & (np.abs(a[todo] - b[todo]) >= SEPARATED) & ~drop_todo
+        split = ~far & ~drop
+        return (a[far], b[far]), (a[split], b[split])
+
+    def screen(self, level: int, a: np.ndarray, b: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """Per pair, whether the curves keep clear of it, and whether it is clear and its terms lie below TINY."""
+        clear, drop = self.kernel.clear(level, a, b), np.zeros(len(a), bool)
+        todo = np.flatnonzero(clear)
         x = self.tree.w(level) / 2 * self.nodes
         for lo in range(0, len(todo), fmm.CHUNK):
             j = todo[lo : lo + fmm.CHUNK]
@@ -236,11 +263,22 @@ class Planner:
                 k = self.kernel.at(level, (a[j], b[j]), x, x, self.dtype)
             self.values += k.size
             drop[j] = fmm.negligible(self.kernel, level, (a[j], b[j]), k, self.size)
-        far = np.zeros(len(a), bool)
-        far[todo] = np.abs(a[todo] - b[todo]) >= SEPARATED
-        far &= ~drop
-        split = ~far & ~drop
-        return (a[far], b[far]), (a[split], b[split])
+        return clear, drop
+
+    def count(self, level: int) -> int:
+        return 2**level
+
+    def basis_of(self, boxes: np.ndarray) -> np.ndarray:
+        return boxes
+
+    @staticmethod
+    def owners(x: int, _rows: tuple[np.ndarray, ...], /) -> list[int]:
+        return [x]
+
+    def live(self, level: int, role: int, boxes: np.ndarray) -> np.ndarray:
+        """The points of the role with a nonzero factor in each box of the level."""
+        m = 2 ** (self.tree.depth - level)
+        return self.start[role][(boxes + 1) * m] - self.start[role][boxes * m]
 
     def structure(self) -> tuple[list[Pairs], Pairs]:
         """The far pairs of every level and the near pairs, from admission alone."""
@@ -338,7 +376,7 @@ class Planner:
         whose child has no basis has none."""
         cands = self.candidates(role, rows, below)
         if not cands:
-            return Bases(np.full(2**level, -1))
+            return Bases(np.full(self.count(level), -1))
         groups = self.groups(level, role, side, rows)
         mine: dict[int, list[int]] = {x: [] for x in cands}
         for g, x in enumerate(groups.box.tolist()):
@@ -356,7 +394,7 @@ class Planner:
             if not pending:
                 break
             pending = self.block_checks(w, r, pending)
-        return self.finish(w, below)
+        return self.finish(w, below, rows)
 
     def candidates(self, role: int, rows: tuple[np.ndarray, ...], below: Bases | None) -> dict[int, np.ndarray]:
         """Per box with far rows, its points at the leaves and above them its children's skeletons where both have
@@ -370,11 +408,11 @@ class Planner:
                 cands[x] = np.concatenate([below.skeleton[2 * x], below.skeleton[2 * x + 1]])
         return cands
 
-    def finish(self, w: Work, below: Bases | None) -> Bases:
+    def finish(self, w: Work, below: Bases | None, rows: tuple[np.ndarray, ...]) -> Bases:
         """The bases that passed, with their tables composed down to the points; the failures go to the report."""
-        out = Bases(np.full(2**w.level, -1))
+        out = Bases(np.full(self.count(w.level), -1))
         for x, reason in w.failed.items():
-            self.boxes.add((w.level, x, w.side))
+            self.boxes.update((w.level, box, w.side) for box in self.owners(x, rows))
             if reason.startswith("MAX_"):
                 self.limits.add(reason)
         for x, b in w.found.items():
@@ -386,9 +424,11 @@ class Planner:
             if below is None:
                 out.composed[x] = b.table
             else:
-                k0 = below.rank[2 * x]
-                parts = (b.table[:, :k0] @ below.composed[2 * x], b.table[:, k0:] @ below.composed[2 * x + 1])
-                out.composed[x] = np.hstack(parts)
+                c0, c1 = self.basis_of(np.array([2 * x, 2 * x + 1])).tolist()
+                k0 = below.rank[c0]
+                out.composed[x] = np.hstack(
+                    [b.table[:, :k0] @ below.composed[c0], b.table[:, k0:] @ below.composed[c1]],
+                )
         return out
 
     def sample(self, w: Work) -> None:
@@ -452,7 +492,7 @@ class Planner:
             cols = scaled(np.concatenate([w.values[g] for g in w.mine[x]]))[2]
             e0 = np.where(np.isfinite(e) & (np.abs(e) >= TINY), e, 0)
             conds = np.concatenate([self.conditions(w, g, wanted[g]) for g in mine])
-            check = np.maximum(max(self.eps / 10, 2 * (len(b.skeleton) + 1) * MACHINE), skeleton.floor(e, conds))
+            check = tolerance(self.eps, len(b.skeleton), skeleton.floor(e, conds))
             fail, worst = compare(e, e0[:, b.skeleton] @ b.table, check, cols)
             self.checked += len(e)
             self.failed += int(fail.sum())
@@ -529,10 +569,9 @@ class Planner:
             at += ka * kb + len(rows) * nb
             e_cols = values[at : at + na * len(cols)].reshape(na, len(cols)).T
             at += na * len(cols)
-            base = max(self.eps / 10, 2 * (max(ka, kb) + 1) * MACHINE)
-            check_r = np.maximum(base, skeleton.floor(e_rows, cond[p]))
-            check_c = np.maximum(base, skeleton.floor(e_cols, cond[p]))
-            check[p] = max(check_r.max(initial=base), check_c.max(initial=base))
+            check_r = tolerance(self.eps, max(ka, kb), skeleton.floor(e_rows, cond[p]))
+            check_c = tolerance(self.eps, max(ka, kb), skeleton.floor(e_cols, cond[p]))
+            check[p] = max(check_r.max(initial=0.0), check_c.max(initial=0.0))
             if not np.isfinite(c).all():
                 continue
             fail_r, worst_r = compare(e_rows, ua[rows] @ c @ vb, check_r)
@@ -546,24 +585,230 @@ class Planner:
         return passed, check
 
 
+class SharedPlanner(Planner):
+    """The planner on a Toeplitz form (M10a, Section 6.7): one basis per level, role and side in slots relative to the
+    box, with source j in slot j and target i in slot first + i; one check and coupling per b - a."""
+
+    def __init__(self, points: Points, eps: float, tree: fmm.Tree) -> None:
+        super().__init__(points, eps, tree)
+        form, lay = points.toeplitz, points.layout
+        if form is None or lay is None:
+            raise ValueError("shared bases need a Toeplitz form and a layout")
+        self.form, self.h, self.theta, self.leaf = form, lay.h, lay.theta, tree.size or 1
+        self.kernel = fmm.Shared(form, tree)
+        self.left, self.right = np.asarray(form.left, float), np.asarray(form.right, float)
+        self.size = largest(self.left) * largest(self.right)
+        with np.errstate(all="ignore"):
+            if np.iscomplexobj(np.asarray(form.core(np.array([lay.h])))):
+                self.dtype = complex
+        self.extent = ((0, len(self.t)), (lay.first, lay.first + len(self.s)))  # the slots of each role's points
+        self.shifts: dict[int, list[tuple[np.ndarray, int, int, np.ndarray]]] = {}
+
+    def slots(self, level: int) -> int:
+        return self.leaf * 2 ** (self.tree.depth - level)
+
+    @override
+    def count(self, level: int) -> int:
+        return 1
+
+    @override
+    def basis_of(self, boxes: np.ndarray) -> np.ndarray:
+        return np.zeros_like(boxes)
+
+    @staticmethod
+    @override
+    def owners(_x: int, rows: tuple[np.ndarray, ...], /) -> list[int]:
+        return np.unique(rows[0]).tolist()
+
+    @override
+    def live(self, level: int, role: int, boxes: np.ndarray) -> np.ndarray:
+        return np.full(len(boxes), self.slots(level))
+
+    @override
+    def screen(self, level: int, a: np.ndarray, b: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """Planner.screen once per b - a, on which the curves and the terms alone depend."""
+        _, first, inverse = np.unique(b - a, return_index=True, return_inverse=True)
+        clear, drop = super().screen(level, a[first], b[first])
+        return clear[inverse], drop[inverse]
+
+    def core(self, lag: np.ndarray) -> np.ndarray:
+        """The core at J - I = lag slots, zero outside the support, CALL values at a time."""
+        out = np.empty(len(lag), self.dtype)
+        for lo in range(0, len(lag), CALL):
+            u = (lag[lo : lo + CALL] - self.theta) * self.h
+            with np.errstate(all="ignore"):
+                v = np.broadcast_to(np.asarray(self.form.core(u), self.dtype), u.shape)
+            out[lo : lo + CALL] = np.where(inside(self.points.support, np.zeros_like(u), u), v, 0)
+        self.values += len(lag)
+        return out
+
+    @override
+    def entries(self, role: int, rows: np.ndarray, cols: np.ndarray) -> np.ndarray:
+        """The core at rows in the partner's slots and columns in the box's, both relative to the box."""
+        return self.core(cols - rows if role == SOURCE else rows - cols)
+
+    @override
+    def conditions(self, w: Work, g: int, rows: np.ndarray) -> np.ndarray:
+        """Per row of group g, as fmm.Shared.condition: its larger offset from the box's edges in box widths, plus one,
+        over two."""
+        d, m = w.groups.positions(g, rows), self.slots(w.level)
+        return (np.maximum(np.abs(d), np.abs(d - m)) / m + 1) / 2
+
+    @override
+    def candidates(self, role: int, rows: tuple[np.ndarray, ...], below: Bases | None) -> dict[int, np.ndarray]:
+        """The slots of a leaf, and above the leaves both children's skeleton where they have a basis."""
+        if not len(rows[0]):
+            return {}
+        if below is None:
+            return {0: np.arange(self.leaf)}
+        if below.rank[0] < 0:
+            return {}
+        half = below.composed[0].shape[1]
+        return {0: np.concatenate([below.skeleton[0], below.skeleton[0] + half])}
+
+    @override
+    def groups(self, level: int, role: int, side: int, rows: tuple[np.ndarray, ...]) -> Groups:
+        """The far rows by block, in slots relative to the box: the union over the boxes of their partners' slots
+        that hold points."""
+        m, (lo_p, hi_p) = self.slots(level), self.extent[1 - role]
+        x, lo, hi = rows
+        lo, hi = np.maximum(lo * self.leaf, lo_p) - x * m, np.minimum(hi * self.leaf, hi_p) - x * m
+        found = []
+        for block in range(level + 1):
+            near, far = 2**block * m, 2 ** (block + 1) * m
+            edges = (-far, -near) if side == 0 else (m + near, m + far)
+            first, last = union(np.maximum(lo, edges[0]), np.minimum(hi, edges[1]))
+            found.append((np.full(len(first), block), first, last))
+        blocks, first, last = (np.concatenate(f) for f in zip(*found, strict=True))
+        ends = np.cumsum(last - first)
+        begin = ends - (last - first)
+        _, at = np.unique(blocks, return_index=True)
+        size = np.add.reduceat(last - first, at) if len(at) else EMPTY
+        return Groups(np.zeros(len(at), int), blocks[at], size, begin[at], first, begin, ends)
+
+    def existing(self, level: int, role: int, boxes: np.ndarray) -> np.ndarray:
+        """The slots of a box of the level at which at least one of the boxes holds a point of the role."""
+        m, (lo, hi) = self.slots(level), self.extent[role]
+        count = np.zeros(m + 1, int)
+        np.add.at(count, np.clip(lo - boxes * m, 0, m), 1)
+        np.add.at(count, np.clip(hi - boxes * m, 0, m), -1)
+        return np.flatnonzero(np.cumsum(count)[:m] > 0)
+
+    @override
+    def check_pairs(self, level: int, a: np.ndarray, b: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """Planner.check_pairs once per b - a, on the slots where some pair at that offset holds points; keeps the
+        coupling and the target boxes of each offset that passes."""
+        passed, check = np.zeros(len(a), bool), np.zeros(len(a))
+        self.shifts[level] = []
+        m, d = self.slots(level), b - a
+        for delta in np.unique(d).tolist():
+            u, v = (1, 0) if delta > 0 else (0, 1)
+            tb, sb = self.bases[level, TARGET, u], self.bases[level, SOURCE, v]
+            if tb.rank[0] < 0 or sb.rank[0] < 0:
+                continue
+            at = np.flatnonzero(d == delta)
+            ti, sj = self.existing(level, TARGET, a[at]), self.existing(level, SOURCE, b[at])
+            rows = ti[checked(len(ti), key(level, 0, u, TARGET, delta, 0, 2))]
+            cols = sj[checked(len(sj), key(level, 0, v, SOURCE, delta, 0, 2))]
+            lags = [
+                delta * m + q[None, :] - p[:, None]
+                for p, q in ((tb.skeleton[0], sb.skeleton[0]), (rows, sj), (ti, cols))
+            ]
+            values = np.split(
+                self.core(np.concatenate([x.ravel() for x in lags])),
+                np.cumsum([x.size for x in lags])[:-1],
+            )
+            c, e_rows, e_cols = (x.reshape(lag.shape) for x, lag in zip(values, lags, strict=True))
+            ua, vb = tb.composed[0].T, sb.composed[0]
+            cond = float(self.kernel.condition(level, a[at[:1]], b[at[:1]])[0])
+            check_r = tolerance(self.eps, max(c.shape), skeleton.floor(e_rows, cond))
+            check_c = tolerance(self.eps, max(c.shape), skeleton.floor(e_cols.T, cond))
+            check[at] = max(check_r.max(initial=0.0), check_c.max(initial=0.0))
+            if not np.isfinite(c).all():
+                continue
+            fail_r, worst_r = compare(e_rows, ua[rows] @ c @ vb[:, sj], check_r)
+            fail_c, worst_c = compare(e_cols.T, (ua[ti] @ c @ vb[:, cols]).T, check_c)
+            self.checked += len(rows) + len(cols)
+            self.failed += int(fail_r.sum() + fail_c.sum())
+            if not (fail_r.any() or fail_c.any()):
+                passed[at] = True
+                self.largest = max(self.largest, worst_r, worst_c)
+                self.shifts[level].append((a[at], delta, v, c))
+        return passed, check
+
+
+@dataclass(frozen=True)
+class Shifts:
+    """The far field of a Toeplitz form: the shared table of each level, role and side, and per level the couplings by
+    b - a with their target boxes and source side."""
+
+    tables: dict[tuple[int, int, int], np.ndarray]
+    couplings: dict[int, list[tuple[np.ndarray, int, int, np.ndarray]]]
+    depth: int
+    leaf: int
+    targets: slice
+
+    def apply(self, g: np.ndarray, dtype: type) -> np.ndarray:
+        """Up the source tables by reshaped products, across the couplings per offset, down the target tables."""
+        c = g.shape[1]
+        x = np.zeros((2**self.depth * self.leaf, c), np.result_type(dtype, g))
+        x[: len(g)] = g
+        moments = self.up(x)
+        out = np.zeros_like(x)
+        for side in (0, 1):
+            loc = self.down(side, moments, c, x.dtype)
+            if loc is not None:
+                out += np.matmul(self.tables[self.depth, TARGET, side].T, loc).reshape(-1, c)
+        return out[self.targets]
+
+    def up(self, x: np.ndarray) -> dict[tuple[int, int], np.ndarray]:
+        """The moments of each level and source side, (boxes, rank, columns), where the level has a basis."""
+        moments = {}
+        for side in (0, 1):
+            mu = x.reshape(2**self.depth, self.leaf, -1)
+            for level in range(self.depth, 1, -1):
+                table = self.tables.get((level, SOURCE, side))
+                if table is None:
+                    break
+                mu = np.matmul(table, mu.reshape(2**level, -1, x.shape[1]))
+                moments[level, side] = mu
+        return moments
+
+    def down(self, side: int, moments: dict, c: int, dtype: np.dtype) -> np.ndarray | None:
+        """The local coefficients of the target side at the leaves, from the couplings of every level above."""
+        loc = None
+        for level in range(SEPARATED, self.depth + 1):
+            table = self.tables.get((level, TARGET, side))
+            if table is None:
+                continue
+            if loc is None:
+                loc = np.zeros((2**level, table.shape[0], c), dtype)
+            else:
+                loc = np.matmul(self.tables[level - 1, TARGET, side].T, loc).reshape(2**level, -1, c)
+            for a, delta, v, coupling in self.couplings.get(level, []):
+                if v != side:
+                    loc[a] += np.matmul(coupling, moments[level, v][a + delta])
+        return loc
+
+
 class H2:
     """T by the H² (M10a, Section 6), set up once; apply changes no state."""
 
     def __init__(self, points: Points, eps: float) -> None:
-        if points.layout is not None and points.toeplitz is not None:
-            raise NotImplementedError("backend h2 does not take a Toeplitz form yet")
         self.eps = eps
         self.tree = fmm.tree(points, fmm.order(eps))
-        self.shared = False
-        plan = Planner(points, eps, self.tree)
+        self.shared = points.layout is not None and points.toeplitz is not None
+        plan = (SharedPlanner if self.shared else Planner)(points, eps, self.tree)
         structure, near = plan.structure()
         plan.build(structure)
         self.far, failed = plan.descend(structure)
         self.near = (np.concatenate([near[0], failed[0]]), np.concatenate([near[1], failed[1]]))
         self.dtype = plan.dtype
         self.left, self.right = plan.left, plan.right
-        self.close: fmm.Blocks | fmm.Sparse
-        if points.layout is None:
+        self.close: fmm.Blocks | fmm.Sparse | fmm.Diagonals
+        if self.shared:
+            self.close, bad = fmm.diagonals(points, self.tree, self.near, self.dtype)
+        elif points.layout is None:
             self.close, bad = fmm.scattered(points, self.tree, self.near, self.dtype)
         else:
             self.close, bad = fmm.blocks(points, self.tree, self.near, self.dtype)
@@ -577,7 +822,11 @@ class H2:
             for side in (0, 1)
             for role in (SOURCE, TARGET)
         }
-        self.up, self.down, self.across = self.operators(plan)
+        if isinstance(plan, SharedPlanner):
+            tables = {k: b.table[0] for k, b in plan.bases.items() if b.rank[0] >= 0}
+            self.shifts = Shifts(tables, plan.shifts, self.tree.depth, plan.leaf, slice(*plan.extent[TARGET]))
+        else:
+            self.up, self.down, self.across = self.operators(plan)
         self.report = self.summary(plan, failed)
         self.messages: list[str] = []
 
@@ -619,14 +868,11 @@ class H2:
         for level, far in enumerate(self.far):
             if not len(far.a):
                 continue
-            m = 2 ** (depth - level)
-            t0, t1 = (plan.bases[level, TARGET, side].rank for side in (0, 1))
-            s0, s1 = (plan.bases[level, SOURCE, side].rank for side in (0, 1))
+            t0, t1 = (plan.bases[level, TARGET, side].rank[plan.basis_of(far.a)] for side in (0, 1))
+            s0, s1 = (plan.bases[level, SOURCE, side].rank[plan.basis_of(far.b)] for side in (0, 1))
             source_side = far.a > far.b
-            ra = np.where(source_side, t0[far.a], t1[far.a])
-            rb = np.where(source_side, s1[far.b], s0[far.b])
-            live_a = plan.start[TARGET][(far.a + 1) * m] - plan.start[TARGET][far.a * m]
-            live_b = plan.start[SOURCE][(far.b + 1) * m] - plan.start[SOURCE][far.b * m]
+            ra, rb = np.where(source_side, t0, t1), np.where(source_side, s1, s0)
+            live_a, live_b = plan.live(level, TARGET, far.a), plan.live(level, SOURCE, far.b)
             full = (ra == live_a) & (rb == live_b) & (ra > 0) & (rb > 0)
             terms = targets.reshape(2**level, -1).sum(1)[far.a] * sources.reshape(2**level, -1).sum(1)[far.b]
             exact += int(terms[full].sum())
@@ -663,6 +909,8 @@ class H2:
     def far_field(self, g: np.ndarray) -> np.ndarray:
         """Up the tables of the sources, across the couplings, down the tables of the targets (M10a, Section 6.10)."""
         depth = self.tree.depth
+        if self.shared:
+            return self.shifts.apply(g, self.dtype)
         out = np.zeros((len(self.left), g.shape[1]), np.result_type(self.dtype, g))
         if depth < SEPARATED:
             return out
