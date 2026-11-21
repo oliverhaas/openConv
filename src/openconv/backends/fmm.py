@@ -775,27 +775,28 @@ def blocks(points: Points, tree: Tree, near: Pairs, dtype: type = float) -> tupl
 
 @dataclass(frozen=True)
 class Diagonals:
-    """The near field of a Toeplitz form: a block per b - a of the near pairs of leaves, less the left-out pairs."""
+    """The near field of a Toeplitz form: a block per b - a of the near pairs of leaves, and a block of its own, zero at
+    the left-out pairs, for each pair that holds some."""
 
     d: tuple[int, ...]
     a: tuple[np.ndarray, ...]  # the target leaves at each d, each once
     values: tuple[np.ndarray, ...]  # (size, size) at each d
-    left_out: sparse.csr_array  # minus the terms at the left-out pairs
+    held: Blocks  # the pairs that hold left-out pairs
     leaves: int
     size: int
     targets: slice  # the places of the targets in the leaves
 
     def apply(self, g: np.ndarray) -> np.ndarray:
         padded = _pad(g, self.leaves, self.size)
-        out = np.zeros(padded.shape, np.result_type(padded, self.left_out.dtype, *self.values))
+        out = np.zeros(padded.shape, np.result_type(padded, *self.values))
         for d, a, v in zip(self.d, self.a, self.values, strict=True):
             out[a] += np.matmul(v, padded[a + d])
-        return out.reshape(self.leaves * self.size, -1)[self.targets] + self.left_out @ g
+        return out.reshape(self.leaves * self.size, -1)[self.targets] + self.held.apply(g)
 
 
 def diagonals(points: Points, tree: Tree, near: Pairs, dtype: type = float) -> tuple[Diagonals, Pair | None]:
-    """Blocks of the Toeplitz form, zero outside the support; a term that is not finite is zero, which needs every pair
-    that has it left out."""
+    """Blocks of the Toeplitz form, zero outside the support and at the left-out pairs; a term that is not finite is
+    zero, which needs every pair that has it left out."""
     z, lay = points.toeplitz, points.layout
     if z is None or lay is None:
         raise ValueError("diagonals needs a Toeplitz form and a layout")
@@ -804,12 +805,13 @@ def diagonals(points: Points, tree: Tree, near: Pairs, dtype: type = float) -> t
     w = np.asarray(points.weights, float)
     left_out = np.unique(np.asarray(points.left_out[0], np.int64) * n + points.left_out[1])  # a pair listed twice once
     rows, cols = left_out // n, left_out % n
+    held = np.unique(pair_key(tree.depth, (rows + first) // size, cols // size))
     k = np.arange(size)
     a, d = near[0], near[1] - near[0]
     by = np.argsort(d.astype(np.int64) * 2**tree.depth + a)
     a, d = a[by], d[by]
     offsets = np.unique(d)
-    first_bad, values, targets = None, [], []
+    first_bad, kept, values, targets, own = None, [], [], [], []
     for e, lo, hi in zip(offsets, np.searchsorted(d, offsets), np.searchsorted(d, offsets, side="right"), strict=True):
         at = a[lo:hi]
         u = (e * size + k[None, :] - k[:, None] - lay.theta) * lay.h  # t - s, the same at every target leaf
@@ -829,24 +831,36 @@ def diagonals(points: Points, tree: Tree, near: Pairs, dtype: type = float) -> t
             if len(code) and (first_bad is None or code.min() < first_bad):
                 first_bad = int(code.min())  # the first pair in the order of targets, then sources
         v[tuple(bad.T)] = 0.0
-        values.append(v)
-        targets.append(at)
-    u = (cols - rows - first - lay.theta) * lay.h
-    keep = (w[cols] != 0) & inside(points.support, np.zeros_like(u), u)
-    with np.errstate(all="ignore"):
-        u = np.asarray(z.core(u[keep]), dtype)
-    fin = np.isfinite(u)
-    minus = sparse.csr_array((-u[fin], (rows[keep][fin], cols[keep][fin])), shape=(m, n))
+        mine = np.isin(pair_key(tree.depth, at, at + e), held)
+        own += [(x, x + int(e), v) for x in at[mine].tolist()]
+        if not mine.all():
+            kept.append(int(e))
+            values.append(v)
+            targets.append(at[~mine])
     field = Diagonals(
-        tuple(int(e) for e in offsets),
+        tuple(kept),
         tuple(targets),
         tuple(values),
-        minus,
+        _held(own, (rows + first, cols), tree, slice(first, first + m), dtype),
         2**tree.depth,
         size,
         slice(first, first + m),
     )
     return field, None if first_bad is None else (first_bad // n, first_bad % n)
+
+
+def _held(own: list[tuple[int, int, np.ndarray]], pairs: Pairs, tree: Tree, targets: slice, dtype: type) -> Blocks:
+    """The blocks of the near pairs that hold left-out pairs, given at target slots and source columns, zero there."""
+    (slots, cols), depth, size = pairs, tree.depth, tree.size or 1
+    own.sort(key=lambda x: x[:2])
+    a, b = (np.array([x[i] for x in own], np.int64) for i in (0, 1))
+    values = np.array([x[2] for x in own], dtype).reshape(len(own), size, size)
+    keys, at = pair_key(depth, a, b), pair_key(depth, slots // size, cols // size)
+    found = np.minimum(np.searchsorted(keys, at), max(len(keys) - 1, 0))
+    hit = (keys[found] == at) if len(keys) else np.zeros(len(at), bool)  # a pair outside the support drops out
+    values[found[hit], slots[hit] % size, cols[hit] % size] = 0.0
+    boxes, starts = np.unique(a, return_index=True)
+    return Blocks(boxes, starts, b, values, 2**depth, targets)
 
 
 @dataclass(frozen=True)

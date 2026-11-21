@@ -553,6 +553,13 @@ def test_a_left_out_pair_outside_the_support_changes_no_kept_term():
     assert_close(points, fmm, data(N))
 
 
+def test_a_left_out_term_rounds_no_kept_term_of_its_leaf_away():
+    points = rule(builtin.exponential(20.0), UNIFORM, 0.0)
+    f = np.zeros((N, 1))
+    f[[N - 10, N - 8], 0] = 1e-12, 1.0
+    assert_close(points, FMM(points, EPS), f)
+
+
 def shifted_root(s, t):
     """Finite a little past its support r > y, at t - s > -0.001, and without value further out."""
     with np.errstate(invalid="ignore"):

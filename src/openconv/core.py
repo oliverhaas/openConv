@@ -189,6 +189,7 @@ class CoreFMM:
     steps: list[np.ndarray]
     far: list[list[dict[str, np.ndarray]]]
     near: dict[str, np.ndarray]
+    held: dict[str, np.ndarray] | None
     shared: bool
     own: list[Own]
     bases: list[tuple[np.ndarray, np.ndarray] | None]

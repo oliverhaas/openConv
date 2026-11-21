@@ -2642,7 +2642,8 @@ def core_fmm_pairs(backend):
     far = [
         sorted((a, b, r) for r, group in enumerate(level) for a, b in core_far_pairs(group)) for level in backend.far
     ]
-    return far, sorted(core_far_pairs(backend.near))
+    held = core_far_pairs(backend.held) if backend.held is not None else []
+    return far, sorted(core_far_pairs(backend.near) + held)
 
 
 def core_far_pairs(group):
@@ -2726,6 +2727,18 @@ def test_the_core_dense_refuses_samples_and_corrections_of_other_shapes():
         backend.apply(np.ones(59))
     with pytest.raises(ValueError, match="corrections must have shape"):
         backend.execute(np.ones(60), sparse.csr_array((60, 61)))
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+def test_a_left_out_term_rounds_no_kept_term_of_its_leaf_away_in_the_core():
+    n = 3000
+    sites = core.CoreSites(K.exponential(20.0), U(h=1 / n, n=n), order=0)
+    points = sites.rule().points
+    f = np.zeros((n, 1))
+    f[[n - 10, n - 8], 0] = 1e-12, 1.0
+    backend = core.CoreFMM(describe(sites), points, EPS)
+    assert backend.shared
+    Reference(points, f).check(backend.apply(f), EPS)
 
 
 @pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")

@@ -79,6 +79,7 @@ def setup(Kern kern, points, double eps):
         raise Fallback("a term that is not finite")
     size = python.largest(left) * python.largest(right)
     far, own, near = traverse(kern, points, tree, chebyshev, rates, sides, size, eps)
+    field, held = diagonals(points, tree, near) if shared else (blocks(kern, points, tree, near), None)
     slots = python.Slots(lay, tree, chebyshev, rates)
     used = [[level for level, groups in enumerate(far) if len(groups[r]["ops"])] for r in range(len(rates))]
     top = [min(levels, default=tree.depth + 1) for levels in used]
@@ -98,7 +99,8 @@ def setup(Kern kern, points, double eps):
         "children": np.array(chebyshev.children),
         "steps": [steps(chebyshev, tree, lam, level) for lam, level in zip(rates, top)],
         "far": far,
-        "near": diagonals(points, tree, near) if shared else blocks(kern, points, tree, near),
+        "near": field,
+        "held": held,
         "shared": shared,
         "own": own,
         "bases": [bases(chebyshev, tree, lay, level) if len(pairs.a) else None for level, pairs in enumerate(own)],
@@ -617,20 +619,22 @@ def blocks(Kern kern, points, tree, near):
 
 def diagonals(points, tree, near):
     """The near field of a Toeplitz form as fmm.diagonals: d, starts, a and the blocks at each d, stored by columns, and
-    the CSR of minus the left-out terms; Fallback at a kept term that is not finite."""
+    the held blocks as blocks gives them; Fallback at a kept term that is not finite."""
     field, bad = python.diagonals(points, tree, near)
     if bad is not None:
         raise Fallback("a term that is not finite")
     lengths = np.array([len(a) for a in field.a], np.int64)
-    minus = field.left_out
+    held = field.held
     return {
         "d": np.array(field.d, np.int64),
         "starts": np.cumsum(lengths) - lengths,
         "a": np.concatenate([np.zeros(0, np.int64), *field.a]).astype(np.int64),
         "values": np.ascontiguousarray(np.array([v.T for v in field.values]).reshape(-1, field.size, field.size)),
-        "indptr": np.ascontiguousarray(minus.indptr, np.int64),
-        "indices": np.ascontiguousarray(minus.indices, np.int64),
-        "data": np.ascontiguousarray(minus.data, float),
+    }, {
+        "boxes": np.asarray(held.boxes, np.int64),
+        "starts": np.asarray(held.starts, np.int64),
+        "b": np.asarray(held.b, np.int64),
+        "values": np.ascontiguousarray(held.values.transpose(0, 2, 1), float),
     }
 
 
@@ -825,9 +829,6 @@ def run(backend, f, corrections):
     cdef double[::1] Mu = np.empty(p * chunk * (2 * leaves - 1) if used else 1), Loc = np.empty_like(Mu)
     cdef const double[:, ::1] U, D
     cdef const double[:, :, ::1] S
-    cdef const int64_t[::1] near_indptr, near_indices
-    cdef const double[::1] near_data
-    cdef Py_ssize_t minus = 0  # the left-out terms of a shared near field
     cdef Py_ssize_t step
     cdef int box
     cdef double t0, s0, h = backend.h, theta = backend.theta
@@ -837,10 +838,6 @@ def run(backend, f, corrections):
     cdef const double[:, ::1] oup, odown
     cdef double[::1] owork
     levels = [level for level, pairs in enumerate(backend.own) if len(pairs.a)]
-    if backend.shared:
-        near_indptr, near_indices = backend.near["indptr"], backend.near["indices"]
-        near_data = backend.near["data"]
-        minus = near_data.shape[0]
     for c0 in range(0, kc, chunk):
         ch = min(chunk, kc - c0)
         cols = <int> ch
@@ -850,9 +847,8 @@ def run(backend, f, corrections):
                     G[c * N + j] = right[j] * ldexp(X[j, c0 + c], -k[c0 + c])
             memset(&O[0], 0, N * ch * sizeof(double))
         group(backend.near, size, cols, &G[0], ld, &O[0], ld)
-        if minus:
-            with nogil:
-                csr_add(m, &near_indptr[0], &near_indices[0], &near_data[0], &G[0], N, ch, &O[first], N)
+        if backend.held is not None:
+            group(backend.held, size, cols, &G[0], ld, &O[0], ld)
         for rate in used:
             top = backend.top[rate]
             U = backend.up[rate]
