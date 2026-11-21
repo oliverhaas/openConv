@@ -1,5 +1,5 @@
-"""Skeletons of sampled blocks for the H² backend (M10a, Sections 6.3 to 6.5): the generator, two-sided scaling and a
-strong rank-revealing QR."""
+"""Skeletons of sampled blocks for the H² backend (M10a, Sections 6.3 to 6.5): the generator, the scaling, a strong
+rank-revealing QR and the checks."""
 
 from dataclasses import dataclass
 
@@ -13,7 +13,6 @@ GOLDEN = np.uint64(0x9E3779B97F4A7C15)
 F = 2.0  # each swap multiplies |det R11| by more than this, so the swaps end
 MAX_SWAPS = 64
 MAX_RANK = 256
-MAX_SPREAD = 2.0**256  # largest over smallest nonzero column divisor of a block
 
 
 def mix(x: np.ndarray | np.integer) -> np.ndarray:
@@ -82,15 +81,17 @@ def rank(m: np.ndarray, tau: float) -> int:
     return _count(linalg.qr(m, mode="r", pivoting=True)[0], tau) if m.size else 0
 
 
-def identify(m: np.ndarray, tau: float) -> tuple[np.ndarray, np.ndarray] | None:
-    """Skeleton columns J (sorted) and the table Ts with m = m[:, J] Ts to the rank tau sets, every |Ts| at most F; None
-    past MAX_SWAPS swaps."""
+def identify(m: np.ndarray, tau: float, scales: np.ndarray | None = None) -> tuple[np.ndarray, np.ndarray] | None:
+    """Skeleton columns J (sorted) and the table T with m D = (m D)[:, J] T to the rank tau sets, D the column scales
+    (1 without), every |T| at most F; None past MAX_SWAPS swaps."""
     if m.size == 0:
         return np.zeros(0, np.intp), np.zeros((0, m.shape[1]), np.result_type(m.dtype, float))
     r, pivots = linalg.qr(m, mode="r", pivoting=True)
     k = _count(r, tau)
     for _ in range(MAX_SWAPS + 1):
         t = linalg.solve_triangular(r[:k, :k], r[:k, k:]) if k else np.zeros((0, m.shape[1]), r.dtype)
+        if scales is not None:
+            t = t * scales[pivots[k:]] / scales[pivots[:k]][:, None]
         if t.size == 0 or np.abs(t).max() <= F:
             table = np.zeros((k, m.shape[1]), np.result_type(m.dtype, float))
             table[np.arange(k), pivots[:k]] = 1.0
@@ -112,19 +113,63 @@ def floor(block: np.ndarray, condition: float | np.ndarray) -> np.ndarray:
     return np.maximum(4 * MACHINE, noise(block[:, None, :], rows))
 
 
-def frame(block: np.ndarray, eps: float, condition: float | np.ndarray) -> tuple[np.ndarray, np.ndarray, float]:
-    """The block as the decomposition takes it, its column divisors and the tolerance: each row over its maximum and
-    weighted by the least row tolerance over its own, so that every row's rounding sits at the least."""
-    tol = np.maximum(1e-3 * eps, floor(block, condition))
+def frame(
+    block: np.ndarray,
+    eps: float,
+    condition: float | np.ndarray,
+) -> tuple[np.ndarray, np.ndarray, float, np.ndarray]:
+    """The block as the decomposition takes it, its column divisors, the tolerance and the floors: each row over its
+    maximum and weighted by the least row tolerance over its own, so that every row's rounding sits at the least."""
+    floors = floor(block, condition)
+    tol = np.maximum(1e-3 * eps, floors)
     least = float(tol.min()) if tol.size else max(1e-3 * eps, 4 * MACHINE)
     m, _, cols = scaled(block, least / tol)
-    return m, cols, least
+    return m, cols, least, floors
+
+
+def misses(
+    exact: np.ndarray,
+    approx: np.ndarray,
+    check: np.ndarray,
+    cols: np.ndarray | None = None,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Per entry, off by more than CHECK_i s_ij + TINY or not finite, and its error past TINY over s_ij (Section 6.5):
+    s_ij = |e_ij| on real rows of one sign, else r_i c_j, c_j the column's largest e_ij / r_i or cols where larger."""
+    e = np.where(np.isfinite(exact) & (np.abs(exact) >= TINY), exact, 0)
+    r = np.abs(e).max(axis=1, initial=0.0)[:, None]
+    with np.errstate(all="ignore"):
+        unit = np.where(r > 0, np.abs(e) / np.where(r > 0, r, 1.0), 0.0)
+        c = unit.max(axis=0, initial=0.0) if cols is None else np.maximum(cols, unit)
+        one = np.isrealobj(exact) & (np.all(exact > 0, axis=1) | np.all(exact < 0, axis=1))
+        scale = np.where(one[:, None], np.abs(e), r * c)
+        err = np.abs(e - np.where(np.isfinite(approx), approx, 0))
+        ratio = np.where(scale > 0, np.maximum(err - TINY, 0) / np.where(scale > 0, scale, 1.0), 0.0)
+        off = err > np.reshape(check, (-1, 1)) * scale + TINY
+    return off | ~np.isfinite(exact) | ~np.isfinite(approx), ratio
+
+
+def compare(
+    exact: np.ndarray,
+    approx: np.ndarray,
+    check: np.ndarray,
+    cols: np.ndarray | None = None,
+) -> tuple[np.ndarray, float]:
+    """Rows with an entry that misses, and the largest scaled error of the other rows."""
+    miss, ratio = misses(exact, approx, check, cols)
+    fail = miss.any(axis=1)
+    return fail, float(ratio[~fail].max(initial=0.0))
+
+
+def tolerance(eps: float, rank: int, floor: np.ndarray) -> np.ndarray:
+    """CHECK_i: eps / 10, or where larger the floor of the fresh entry and of the skeleton entries and the rounding of
+    the rank's products."""
+    return np.maximum(eps / 10, 2 * (rank + 1) * MACHINE + 2 * floor)
 
 
 @dataclass(frozen=True, eq=False)
 class Basis:
     """Skeleton columns of a block and the table with block = block[:, skeleton] table; floor is the least row tolerance
-    and bound the largest scaled |Ts|."""
+    and bound the largest |table|."""
 
     skeleton: np.ndarray
     table: np.ndarray
@@ -132,20 +177,32 @@ class Basis:
     bound: float
 
 
+def forced(block: np.ndarray, j: np.ndarray, table: np.ndarray, check: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """The skeleton and table with each column that misses its check on a sample (misses) in the skeleton, with its
+    own unit row."""
+    e = np.where(np.abs(block) < TINY, 0, block)
+    miss = misses(block, e[:, j] @ table, check)[0].any(axis=0)
+    miss[j] = False
+    if not miss.any():
+        return j, table
+    s = np.union1d(j, np.flatnonzero(miss))
+    out = np.zeros((len(s), block.shape[1]), table.dtype)
+    out[np.searchsorted(s, j)] = table
+    out[:, s] = 0
+    out[np.arange(len(s)), s] = 1
+    return s, out
+
+
 def basis(block: np.ndarray, eps: float, condition: float | np.ndarray) -> Basis | str:
-    """The basis of the block's columns at eps, each row to its own rounding, or the reason there is none: "not
-    finite", "MAX_SPREAD", "MAX_RANK" or "MAX_SWAPS"."""
+    """The basis of the block's columns at eps, each row to its own rounding and the table as it acts on the data, or
+    the reason there is none: "not finite", "MAX_RANK" or "MAX_SWAPS"."""
     if not np.isfinite(block).all():
         return "not finite"
-    m, cols, least = frame(block, eps, condition)
-    nonzero = cols[cols > 0]
-    if nonzero.size and nonzero.max() > MAX_SPREAD * nonzero.min():
-        return "MAX_SPREAD"
-    found = identify(m, least)
+    m, cols, least, floors = frame(block, eps, condition)
+    found = identify(m, least, cols)
     if found is None:
         return "MAX_SWAPS"
-    skeleton, ts = found
-    if len(skeleton) > MAX_RANK:
+    j, table = forced(block, *found, tolerance(eps, len(found[0]), floors))
+    if len(j) > MAX_RANK:
         return "MAX_RANK"
-    table = ts * cols / cols[skeleton][:, None]
-    return Basis(skeleton, table, least, float(np.abs(ts).max(initial=0.0)))
+    return Basis(j, table, least, float(np.abs(table).max(initial=0.0)))

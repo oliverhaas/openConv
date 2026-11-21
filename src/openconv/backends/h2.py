@@ -9,8 +9,8 @@ from scipy import sparse
 
 from openconv.backends import fmm, skeleton
 from openconv.backends.dense import NotFiniteError
-from openconv.backends.fmm import MACHINE, SPAN, TINY, Pairs, largest, pair_key
-from openconv.backends.skeleton import GOLDEN, Basis, basis, draw, frame, key, mix, rank, scaled
+from openconv.backends.fmm import SPAN, TINY, Pairs, largest, pair_key
+from openconv.backends.skeleton import GOLDEN, Basis, basis, compare, draw, frame, key, mix, rank, scaled, tolerance
 from openconv.kernels.terms import inside
 
 if TYPE_CHECKING:
@@ -44,11 +44,26 @@ class Report:
     checked: int
     failed: int
     largest: float  # the largest scaled error of a check that passed
-    bound: float  # the largest entry of a scaled table
+    bound: float  # the largest entry of a table
     exact: float  # the share of the terms summed exactly where checks failed or bases are full rank
     boxes: tuple[tuple[int, int, int], ...]
     limits: tuple[str, ...]
     values: int
+
+
+def warning(report: Report) -> list[str]:
+    """The warning of Section 6.6 where more than a quarter of the terms are summed exactly."""
+    if report.exact <= 1 / 4:
+        return []
+    levels = ", ".join(str(x) for x in sorted({level for level, _, _ in report.boxes}))
+    where = f"{len(report.boxes)} boxes at levels {levels} without a basis" if levels else "every box has a basis"
+    limits = ", ".join(report.limits) or "none"
+    message = (
+        f"backend h2: {report.exact:.0%} of the terms are summed exactly ({where}; limits: {limits}); time and memory"
+        " then grow like n^2. Noise in the samples, float32 rounding or a feature the steps do not resolve can cause"
+        " it; a larger eps lets the bases hold the noise."
+    )
+    return [message]
 
 
 @dataclass
@@ -120,34 +135,6 @@ def checked(m: int, state: np.ndarray) -> np.ndarray:
         drawn = mix(state + i.astype(np.uint64) * GOLDEN) % (hi - lo).astype(np.uint64)
     graded = np.array(off)
     return np.unique(np.concatenate([graded, m - 1 - graded, lo + drawn.astype(np.int64)]))
-
-
-def compare(
-    exact: np.ndarray,
-    approx: np.ndarray,
-    check: np.ndarray,
-    cols: np.ndarray | None = None,
-) -> tuple[np.ndarray, float]:
-    """Rows with an entry off by more than CHECK_i s_ij + TINY, or not finite, and the largest scaled error past TINY
-    of the others (M10a, Section 6.5): s_ij = |e_ij| on real rows of one sign, else r_i c_j, c_j from cols if given."""
-    finite = np.isfinite(exact).all(axis=1) & np.isfinite(approx).all(axis=1)
-    e = np.where(np.isfinite(exact) & (np.abs(exact) >= TINY), exact, 0)
-    r = np.abs(e).max(axis=1, initial=0.0)[:, None]
-    with np.errstate(all="ignore"):
-        unit = np.where(r > 0, np.abs(e) / np.where(r > 0, r, 1.0), 0.0)
-        c = unit.max(axis=0, initial=0.0) if cols is None else np.maximum(cols, unit)
-        one = np.isrealobj(exact) & (np.all(exact > 0, axis=1) | np.all(exact < 0, axis=1))
-        scale = np.where(one[:, None], np.abs(e), r * c)
-        err = np.abs(e - np.where(np.isfinite(approx), approx, 0))
-        ratio = np.where(scale > 0, np.maximum(err - TINY, 0) / np.where(scale > 0, scale, 1.0), 0.0)
-        fail = ~finite | (err > np.reshape(check, (-1, 1)) * scale + TINY).any(axis=1)
-    return fail, float(ratio[~fail].max(initial=0.0))
-
-
-def tolerance(eps: float, rank: int, floor: np.ndarray) -> np.ndarray:
-    """CHECK_i: eps / 10, or where larger the floor of the fresh entry and of the skeleton entries and the rounding of
-    the rank's products."""
-    return np.maximum(eps / 10, 2 * (rank + 1) * MACHINE + 2 * floor)
 
 
 def grid(rows: np.ndarray, cols: np.ndarray) -> Pairs:
@@ -443,7 +430,7 @@ class Planner:
                 x, block = int(w.groups.box[g]), w.values[g]
                 if w.groups.size[g] <= count or x in w.failed or not np.isfinite(block).all():
                     continue
-                m, _, least = frame(block, self.eps, self.conditions(w, g, w.samples[g]))
+                m, _, least, _ = frame(block, self.eps, self.conditions(w, g, w.samples[g]))
                 if rank(m, least) >= len(block) - 1:
                     if 2 * count > MAX_ROWS:
                         w.failed[x] = "MAX_ROWS"
@@ -828,7 +815,7 @@ class H2:
         else:
             self.up, self.down, self.across = self.operators(plan)
         self.report = self.summary(plan, failed)
-        self.messages: list[str] = []
+        self.messages = warning(self.report)
 
     def operators(self, plan: Planner) -> tuple[dict, dict, dict]:
         """The tables of each role and side per level as block-diagonal matrices, and the couplings per level and

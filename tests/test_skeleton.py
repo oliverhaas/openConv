@@ -59,7 +59,7 @@ def test_the_table_stays_within_two_where_column_pivots_do_not():
     assert np.abs(m - m[:, skeleton_] @ table).max() <= 1e-6
 
 
-def test_scaled_rows_give_the_same_skeleton_and_scaled_columns_keep_held_out_rows():
+def test_row_scales_leave_the_basis_and_column_scales_keep_its_table_within_two():
     k = cauchy()
     rng = np.random.default_rng(1)
     rows = 2.0 ** rng.integers(-300, 301, 200)[:, None]
@@ -74,7 +74,23 @@ def test_scaled_rows_give_the_same_skeleton_and_scaled_columns_keep_held_out_row
     assert np.array_equal(plain.table, moved.table)
     assert held_out((k * rows)[60:], moved) <= 1e-11
     assert held_out((k * rows * cols)[60:], both) <= 1e-11
-    assert len(both.skeleton) <= 15
+    assert np.abs(both.table).max() <= 2
+
+
+def gauss_block():
+    s = np.random.default_rng(5).uniform(1.0, 1.25, 40)
+    t = np.linspace(0, 0.25, 64)
+    return np.exp(-(((s[:, None] - t[None, :]) / 0.05) ** 2))
+
+
+def test_a_basis_reproduces_its_samples_in_the_norm_they_are_checked_in():
+    k = gauss_block()
+    found = basis(k, 1e-10, 1.0)
+    assert isinstance(found, Basis)
+    check = skeleton.tolerance(1e-10, len(found.skeleton), skeleton.floor(k, 1.0))
+    fail, _ = skeleton.compare(k, k[:, found.skeleton] @ found.table, check)
+    assert not fail.any()
+    assert found.bound <= 2
 
 
 def test_zero_columns_and_values_below_the_smallest_normal_float_drop_out():
@@ -94,12 +110,10 @@ def test_zero_columns_and_values_below_the_smallest_normal_float_drop_out():
     assert not a.table[:, 7].any()
 
 
-def needs_a_swap():
-    g = np.random.default_rng(527)
-    n = int(g.integers(4, 12))
-    k = int(g.integers(2, n))
-    a = (g.standard_normal((n, k)) * np.exp(3 * g.standard_normal(k))) @ g.standard_normal((k, n))
-    return a * np.exp(2 * g.standard_normal(n))[None, :], k
+def needs_a_swap(k=20):
+    s = np.sqrt(1 - 0.285**2)
+    r = np.hstack([kahan(k) * (1 - 1e-6) ** np.arange(k), 0.5 * s ** (k - 1) * np.eye(k)[:, -1:]])
+    return np.hstack([np.ones((64, 1)), linalg.hadamard(64)[:, 1 : k + 1] / 8 @ r]), k + 1
 
 
 def test_a_block_takes_no_basis_for_each_limit(monkeypatch):
@@ -107,16 +121,12 @@ def test_a_block_takes_no_basis_for_each_limit(monkeypatch):
     nan = k.copy()
     nan[5, 5] = np.nan
     assert basis(nan, 1e-10, 1.0) == "not finite"
-    spread = k.copy()
-    spread[:, 0] *= 2.0**300
-    assert basis(spread, 1e-10, 1.0) == "MAX_SPREAD"
     low = np.random.default_rng(2).standard_normal((30, 5)) @ np.random.default_rng(3).standard_normal((5, 20))
     five = basis(low, 1e-10, 1.0)
     assert isinstance(five, Basis)
     assert len(five.skeleton) == 5
     block, rank = needs_a_swap()
-    m, _, _ = skeleton.scaled(block)
-    _, r, _ = linalg.qr(m, mode="economic", pivoting=True)
+    _, r, _ = linalg.qr(block, mode="economic", pivoting=True)
     assert np.abs(linalg.solve_triangular(r[:rank, :rank], r[:rank, rank:])).max() > 2
     found = basis(block, 1e-10, 1.0)
     assert isinstance(found, Basis)

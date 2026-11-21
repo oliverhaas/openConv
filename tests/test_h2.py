@@ -4,6 +4,7 @@ from dataclasses import replace
 
 import numpy as np
 import pytest
+from scipy.special import airy
 from test_fmm import (
     BUILT_INS,
     EPS,
@@ -13,6 +14,7 @@ from test_fmm import (
     NONE,
     RESULT,
     SHARED,
+    TINY,
     UNIFORM,
     N,
     Reference,
@@ -21,7 +23,9 @@ from test_fmm import (
     exponential,
     gabor,
     gauss,
+    kept,
     left_out_twice,
+    offsets,
     one_sided,
     pole,
     random_points,
@@ -30,10 +34,11 @@ from test_fmm import (
 )
 
 from openconv import grids
-from openconv.backends import Layout, Points
+from openconv.backends import Layout, Points, skeleton
 from openconv.backends.dense import Dense, NotFiniteError
 from openconv.backends.h2 import H2
-from openconv.kernels import builtin
+from openconv.forms import Form
+from openconv.kernels import Fitted, Sampled, builtin, power
 from openconv.trapezoid import Sites
 
 
@@ -248,3 +253,174 @@ def test_complex_terms_meet_goal_2(k):
         size = np.abs(terms) @ np.abs(f)
         bound = eps * size + 1e-14 * size.max(axis=0)
         assert np.all(np.abs(got - exact.astype(complex)) <= bound)
+
+
+def goal(points, f, got, eps):
+    reference = Reference(points, f)
+    bound = eps * reference.plain + 10 * MACHINE * reference.conditioned + TINY * reference.data
+    assert np.all(np.abs(got[reference.rows] - reference.exact) <= np.maximum(bound, TINY))
+
+
+def planned(kernel, grid, theta, data=None):
+    return Sites(kernel, grid, order=0, theta=theta, data=data).rule().points
+
+
+def standing(k, n):
+    h = 20 / n
+    r = (np.arange(n) + 1) * h
+
+    def kernel(s, t):
+        return np.sin(k * np.minimum(s, t)) * np.cos(k * np.maximum(s, t)) / k
+
+    return Points(r, r, np.full(n, h), kernel, NONE, curves=(lambda s: s + 0j,))
+
+
+def screened(kappa, n):
+    grid = grids.Atomic(r0=0.01, h=0.0034 * 2048 / n, n=n)
+    return planned(builtin.screened_multipole(0, kappa), grid, 0.5, Form(power(2.0, at=0.0)))
+
+
+def sampled(k, n, eps, noise=0.0):
+    grid = grids.Uniform(h=0.02 * 2048 / n, n=n, start=-20)
+    x = offsets(grid, 0.25) * grid.h
+    values = np.cos(k * x) / (1 + x**2 / 25) + noise * np.random.default_rng(0).standard_normal(len(x))
+    return planned(Sampled(values).bind(grid, 0.25, order=0, eps=eps), grid, 0.25)
+
+
+CASES = {
+    "green-10": lambda n, _eps: standing(10.0, n),
+    "green-40": lambda n, _eps: standing(40.0, n),
+    "screened-3": lambda n, _eps: screened(3.0, n),
+    "screened-30": lambda n, _eps: screened(30.0, n),
+    "screened-100": lambda n, _eps: screened(100.0, n),
+    "sampled-10": lambda n, eps: sampled(10.0, n, eps),
+    "sampled-40": lambda n, eps: sampled(40.0, n, eps),
+    "airy": lambda n, _eps: planned(
+        Fitted(lambda x: airy(x)[0], difference=True),
+        grids.Uniform(h=0.04 * 2048 / n, n=n, start=-41),
+        0.25,
+    ),
+    "riesz": lambda n, _eps: planned(builtin.riesz(0.5), grids.Uniform(h=0.01 * 2048 / n, n=n, start=-10), 0.25),
+    "gaussian": lambda n, _eps: planned(builtin.gaussian(1.0), grids.Uniform(h=0.01 * 2048 / n, n=n, start=-10), 0.25),
+}
+
+
+def ridge(steps, width, n=2048):
+    h = 0.02 * 2048 / n
+    r = -20 + h * np.arange(n)
+
+    def kernel(s, t):
+        x = s - t
+        return 1 / (1 + x**2 / 25) + np.exp(-(((x - steps * h) / (width * h)) ** 2))
+
+    return Points(r, r, np.full(n, h), kernel, NONE, layout=Layout(r[0], h, 0.0))
+
+
+def bump(s0, t0, n=2048):
+    h = 0.02 * 2048 / n
+    r = -20 + h * np.arange(n)
+
+    def kernel(s, t):
+        return 1 / (1 + (s - t) ** 2 / 25) + np.exp(-((s - s0) ** 2 + (t - t0) ** 2) / (3 * h) ** 2)
+
+    return Points(r, r, np.full(n, h), kernel, NONE)
+
+
+@pytest.mark.parametrize("steps", [66, 258, 513])
+def test_a_ridge_the_samples_miss_meets_goal_2(steps):
+    points = ridge(steps, 3)
+    h2 = H2(points, 1e-10)
+    goal(points, data(2048), h2.apply(data(2048)), 1e-10)
+    assert h2.report.failed > 0
+
+
+RIDGES = [
+    *(
+        (steps, width)
+        for steps in (
+            *(20, 33, 57, 100, 150, 257, 513, 777, 1500, 31, 63, 65, 127, 129, 130),
+            *(255, 383, 385, 511, 514, 767, 769, 1023, 1025, 1026, 1537),
+        )
+        for width in (1, 3, 10)
+    ),
+]
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize(
+    "make",
+    [*(lambda s=s, w=w: ridge(s, w) for s, w in RIDGES), lambda: bump(-5.0, 8.0), lambda: bump(3.3, -12.1)],
+    ids=[*(f"ridge-{s}-{w}" for s, w in RIDGES), "bump-1", "bump-2"],
+)
+def test_ridges_and_bumps_meet_goal_2(make):
+    points = make()
+    goal(points, data(2048), H2(points, 1e-10).apply(data(2048)), 1e-10)
+
+
+def test_noisy_samples_are_summed_exactly_and_warn():
+    points = sampled(10.0, 2048, 1e-10, noise=1e-8)
+    h2 = H2(points, 1e-10)
+    goal(points, data(2048), h2.apply(data(2048)), 1e-10)
+    assert any(m.startswith("backend h2: ") and "summed exactly" in m for m in h2.messages)
+
+
+def test_a_limit_falls_back_to_exact_sums_and_is_named(monkeypatch):
+    monkeypatch.setattr(skeleton, "MAX_RANK", 2)
+    points = random_points(gauss(0.3))
+    h2 = H2(points, EPS)
+    Reference(points, data(3000)).check(h2.apply(data(3000)), EPS)
+    assert "MAX_RANK" in h2.report.limits
+    assert any("MAX_RANK" in m for m in h2.messages)
+
+
+@pytest.mark.parametrize(
+    "make",
+    [lambda: ridge(66, 3), lambda: CASES["screened-30"](2048, 1e-10), lambda: CASES["green-40"](2048, 1e-10)],
+    ids=["ridge", "screened-30", "green-40"],
+)
+def test_every_far_block_meets_ten_times_its_check_through_the_composed_tables(make):
+    points = make()
+    h2 = H2(points, 1e-10)
+    got = h2.apply(np.eye(len(points.sources)))
+    exact = kept(points, np.arange(len(points.targets)))[0]
+    depth = h2.tree.depth
+    for level, far in enumerate(h2.far):
+        tb, sb = h2.tree.target_boxes >> (depth - level), h2.tree.source_boxes >> (depth - level)
+        for a, b, check in zip(far.a.tolist(), far.b.tolist(), far.check.tolist(), strict=True):
+            block = np.ix_(np.flatnonzero(tb == a), np.flatnonzero(sb == b))
+            fail, _ = skeleton.compare(exact[block], got[block], np.full(len(block[0]), 10 * check))
+            assert not fail.any(), (level, a, b)
+
+
+@pytest.mark.parametrize("name", CASES)
+def test_every_scaled_table_stays_within_two(name):
+    assert H2(CASES[name](2048, 1e-10), 1e-10).report.bound <= 2
+
+
+@pytest.mark.parametrize(
+    "make",
+    [lambda: ridge(66, 3), lambda: CASES["screened-30"](2048, 1e-10)],
+    ids=["ridge", "screened-30"],
+)
+def test_two_plans_give_the_same_outputs_bit_for_bit(make):
+    first, second = H2(make(), 1e-10), H2(make(), 1e-10)
+    assert np.array_equal(first.apply(data(2048)), second.apply(data(2048)))
+
+
+@pytest.mark.parametrize(
+    "make",
+    [lambda: rule(builtin.gaussian(0.002), UNIFORM, 0.25), lambda: CASES["screened-100"](2048, 1e-10)],
+    ids=["gaussian", "screened-100"],
+)
+def test_an_underflowing_far_field_takes_bases_everywhere(make):
+    h2 = H2(make(), 1e-10)
+    assert (h2.report.boxes, h2.report.limits, h2.messages) == ((), (), [])
+
+
+def test_screened_kappa_100_keeps_float64():
+    points = CASES["screened-100"](2048, 1e-10)
+    r = grids.Atomic(r0=0.01, h=0.0034, n=2048).r
+    f = np.exp(100 * (r - r.max()))
+    got = H2(points, 1e-10).apply(f)
+    assert np.isfinite(got).all()
+    goal(points, f[:, None], got[:, None], 1e-10)
