@@ -7,6 +7,7 @@ import numpy as np
 import pytest
 from radial import FAMILY, chain, ga
 from scipy import integrate
+from test_fmm import TINY
 
 import openconv as oc
 from openconv import core, product
@@ -235,8 +236,19 @@ def test_short_kernel_grid_raises():
 
 def test_fft_backend_raises():
     kernel = Sampled(np.exp(-(SINH.r**2)), grid=SINH, parity="even")
-    with pytest.raises(ValueError, match="no FFT path"):
+    with pytest.raises(ValueError, match=r"no FFT path: take backend .*'fmm' or 'h2'"):
         oc.Conv(kernel, G, parity="even", backend="fft")
+
+
+def test_a_product_route_plan_on_h2_matches_its_dense_plan(monkeypatch):
+    kernel = Sampled(np.exp(-((SINH.r / 6) ** 2)), grid=SINH, parity="even")
+    with monkeypatch.context() as m:
+        m.setattr(stored, "PURE", True)
+        dense = oc.Conv(kernel, G, parity="even", backend="dense", eps=1e-10)
+    h2 = oc.Conv(kernel, G, parity="even", backend="h2", eps=1e-10)
+    f = np.exp(-(G.r**2))
+    want = dense.execute(f)
+    np.testing.assert_allclose(h2.execute(f), want, rtol=1e-9, atol=TINY)
 
 
 def test_summary_names_the_product_route():

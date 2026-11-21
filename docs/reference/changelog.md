@@ -213,6 +213,10 @@
   25 ms, against 5 to 14 ms before. The errors of `abel()` there change by under 5 %, up to a factor 2 on the first or
   last outputs. Cold plans of `lorentzian()` on Log at order 2 are 25 % faster, since the Taylor products of folded
   range ends now run in C. No action is needed.
+- Oscillating, growing and sampled kernels, such as `cos(10 x) / (1 + x^2 / 25)` or `screened_multipole(0, 100)`,
+  kept most pairs near in the FMM, whose time and memory then grow like n^2. `backend="h2"` builds the far field from
+  kernel values only, with a few numbers per box for these kernels, and checks it against exact terms at every far
+  pair. `"auto"` does not take it yet, and its plans run in Python.
 
 ### Kernels
 

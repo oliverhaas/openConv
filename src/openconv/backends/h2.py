@@ -60,8 +60,9 @@ def warning(report: Report) -> list[str]:
     limits = ", ".join(report.limits) or "none"
     message = (
         f"backend h2: {report.exact:.0%} of the terms are summed exactly ({where}; limits: {limits}); time and memory"
-        " then grow like n^2. Noise in the samples, float32 rounding or a feature the steps do not resolve can cause"
-        " it; a larger eps lets the bases hold the noise."
+        " then grow like n^2. Noise in the samples, float32 rounding, a feature the steps do not resolve or a kernel"
+        " that falls by many orders of magnitude across a box, whose every term must meet eps, can cause it; a larger"
+        " eps lets the bases hold the noise, and the dense backend suits a kernel that falls so steeply."
     )
     return [message]
 

@@ -15,6 +15,7 @@ from openconv._core import Fallback
 from openconv.backends import Layout, check, choose, fmm
 from openconv.backends.dense import NotFiniteError
 from openconv.backends.fft import SAME, TOEPLITZ
+from openconv.backends.h2 import H2
 from openconv.checks import as_float, count, kind, real
 from openconv.diagnostics import Estimate
 from openconv.forms import Form
@@ -116,7 +117,7 @@ class Conv:
         except Fallback as err:  # the core cannot build T: the Python planner takes the whole plan (design 6.8)
             sites = _sites(kernel, line, theta, options, data=data, images=images, why=str(err))
             self._build(sites, line, options["backend"], eps, clock)
-        messages += sites.messages
+        messages += sites.messages + (self._backend.messages if isinstance(self._backend, H2) else [])
         # leaves are near up to two leaves away
         if isinstance(kernel, Bound) and isinstance(self._backend, fmm.FMM | core.CoreFMM):
             messages += diagnostics.sampled(kernel, 2 * (self._backend.tree.size or 1))
@@ -134,7 +135,7 @@ class Conv:
     ) -> list[str]:
         """T and C of a Sampled kernel on a grid of its own, by the product route (spec M8, Section 6.1)."""
         if options["backend"] == "fft":
-            raise ValueError("the product route has no FFT path: take backend 'auto', 'dense' or 'fmm' (spec M8)")
+            raise ValueError("the product route has no FFT path: take backend 'auto', 'dense', 'fmm' or 'h2' (spec M8)")
         found = product.plan(
             options["kernel"],
             grid,
@@ -159,7 +160,7 @@ class Conv:
         self._corrections, self._mirror, self._gap = found.corrections, None, found.gap
         self._void = self._zeros = np.array([], dtype=int)
         self._report = diagnostics.Report({}, {}, clock.times, (), planner, found.lines)
-        return found.messages
+        return found.messages + (self._backend.messages if isinstance(self._backend, H2) else [])
 
     def _build(self, sites: Sites, line: mirrors.Parity, backend: str, eps: float, clock: diagnostics.Clock) -> None:
         """C, and T on the backend of that name: in the core for core sites, which raise Fallback where it cannot."""

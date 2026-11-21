@@ -33,6 +33,7 @@ def reason(options: dict[str, Any]) -> str | None:
     rows = (
         (lambda: stored.PURE, "OPENCONV_PURE=1"),
         (lambda: options["backend"] == "fft", "backend fft"),
+        (lambda: options["backend"] == "h2", "backend h2"),
     )
     return next((why for applies, why in rows if applies()), None)
 

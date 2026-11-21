@@ -327,6 +327,14 @@ def test_summary_reports_an_fmm_plan():
     assert "T: FMM with p = 19, 7 levels and shared operators" in text
 
 
+def test_summary_reports_an_h2_plan():
+    grid = oc.grids.Log(r0=1e-3, h=1 / 256, n=4001)
+    text = oc.Conv(oc.kernels.abel(), grid, backend="h2").summary()
+    assert "T: H² with 7 levels and shared bases" in text
+    assert "rows checked" in text
+    assert "summed exactly" in text
+
+
 @pytest.mark.parametrize(
     ("result", "scaled"),
     [(None, False), (oc.Form(oc.power(1, at=-1)), True)],

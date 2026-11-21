@@ -8,6 +8,7 @@ from fractions import Fraction
 
 import numpy as np
 import pytest
+from test_fmm import MACHINE, TINY, Reference, data, offsets
 
 import openconv as oc
 from openconv.trapezoid import Sites
@@ -192,6 +193,41 @@ def test_an_fmm_plan_takes_complex_data_and_columns(fmm_conv):
     columns = fmm_conv.execute(np.stack([a, b, a - b], axis=1))
     assert columns.shape == (BIG.n, 3)
     assert np.max(np.abs(columns[:, 2] - fmm_conv.execute(a - b))) < tolerance
+
+
+H2_PLANS = {
+    "riesz": (oc.kernels.riesz(0.5), oc.grids.Uniform(h=0.01 * 2048 / 3000, n=3000, start=-10), 0.25, None),
+    "screened": (
+        oc.kernels.screened_multipole(0, 3.0),
+        oc.grids.Atomic(r0=0.01, h=0.0034 * 2048 / 3000, n=3000),
+        0.5,
+        oc.Form(oc.power(2.0, at=0.0)),
+    ),
+}
+
+
+@pytest.mark.parametrize("case", H2_PLANS)
+def test_a_plan_on_h2_matches_the_dense_plan(case):
+    kernel, grid, theta, form = H2_PLANS[case]
+    f = data(grid.n)
+    rule = Sites(kernel, grid, order=6, theta=theta, data=form).rule()
+    reference = Reference(rule.points, f)
+    rounding = reference.conditioned + abs(rule.corrections) @ np.abs(f)
+    bound = 1e-10 * reference.plain + 10 * MACHINE * rounding + TINY * reference.data
+    got, want = (
+        oc.Conv(kernel, grid, output_shift=theta, data=form, eps=1e-10, backend=backend).execute(f)
+        for backend in ("h2", "dense")
+    )
+    assert np.all(np.abs(got - want) <= np.maximum(bound, TINY))
+
+
+def test_the_h2_warning_reaches_the_caller():
+    grid = oc.grids.Uniform(h=0.02, n=2048, start=-20)
+    x = offsets(grid, 0.25) * grid.h
+    values = np.cos(10 * x) / (1 + x**2 / 25) + 1e-8 * np.random.default_rng(0).standard_normal(len(x))
+    with pytest.warns(UserWarning, match=r"^backend h2: .*summed exactly") as record:
+        oc.Conv(oc.kernels.Sampled(values), grid, output_shift=0.25, eps=1e-10, backend="h2")
+    assert not any("the FMM interpolates" in str(w.message) for w in record)
 
 
 @pytest.mark.parametrize("plan", ["conv", "fmm_conv"])

@@ -65,6 +65,7 @@ def OWN():  # noqa: N802
     ("kernel", "grid", "options", "expected"),
     [
         (lambda: K.gaussian(0.5), GRID, {"backend": "fft"}, "planner: Python (backend fft)"),
+        (lambda: K.gaussian(0.5), GRID, {"backend": "h2"}, "planner: Python (backend h2)"),
     ],
 )
 def test_summary_says_why_the_python_planner_took_a_plan(kernel, grid, options, expected):
