@@ -1,0 +1,143 @@
+"""The generator and the decomposition of the H² backend (M10a, Sections 6.3 to 6.5)."""
+
+import numpy as np
+from scipy import linalg
+
+from openconv.backends import skeleton
+from openconv.backends.skeleton import Basis, basis, draw, identify, key, mix
+
+
+def test_the_draws_are_fixed():
+    assert hex(int(mix(np.uint64(0)))) == "0xe220a8397b1dcdaf"
+    state = key(3, 5, 0, 1, 2, 0, 0)
+    assert int(state) == 0x4EFBA43D87AD1ED1
+    assert draw(state[None], np.array([1000]), 4).tolist() == [[135, 459, 663, 844]]
+    assert draw(state[None], np.array([1000]), 8).tolist() == [[7, 122, 135, 327, 418, 459, 663, 844]]
+    assert draw(state[None], np.array([5]), 8).tolist() == [[0, 1, 2, 3, 4, -1, -1, -1]]
+    many = key(3, np.arange(50), 0, 1, 2, 0, 0)
+    sizes = np.arange(50) * 37
+    assert np.array_equal(draw(many, sizes, 16), draw(many, sizes, 16))
+    assert int(key(-1)) == int(key(np.uint64(2**64 - 1)))
+
+
+def cauchy(values=lambda s, t: 1 / (s - t)):
+    s = np.random.default_rng(0).uniform(3, 10, 200)
+    t = np.linspace(0, 1, 40)
+    return values(s[:, None], t[None, :])
+
+
+def held_out(k, found):
+    error = np.abs(k - k[:, found.skeleton] @ found.table)
+    return (error / np.abs(k).max(axis=1, keepdims=True)).max()
+
+
+def test_a_basis_reproduces_held_out_rows():
+    k = cauchy()
+    found = basis(k[:60], 1e-10, 1.0)
+    assert isinstance(found, Basis)
+    assert held_out(k[60:], found) <= 1e-11
+    assert len(found.skeleton) <= 15
+
+
+def kahan(n=60, c=0.285):
+    s = np.sqrt(1 - c * c)
+    return np.diag(s ** np.arange(n)) @ (np.eye(n) - c * np.triu(np.ones((n, n)), 1))
+
+
+def test_the_table_stays_within_two_where_column_pivots_do_not():
+    m = kahan()
+    _, r, pivots = linalg.qr(m, mode="economic", pivoting=True)
+    assert np.array_equal(pivots, np.arange(60))
+    assert np.abs(linalg.solve_triangular(r[:59, :59], r[:59, 59:])).max() > 1e5
+    d = np.abs(np.diag(r)) / abs(r[0, 0])
+    found = identify(m, (d[58] + d[59]) / 2)
+    assert found is not None
+    skeleton_, table = found
+    assert len(skeleton_) == 59
+    assert np.abs(table).max() <= 2
+    assert np.abs(m - m[:, skeleton_] @ table).max() <= 1e-6
+
+
+def test_scaled_rows_give_the_same_skeleton_and_scaled_columns_keep_held_out_rows():
+    k = cauchy()
+    rng = np.random.default_rng(1)
+    rows = 2.0 ** rng.integers(-300, 301, 200)[:, None]
+    cols = 2.0 ** rng.integers(-100, 101, 40)
+    plain = basis(k[:60], 1e-10, 0.0)
+    moved = basis((k * rows)[:60], 1e-10, 0.0)
+    both = basis((k * rows * cols)[:60], 1e-10, 1.0)
+    assert isinstance(plain, Basis)
+    assert isinstance(moved, Basis)
+    assert isinstance(both, Basis)
+    assert np.array_equal(plain.skeleton, moved.skeleton)
+    assert np.array_equal(plain.table, moved.table)
+    assert held_out((k * rows)[60:], moved) <= 1e-11
+    assert held_out((k * rows * cols)[60:], both) <= 1e-11
+    assert len(both.skeleton) <= 15
+
+
+def test_zero_columns_and_values_below_the_smallest_normal_float_drop_out():
+    k = cauchy()[:60]
+    k[:, 7] = 0.0
+    tiny = k.copy()
+    tiny[3, 11] = 1e-310
+    zero = k.copy()
+    zero[3, 11] = 0.0
+    a = basis(tiny, 1e-10, 1.0)
+    b = basis(zero, 1e-10, 1.0)
+    assert isinstance(a, Basis)
+    assert isinstance(b, Basis)
+    assert np.array_equal(a.skeleton, b.skeleton)
+    assert np.array_equal(a.table, b.table)
+    assert 7 not in a.skeleton
+    assert not a.table[:, 7].any()
+
+
+def needs_a_swap():
+    g = np.random.default_rng(527)
+    n = int(g.integers(4, 12))
+    k = int(g.integers(2, n))
+    a = (g.standard_normal((n, k)) * np.exp(3 * g.standard_normal(k))) @ g.standard_normal((k, n))
+    return a * np.exp(2 * g.standard_normal(n))[None, :], k
+
+
+def test_a_block_takes_no_basis_for_each_limit(monkeypatch):
+    k = cauchy()[:60]
+    nan = k.copy()
+    nan[5, 5] = np.nan
+    assert basis(nan, 1e-10, 1.0) == "not finite"
+    spread = k.copy()
+    spread[:, 0] *= 2.0**300
+    assert basis(spread, 1e-10, 1.0) == "MAX_SPREAD"
+    low = np.random.default_rng(2).standard_normal((30, 5)) @ np.random.default_rng(3).standard_normal((5, 20))
+    five = basis(low, 1e-10, 1.0)
+    assert isinstance(five, Basis)
+    assert len(five.skeleton) == 5
+    block, rank = needs_a_swap()
+    m, _, _ = skeleton.scaled(block)
+    _, r, _ = linalg.qr(m, mode="economic", pivoting=True)
+    assert np.abs(linalg.solve_triangular(r[:rank, :rank], r[:rank, rank:])).max() > 2
+    found = basis(block, 1e-10, 1.0)
+    assert isinstance(found, Basis)
+    assert len(found.skeleton) == rank
+    assert found.bound <= 2
+    monkeypatch.setattr(skeleton, "MAX_RANK", 3)
+    assert basis(low, 1e-10, 1.0) == "MAX_RANK"
+    monkeypatch.setattr(skeleton, "MAX_SWAPS", 0)
+    assert basis(block, 1e-10, 1.0) == "MAX_SWAPS"
+
+
+def test_complex_blocks_take_a_basis():
+    k = cauchy(lambda s, t: np.exp(10j * np.abs(s - t)) / (s - t))
+    found = basis(k[:60], 1e-10, 1.0)
+    assert isinstance(found, Basis)
+    assert found.table.dtype == complex
+    assert held_out(k[60:], found) <= 1e-11
+
+
+def test_the_floor_grows_with_the_spread_of_samples_of_one_sign():
+    k = cauchy()[:60]
+    assert skeleton.floor(k, 1.0) == 4 * np.finfo(float).eps
+    assert skeleton.floor(k, 1e6) > 1e3 * skeleton.floor(k, 1.0)
+    assert skeleton.floor(-k, 1e6) == skeleton.floor(k, 1e6)
+    assert skeleton.floor(k * np.exp(1j), 1e6) == 4 * np.finfo(float).eps
