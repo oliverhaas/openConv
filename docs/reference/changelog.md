@@ -217,6 +217,11 @@
   kept most pairs near in the FMM, whose time and memory then grow like n^2. `backend="h2"` builds the far field from
   kernel values only, with a few numbers per box for these kernels, and checks it against exact terms at every far
   pair. `"auto"` does not take it yet, and its plans run in Python.
+- Plans with `backend="h2"` ran in Python, and building their far field took 132 to 193 s for
+  `screened_multipole()` on an Atomic grid of 100000 nodes. Plans with no Toeplitz form now run in the compiled
+  core, which builds that far field in 7.4 to 8.6 s, 17 to 21 times faster, with the same apply time and outputs
+  within eps of the Python H². Plans with a Toeplitz form, such as a difference kernel on a Uniform grid or `abel()`
+  on a Log grid, keep the Python H² with shared bases. No action is needed.
 - On the FMM backend, plans with left-out pairs on shared operators, such as `exponential()` or `logarithmic()` on a
   Uniform grid, rounded a small kept sum away next to a large left-out term of the same near block: the near field
   added each left-out term and subtracted it again. The near blocks that hold left-out pairs now keep values of their

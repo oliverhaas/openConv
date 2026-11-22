@@ -26,7 +26,8 @@ from openconv._core.kernel import describe
 from openconv._core.keys import encode
 from openconv._core.sites import analyse
 from openconv._core.store import Store
-from openconv.backends import fmm
+from openconv.backends import fmm, skeleton
+from openconv.backends import h2 as python_h2
 from openconv.backends.dense import Dense
 from openconv.backends.h2 import H2
 from openconv.forms import Form
@@ -2887,6 +2888,33 @@ def test_a_plan_on_h2_takes_the_core_off_toeplitz_forms():
     reference = Reference(points, f)
     bound = 1e-10 * reference.plain + 10 * MACHINE * reference.conditioned + TINY * reference.data
     assert np.all(np.abs(conv.execute(f) - dense.execute(f)) <= np.maximum(bound, TINY))
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+@pytest.mark.parametrize(
+    ("module", "name", "value"),
+    [(skeleton, "MAX_RANK", 2), (python_h2, "MAX_ROWS", 4), (python_h2, "MAX_ROUNDS", 1)],
+    ids=["MAX_RANK", "MAX_ROWS", "MAX_ROUNDS"],
+)
+def test_a_limit_falls_back_to_exact_sums_and_is_named_in_the_core(module, name, value, monkeypatch):
+    monkeypatch.setattr(module, name, value)
+    sites, rule = general("ridge")
+    backend = core.CoreH2(describe(sites), rule.points, 1e-10)
+    goal(rule.points, data(2048), backend.apply(data(2048)), 1e-10)
+    python = H2(rule.points, 1e-10)
+    assert name in backend.report.limits
+    assert any(name in message for message in backend.messages) == (backend.report.exact > 1 / 4)
+    assert (backend.report.limits, backend.messages) == (python.report.limits, python.messages)
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+def test_the_core_h2_warning_reaches_the_caller(monkeypatch):
+    monkeypatch.setattr(skeleton, "MAX_RANK", 2)
+    kernel, grid, _ = GENERAL["ridge"]
+    with pytest.warns(UserWarning, match="backend h2: ") as caught:
+        conv = oc.Conv(kernel(), grid, order=0, output_shift=0.5, backend="h2", eps=1e-10)
+    assert "planner: core" in conv.summary()
+    assert any("MAX_RANK" in str(warning.message) for warning in caught)
 
 
 @pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
