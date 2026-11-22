@@ -788,6 +788,23 @@ cdef void owns(
                 dst[c * ldd + a[q] * size + k] += ta[k] * X[c * size + k]
 
 
+cdef void exponents(const double[::1, :] X, int[::1] k) noexcept nogil:
+    """Per column of X, the power of 2 that brings its largest |value| within 2^SPAN, as FMM.apply; 0 where it is not
+    finite."""
+    cdef Py_ssize_t c, j
+    cdef double v, most
+    for c in range(X.shape[1]):
+        most = 0.0
+        for j in range(X.shape[0]):
+            v = fabs(X[j, c])
+            if v > most or v != v:
+                most = v
+        k[c] = 0
+        if isfinite(most):
+            frexp(most, &k[c])
+        k[c] = k[c] - min(max(k[c], -SPAN), SPAN)
+
+
 def run(backend, f, corrections):
     """T f, plus C f where corrections is given, for f of shape (n,) or (n, m), real or complex: FMM.apply in C.
 
@@ -809,21 +826,13 @@ def run(backend, f, corrections):
     cdef int p = backend.p, size = backend.size, depth = backend.depth, top, level, high = 2 * p, ld, wide, cols
     cdef Py_ssize_t leaves = 1 << depth, N = leaves * size, first = backend.first, c0, c, i, j, B
     cdef Py_ssize_t chunk = max(1, min(kc, MAX_BLAS // leaves)), ch
-    cdef double v, most, one = 1.0, zero = 0.0
+    cdef double one = 1.0, zero = 0.0
     cdef char no = b"N", yes = b"T"
     ld = <int> N
     scale = np.zeros(kc, np.intc)
     cdef int[::1] k = scale
     with nogil:
-        for c in range(kc):
-            most = 0.0
-            for j in range(n):
-                v = fabs(X[j, c])
-                if v > most or v != v:
-                    most = v
-            if isfinite(most):
-                frexp(most, &k[c])
-            k[c] = k[c] - min(max(k[c], -SPAN), SPAN)
+        exponents(X, k)
     used = [rate for rate in range(len(backend.rates)) if backend.top[rate] <= depth]
     cdef double[::1] G = np.zeros(N * chunk), O = np.empty(N * chunk)
     cdef double[::1] Mu = np.empty(p * chunk * (2 * leaves - 1) if used else 1), Loc = np.empty_like(Mu)

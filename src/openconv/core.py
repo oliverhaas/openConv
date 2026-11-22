@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 
 from openconv import limits
-from openconv._core import Fallback, dense, fmm
+from openconv._core import Fallback, dense, fmm, h2
 from openconv._core.assemble import assemble, wanting
 from openconv._core.kernel import describe
 from openconv._core.sites import analyse
@@ -21,6 +21,7 @@ if TYPE_CHECKING:
     from openconv._core.kernel import Kern
     from openconv.backends import Points
     from openconv.backends.fmm import Own
+    from openconv.backends.h2 import Far, Report
     from openconv.grids import Grid
     from openconv.kernels.terms import Kernel
 
@@ -33,7 +34,6 @@ def reason(options: dict[str, Any]) -> str | None:
     rows = (
         (lambda: stored.PURE, "OPENCONV_PURE=1"),
         (lambda: options["backend"] == "fft", "backend fft"),
-        (lambda: options["backend"] == "h2", "backend h2"),
     )
     return next((why for applies, why in rows if applies()), None)
 
@@ -210,13 +210,48 @@ class CoreFMM:
         return fmm.run(self, f, corrections)
 
 
-def choose(name: str, kern: Kern, points: Points, eps: float) -> CoreDense | CoreFMM:
-    """T on the kernel in the core: the FMM for "fmm", and for "auto" past CORE_DENSE_LIMIT sources, else dense."""
+class CoreH2:
+    """The H² on a core plan (M10b1, Section 6.12): its tree, pooled bases, couplings and near blocks, set up in C."""
+
+    depth: int
+    size: int
+    first: int
+    targets: int
+    sources: int
+    left: np.ndarray
+    right: np.ndarray
+    far: list[Far]
+    near: tuple[np.ndarray, np.ndarray]
+    ranks: dict[tuple[int, int, int], np.ndarray]
+    report: Report
+    messages: list[str]
+    shared: bool
+
+    def __init__(self, kern: Kern, points: Points, eps: float) -> None:
+        vars(self).update(h2.setup(kern, points, eps))
+        self.tree = CoreTree(self.depth, self.size)
+
+    def apply(self, f: np.ndarray) -> np.ndarray:
+        """T f for f of shape (n,) or (n, m), real or complex."""
+        return h2.run(self, f, None)
+
+    def execute(self, f: np.ndarray, corrections: sparse.csr_array) -> np.ndarray:
+        """T f + C f, for f of shape (n,) or (n, m), real or complex."""
+        return h2.run(self, f, corrections)
+
+
+def choose(name: str, kern: Kern, points: Points, eps: float) -> CoreDense | CoreFMM | CoreH2:
+    """T on the kernel in the core: the FMM for "fmm", and for "auto" past CORE_DENSE_LIMIT sources, the H² for "h2"
+    off Toeplitz forms (M10b1), else dense."""
+    if name == "h2":
+        if points.toeplitz is not None:
+            raise Fallback("backend h2 on a Toeplitz form")
+        return CoreH2(kern, points, eps)
     if name == "fmm" or (name == "auto" and len(points.sources) > CORE_DENSE_LIMIT):
         return CoreFMM(kern, points, eps)
     return CoreDense(kern, points)
 
 
-def backend(name: str, sites: Sites, points: Points, eps: float) -> CoreDense | CoreFMM:
+def backend(name: str, sites: Sites, points: Points, eps: float) -> CoreDense | CoreFMM | CoreH2:
     """T of a core plan in the core, on the kernel of its sites."""
     return choose(name, describe(sites), points, eps)

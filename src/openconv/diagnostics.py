@@ -14,6 +14,7 @@ from openconv import parity as mirrors
 from openconv.backends.dense import Dense
 from openconv.backends.fft import FFT
 from openconv.backends.h2 import H2
+from openconv.core import CoreH2
 from openconv.grids import Atomic, DoubleExp, Log
 from openconv.kernels.builtin import Builtin
 from openconv.kernels.fitted import Fitted, Panels, Piece
@@ -219,7 +220,7 @@ def report(sites: Sites, timings: dict[str, float]) -> Report:
 
 def summary(
     head: str,
-    backend: Dense | FMM | CoreFMM | FFT | H2,
+    backend: Dense | FMM | CoreFMM | FFT | H2 | CoreH2,
     corrections: sparse.csr_array,
     mirror: sparse.csr_array | None,
     report: Report,
@@ -232,7 +233,7 @@ def summary(
         largest = "the largest output" if backend.flat else "the largest output times R, divided by R at the output"
         t = f"T: FFT of length {backend.length:,}, {size(held(backend))}; its error scales with {largest}: a comparison"
         t += " only (spec 11)"
-    elif isinstance(backend, H2):
+    elif isinstance(backend, H2 | CoreH2):
         r = backend.report
         t = f"T: H² with {r.levels} levels and {'shared' if backend.shared else 'per-box'} bases, ranks {r.ranks[0]}"
         t += f" (median) to {r.ranks[1]}, {r.checked:,} rows checked and {r.failed:,} failed, largest check error"

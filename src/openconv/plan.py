@@ -117,7 +117,7 @@ class Conv:
         except Fallback as err:  # the core cannot build T: the Python planner takes the whole plan (design 6.8)
             sites = _sites(kernel, line, theta, options, data=data, images=images, why=str(err))
             self._build(sites, line, options["backend"], eps, clock)
-        messages += sites.messages + (self._backend.messages if isinstance(self._backend, H2) else [])
+        messages += sites.messages + (self._backend.messages if isinstance(self._backend, H2 | core.CoreH2) else [])
         # leaves are near up to two leaves away
         if isinstance(kernel, Bound) and isinstance(self._backend, fmm.FMM | core.CoreFMM):
             messages += diagnostics.sampled(kernel, 2 * (self._backend.tree.size or 1))
@@ -160,7 +160,7 @@ class Conv:
         self._corrections, self._mirror, self._gap = found.corrections, None, found.gap
         self._void = self._zeros = np.array([], dtype=int)
         self._report = diagnostics.Report({}, {}, clock.times, (), planner, found.lines)
-        return found.messages + (self._backend.messages if isinstance(self._backend, H2) else [])
+        return found.messages + (self._backend.messages if isinstance(self._backend, H2 | core.CoreH2) else [])
 
     def _build(self, sites: Sites, line: mirrors.Parity, backend: str, eps: float, clock: diagnostics.Clock) -> None:
         """C, and T on the backend of that name: in the core for core sites, which raise Fallback where it cannot."""
@@ -212,7 +212,8 @@ class Conv:
                 f"the sample at r = {self._grid.r[j]:.6g}{where} is {f[tuple(bad[0])]}: the plan reads it, so it must"
                 f" be finite{hint if self._options['data'] is not None else ''}",
             )
-        if self._mirror is None and isinstance(self._backend, core.CoreDense | core.CoreFMM):  # T f + C f in one call
+        # T f + C f in one call
+        if self._mirror is None and isinstance(self._backend, core.CoreDense | core.CoreFMM | core.CoreH2):
             return self._backend.execute(f, self._corrections)
         return self._backend.apply(f if self._mirror is None else self._mirror @ f) + self._corrections @ f
 

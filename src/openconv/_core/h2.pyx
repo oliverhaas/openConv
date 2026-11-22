@@ -2,7 +2,7 @@
 """The H² of core plans (M10b1, Section 6.12): backends.h2.Planner on the core kernel, with its screen, samples, bases
 and checks in C over pooled tables."""
 
-from libc.math cimport fabs, isfinite
+from libc.math cimport fabs, isfinite, ldexp
 from libc.stdint cimport int64_t, uint8_t, uint64_t
 from libc.stdlib cimport calloc, free, malloc, realloc
 from libc.string cimport memcpy, memset
@@ -12,12 +12,14 @@ import numpy as np
 
 from openconv._core import Fallback
 from openconv._core.fmm import EDGES, MAX_BLAS
+from openconv._core.dense import join, split
 from openconv._core.fmm import blocks as near_field
 from openconv.backends import fmm as python_fmm
 from openconv.backends import h2 as python
 from openconv.backends import skeleton as python_skeleton
 
-from openconv._core.fmm cimport clear
+from openconv._core.apply cimport csr_add
+from openconv._core.fmm cimport clear, exponents, group
 from openconv._core.kernel cimport Kern
 from openconv._core.skeleton cimport (
     FOUND,
@@ -40,6 +42,7 @@ from openconv._core.skeleton cimport (
 cdef double TINY = python_fmm.TINY
 cdef int SOURCE = python.SOURCE
 cdef int TARGET = python.TARGET
+cdef int SEPARATED = python.SEPARATED
 
 cdef enum:  # the reasons a box has no basis, past those of basis_into
     ROWS = 4
@@ -1118,6 +1121,7 @@ def setup(Kern kern, points, double eps):
     }
     report = summary(plan, tree, far, near, failed, ranks)
     return {
+        "shared": False,
         "depth": tree.depth,
         "size": tree.size,
         "first": points.layout.first,
@@ -1131,9 +1135,171 @@ def setup(Kern kern, points, double eps):
         "far": far,
         "near": near,
         "blocks": near_field(kern, points, tree, near),
-        "order": plan.order,
+        "order": [ints(x) for x in plan.order],
         "bases": plan.bases,
-        "couplings": plan.couplings,
+        "tables": plan.tables,
+        "couplings": [plan.couplings[level] for level in range(tree.depth + 1)],
         "report": report,
         "messages": python.warning(report),
     }
+
+
+cdef void up(
+    Tables s, int depth, int cols, const double *Gs, int ns, double *mu, const Py_ssize_t *base,
+) noexcept nogil:
+    """The moments of each level of one source side, up its tables from the gathered sources Gs: those of box x at mu +
+    base[level] + at[x], rank by cols with the level's total rank as leading dimension."""
+    cdef int level, k, n, ld, lb
+    cdef int64_t x
+    cdef double one = 1.0, zero = 0.0
+    cdef char no = b'N', tr = b'T'
+    for level in range(depth, SEPARATED - 1, -1):
+        ld = <int>max(1, s.at[level][1 << level])
+        for x in range(1 << level):
+            k = <int>s.rank[level][x]
+            if k <= 0:
+                continue
+            if level == depth:
+                n = <int>(s.start[x + 1] - s.start[x])
+                dgemm(&tr, &no, &k, &cols, &n, &one, s.tables[level] + s.table_at[level][x], &n, Gs + s.start[x], &ns,
+                      &zero, mu + base[level] + s.at[level][x], &ld)
+            else:
+                n, lb = <int>s.cols[level][x], <int>max(1, s.at[level + 1][2 << level])
+                dgemm(&tr, &no, &k, &cols, &n, &one, s.tables[level] + s.table_at[level][x], &n,
+                      mu + base[level + 1] + s.at[level + 1][2 * x], &lb, &zero, mu + base[level] + s.at[level][x], &ld)
+
+
+cdef void down(Tables t, int depth, int cols, double *loc, const Py_ssize_t *base, double *Os, int nt) noexcept nogil:
+    """The local coefficients of one target side, down its transposed tables from level 2, into the gathered targets
+    Os at the leaves."""
+    cdef int level, k, n, ld, lb
+    cdef int64_t x
+    cdef double one = 1.0
+    cdef char no = b'N'
+    for level in range(SEPARATED, depth + 1):
+        ld = <int>max(1, t.at[level][1 << level])
+        for x in range(1 << level):
+            k = <int>t.rank[level][x]
+            if k <= 0:
+                continue
+            if level == depth:
+                n = <int>(t.start[x + 1] - t.start[x])
+                dgemm(&no, &no, &n, &cols, &k, &one, t.tables[level] + t.table_at[level][x], &n,
+                      loc + base[level] + t.at[level][x], &ld, &one, Os + t.start[x], &nt)
+            else:
+                n, lb = <int>t.cols[level][x], <int>max(1, t.at[level + 1][2 << level])
+                dgemm(&no, &no, &n, &cols, &k, &one, t.tables[level] + t.table_at[level][x], &n,
+                      loc + base[level] + t.at[level][x], &ld, &one,
+                      loc + base[level + 1] + t.at[level + 1][2 * x], &lb)
+
+
+cdef Py_ssize_t offsets(Tables x, int depth, int cols, Py_ssize_t *base) noexcept nogil:
+    """Where each level's coefficients start, cols columns of its total rank each; returns their total."""
+    cdef int level
+    cdef Py_ssize_t total = 0
+    for level in range(SEPARATED, depth + 1):
+        base[level] = total
+        total += max(1, x.at[level][1 << level]) * cols
+    return total
+
+
+cdef int far_field(backend, int cols, const double *G, int ld, double *O) except -1:
+    """H2.far_field on the pooled tables (M10b1, Section 6.12): per source side the moments up its tables, the couplings
+    into the other side's targets, down their tables; cols columns of ld slots in G and O."""
+    cdef int depth = backend.depth, level, u, v, ka, kb, lm, ll, ns_, nt_
+    cdef Tables s, t
+    cdef const int64_t[::1] src = backend.order[SOURCE], tgt = backend.order[TARGET], a, b, side, at
+    cdef const double[::1] values
+    cdef Py_ssize_t ns = src.shape[0], nt = tgt.shape[0], first = backend.first, q, c
+    cdef Py_ssize_t mb[2][64]
+    cdef Py_ssize_t lbase[64]
+    cdef double one = 1.0
+    cdef char no = b'N', tr = b'T'
+    cdef double[::1] gs = np.empty(max(1, ns * cols)), ot = np.zeros(max(1, nt * cols)), loc
+    cdef double[::1] mu0, mu1
+    cdef double *mu
+    cdef Tables s0 = backend.tables[SOURCE, 0], s1 = backend.tables[SOURCE, 1]
+    ns_, nt_ = <int>max(1, ns), <int>max(1, nt)
+    with nogil:
+        for c in range(cols):
+            for q in range(ns):
+                gs[c * ns + q] = G[c * ld + src[q]]
+    mu0, mu1 = np.empty(offsets(s0, depth, cols, mb[0])), np.empty(offsets(s1, depth, cols, mb[1]))
+    with nogil:
+        up(s0, depth, cols, &gs[0], ns_, &mu0[0], mb[0])
+        up(s1, depth, cols, &gs[0], ns_, &mu1[0], mb[1])
+    for u in range(2):
+        v, t, s = 1 - u, backend.tables[TARGET, u], backend.tables[SOURCE, 1 - u]
+        loc = np.zeros(offsets(t, depth, cols, lbase))
+        mu = &mu0[0] if v == 0 else &mu1[0]
+        for level in range(SEPARATED, depth + 1):
+            couplings = backend.couplings[level]
+            a, b, side, at, values = couplings.a, couplings.b, couplings.side, couplings.at, couplings.values
+            lm, ll = <int>max(1, s.at[level][1 << level]), <int>max(1, t.at[level][1 << level])
+            with nogil:
+                for q in range(a.shape[0]):
+                    if side[q] != v:
+                        continue
+                    ka, kb = <int>t.rank[level][a[q]], <int>s.rank[level][b[q]]
+                    if ka <= 0 or kb <= 0:
+                        continue
+                    dgemm(&tr, &no, &ka, &cols, &kb, &one, &values[at[q]], &kb,
+                          mu + mb[v][level] + s.at[level][b[q]], &lm, &one, &loc[lbase[level] + t.at[level][a[q]]], &ll)
+        with nogil:
+            down(t, depth, cols, &loc[0], lbase, &ot[0], nt_)
+    with nogil:
+        for c in range(cols):
+            for q in range(nt):
+                O[c * ld + first + tgt[q]] += ot[c * nt + q]
+    return 0
+
+
+def run(backend, f, corrections):
+    """T f, plus C f where corrections is given, for f of shape (n,) or (n, m), real or complex: H2.apply in C, each
+    column scaled by its own power of 2 within 2^SPAN and the columns in chunks, as in fmm.run."""
+    x, complex_, shape = split(f)
+    cdef Py_ssize_t n = backend.sources, m = backend.targets, kc = x.shape[1]
+    if x.shape[0] != n:
+        raise ValueError(f"f must have {n} rows, got {x.shape[0]}")
+    if corrections is not None and corrections.shape != (m, n):
+        raise ValueError(f"the corrections must have shape {(m, n)}, got {corrections.shape}")
+    out = np.zeros((m, kc), order="F")
+    if m == 0 or kc == 0:
+        return join(out, complex_, shape)
+    cdef const double[::1, :] X = x
+    cdef double[::1, :] R = out
+    cdef const double[::1] left = np.ascontiguousarray(backend.left, float)
+    cdef const double[::1] right = np.ascontiguousarray(backend.right, float)
+    cdef int size = backend.size, depth = backend.depth, cols, ld
+    cdef Py_ssize_t leaves = 1 << depth, N = leaves * size, first = backend.first, c0, c, i, j, ch
+    cdef Py_ssize_t chunk = max(1, min(kc, MAX_BLAS // leaves))
+    ld = <int>N
+    scale = np.zeros(kc, np.intc)
+    cdef int[::1] k = scale
+    with nogil:
+        exponents(X, k)
+    cdef double[::1] G = np.zeros(N * chunk), O = np.empty(N * chunk)
+    for c0 in range(0, kc, chunk):
+        ch = min(chunk, kc - c0)
+        cols = <int>ch
+        with nogil:
+            for c in range(ch):
+                for j in range(n):
+                    G[c * N + j] = right[j] * ldexp(X[j, c0 + c], -k[c0 + c])
+            memset(&O[0], 0, N * ch * sizeof(double))
+        group(backend.blocks, size, cols, &G[0], ld, &O[0], ld)
+        if depth >= SEPARATED:
+            far_field(backend, cols, &G[0], ld, &O[0])
+        with nogil:
+            for c in range(ch):
+                for i in range(m):
+                    R[i, c0 + c] = ldexp(O[c * N + first + i] * left[i], k[c0 + c])
+    cdef const int64_t[::1] indptr, indices
+    cdef const double[::1] data
+    if corrections is not None and corrections.nnz:
+        indptr = np.ascontiguousarray(corrections.indptr, np.int64)
+        indices = np.ascontiguousarray(corrections.indices, np.int64)
+        data = np.ascontiguousarray(corrections.data, float)
+        with nogil:
+            csr_add(m, &indptr[0], &indices[0], &data[0], &X[0, 0], n, kc, &R[0, 0], m)
+    return join(out, complex_, shape)

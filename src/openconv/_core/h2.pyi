@@ -1,6 +1,7 @@
 from typing import Any
 
 import numpy as np
+from scipy import sparse
 
 from openconv._core.kernel import Kern
 from openconv.backends import Points
@@ -42,3 +43,4 @@ class Plan(python.Planner):
     def __init__(self, kern: Kern, points: Points, eps: float, tree: Tree) -> None: ...
 
 def setup(kern: Kern, points: Points, eps: float) -> dict[str, Any]: ...
+def run(backend: object, f: np.ndarray, corrections: sparse.csr_array | None) -> np.ndarray: ...
