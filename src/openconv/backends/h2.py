@@ -385,7 +385,7 @@ class Planner:
             pending = self.block_checks(w, r, pending)
         return self.finish(w, below, rows)
 
-    def sampled(self, _level: int, _role: int, rows: tuple[np.ndarray, ...]) -> tuple[np.ndarray, ...]:
+    def sampled(self, _level: int, _role: int, rows: tuple[np.ndarray, ...], /) -> tuple[np.ndarray, ...]:
         """The far rows the samples take: all of them."""
         return rows
 
