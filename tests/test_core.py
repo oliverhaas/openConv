@@ -3348,8 +3348,16 @@ def screened_on_h2():
         lambda: uniform("fmm", "7-0.7"),
         lambda: uniform("fmm", "18-1"),
         screened_on_h2,
+        lambda: oc.Conv(
+            K.gaussian(1.0),
+            U(h=0.01, n=2048, start=-10),
+            order=6,
+            output_shift=0.25,
+            backend="h2",
+            eps=1e-10,
+        ),
     ],
-    ids=["dense-12", "fmm-12", "fmm-7-0.7", "fmm-18-1", "h2-screened"],
+    ids=["dense-12", "fmm-12", "fmm-7-0.7", "fmm-18-1", "h2-screened", "h2-shared"],
 )
 def test_a_core_plan_copies_and_executes_in_threads_alike(make):
     conv = make()

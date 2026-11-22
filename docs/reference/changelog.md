@@ -221,7 +221,9 @@
   `screened_multipole()` on an Atomic grid of 100000 nodes. Plans with no Toeplitz form now run in the compiled
   core, which builds that far field in 7.4 to 8.6 s, 17 to 21 times faster, with the same apply time and outputs
   within eps of the Python H². Plans with a Toeplitz form, such as a difference kernel on a Uniform grid or `abel()`
-  on a Log grid, keep the Python H² with shared bases. No action is needed.
+  on a Log grid, now also build their H² with shared bases in the core: 3 to 7 times faster than the Python H² at
+  10000 and 100000 nodes (28 to 48 times for an Airy kernel), and they apply 2 to 3 times faster. No action is
+  needed.
 - On the FMM backend, plans with left-out pairs on shared operators, such as `exponential()` or `logarithmic()` on a
   Uniform grid, rounded a small kept sum away next to a large left-out term of the same near block: the near field
   added each left-out term and subtracted it again. The near blocks that hold left-out pairs now keep values of their

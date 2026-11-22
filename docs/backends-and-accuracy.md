@@ -34,7 +34,7 @@ above, where the FMM is faster.
   which keep most pairs near in the FMM, take a few numbers per box. As in adaptive quadrature, it checks every far pair
   against exact terms at rows it draws, splits the pairs that fail, and sums them exactly at the leaves. So it can miss
   a feature that no drawn row or column reaches, such as a bump a few steps wide at one place in the kernel. It takes
-  complex terms. Its plans run in Python (`planner: Python (backend h2)` in `summary()`), and `"auto"` never takes it.
+  complex terms. Plans of the compiled core (`planner: core` in `summary()`) build it in C, and `"auto"` never takes it.
   Where more than a quarter of the terms are summed exactly, the plan warns: noise in the samples, float32 rounding, a
   feature the steps do not resolve or a kernel that falls by many orders of magnitude across a box causes it.
 - **fft** is a comparison only. It applies to difference kernels on Uniform grids and homogeneous kernels on Log grids
