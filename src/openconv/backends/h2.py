@@ -362,10 +362,11 @@ class Planner:
     def level(self, level: int, role: int, side: int, rows: tuple[np.ndarray, ...], below: Bases | None) -> Bases:
         """The bases of one level, role and side from samples and block checks (M10a, Sections 6.3 to 6.6); a box
         whose child has no basis has none."""
-        cands = self.candidates(role, rows, below)
+        taken = self.sampled(level, role, rows)
+        cands = self.candidates(role, taken, below)
         if not cands:
             return Bases(np.full(self.count(level), -1))
-        groups = self.groups(level, role, side, rows)
+        groups = self.groups(level, role, side, taken)
         mine: dict[int, list[int]] = {x: [] for x in cands}
         for g, x in enumerate(groups.box.tolist()):
             if x in mine:
@@ -383,6 +384,10 @@ class Planner:
                 break
             pending = self.block_checks(w, r, pending)
         return self.finish(w, below, rows)
+
+    def sampled(self, _level: int, _role: int, rows: tuple[np.ndarray, ...]) -> tuple[np.ndarray, ...]:
+        """The far rows the samples take: all of them."""
+        return rows
 
     def candidates(self, role: int, rows: tuple[np.ndarray, ...], below: Bases | None) -> dict[int, np.ndarray]:
         """Per box with far rows, its points at the leaves and above them its children's skeletons where both have
@@ -673,6 +678,14 @@ class SharedPlanner(Planner):
         _, at = np.unique(blocks, return_index=True)
         size = np.add.reduceat(last - first, at) if len(at) else EMPTY
         return Groups(np.zeros(len(at), int), blocks[at], size, begin[at], first, begin, ends)
+
+    @override
+    def sampled(self, level: int, role: int, rows: tuple[np.ndarray, ...]) -> tuple[np.ndarray, ...]:
+        """The far rows of the boxes whose slots all hold points of the role, so that the samples read the core only at
+        lags between points; the other boxes take the same basis, and their pairs pass or split by the pair checks."""
+        m, (lo, hi) = self.slots(level), self.extent[role]
+        keep = (rows[0] * m >= lo) & ((rows[0] + 1) * m <= hi)
+        return tuple(r[keep] for r in rows)
 
     def existing(self, level: int, role: int, boxes: np.ndarray) -> np.ndarray:
         """The slots of a box of the level at which at least one of the boxes holds a point of the role."""

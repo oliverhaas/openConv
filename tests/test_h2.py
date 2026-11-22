@@ -196,6 +196,16 @@ def test_shared_bases_hold_partial_boxes_at_the_grid_end():
     Reference(points, data(grid.n)).check(h2.apply(data(grid.n)))
 
 
+@pytest.mark.parametrize("n", [600, 1000, 3000])
+def test_a_sampled_kernel_keeps_its_bases_where_the_points_end_inside_a_box(n):
+    """Shared bases read the core only at lags between points, past which a Sampled kernel has none (spec 6.7)."""
+    points, f = sampled(10.0, n, 1e-10), data(n)[:, SPREAD]
+    h2 = H2(points, 1e-10)
+    assert h2.report.boxes == ()
+    assert h2.report.exact < 0.01
+    goal(points, f, h2.apply(f), 1e-10)
+
+
 def test_a_kernel_that_changes_sign_meets_criterion_4():
     points = random_points(gabor)
     Reference(points, data(3000)).check(H2(points, EPS).apply(data(3000)))
@@ -483,10 +493,10 @@ def test_every_case_meets_the_default_bound(name, n):
 
 @pytest.mark.parametrize(("values", "kwargs", "grid", "theta"), SAMPLED.values(), ids=SAMPLED.keys())
 def test_every_output_meets_criterion_4_on_sampled_kernels(values, kwargs, grid, theta):
+    """At 1e-8 single sources leave the data: on the coarse kernel they sit at exact zeros (spec 11)."""
     x = offsets(grid, -theta if "homogeneous" in kwargs else theta) * grid.h
     kernel = Sampled(values(np.exp(x) if "homogeneous" in kwargs else x), **kwargs)
-    f = data(N)
-    for eps in (MACHINE, 1e-8):
+    for eps, f in ((MACHINE, data(N)), (1e-8, data(N)[:, SPREAD])):
         points = rule(kernel.bind(grid, theta, order=0, eps=eps), grid, theta)
         Reference(points, f).check(H2(points, eps).apply(f), eps)
 
