@@ -29,14 +29,14 @@ above, where the FMM is faster.
   $\sigma = 0.05$ on a Sinh grid of 20000 nodes it keeps 56 kB per node, 14 times as much as at the default `eps`, and
   up to about 130 kB per node at other widths. It reads the kernel of the far pairs at its interpolation nodes only, so
   it can miss a kernel that is not finite at a node, which the dense backend reports.
-- **h2** builds the far field from kernel values only: nested bases on the FMM's tree, from interpolative
-  decompositions of sampled rows. It needs no rate, no fit and no knowledge of the kernel, so oscillating, growing and
-  sampled kernels, which keep most pairs near in the FMM, take a few numbers per box. As in adaptive quadrature, it
-  checks every far pair against exact terms at rows it draws, splits the pairs that fail, and sums them exactly at the
-  leaves. It takes complex terms. Its plans run in Python (`planner: Python (backend h2)` in `summary()`), and
-  `"auto"` never takes it. Where more than a quarter of the terms are summed exactly, the plan warns: noise in the
-  samples, float32 rounding, a feature the steps do not resolve or a kernel that falls by many orders of magnitude
-  across a box causes it.
+- **h2** builds the far field from kernel values only: nested bases on the FMM's tree, from interpolative decompositions
+  of sampled rows. It needs no rate, no fit and no knowledge of the kernel, so oscillating, growing and sampled kernels,
+  which keep most pairs near in the FMM, take a few numbers per box. As in adaptive quadrature, it checks every far pair
+  against exact terms at rows it draws, splits the pairs that fail, and sums them exactly at the leaves. So it can miss
+  a feature that no drawn row or column reaches, such as a bump a few steps wide at one place in the kernel. It takes
+  complex terms. Its plans run in Python (`planner: Python (backend h2)` in `summary()`), and `"auto"` never takes it.
+  Where more than a quarter of the terms are summed exactly, the plan warns: noise in the samples, float32 rounding, a
+  feature the steps do not resolve or a kernel that falls by many orders of magnitude across a box causes it.
 - **fft** is a comparison only. It applies to difference kernels on Uniform grids and homogeneous kernels on Log grids
   where the terms are the same at every output. It raises otherwise and names the dense and FMM backends, which take
   these sums: on a Log grid with $(n + 1) h$ above 709.78, at the limit rows of a result form, where $y^{q + 1}$ of a

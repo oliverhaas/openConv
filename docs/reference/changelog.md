@@ -217,6 +217,11 @@
   kept most pairs near in the FMM, whose time and memory then grow like n^2. `backend="h2"` builds the far field from
   kernel values only, with a few numbers per box for these kernels, and checks it against exact terms at every far
   pair. `"auto"` does not take it yet, and its plans run in Python.
+- On the FMM backend, plans with left-out pairs on shared operators, such as `exponential()` or `logarithmic()` on a
+  Uniform grid, rounded a small kept sum away next to a large left-out term of the same near block: the near field
+  added each left-out term and subtracted it again. The near blocks that hold left-out pairs now keep values of their
+  own, zero at those pairs, in Python and in the compiled core. Other outputs change by rounding, and such plans hold
+  up to 160 bytes more per node, as `logarithmic()` does on a Uniform grid of 20000 nodes. No action is needed.
 
 ### Kernels
 

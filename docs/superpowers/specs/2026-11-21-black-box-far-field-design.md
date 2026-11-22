@@ -72,7 +72,7 @@ Notation as in core spec 11. Targets $s_i$ and sources $t_j$ in $t$, $K_{ij} = K
 
 1. **Black box.** `backend="h2"` builds $T$ from kernel values only, for every kernel that openConv plans: built-ins, declared kernels, `Fitted`, `Sampled` and the product route. No kernel-specific parameter, rate or fit.
 2. **Accuracy.** The error of each output is at most $\varepsilon \sum_j \lvert K_{ij} w_j f_j \rvert$ at $\varepsilon = 10^{-6}$, $10^{-10}$ and $10^{-12}$, on the cases of Section 2 and on every case of the FMM's tests, for real, complex and growing data (Section 7). At the default `eps` the H² and the dense sum differ per output by at most $100u$ times that sum.
-3. **Checked.** A pair that fails the checks of Section 6.5 splits, and at the leaves it is summed exactly; no basis is used with a known miss. Kernels built to fool the samples (Section 7) meet goal 2.
+3. **Checked.** A pair that fails the checks of Section 6.5 splits, and at the leaves it is summed exactly; no basis is used with a known miss. A feature that crosses the rows of a far pair, such as an undeclared ridge, meets the checks, and the kernels of Section 7 meet goal 2. A feature confined to a few rows and columns is caught only where a checked row or column reaches it, as adaptive quadrature misses a spike between its nodes (Sections 9 and 11).
 4. **Every feature of `Points`:** left-out pairs, curves real and complex, supports, layouts with parity and output shifts, Toeplitz forms, scale, zero weights, empty boxes, and separate targets and sources.
 5. **Speed** (gates of M10b, against the core FMM at $n = 10^4$ and $10^5$ on the benchmark cases of Section 7):
    - apply time and memory at most the core FMM's on every case, and apply time at most a fifth of it where the FMM keeps more than half of its terms near;
@@ -191,7 +191,7 @@ The Python version decomposes complex blocks unchanged: QR over complex numbers,
 - **Accuracy.** The cases of Section 2 at $n = 2048$ in the default suite and at $8192$ as `slow`, at $\varepsilon = 10^{-6}$, $10^{-10}$, $10^{-12}$ and the default, against the dense sum, with goal 2's bounds.
 - **Data:** uniform in $[-1, 1]$, complex, of shape `(n, 3)`, and data that grow like $e^{\kappa r}$ against `screened_multipole(0, kappa)`, which weight the small terms.
 - **Every feature against the dense backend:** left-out pairs away from the diagonal, real and complex curves, both supports, layouts with parity (`first > 0`) at $\theta = 0$ and $\tfrac12$, scale, zero weights, empty boxes, separate targets and sources. Every test that runs the FMM against the dense backend also runs the H².
-- **Kernels built to fool the samples:** a smooth kernel plus an undeclared ridge $A e^{-((t - s - d)/\delta)^2}$ a few steps wide, at several lags $d$ in the far field. The checks catch it, or its boxes are summed exactly; goal 2 holds either way. A `Sampled` kernel with noise of $10^{-8}$ at $\varepsilon = 10^{-10}$: summed exactly, and the plan warns.
+- **Kernels built to fool the samples:** a smooth kernel plus an undeclared ridge $A e^{-((t - s - d)/\delta)^2}$ a few steps wide, at several lags $d$ in the far field. The checks catch it, or its boxes are summed exactly; goal 2 holds either way. A bump $A e^{-((s - s_0)^2 + (t - t_0)^2)/\delta^2}$ meets goal 2 at two positions where the checks reach it; elsewhere they can miss it (Section 11). A `Sampled` kernel with noise of $10^{-8}$ at $\varepsilon = 10^{-10}$: summed exactly, and the plan warns.
 - **Full check:** on the cases at $n = 2048$, every row of every far block, through the composed tables down to the points, meets 10 times the check threshold. This shows that the random checks missed nothing.
 - **Tables:** every scaled table has entries of at most 2.
 - **Range:** `screened_multipole(0, 100)` on the Atomic grid of Section 2 to $r = 10.5$, where $e^{\kappa r}$ overflows but the terms do not: finite outputs and goal 2.
@@ -402,6 +402,18 @@ With one nonzero source, goal 2 bounds the error of an output by `eps` times a s
 The sampled kernels and Airy at $\varepsilon = 10^{-12}$ sum 52 to 98 % of the terms exactly and warn (`MAX_RANK` at level 2); goal 2 holds. Their values carry the float64 rounding of the argument, about $\lvert x K'(x) \rvert u$: $\cos(kx)$ at $x = m h$ with $\lvert kx \rvert$ up to 400 to 1600, and SciPy's Airy function at $x = -80$, $7.5 \times 10^{-14}$ of its envelope. That is above the cut $10^{-3} \varepsilon = 10^{-15}$, and the floor of Section 6.3 models samples of one sign only, so on rows of both signs it is $4u$. The same samples in long double give ranks of 19 to 22 and no exact sums. The Green's functions keep rank 1, since their noise factors into a row and a column part. The FMM sums these cases directly too: all terms on the sampled kernels and 75 to 80 % on Airy at $10^{-10}$ and $10^{-12}$.
 
 A measured floor for rows of both signs, from $\lvert x K' \rvert u$ or from the plateau of the diagonal of $R$, would change Section 6.3; until then such kernels at $\varepsilon \le 10^{-12}$ and at the default `eps` run near $n^2$ with the warning.
+
+### Features the checks can miss
+
+The kernel $1/(1 + x^2/25)$ plus the bump of Section 7, at 30 random positions, $n = 2048$ and $\varepsilon = 10^{-10}$:
+
+| width $\delta$ | $A$ | missed | by |
+|---|---|---|---|
+| 1 step | 1 | 12 of 30 | $1.9 \times 10^7$ to $3.8 \times 10^9$ times goal 2, up to $0.39 \sum_j \lvert K_{ij} w_j f_j \rvert$ |
+| 3 steps | $10^{-4}$ | 1 of 30 | $1.2 \times 10^6$ times goal 2 |
+| 3 steps | 1 | 0 of 30 | |
+
+A bump is caught only where a checked row or column lies within its reach, and a ridge crosses every row. The FMM misses the same bumps by the same amount, 0.155 and 0.388 of $\sum_j \lvert K_{ij} w_j f_j \rvert$ at two of the positions, and neither backend warns.
 
 ### Ranks at $\kappa = 100$
 
