@@ -14,14 +14,17 @@ from test_fmm import (
     LARGE,
     MACHINE,
     NONE,
+    OWN,
     RESULT,
     SAMPLED,
     SHARED,
+    SINH,
     TINY,
     UNIFORM,
     N,
     Reference,
     bad,
+    causal,
     data,
     exponential,
     gabor,
@@ -34,10 +37,11 @@ from test_fmm import (
     random_points,
     rule,
     singular,
+    smooth_toeplitz,
 )
 
 from openconv import grids
-from openconv.backends import Layout, Points, skeleton
+from openconv.backends import Layout, Points, Toeplitz, skeleton
 from openconv.backends.dense import Dense, NotFiniteError
 from openconv.backends.h2 import H2
 from openconv.forms import Form
@@ -104,13 +108,18 @@ def test_left_out_pairs_and_zero_weights_can_hold_infinite_terms():
     matches(points, data(n), H2(points, EPS).apply(data(n)))
 
 
-def test_complex_data_and_columns_give_the_dense_result():
-    points = random_points(gauss(0.3))
+@pytest.mark.parametrize(
+    "make",
+    [lambda: random_points(gauss(0.3)), lambda: replace(smooth_toeplitz(), toeplitz=None), smooth_toeplitz],
+    ids=["points", "layout", "toeplitz"],
+)
+def test_complex_data_and_columns_give_the_dense_result(make):
+    points = make()
     h2 = H2(points, EPS)
     f = data(3000) + 1j * data(3000, seed=1)
     got = h2.apply(f)
-    assert got.shape == (3007, 9)
-    assert h2.apply(f[:, 0]).shape == (3007,)
+    assert got.shape == (len(points.targets), 9)
+    assert h2.apply(f[:, 0]).shape == (len(points.targets),)
     for part, value in ((f.real, got.real), (f.imag, got.imag)):
         matches(points, part, value)
 
@@ -242,6 +251,40 @@ def test_any_unit_gives_the_same_bases(unit):
     assert (found[1].report.checked, found[1].report.failed) == (found[0].report.checked, found[0].report.failed)
 
 
+FROM_FMM = {
+    "subnormal": lambda: random_points(gauss(0.004)),
+    "curve": lambda: random_points(gauss(0.3), curves=(lambda s: s + 0.3 + 0j,)),
+    "curve-toeplitz": smooth_toeplitz,
+    "curve-narrow": lambda: random_points(gauss(0.02), curves=(lambda s: s + 0.3 + 0j,)),
+    "abel-support": lambda: rule(builtin.abel(), SINH, 0.25),
+    "causal-support": lambda: random_points(causal(0.02), curves=(lambda s: s + 0j,), support="r < y"),
+    "left-out-outside-support": lambda: rule(builtin.abel(), grids.Sinh(r0=0.01, h=8 / N, n=N, t0=-8000 / N), 0.0),
+}
+
+
+@pytest.mark.parametrize("make", FROM_FMM.values(), ids=FROM_FMM.keys())
+def test_the_points_of_the_fmm_tests_meet_criterion_4(make):
+    points = make()
+    f = data(len(points.sources))
+    matches(points, f, H2(points, EPS).apply(f))
+
+
+def test_a_left_out_term_rounds_no_kept_term_of_its_leaf_away():
+    points = rule(builtin.exponential(20.0), UNIFORM, 0.0)
+    f = np.zeros((N, 1))
+    f[[N - 10, N - 8], 0] = 1e-12, 1.0
+    matches(points, f, H2(points, EPS).apply(f))
+
+
+@pytest.mark.parametrize("call", [2**10, 2**22])
+@pytest.mark.parametrize("kind", OWN)
+def test_kernel_values_in_any_batches_meet_criterion_4(kind, call, monkeypatch):
+    monkeypatch.setattr("openconv.backends.h2.CALL", call)
+    points = OWN[kind]()
+    f = data(len(points.sources))
+    matches(points, f, H2(points, EPS).apply(f))
+
+
 def green(k):
     def kernel(s, t):
         return np.exp(1j * k * np.abs(s - t))
@@ -249,15 +292,26 @@ def green(k):
     return kernel
 
 
-@pytest.mark.parametrize("k", [10.0, 40.0])
-def test_complex_terms_meet_goal_2(k):
-    n, eps = 2048, 1e-10
+def waves(k, kind, n):
     h = 20 / n
     r = (np.arange(n) + 1) * h
-    points = Points(r, r, np.full(n, h), green(k), NONE, curves=(lambda s: s + 0j,))
+    layout = None if kind == "points" else Layout(r[0], h, 0.0)
+    form = (
+        Toeplitz(lambda u: green(k)(0.0, u), np.ones(n), np.full(n, h), (0j,)) if kind in ("toeplitz", "held") else None
+    )
+    left_out = tuple(np.random.default_rng(1).integers(0, n, (2, 30))) if kind == "held" else NONE
+    return Points(r, r, np.full(n, h), green(k), left_out, curves=(lambda s: s + 0j,), layout=layout, toeplitz=form)
+
+
+@pytest.mark.parametrize("kind", ["points", "layout", "toeplitz", "held"])
+@pytest.mark.parametrize("k", [10.0, 40.0])
+def test_complex_terms_meet_goal_2(k, kind):
+    n, eps = 2048, 1e-10
+    points = waves(k, kind, n)
     h2 = H2(points, eps)
-    terms = np.asarray(green(k)(r[:, None].astype(np.longdouble), r[None, :].astype(np.longdouble)), np.clongdouble)
-    terms *= h
+    r = points.targets.astype(np.longdouble)
+    terms = np.asarray(green(k)(r[:, None], r[None, :]), np.clongdouble) * points.weights[0]
+    terms[points.left_out] = 0
     for f in (data(n), data(n) * 1j):
         got = h2.apply(f)
         exact = terms @ f.astype(np.clongdouble)
