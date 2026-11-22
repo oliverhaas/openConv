@@ -180,6 +180,9 @@ cdef class Level:
     cdef int level, role, side, nb, ng, q0, max_rows, max_rounds
     cdef Py_ssize_t npieces, call
     cdef double eps, width
+    cdef bint shared  # values from lags, the core at every lag of slots (M10b2), else from the kernel
+    cdef const double[::1] lags
+    cdef int64_t zero, slots
     cdef limits_t lim
     cdef box_t *boxes
     cdef sample_t *samples
@@ -190,7 +193,7 @@ cdef class Level:
     cdef readonly double largest
 
     def __init__(self, int level, int role, int side, double eps, double width, which, off, g0, g1, groups, owner,
-                 cand, edge, own, partner, coords):
+                 cand, edge, own, partner, coords, lags=None, int64_t slots=0):
         cdef Py_ssize_t i, nb = len(which), ng = len(groups.box)
         cdef const int64_t[::1] o = np.ascontiguousarray(off, np.int64)
         cdef const int64_t[::1] a = np.ascontiguousarray(g0, np.int64)
@@ -209,6 +212,9 @@ cdef class Level:
         self.npieces = len(groups.ends)
         self.edge, self.own = np.ascontiguousarray(edge, float), np.ascontiguousarray(own, float)
         self.partner, self.coords = np.ascontiguousarray(partner, float), np.ascontiguousarray(coords, float)
+        self.shared = lags is not None
+        if self.shared:
+            self.lags, self.zero, self.slots = np.ascontiguousarray(lags, float), (len(lags) - 1) // 2, slots
         self.boxes = <box_t *>calloc(max(1, nb), sizeof(box_t))
         self.samples = <sample_t *>calloc(max(1, ng), sizeof(sample_t))
         if self.boxes == NULL or self.samples == NULL:
@@ -255,7 +261,11 @@ cdef class Level:
         return self.first[lo] + at - self.begin[lo]
 
     cdef inline double condition(self, int g, int64_t pos) noexcept:
-        """Planner.conditions of the row of group g at position pos of the partner's points."""
+        """Planner.conditions of the row of group g at position pos of the partner's points, or SharedPlanner.conditions
+        at slot pos relative to the box."""
+        cdef double d = <double>pos, m = <double>self.slots
+        if self.shared:
+            return (max(fabs(d), fabs(d - m)) / m + 1) / 2
         return (max(self.edge[self.gbox[g]], fabs(self.coords[pos])) + self.width) / self.width
 
     cdef inline uint64_t state(self, int g, int r, int use) noexcept:
@@ -274,12 +284,21 @@ cdef class Level:
         return 0
 
     cdef int fill(self, Kern kern, const job_t *jobs, Py_ssize_t m) except -1:
-        """The values of the rows of the jobs against their boxes' candidates, at most CALL per call (Planner.value)."""
+        """The values of the rows of the jobs against their boxes' candidates, at most CALL per call (Planner.value), or
+        from the lags (SharedPlanner.entries)."""
         cdef Py_ssize_t total = 0, size, e = 0, j, c
+        cdef int64_t lag
         cdef const box_t *b
         cdef double x, y
         cdef double **dst
         cdef double[:, ::1] v
+        if self.shared:
+            for j in range(m):
+                b = &self.boxes[self.owner[jobs[j].g]]
+                for c in range(b.nc):
+                    lag = self.cand[b.cand + c] - jobs[j].pos
+                    jobs[j].dst[c] = self.lags[self.zero + (lag if self.role == SOURCE else -lag)]
+            return 0
         for j in range(m):
             total += self.boxes[self.owner[jobs[j].g]].nc
         if total == 0:
@@ -533,7 +552,7 @@ cdef class Level:
         return 0
 
     def run(self, Kern kern):
-        """Planner.level from the samples on: the decompositions, then the rounds of block checks."""
+        """Planner.level from the samples on: the decompositions, then the block checks; kern is None on lags."""
         cdef int x, r, n = 0
         cdef int64_t[::1] pending = np.empty(max(1, self.nb), np.int64)
         self.sample(kern)
@@ -549,9 +568,10 @@ cdef class Level:
                 break
             self.checks(kern, r, &pending[0], &n)
 
-    def finish(self):
-        """The pooled bases of the boxes that passed (Planner.finish), and the others as (box, reason code)."""
-        cdef Py_ssize_t i, q, x, size = (<Py_ssize_t>1) << self.level
+    def finish(self, Py_ssize_t size):
+        """The pooled bases of the size boxes of the level that passed (Planner.finish), and the others as (box, reason
+        code)."""
+        cdef Py_ssize_t i, q, x
         cdef const box_t *b
         cdef int64_t[::1] sk
         cdef double[::1] tb
@@ -1094,7 +1114,7 @@ class Plan(python.Planner):
             self.edges(level), self.r[role], self.r[1 - role], self.coords[role],
         )
         work.run(self.kern)
-        pool, failures = work.finish()
+        pool, failures = work.finish(1 << level)
         self.values += work.values
         self.checked += work.checked
         self.failed += work.missed
@@ -1106,12 +1126,84 @@ class Plan(python.Planner):
         return pool
 
 
+class SharedPlan(python.SharedPlanner):
+    """backends.h2.SharedPlanner with the samples, bases and checks in C on one table of the core at every lag between
+    slots (M10b2)."""
+
+    def __init__(self, points, double eps, tree):
+        super().__init__(points, eps, tree)
+        slots = 2**tree.depth * self.leaf
+        self.lags = np.ascontiguousarray(self.core(np.arange(1 - slots, slots)), float)
+        self.composed = {}  # per (level, role, side) with a basis, its table composed down to the slots
+
+    def level(self, int level, int role, int side, rows, below):
+        """SharedPlanner.level with the samples, bases and block checks in C on the lags."""
+        taken = self.sampled(level, role, rows)
+        if not len(taken[0]) or (below is not None and below.rank[0] < 0):
+            return empty(1)
+        m = self.slots(level)
+        cand = np.arange(self.leaf) if below is None else np.concatenate([below.skeleton, below.skeleton + m // 2])
+        groups = self.groups(level, role, side, taken)
+        none = np.zeros(0)
+        work = Level(
+            level, role, side, self.eps, self.tree.w(level), [0], [0, len(cand)], [0], [len(groups.box)], groups,
+            np.zeros(len(groups.box), np.int64), cand, np.zeros(1), none, none, none, lags=self.lags, slots=m,
+        )
+        work.run(None)
+        pool, failures = work.finish(1)
+        self.checked += work.checked
+        self.failed += work.missed
+        self.largest = max(self.largest, work.largest)
+        for _, code in failures:
+            self.boxes.update((level, box, side) for box in self.owners(0, rows))
+            if REASONS[code].startswith("MAX_"):
+                self.limits.add(REASONS[code])
+        if pool.rank[0] >= 0:
+            table = pool.tables.reshape(int(pool.rank[0]), len(cand))
+            if below is None:
+                self.composed[level, role, side] = table
+            else:
+                k0, under = int(below.rank[0]), self.composed[level + 1, role, side]
+                self.composed[level, role, side] = np.hstack([table[:, :k0] @ under, table[:, k0:] @ under])
+        return pool
+
+
+def shared(points, double eps, tree):
+    """The shared bases of a core plan on a Toeplitz form (M10b2), as the attributes of CoreH2."""
+    plan = SharedPlan(points, eps, tree)
+    if python_fmm.outer(plan.left, plan.right, points) is not None:
+        raise Fallback("a term that is not finite")
+    structure, near = plan.structure()
+    plan.build(structure)
+    ranks = {
+        (level, side, role): plan.bases[level, role, side].rank.copy()
+        for level in range(2, tree.depth + 1)
+        for side in (0, 1)
+        for role in (SOURCE, TARGET)
+    }
+    return {
+        "shared": True,
+        "depth": tree.depth,
+        "size": tree.size,
+        "first": points.layout.first,
+        "targets": len(plan.s),
+        "sources": len(plan.t),
+        "left": plan.left,
+        "right": plan.right,
+        "ranks": ranks,
+        "boxes": tuple(sorted(plan.boxes)),
+        "limits": tuple(sorted(plan.limits)),
+    }
+
+
 def setup(Kern kern, points, double eps):
     """The tree, bases and report of a core plan on backend h2 (M10b1), as the attributes of CoreH2."""
     p = python_fmm.order(eps)
     tree = python_fmm.tree(points, p)
     if 2**tree.depth * max(tree.size, p) > MAX_BLAS:
         raise Fallback("a tree past the ints of BLAS")
+    if points.layout is not None and points.toeplitz is not None:
+        return shared(points, eps, tree)
     plan = Plan(kern, points, eps, tree)
     if python_fmm.outer(plan.left, plan.right, points) is not None:
         raise Fallback("a term that is not finite")

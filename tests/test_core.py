@@ -10,10 +10,12 @@ import numpy as np
 import pytest
 import test_sampled as ts
 from scipy import sparse
+from scipy.special import airy
 from test_fmm import FIRST, MACHINE, TINY, Reference, data
 from test_fmm import LOG as FMM_LOG
 from test_fmm import RESULT as RESULT_FORM
 from test_fmm import N as FMM_N
+from test_fmm import offsets as fmm_offsets
 from test_h2 import goal, leaf_cover, matches
 
 import openconv as oc
@@ -2852,7 +2854,7 @@ def test_the_core_h2_keeps_an_underflowing_far_field():
 @pytest.mark.parametrize("kernel", [K.abel, K.logarithmic], ids=["abel", "logarithmic"])
 def test_the_core_h2_leaves_out_infinite_terms_like_the_core_fmm(kernel):
     sites = core.CoreSites(kernel(), FMM_LOG, order=6, theta=0.25)
-    points = sites.rule().points
+    points = dataclasses.replace(sites.rule().points, toeplitz=None)
     f = data(FMM_N)
     goal(points, f, core.CoreH2(describe(sites), points, 1e-10).apply(f), 1e-10)
 
@@ -2873,6 +2875,44 @@ def test_the_core_h2_scales_data_near_the_ends_of_float64(scale):
     backend = core.CoreH2(describe(sites), rule.points, 1e-10)
     f = data(2048)
     assert np.array_equal(backend.apply(f * scale), backend.apply(f) * scale)
+
+
+SAMPLED_GRID = U(h=0.02, n=2048, start=-20)
+SAMPLED_X = fmm_offsets(SAMPLED_GRID, 0.25) * SAMPLED_GRID.h
+TOEPLITZ = {
+    "abel": (K.abel, oc.grids.Log(r0=1e-4, h=12 / 2048, n=2048), 0.0),
+    "riesz": (lambda: K.riesz(0.5), U(h=0.01, n=2048, start=-10), 0.25),
+    "gaussian": (lambda: K.gaussian(1.0), U(h=0.01, n=2048, start=-10), 0.25),
+    "sampled-10": (
+        lambda: K.Sampled(np.cos(10 * SAMPLED_X) / (1 + SAMPLED_X**2 / 25)).bind(
+            SAMPLED_GRID,
+            0.25,
+            order=0,
+            eps=1e-10,
+        ),
+        SAMPLED_GRID,
+        0.25,
+    ),
+    "airy": (lambda: K.Fitted(lambda x: airy(x)[0], difference=True), U(h=0.04, n=2048, start=-41), 0.25),
+}
+
+
+def toeplitz(name):
+    kernel, grid, theta = TOEPLITZ[name]
+    sites = core.CoreSites(kernel(), grid, order=0, theta=theta)
+    return sites, sites.rule()
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+@pytest.mark.parametrize("name", TOEPLITZ)
+def test_the_core_h2_takes_the_shared_bases_of_the_python_h2(name):
+    sites, rule = toeplitz(name)
+    plan = core_h2.setup(describe(sites), rule.points, 1e-10)
+    python = H2(rule.points, 1e-10)
+    assert plan["shared"]
+    assert plan["ranks"].keys() == python.ranks.keys()
+    assert all(np.array_equal(plan["ranks"][k], python.ranks[k]) for k in python.ranks)
+    assert (plan["boxes"], plan["limits"]) == (python.report.boxes, python.report.limits)
 
 
 @pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
