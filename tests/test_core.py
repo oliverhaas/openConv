@@ -3171,15 +3171,34 @@ def test_a_principal_value_or_a_jump_plans_in_the_core(name, start, n):
     Reference(rule.points, f).check(conv._backend.apply(f), EPS)  # noqa: SLF001
 
 
-@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
-@pytest.mark.filterwarnings("ignore:the accuracy tests of")
-@pytest.mark.parametrize(("backend", "name"), [("dense", "12"), ("fmm", "12"), ("fmm", "7-0.7"), ("fmm", "18-1")])
-def test_a_core_plan_copies_and_executes_in_threads_alike(backend, name):
+def uniform(backend, name):
     grid = U(h=1 / 64, n=300, start=0.5 / 64)
     Sites({**PLANS, **MULTI}[name](), grid, order=6).rule()
-    conv = oc.Conv({**PLANS, **MULTI}[name](), grid, order=6, backend=backend)
+    return oc.Conv({**PLANS, **MULTI}[name](), grid, order=6, backend=backend)
+
+
+def screened_on_h2():
+    form = Form(K.power(2.0, at=0.0))
+    return oc.Conv(K.screened_multipole(0, 3.0), ATOMIC, order=0, backend="h2", eps=1e-10, output_shift=0.5, data=form)
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+@pytest.mark.filterwarnings("ignore:the accuracy tests of")
+@pytest.mark.parametrize(
+    "make",
+    [
+        lambda: uniform("dense", "12"),
+        lambda: uniform("fmm", "12"),
+        lambda: uniform("fmm", "7-0.7"),
+        lambda: uniform("fmm", "18-1"),
+        screened_on_h2,
+    ],
+    ids=["dense-12", "fmm-12", "fmm-7-0.7", "fmm-18-1", "h2-screened"],
+)
+def test_a_core_plan_copies_and_executes_in_threads_alike(make):
+    conv = make()
     assert planner(conv) == "planner: core"
-    f = data(300)
+    f = data(conv.output_grid.n)
     other = copy.deepcopy(conv)
     backend = pickle.loads(pickle.dumps(conv._backend))  # noqa: S301, SLF001
     with ThreadPoolExecutor(4) as pool:

@@ -612,6 +612,7 @@ cdef class Tables:
     cdef int depth, kmax
     cdef const int64_t[::1] start
     cdef list hold
+    cdef tuple args
     cdef const int64_t **rank
     cdef const int64_t **cols
     cdef const int64_t **at
@@ -627,6 +628,7 @@ cdef class Tables:
         cdef const int64_t[::1] rank, cols, at, skeleton, table_at
         cdef const double[::1] tables
         self.depth, self.start, self.hold, self.kmax = depth, ints(start), [], 1
+        self.args = (bases, role, side, depth, start)
         self.rank = <const int64_t **>calloc(depth + 1, sizeof(int64_t *))
         self.cols = <const int64_t **>calloc(depth + 1, sizeof(int64_t *))
         self.at = <const int64_t **>calloc(depth + 1, sizeof(int64_t *))
@@ -651,6 +653,10 @@ cdef class Tables:
         self.v1 = <double *>malloc(self.kmax * sizeof(double))
         if self.v0 == NULL or self.v1 == NULL:
             raise MemoryError
+
+    def __reduce__(self):
+        """Rebuilt from its pools, so that a plan copies and pickles."""
+        return Tables, self.args
 
     def __dealloc__(self):
         cdef int level

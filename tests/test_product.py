@@ -681,7 +681,8 @@ def test_a_term_that_is_not_finite_takes_the_python_route(monkeypatch):
 
 
 @pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
-@pytest.mark.parametrize(("backend", "kind"), [("dense", core.CoreDense), ("fmm", core.CoreFMM)])
+@pytest.mark.filterwarnings("ignore:backend h2: ")
+@pytest.mark.parametrize(("backend", "kind"), [("dense", core.CoreDense), ("fmm", core.CoreFMM), ("h2", core.CoreH2)])
 def test_core_product_plan_survives_deepcopy_and_pickle(backend, kind):
     kernel = Sampled(np.exp(-(SINH.r**2)), grid=SINH, parity="even")
     conv = oc.Conv(kernel, G, parity="even", backend=backend)
