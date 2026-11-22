@@ -1022,10 +1022,11 @@ def shared_check(lags, int64_t shift, target_skeleton, source_skeleton, target_c
     cdef Py_ssize_t slots = np.shape(target_composed)[1]
     cdef double worst_r = 0.0, worst_c = 0.0, one = 1.0, nil = 0.0, check
     cdef char no = b'N', tr = b'T'
-    cdef double[::1] c = np.empty(max(1, ka * kb)), er = np.empty(max(1, nr * nsj)), ec = np.empty(max(1, nc * nti))
+    cdef double[::1] c = np.empty(max(1, ka * kb)), er = np.empty(max(1, <Py_ssize_t>nr * nsj))
+    cdef double[::1] ec = np.empty(max(1, <Py_ssize_t>nc * nti))
     cdef double[::1] conds = np.full(max(1, nr, nc), cond), fl = np.empty(max(1, nr, nc))
     cdef double[::1] ckr = np.empty(max(1, nr)), ckc = np.empty(max(1, nc))
-    cdef double[::1] R = np.zeros(max(1, nr * nsj)), Ct = np.zeros(max(1, nc * nti))
+    cdef double[::1] R = np.zeros(max(1, <Py_ssize_t>nr * nsj)), Ct = np.zeros(max(1, <Py_ssize_t>nc * nti))
     cdef double[::1] TC = np.ascontiguousarray(target_composed, float).ravel(), SC
     cdef double[::1] Ar, Bs, M, W, Z, At
     cdef int[::1] fail = np.zeros(max(1, nr, nc), np.intc)
@@ -1049,8 +1050,10 @@ def shared_check(lags, int64_t shift, target_skeleton, source_skeleton, target_c
     if not finite(&c[0], <Py_ssize_t>ka * kb):
         return False, check, None, 0, 0, 0.0
     if ka > 0 and kb > 0:
-        Ar, Bs, M = np.empty(max(1, nr * ka)), np.empty(max(1, kb * nsj)), np.empty(max(1, nr * kb))
-        W, Z, At = np.empty(max(1, nc * kb)), np.empty(max(1, nc * ka)), np.empty(max(1, ka * nti))
+        Ar, Bs = np.empty(max(1, <Py_ssize_t>nr * ka)), np.empty(max(1, <Py_ssize_t>kb * nsj))
+        M = np.empty(max(1, <Py_ssize_t>nr * kb))
+        W, Z = np.empty(max(1, <Py_ssize_t>nc * kb)), np.empty(max(1, <Py_ssize_t>nc * ka))
+        At = np.empty(max(1, <Py_ssize_t>ka * nti))
         gather(&TC[0], slots, ka, &vr[0] if nr else NULL, nr, True, &Ar[0])
         gather(&SC[0], slots, kb, &vj[0] if nsj else NULL, nsj, False, &Bs[0])
         gather(&SC[0], slots, kb, &vc[0] if nc else NULL, nc, True, &W[0])
@@ -1502,7 +1505,7 @@ cdef int shifted(backend, int cols, const double *G, double *O) except -1:
                 break
             T = tables[level, SOURCE, v]
             k, kl, wide = T.shape[0], T.shape[1], cols << level
-            mu = np.zeros(max(1, k * wide))
+            mu = np.zeros(max(1, <Py_ssize_t>k * wide))
             if k and kl:
                 if level == depth:
                     mp = <double *>G
@@ -1517,7 +1520,7 @@ cdef int shifted(backend, int cols, const double *G, double *O) except -1:
             if (level, TARGET, u) not in tables:
                 continue
             kt, B = tables[level, TARGET, u].shape[0], 1 << level
-            here = np.zeros(max(1, kt * (cols << level)))
+            here = np.zeros(max(1, <Py_ssize_t>kt * (cols << level)))
             if started:
                 T = tables[level - 1, TARGET, u]
                 k, kl, half = T.shape[0], T.shape[1], cols << (level - 1)

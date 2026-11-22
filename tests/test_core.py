@@ -14,6 +14,7 @@ from scipy.special import airy
 from test_fmm import FIRST, MACHINE, TINY, Reference, data
 from test_fmm import LOG as FMM_LOG
 from test_fmm import RESULT as RESULT_FORM
+from test_fmm import UNIFORM as FMM_UNIFORM
 from test_fmm import N as FMM_N
 from test_fmm import offsets as fmm_offsets
 from test_h2 import SPREAD, goal, leaf_cover, matches
@@ -2851,12 +2852,17 @@ def test_the_core_h2_keeps_an_underflowing_far_field():
 
 @pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
 @pytest.mark.parametrize(
-    ("kernel", "form"),
-    [(K.abel, "shared"), (K.abel, "per-box"), (K.logarithmic, "per-box")],
-    ids=["abel-shared", "abel-per-box", "logarithmic-per-box"],
+    ("kernel", "grid", "form"),
+    [
+        (K.abel, FMM_LOG, "shared"),
+        (K.abel, FMM_LOG, "per-box"),
+        (K.logarithmic, FMM_UNIFORM, "shared"),
+        (K.logarithmic, FMM_LOG, "per-box"),
+    ],
+    ids=["abel-shared", "abel-per-box", "logarithmic-shared", "logarithmic-per-box"],
 )
-def test_the_core_h2_leaves_out_infinite_terms_like_the_core_fmm(kernel, form):
-    sites = core.CoreSites(kernel(), FMM_LOG, order=6, theta=0.25)
+def test_the_core_h2_leaves_out_infinite_terms_like_the_core_fmm(kernel, grid, form):
+    sites = core.CoreSites(kernel(), grid, order=6, theta=0.0)
     points = sites.rule().points
     if form == "per-box":
         points = dataclasses.replace(points, toeplitz=None)
