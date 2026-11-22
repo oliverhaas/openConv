@@ -2877,20 +2877,20 @@ def test_the_core_h2_scales_data_near_the_ends_of_float64(scale):
     assert np.array_equal(backend.apply(f * scale), backend.apply(f) * scale)
 
 
-SAMPLED_GRID = U(h=0.02, n=2048, start=-20)
-SAMPLED_X = fmm_offsets(SAMPLED_GRID, 0.25) * SAMPLED_GRID.h
+SAMPLED_UNIFORM = U(h=0.02, n=2048, start=-20)
+SAMPLED_OFFSETS = fmm_offsets(SAMPLED_UNIFORM, 0.25) * SAMPLED_UNIFORM.h
 TOEPLITZ = {
     "abel": (K.abel, oc.grids.Log(r0=1e-4, h=12 / 2048, n=2048), 0.0),
     "riesz": (lambda: K.riesz(0.5), U(h=0.01, n=2048, start=-10), 0.25),
     "gaussian": (lambda: K.gaussian(1.0), U(h=0.01, n=2048, start=-10), 0.25),
     "sampled-10": (
-        lambda: K.Sampled(np.cos(10 * SAMPLED_X) / (1 + SAMPLED_X**2 / 25)).bind(
-            SAMPLED_GRID,
+        lambda: K.Sampled(np.cos(10 * SAMPLED_OFFSETS) / (1 + SAMPLED_OFFSETS**2 / 25)).bind(
+            SAMPLED_UNIFORM,
             0.25,
             order=0,
             eps=1e-10,
         ),
-        SAMPLED_GRID,
+        SAMPLED_UNIFORM,
         0.25,
     ),
     "airy": (lambda: K.Fitted(lambda x: airy(x)[0], difference=True), U(h=0.04, n=2048, start=-41), 0.25),
@@ -2913,6 +2913,32 @@ def test_the_core_h2_takes_the_shared_bases_of_the_python_h2(name):
     assert plan["ranks"].keys() == python.ranks.keys()
     assert all(np.array_equal(plan["ranks"][k], python.ranks[k]) for k in python.ranks)
     assert (plan["boxes"], plan["limits"]) == (python.report.boxes, python.report.limits)
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+@pytest.mark.parametrize("name", TOEPLITZ)
+def test_the_core_h2_takes_the_shared_pairs_and_report_of_the_python_h2(name):
+    sites, rule = toeplitz(name)
+    plan = core_h2.setup(describe(sites), rule.points, 1e-10)
+    python = H2(rule.points, 1e-10)
+    assert [pairs(f.a, f.b) for f in plan["far"]] == [pairs(f.a, f.b) for f in python.far]
+    assert pairs(*plan["near"]) == pairs(*python.near)
+    fields = ("levels", "ranks", "checked", "failed", "exact", "boxes", "limits")
+    assert [getattr(plan["report"], k) for k in fields] == [getattr(python.report, k) for k in fields]
+    assert plan["report"].largest == pytest.approx(python.report.largest, rel=1e-6)
+    assert plan["report"].bound == max(np.abs(table).max(initial=0.0) for table in plan["tables"].values())
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+@pytest.mark.parametrize("name", ["sampled-10", "airy"])
+def test_kernel_values_in_any_batches_give_the_same_shared_core_plan(name, monkeypatch):
+    sites, rule = toeplitz(name)
+    plan = core_h2.setup(describe(sites), rule.points, 1e-10)
+    monkeypatch.setattr("openconv.backends.h2.CALL", 7)
+    small = core_h2.setup(describe(sites), rule.points, 1e-10)
+    assert [pairs(f.a, f.b) for f in small["far"]] == [pairs(f.a, f.b) for f in plan["far"]]
+    assert pairs(*small["near"]) == pairs(*plan["near"])
+    assert small["report"] == plan["report"]
 
 
 @pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")

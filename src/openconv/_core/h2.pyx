@@ -626,6 +626,14 @@ class Couplings:
         self.a, self.b, self.side, self.at, self.values = a, b, side, at, values
 
 
+class Shifted:
+    """The couplings of one level of a shared plan (M10b2): per offset b - a that passed, its source side, its target
+    boxes from starts[q] in a, sorted, and its coupling from at[q] in values (target rank by source rank, row-major)."""
+
+    def __init__(self, delta, side, starts, a, at, values):
+        self.delta, self.side, self.starts, self.a, self.at, self.values = delta, side, starts, a, at, values
+
+
 cdef class Tables:
     """The pooled bases of one role and side at levels 2 to depth, as the pair checks carry and push them."""
 
@@ -991,6 +999,75 @@ def pair_checks(Kern kern, tables, int level, int depth, a, b, cond, r_t, r_s, d
     return passed, check, couplings, values, checked, failed, largest
 
 
+cdef int gather(const double *table, Py_ssize_t slots, int rank, const int64_t *at, int n, bint by_slot, double *out):
+    """The columns at of a table, rank by slots, row-major: n by rank where by_slot, else rank by n."""
+    cdef int i, q
+    for i in range(rank):
+        for q in range(n):
+            out[<Py_ssize_t>q * rank + i if by_slot else <Py_ssize_t>i * n + q] = table[i * slots + at[q]]
+    return 0
+
+
+def shared_check(lags, int64_t shift, target_skeleton, source_skeleton, target_composed, source_composed, ti, sj, rows,
+                 cols, double cond, double eps):
+    """SharedPlanner.check_pairs at one offset of shift slots, in C on the lags: whether it passed, its CHECK, its
+    coupling (None unless it passed), the rows checked and failed, and the largest error."""
+    cdef const double[::1] L = np.ascontiguousarray(lags, float)
+    cdef const int64_t[::1] tk = ints(target_skeleton), sk = ints(source_skeleton), vi = ints(ti), vj = ints(sj)
+    cdef const int64_t[::1] vr = ints(rows), vc = ints(cols)
+    cdef int ka = tk.shape[0], kb = sk.shape[0], nti = vi.shape[0], nsj = vj.shape[0], nr = vr.shape[0]
+    cdef int nc = vc.shape[0], q, i, k, kk = max(ka, kb), fails
+    cdef int64_t zero = (L.shape[0] - 1) // 2 + shift
+    cdef Py_ssize_t slots = np.shape(target_composed)[1]
+    cdef double worst_r = 0.0, worst_c = 0.0, one = 1.0, nil = 0.0, check
+    cdef char no = b'N', tr = b'T'
+    cdef double[::1] c = np.empty(max(1, ka * kb)), er = np.empty(max(1, nr * nsj)), ec = np.empty(max(1, nc * nti))
+    cdef double[::1] conds = np.full(max(1, nr, nc), cond), fl = np.empty(max(1, nr, nc))
+    cdef double[::1] ckr = np.empty(max(1, nr)), ckc = np.empty(max(1, nc))
+    cdef double[::1] R = np.zeros(max(1, nr * nsj)), Ct = np.zeros(max(1, nc * nti))
+    cdef double[::1] TC = np.ascontiguousarray(target_composed, float).ravel(), SC
+    cdef double[::1] Ar, Bs, M, W, Z, At
+    cdef int[::1] fail = np.zeros(max(1, nr, nc), np.intc)
+    SC = np.ascontiguousarray(source_composed, float).ravel()
+    for i in range(ka):
+        for k in range(kb):
+            c[i * kb + k] = L[zero + sk[k] - tk[i]]
+    for q in range(nr):
+        for k in range(nsj):
+            er[<Py_ssize_t>q * nsj + k] = L[zero + vj[k] - vr[q]]
+    for q in range(nc):
+        for i in range(nti):
+            ec[<Py_ssize_t>q * nti + i] = L[zero + vc[q] - vi[i]]
+    floors(&er[0], nr, nsj, &conds[0], &fl[0])
+    for q in range(nr):
+        ckr[q] = tolerance_of(eps, kk, fl[q])
+    floors(&ec[0], nc, nti, &conds[0], &fl[0])
+    for q in range(nc):
+        ckc[q] = tolerance_of(eps, kk, fl[q])
+    check = max(most(&ckr[0], nr), most(&ckc[0], nc))
+    if not finite(&c[0], <Py_ssize_t>ka * kb):
+        return False, check, None, 0, 0, 0.0
+    if ka > 0 and kb > 0:
+        Ar, Bs, M = np.empty(max(1, nr * ka)), np.empty(max(1, kb * nsj)), np.empty(max(1, nr * kb))
+        W, Z, At = np.empty(max(1, nc * kb)), np.empty(max(1, nc * ka)), np.empty(max(1, ka * nti))
+        gather(&TC[0], slots, ka, &vr[0] if nr else NULL, nr, True, &Ar[0])
+        gather(&SC[0], slots, kb, &vj[0] if nsj else NULL, nsj, False, &Bs[0])
+        gather(&SC[0], slots, kb, &vc[0] if nc else NULL, nc, True, &W[0])
+        gather(&TC[0], slots, ka, &vi[0] if nti else NULL, nti, False, &At[0])
+        if nr and nsj:
+            dgemm(&no, &no, &kb, &nr, &ka, &one, &c[0], &kb, &Ar[0], &ka, &nil, &M[0], &kb)
+            dgemm(&no, &no, &nsj, &nr, &kb, &one, &Bs[0], &nsj, &M[0], &kb, &nil, &R[0], &nsj)
+        if nc and nti:
+            dgemm(&tr, &no, &ka, &nc, &kb, &one, &c[0], &kb, &W[0], &kb, &nil, &Z[0], &ka)
+            dgemm(&no, &no, &nti, &nc, &ka, &one, &At[0], &nti, &Z[0], &ka, &nil, &Ct[0], &nti)
+    compare_into(&er[0], &R[0], nr, nsj, &ckr[0], NULL, <bint *>&fail[0], &worst_r)
+    fails = count(<bint *>&fail[0], nr)
+    compare_into(&ec[0], &Ct[0], nc, nti, &ckc[0], NULL, <bint *>&fail[0], &worst_c)
+    fails += count(<bint *>&fail[0], nc)
+    coupling = np.asarray(c)[: ka * kb].reshape(ka, kb).copy() if fails == 0 else None
+    return fails == 0, check, coupling, nr + nc, fails, max(worst_r, worst_c)
+
+
 def summary(plan, tree, far, near, failed, ranks):
     """H2.summary on the pooled bases: the near terms whose far parents failed and the far pairs of full rank on both
     sides are summed exactly."""
@@ -1002,8 +1079,8 @@ def summary(plan, tree, far, near, failed, ranks):
     for level, pairs in enumerate(far):
         if not len(pairs.a):
             continue
-        t0, t1 = (plan.bases[level, TARGET, side].rank[pairs.a] for side in (0, 1))
-        s0, s1 = (plan.bases[level, SOURCE, side].rank[pairs.b] for side in (0, 1))
+        t0, t1 = (plan.bases[level, TARGET, side].rank[plan.basis_of(pairs.a)] for side in (0, 1))
+        s0, s1 = (plan.bases[level, SOURCE, side].rank[plan.basis_of(pairs.b)] for side in (0, 1))
         source_side = pairs.a > pairs.b
         ra, rb = np.where(source_side, t0, t1), np.where(source_side, s1, s0)
         live_a, live_b = plan.live(level, TARGET, pairs.a), plan.live(level, SOURCE, pairs.b)
@@ -1167,6 +1244,40 @@ class SharedPlan(python.SharedPlanner):
                 self.composed[level, role, side] = np.hstack([table[:, :k0] @ under, table[:, k0:] @ under])
         return pool
 
+    def check_pairs(self, int level, a, b):
+        """SharedPlanner.check_pairs with the checks of each offset in C on the lags; keeps one Shifted per level."""
+        passed, check = np.zeros(len(a), bool), np.zeros(len(a))
+        m, d = self.slots(level), b - a
+        found = []
+        for delta in np.unique(d).tolist():
+            u, v = (1, 0) if delta > 0 else (0, 1)
+            tb, sb = self.bases[level, TARGET, u], self.bases[level, SOURCE, v]
+            if tb.rank[0] < 0 or sb.rank[0] < 0:
+                continue
+            at = np.flatnonzero(d == delta)
+            ti, sj = self.existing(level, TARGET, a[at]), self.existing(level, SOURCE, b[at])
+            rows = ti[python.checked(len(ti), python_skeleton.key(level, 0, u, TARGET, delta, 0, 2))]
+            cols = sj[python.checked(len(sj), python_skeleton.key(level, 0, v, SOURCE, delta, 0, 2))]
+            cond = float(self.kernel.condition(level, a[at[:1]], b[at[:1]])[0])
+            ok, value, coupling, rows_checked, rows_failed, worst = shared_check(
+                self.lags, delta * m, tb.skeleton, sb.skeleton, self.composed[level, TARGET, u],
+                self.composed[level, SOURCE, v], ti, sj, rows, cols, cond, self.eps,
+            )
+            check[at] = value
+            self.checked += rows_checked
+            self.failed += rows_failed
+            if ok:
+                passed[at] = True
+                self.largest = max(self.largest, worst)
+                found.append((delta, v, np.sort(a[at]), coupling))
+        sizes = [len(f[2]) for f in found], [f[3].size for f in found]
+        self.shifts[level] = Shifted(
+            ints([f[0] for f in found]), ints([f[1] for f in found]), ints(np.cumsum([0, *sizes[0]])),
+            ints(np.concatenate([f[2] for f in found] or [python.EMPTY])), ints(np.cumsum([0, *sizes[1]])),
+            np.concatenate([f[3].ravel() for f in found] or [np.zeros(0)]),
+        )
+        return passed, check
+
 
 def shared(points, double eps, tree):
     """The shared bases of a core plan on a Toeplitz form (M10b2), as the attributes of CoreH2."""
@@ -1175,12 +1286,15 @@ def shared(points, double eps, tree):
         raise Fallback("a term that is not finite")
     structure, near = plan.structure()
     plan.build(structure)
+    far, failed = plan.descend(structure)
+    near = tuple(np.ascontiguousarray(np.concatenate([near[k], failed[k]]), np.int64) for k in (0, 1))
     ranks = {
         (level, side, role): plan.bases[level, role, side].rank.copy()
         for level in range(2, tree.depth + 1)
         for side in (0, 1)
         for role in (SOURCE, TARGET)
     }
+    report = summary(plan, tree, far, near, failed, ranks)
     return {
         "shared": True,
         "depth": tree.depth,
@@ -1191,8 +1305,18 @@ def shared(points, double eps, tree):
         "left": plan.left,
         "right": plan.right,
         "ranks": ranks,
-        "boxes": tuple(sorted(plan.boxes)),
-        "limits": tuple(sorted(plan.limits)),
+        "boxes": report.boxes,
+        "limits": report.limits,
+        "far": far,
+        "near": near,
+        "report": report,
+        "messages": python.warning(report),
+        "tables": {
+            key: pool.tables.reshape(int(pool.rank[0]), int(pool.cols[0]))
+            for key, pool in plan.bases.items()
+            if pool.rank[0] >= 0
+        },
+        "shifts": [plan.shifts[level] for level in range(tree.depth + 1)],
     }
 
 
