@@ -16,6 +16,7 @@ import openconv as oc
 from openconv import core, parity
 from openconv._core import Fallback
 from openconv._core import assemble as assembly
+from openconv._core import h2 as core_h2
 from openconv._core import sites as core_sites
 from openconv._core.kernel import describe
 from openconv._core.keys import encode
@@ -23,6 +24,8 @@ from openconv._core.sites import analyse
 from openconv._core.store import Store
 from openconv.backends import fmm
 from openconv.backends.dense import Dense
+from openconv.backends.h2 import H2
+from openconv.forms import Form
 from openconv.kernels import builtin
 from openconv.kernels.terms import inside
 from openconv.trapezoid import AXIS, SENT, SHAPED, Sites
@@ -2718,6 +2721,40 @@ def test_the_core_fmm_takes_far_pairs_at_rates_of_their_own():
     assert sum(map(len, want)) > 0
     f = data(OWN_GRID.n)
     Reference(points, f).check(backend.apply(f), EPS)
+
+
+ATOMIC = oc.grids.Atomic(r0=0.01, h=0.0034, n=2048)
+GENERAL = {
+    "screened-30": (lambda: K.screened_multipole(0, 30.0), ATOMIC, {"theta": 0.5, "data": Form(K.power(2.0, at=0.0))}),
+    "screened-100": (
+        lambda: K.screened_multipole(0, 100.0),
+        ATOMIC,
+        {"theta": 0.5, "data": Form(K.power(2.0, at=0.0))},
+    ),
+    "abel": (K.abel, ATOMIC, {"theta": 0.0}),
+    "ridge": (
+        lambda: K.Fitted(lambda x: 1 / (1 + x**2 / 25) + np.exp(-(((x - 1.5) / 0.1) ** 2)), difference=True),
+        ATOMIC,
+        {"theta": 0.5},
+    ),
+}
+
+
+def general(name):
+    kernel, grid, options = GENERAL[name]
+    sites = core.CoreSites(kernel(), grid, order=0, **options)
+    return sites, sites.rule()
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+@pytest.mark.parametrize("name", GENERAL)
+def test_the_core_h2_takes_the_bases_of_the_python_h2(name):
+    sites, rule = general(name)
+    plan = core_h2.setup(describe(sites), rule.points, 1e-10)
+    python = H2(rule.points, 1e-10)
+    assert plan["ranks"].keys() == python.ranks.keys()
+    assert all(np.array_equal(plan["ranks"][k], python.ranks[k]) for k in python.ranks)
+    assert (plan["boxes"], plan["limits"]) == (python.report.boxes, python.report.limits)
 
 
 @pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")

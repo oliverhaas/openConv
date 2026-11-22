@@ -20,6 +20,12 @@ cdef int draw_into(uint64_t state, int64_t size, int count, int64_t *out) noexce
 cdef int checked_into(int64_t m, uint64_t state, int qc, int64_t *out) noexcept nogil
 cdef void floors(const double *block, int rows, int cols, const double *conditions, double *out) noexcept nogil
 cdef Py_ssize_t work_size(int rows, int cols) noexcept nogil
+cdef void scale_into(
+    const double *block, int rows, int cols, const double *weights, double *mF, double *rd, double *D,
+) noexcept nogil
+cdef int rank_into(
+    const double *block, int rows, int cols, double eps, const double *conditions, double *work,
+) noexcept nogil
 cdef int basis_into(
     const double *block,
     int rows,

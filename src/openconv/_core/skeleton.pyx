@@ -497,6 +497,26 @@ cdef int basis_into(
     return FOUND
 
 
+cdef int rank_into(
+    const double *block, int rows, int cols, double eps, const double *conditions, double *work,
+) noexcept nogil:
+    """skeleton.rank of the framed block at its tolerance, as Planner.sample takes it. work: work_size(rows, cols)."""
+    cdef int info = 0, lda = max(1, rows), lwork, i, k = 0
+    cdef double least
+    cdef scratch_t s
+    lay(work, rows, cols, &s)
+    least = frame_into(block, rows, cols, eps, conditions, &s)
+    if rows == 0 or cols == 0:
+        return 0
+    memset(s.piv, 0, cols * sizeof(int))
+    lwork = query(rows, cols, True)
+    dgeqp3(&rows, &cols, s.mF, &lda, s.piv, s.tau, s.lapack, &lwork, &info)
+    for i in range(min(rows, cols)):
+        if fabs(s.mF[i + <Py_ssize_t>i * rows]) > least * fabs(s.mF[0]):
+            k += 1
+    return k
+
+
 # The Python face of the module: the names and results of backends/skeleton.py on real float64 blocks.
 
 

@@ -1,0 +1,34 @@
+import numpy as np
+
+from openconv._core.kernel import Kern
+from openconv.backends import Points
+from openconv.backends import h2 as python
+from openconv.backends.fmm import Tree
+
+REASONS: dict[int, str]
+
+class Pool:
+    rank: np.ndarray
+    at: np.ndarray
+    skeleton: np.ndarray
+    cols: np.ndarray
+    table_at: np.ndarray
+    tables: np.ndarray
+    bound: np.ndarray
+    def __init__(
+        self,
+        rank: np.ndarray,
+        at: np.ndarray,
+        skeleton: np.ndarray,
+        cols: np.ndarray,
+        table_at: np.ndarray,
+        tables: np.ndarray,
+        bound: np.ndarray,
+    ) -> None: ...
+
+def empty(size: int) -> Pool: ...
+
+class Plan(python.Planner):
+    def __init__(self, kern: Kern, points: Points, eps: float, tree: Tree) -> None: ...
+
+def setup(kern: Kern, points: Points, eps: float) -> dict[str, object]: ...
