@@ -6,13 +6,16 @@ import numpy as np
 import pytest
 from scipy.special import airy
 from test_fmm import (
+    AT_LARGE,
     BUILT_INS,
     EPS,
     FIRST,
     IDS,
+    LARGE,
     MACHINE,
     NONE,
     RESULT,
+    SAMPLED,
     SHARED,
     TINY,
     UNIFORM,
@@ -255,10 +258,18 @@ def test_complex_terms_meet_goal_2(k):
         assert np.all(np.abs(got - exact.astype(complex)) <= bound)
 
 
+CHUNK = 1024
+
+
+def chunks(n):
+    return np.array_split(np.arange(n), -(-n // CHUNK))
+
+
 def goal(points, f, got, eps):
-    reference = Reference(points, f)
-    bound = eps * reference.plain + 10 * MACHINE * reference.conditioned + TINY * reference.data
-    assert np.all(np.abs(got[reference.rows] - reference.exact) <= np.maximum(bound, TINY))
+    for rows in chunks(len(points.targets)):
+        reference = Reference(points, f, rows)
+        bound = eps * reference.plain + 10 * MACHINE * reference.conditioned + TINY * reference.data
+        assert np.all(np.abs(got[rows] - reference.exact) <= np.maximum(bound, TINY))
 
 
 def planned(kernel, grid, theta, data=None):
@@ -424,3 +435,67 @@ def test_screened_kappa_100_keeps_float64():
     got = H2(points, 1e-10).apply(f)
     assert np.isfinite(got).all()
     goal(points, f[:, None], got[:, None], 1e-10)
+
+
+SIZES = [2048, pytest.param(8192, marks=pytest.mark.slow)]
+NOISY = {
+    ("sampled-10", 1e-12, 2048),
+    ("sampled-40", 1e-12, 2048),
+    ("sampled-40", 1e-12, 8192),
+    ("airy", 1e-12, 2048),
+    ("airy", 1e-12, 8192),
+}
+SPREAD = [0, 1, 2, 3, 4, 7, 8]
+
+
+@pytest.mark.parametrize("n", SIZES)
+@pytest.mark.parametrize("eps", [1e-6, 1e-10, 1e-12])
+@pytest.mark.parametrize("name", CASES)
+def test_every_case_meets_goal_2(name, eps, n):
+    """Goal 2 on data over many sources; the cases in NOISY sum most terms exactly and warn (spec 6.6)."""
+    points = CASES[name](n, eps)
+    h2 = H2(points, eps)
+    f, g = data(n)[:, SPREAD], data(n, seed=1)[:, SPREAD]
+    goal(points, f, h2.apply(f), eps)
+    goal(points, f[:, :3], h2.apply(f[:, :3]), eps)
+    z = h2.apply(f + 1j * g)
+    goal(points, f, z.real, eps)
+    goal(points, g, z.imag, eps)
+    if name.startswith("screened"):
+        r = grids.Atomic(r0=0.01, h=0.0034 * 2048 / n, n=n).r
+        e = np.exp(float(name.split("-")[1]) * (r - r.max()))[:, None]
+        goal(points, e, h2.apply(e), eps)
+    if (name, eps, n) in NOISY:
+        assert h2.report.exact > 0.25
+        assert len(h2.messages) == 1
+    else:
+        assert h2.messages == []
+
+
+@pytest.mark.parametrize("n", SIZES)
+@pytest.mark.parametrize("name", CASES)
+def test_every_case_meets_the_default_bound(name, n):
+    points = CASES[name](n, EPS)
+    got = H2(points, EPS).apply(data(n))
+    for rows in chunks(n):
+        Reference(points, data(n), rows).check(got, EPS)
+
+
+@pytest.mark.parametrize(("values", "kwargs", "grid", "theta"), SAMPLED.values(), ids=SAMPLED.keys())
+def test_every_output_meets_criterion_4_on_sampled_kernels(values, kwargs, grid, theta):
+    x = offsets(grid, -theta if "homogeneous" in kwargs else theta) * grid.h
+    kernel = Sampled(values(np.exp(x) if "homogeneous" in kwargs else x), **kwargs)
+    f = data(N)
+    for eps in (MACHINE, 1e-8):
+        points = rule(kernel.bind(grid, theta, order=0, eps=eps), grid, theta)
+        Reference(points, f).check(H2(points, eps).apply(f), eps)
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("make", AT_LARGE.values(), ids=AT_LARGE.keys())
+def test_every_output_meets_criterion_4_at_large_n(make):
+    points = make()
+    f = data(LARGE)
+    reference = Reference(points, f, np.unique(np.linspace(0, LARGE - 1, 50).astype(int)))
+    for eps in (MACHINE, 1e-8):
+        reference.check(H2(points, eps).apply(f), eps)
