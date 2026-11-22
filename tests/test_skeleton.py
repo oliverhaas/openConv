@@ -37,8 +37,9 @@ def test_the_c_generator_draws_the_rows_of_numpy():
     states = skeleton.key(level, box, 0, 1, 2, 0, 0)
     assert np.array_equal(core_skeleton.key(level, box, 0, 1, 2, 0, 0), states)
     for size in (1, 3, 4, 5, 8, 100, 10**6):
+        sizes = np.full(states.shape, size)
         for count in (4, 8, 512):
-            assert np.array_equal(core_skeleton.draw(states, size, count), skeleton.draw(states, size, count))
+            assert np.array_equal(core_skeleton.draw(states, sizes, count), skeleton.draw(states, sizes, count))
     for state in states[:10]:
         for m in [*range(1, 301), 10**5]:
             assert np.array_equal(core_skeleton.checked(m, state), h2.checked(m, state))

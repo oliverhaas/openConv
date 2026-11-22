@@ -2757,6 +2757,36 @@ def test_the_core_h2_takes_the_bases_of_the_python_h2(name):
     assert (plan["boxes"], plan["limits"]) == (python.report.boxes, python.report.limits)
 
 
+def pairs(a, b):
+    return sorted(zip(a.tolist(), b.tolist(), strict=True))
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+@pytest.mark.parametrize("name", GENERAL)
+def test_the_core_h2_takes_the_pairs_and_report_of_the_python_h2(name):
+    sites, rule = general(name)
+    plan = core_h2.setup(describe(sites), rule.points, 1e-10)
+    python = H2(rule.points, 1e-10)
+    assert [pairs(f.a, f.b) for f in plan["far"]] == [pairs(f.a, f.b) for f in python.far]
+    assert pairs(*plan["near"]) == pairs(*python.near)
+    fields = ("levels", "ranks", "checked", "failed", "exact", "boxes", "limits", "values")
+    assert [getattr(plan["report"], k) for k in fields] == [getattr(python.report, k) for k in fields]
+    assert plan["report"].largest == pytest.approx(python.report.largest, rel=1e-6)
+    assert plan["report"].bound == max(np.abs(pool.tables).max(initial=0.0) for pool in plan["bases"].values())
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+@pytest.mark.parametrize("name", ["ridge", "screened-30"])
+def test_kernel_values_in_any_batches_give_the_same_core_plan(name, monkeypatch):
+    sites, rule = general(name)
+    plan = core_h2.setup(describe(sites), rule.points, 1e-10)
+    monkeypatch.setattr("openconv.backends.h2.CALL", 7)
+    small = core_h2.setup(describe(sites), rule.points, 1e-10)
+    assert [pairs(f.a, f.b) for f in small["far"]] == [pairs(f.a, f.b) for f in plan["far"]]
+    assert pairs(*small["near"]) == pairs(*plan["near"])
+    assert small["report"] == plan["report"]
+
+
 @pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
 def test_the_core_dense_refuses_samples_and_corrections_of_other_shapes():
     sites, rule = core_points("12")

@@ -12,6 +12,7 @@ import numpy as np
 
 from openconv._core import Fallback
 from openconv._core.fmm import EDGES, MAX_BLAS
+from openconv._core.fmm import blocks as near_field
 from openconv.backends import fmm as python_fmm
 from openconv.backends import h2 as python
 from openconv.backends import skeleton as python_skeleton
@@ -24,6 +25,7 @@ from openconv._core.skeleton cimport (
     RANK,
     SWAPS,
     basis_into,
+    checked_into,
     compare_into,
     draw_into,
     floors,
@@ -593,6 +595,407 @@ def empty(size):
     return Pool(rank, at, np.zeros(0, np.int64), cols, at.copy(), np.zeros(0), np.zeros(size))
 
 
+class Couplings:
+    """The couplings of one level: per pair that passed, its target box a, source box b and source side, and pooled at
+    its offset its coupling (rank of a by rank of b, row-major)."""
+
+    def __init__(self, a, b, side, at, values):
+        self.a, self.b, self.side, self.at, self.values = a, b, side, at, values
+
+
+cdef class Tables:
+    """The pooled bases of one role and side at levels 2 to depth, as the pair checks carry and push them."""
+
+    cdef int depth, kmax
+    cdef const int64_t[::1] start
+    cdef list hold
+    cdef const int64_t **rank
+    cdef const int64_t **cols
+    cdef const int64_t **at
+    cdef const int64_t **skeleton
+    cdef const int64_t **table_at
+    cdef const double **tables
+    cdef double *v0
+    cdef double *v1
+    cdef buffer_t *below  # per level, the rows a push hands to a child of that level
+
+    def __init__(self, bases, int role, int side, int depth, start):
+        cdef int level
+        cdef const int64_t[::1] rank, cols, at, skeleton, table_at
+        cdef const double[::1] tables
+        self.depth, self.start, self.hold, self.kmax = depth, ints(start), [], 1
+        self.rank = <const int64_t **>calloc(depth + 1, sizeof(int64_t *))
+        self.cols = <const int64_t **>calloc(depth + 1, sizeof(int64_t *))
+        self.at = <const int64_t **>calloc(depth + 1, sizeof(int64_t *))
+        self.skeleton = <const int64_t **>calloc(depth + 1, sizeof(int64_t *))
+        self.table_at = <const int64_t **>calloc(depth + 1, sizeof(int64_t *))
+        self.tables = <const double **>calloc(depth + 1, sizeof(double *))
+        self.below = <buffer_t *>calloc(depth + 1, sizeof(buffer_t))
+        if (self.rank == NULL or self.cols == NULL or self.at == NULL or self.skeleton == NULL
+                or self.table_at == NULL or self.tables == NULL or self.below == NULL):
+            raise MemoryError
+        for level in range(2, depth + 1):
+            pool = bases[level, role, side]
+            rank, cols, at, table_at = ints(pool.rank), ints(pool.cols), ints(pool.at), ints(pool.table_at)
+            skeleton, tables = ints(pool.skeleton), np.ascontiguousarray(pool.tables, float)
+            self.hold.append((rank, cols, at, skeleton, table_at, tables))
+            self.rank[level], self.cols[level], self.at[level] = &rank[0], &cols[0], &at[0]
+            self.table_at[level] = &table_at[0]
+            self.skeleton[level] = &skeleton[0] if skeleton.shape[0] else NULL
+            self.tables[level] = &tables[0] if tables.shape[0] else NULL
+            self.kmax = max(self.kmax, int(np.max(pool.rank)))
+        self.v0 = <double *>malloc(self.kmax * sizeof(double))
+        self.v1 = <double *>malloc(self.kmax * sizeof(double))
+        if self.v0 == NULL or self.v1 == NULL:
+            raise MemoryError
+
+    def __dealloc__(self):
+        cdef int level
+        if self.below != NULL:
+            for level in range(self.depth + 1):
+                free(self.below[level].p)
+        free(self.below)
+        free(self.rank)
+        free(self.cols)
+        free(self.at)
+        free(self.skeleton)
+        free(self.table_at)
+        free(self.tables)
+        free(self.v0)
+        free(self.v1)
+
+    cdef void carry(self, int level, int64_t i, double *out) noexcept:
+        """The column of sorted point i in its box's composed table at the level: its leaf table's column carried up
+        through the tables of the leaf's ancestors."""
+        cdef int64_t lo = 0, hi = ((<int64_t>1) << self.depth) + 1, mid, leaf, box, child
+        cdef int lev, q, c, k, kc, off, d = self.depth
+        cdef Py_ssize_t nc
+        cdef double acc
+        cdef const double *T
+        cdef double *v = self.v0
+        cdef double *w = self.v1
+        while lo < hi:
+            mid = (lo + hi) // 2
+            if self.start[mid] <= i:
+                lo = mid + 1
+            else:
+                hi = mid
+        leaf = lo - 1
+        k, nc = <int>self.rank[d][leaf], self.cols[d][leaf]
+        T = self.tables[d] + self.table_at[d][leaf]
+        for q in range(k):
+            v[q] = T[q * nc + i - self.start[leaf]]
+        for lev in range(d - 1, level - 1, -1):
+            box, child = leaf >> (d - lev), leaf >> (d - lev - 1)
+            kc, off = <int>self.rank[lev + 1][child], 0 if child % 2 == 0 else <int>self.rank[lev + 1][child - 1]
+            k, nc = <int>self.rank[lev][box], self.cols[lev][box]
+            T = self.tables[lev] + self.table_at[lev][box]
+            for q in range(k):
+                acc = 0.0
+                for c in range(kc):
+                    acc += T[q * nc + off + c] * v[c]
+                w[q] = acc
+            v, w = w, v
+        memcpy(out, v, k * sizeof(double))
+
+    cdef int push(self, int level, int64_t x, const double *Z, int q, double *out, int ld, int64_t lo) except -1:
+        """Z composed for box x at the level: Z q by its rank, out q by ld, both row-major, with the box's first point
+        at column start - lo; leaves under a box of rank 0 keep what out holds."""
+        cdef int k = <int>self.rank[level][x], kc, off, nc, n
+        cdef int64_t child
+        cdef double one = 1.0, zero = 0.0
+        cdef char no = b'N'
+        cdef double *Zc
+        if k <= 0 or q <= 0:
+            return 0
+        if level == self.depth:
+            n = <int>(self.start[x + 1] - self.start[x])
+            if n > 0:
+                dgemm(&no, &no, &n, &q, &k, &one, self.tables[level] + self.table_at[level][x], &n, Z, &k, &zero,
+                      out + (self.start[x] - lo), &ld)
+            return 0
+        nc = <int>self.cols[level][x]
+        for child in range(2 * x, 2 * x + 2):
+            kc = <int>self.rank[level + 1][child]
+            if kc <= 0:
+                continue
+            off = 0 if child == 2 * x else <int>self.rank[level + 1][2 * x]
+            Zc = doubles(&self.below[level + 1], <Py_ssize_t>q * kc)
+            dgemm(&no, &no, &kc, &q, &k, &one, self.tables[level] + self.table_at[level][x] + off, &nc, Z, &k, &zero,
+                  Zc, &kc)
+            self.push(level + 1, child, Zc, q, out, ld, lo)
+        return 0
+
+
+cdef double most(const double *x, Py_ssize_t n) noexcept nogil:
+    cdef Py_ssize_t i
+    cdef double out = 0.0
+    for i in range(n):
+        out = max(out, x[i])
+    return out
+
+
+cdef int count(const bint *x, Py_ssize_t n) noexcept nogil:
+    cdef Py_ssize_t i
+    cdef int out = 0
+    for i in range(n):
+        out += x[i] != 0
+    return out
+
+
+cdef enum:  # the int64 entries per job of a batch of pair checks
+    JOB_P = 0
+    JOB_ROWS = 1
+    JOB_NR = 2
+    JOB_COLS = 3
+    JOB_NC = 4
+    JOB_AT = 5
+    JOB = 6
+
+
+def pair_checks(Kern kern, tables, int level, int depth, a, b, cond, r_t, r_s, double eps, Py_ssize_t call, int qc):
+    """Planner.check_pairs in C, in batches of at most call values unless one pair needs more: per pair whether it
+    passed and its CHECK, the couplings, and the values, rows checked, rows failed and largest error."""
+    cdef Tables t0 = tables[TARGET, 0], t1 = tables[TARGET, 1], s0 = tables[SOURCE, 0], s1 = tables[SOURCE, 1]
+    cdef Tables tu, tv
+    cdef const int64_t[::1] av = ints(a), bv = ints(b)
+    cdef const double[::1] cv = np.ascontiguousarray(cond, float), rt = np.ascontiguousarray(r_t, float)
+    cdef const double[::1] rs = np.ascontiguousarray(r_s, float)
+    cdef Py_ssize_t n = len(a), nj = 0, p, j, j0, j1, total, size, e, done, nrc, ncp = 0, nvals = 0
+    cdef Py_ssize_t values = 0, checked = 0, failed = 0, i, q, c
+    cdef int64_t m = (<int64_t>1) << (depth - level), x, y, lo_a, hi_a, lo_b, hi_b, parts[7]
+    cdef int u, v, ka, kb, na, nb, nr, ncol, fails, kk
+    cdef double largest = 0.0, worst_r, worst_c, s, t, one = 1.0, zero = 0.0
+    cdef char no = b'N', tr = b'T'
+    cdef int64_t *meta
+    cdef int64_t *rows
+    cdef int64_t *cols
+    cdef const int64_t *tskel
+    cdef const int64_t *sskel
+    cdef double *S
+    cdef double *T
+    cdef double *V
+    cdef double *cp
+    cdef double *er
+    cdef double *ec
+    cdef double *U
+    cdef double *A
+    cdef double *R
+    cdef double *W
+    cdef double *Z
+    cdef double *C
+    cdef double *conds
+    cdef double *fl
+    cdef double *ckr
+    cdef double *ckc
+    cdef bint *fail
+    cdef buffer_t bmeta, brc, bS, bT, bV, bU, bA, bR, bW, bZ, bC, bconds, bfl, bckr, bckc, bfail, bvals
+    cdef uint8_t[::1] ok
+    cdef double[::1] chk, pv
+    cdef int64_t[::1] jobs, ca, cb, cs, cat
+    passed, check = np.zeros(n, bool), np.zeros(n)
+    ok, chk = passed.view(np.uint8), check
+    jobs = np.empty(max(1, n), np.int64)
+    for p in range(n):
+        x, y = av[p], bv[p]
+        if x > y:
+            tu, tv = t0, s1
+        else:
+            tu, tv = t1, s0
+        if tu.rank[level][x] >= 0 and tv.rank[level][y] >= 0:
+            jobs[nj] = p
+            nj += 1
+    ca, cb, cs, cat = (np.empty(max(1, nj), np.int64), np.empty(max(1, nj), np.int64), np.empty(max(1, nj), np.int64),
+                       np.zeros(nj + 1, np.int64))
+    bmeta.p = brc.p = bS.p = bT.p = bV.p = bU.p = bA.p = bR.p = bW.p = bZ.p = bC.p = NULL
+    bconds.p = bfl.p = bckr.p = bckc.p = bfail.p = bvals.p = NULL
+    bmeta.cap = brc.cap = bS.cap = bT.cap = bV.cap = bU.cap = bA.cap = bR.cap = bW.cap = bZ.cap = bC.cap = 0
+    bconds.cap = bfl.cap = bckr.cap = bckc.cap = bfail.cap = bvals.cap = 0
+    try:
+        j0 = 0
+        while j0 < nj:
+            total = nrc = 0
+            j1 = j0
+            while j1 < nj:
+                p = jobs[j1]
+                x, y = av[p], bv[p]
+                u, v = (0, 1) if x > y else (1, 0)
+                tu, tv = (t0 if u == 0 else t1), (s0 if v == 0 else s1)
+                ka, kb = <int>tu.rank[level][x], <int>tv.rank[level][y]
+                lo_a, hi_a, lo_b, hi_b = tu.start[x * m], tu.start[(x + 1) * m], tv.start[y * m], tv.start[(y + 1) * m]
+                grow(&brc, nrc + 2 * (2 * 64 + qc), sizeof(int64_t))
+                rows = <int64_t *>brc.p + nrc
+                parts[0], parts[1], parts[2], parts[3], parts[4], parts[5], parts[6] = level, x, u, TARGET, y, 0, 2
+                nr = checked_into(hi_a - lo_a, key64(parts, 7), qc, rows)
+                parts[1], parts[2], parts[3], parts[4] = y, v, SOURCE, x
+                ncol = checked_into(hi_b - lo_b, key64(parts, 7), qc, rows + nr)
+                size = <Py_ssize_t>ka * kb + <Py_ssize_t>nr * (hi_b - lo_b) + <Py_ssize_t>ncol * (hi_a - lo_a)
+                if j1 > j0 and total + size > call:
+                    break
+                grow(&bmeta, (j1 - j0 + 1) * JOB, sizeof(int64_t))
+                meta = <int64_t *>bmeta.p + (j1 - j0) * JOB
+                meta[JOB_P], meta[JOB_ROWS], meta[JOB_NR], meta[JOB_COLS], meta[JOB_NC], meta[JOB_AT] = (
+                    p, nrc, nr, nrc + nr, ncol, total,
+                )
+                nrc += nr + ncol
+                total += size
+                j1 += 1
+            S, T, V = doubles(&bS, total), doubles(&bT, total), doubles(&bV, total)
+            e = 0
+            for j in range(j1 - j0):
+                meta = <int64_t *>bmeta.p + j * JOB
+                p = meta[JOB_P]
+                x, y = av[p], bv[p]
+                u, v = (0, 1) if x > y else (1, 0)
+                tu, tv = (t0 if u == 0 else t1), (s0 if v == 0 else s1)
+                ka, kb = <int>tu.rank[level][x], <int>tv.rank[level][y]
+                lo_a, hi_a, lo_b, hi_b = tu.start[x * m], tu.start[(x + 1) * m], tv.start[y * m], tv.start[(y + 1) * m]
+                tskel, sskel = tu.skeleton[level] + tu.at[level][x], tv.skeleton[level] + tv.at[level][y]
+                rows, cols = <int64_t *>brc.p + meta[JOB_ROWS], <int64_t *>brc.p + meta[JOB_COLS]
+                for i in range(ka):
+                    for c in range(kb):
+                        S[e], T[e] = rt[tskel[i]], rs[sskel[c]]
+                        e += 1
+                for q in range(meta[JOB_NR]):
+                    s = rt[lo_a + rows[q]]
+                    for c in range(lo_b, hi_b):
+                        S[e], T[e] = s, rs[c]
+                        e += 1
+                for q in range(meta[JOB_NC]):
+                    t = rs[lo_b + cols[q]]
+                    for i in range(lo_a, hi_a):
+                        S[e], T[e] = rt[i], t
+                        e += 1
+            done = 0
+            while done < total:
+                size = min(call, total - done)
+                kern.values(size, 1, 1, S + done, T + done, V + done)
+                done += size
+            values += total
+            for j in range(j1 - j0):
+                meta = <int64_t *>bmeta.p + j * JOB
+                p = meta[JOB_P]
+                x, y = av[p], bv[p]
+                u, v = (0, 1) if x > y else (1, 0)
+                tu, tv = (t0 if u == 0 else t1), (s0 if v == 0 else s1)
+                ka, kb = <int>tu.rank[level][x], <int>tv.rank[level][y]
+                lo_a, hi_a, lo_b, hi_b = tu.start[x * m], tu.start[(x + 1) * m], tv.start[y * m], tv.start[(y + 1) * m]
+                na, nb, nr, ncol = <int>(hi_a - lo_a), <int>(hi_b - lo_b), <int>meta[JOB_NR], <int>meta[JOB_NC]
+                rows, cols = <int64_t *>brc.p + meta[JOB_ROWS], <int64_t *>brc.p + meta[JOB_COLS]
+                cp = V + meta[JOB_AT]
+                er = cp + <Py_ssize_t>ka * kb
+                ec = er + <Py_ssize_t>nr * nb
+                kk = max(ka, kb)
+                conds = doubles(&bconds, max(nr, ncol))
+                for q in range(max(nr, ncol)):
+                    conds[q] = cv[p]
+                fl, ckr, ckc = doubles(&bfl, max(nr, ncol)), doubles(&bckr, nr), doubles(&bckc, ncol)
+                floors(er, nr, nb, conds, fl)
+                for q in range(nr):
+                    ckr[q] = tolerance_of(eps, kk, fl[q])
+                floors(ec, ncol, na, conds, fl)
+                for q in range(ncol):
+                    ckc[q] = tolerance_of(eps, kk, fl[q])
+                chk[p] = max(most(ckr, nr), most(ckc, ncol))
+                if not finite(cp, <Py_ssize_t>ka * kb):
+                    continue
+                R, C = doubles(&bR, <Py_ssize_t>nr * nb), doubles(&bC, <Py_ssize_t>ncol * na)
+                memset(R, 0, <Py_ssize_t>nr * nb * sizeof(double))
+                memset(C, 0, <Py_ssize_t>ncol * na * sizeof(double))
+                if ka > 0 and kb > 0 and nr > 0:
+                    U, A = doubles(&bU, <Py_ssize_t>nr * ka), doubles(&bA, <Py_ssize_t>nr * kb)
+                    for q in range(nr):
+                        tu.carry(level, lo_a + rows[q], U + q * ka)
+                    dgemm(&no, &no, &kb, &nr, &ka, &one, cp, &kb, U, &ka, &zero, A, &kb)
+                    tv.push(level, y, A, nr, R, nb, lo_b)
+                if ka > 0 and kb > 0 and ncol > 0:
+                    W, Z = doubles(&bW, <Py_ssize_t>ncol * kb), doubles(&bZ, <Py_ssize_t>ncol * ka)
+                    for q in range(ncol):
+                        tv.carry(level, lo_b + cols[q], W + q * kb)
+                    dgemm(&tr, &no, &ka, &ncol, &kb, &one, cp, &kb, W, &kb, &zero, Z, &ka)
+                    tu.push(level, x, Z, ncol, C, na, lo_a)
+                grow(&bfail, max(nr, ncol), sizeof(bint))
+                fail = <bint *>bfail.p
+                worst_r = worst_c = 0.0
+                compare_into(er, R, nr, nb, ckr, NULL, fail, &worst_r)
+                fails = count(fail, nr)
+                compare_into(ec, C, ncol, na, ckc, NULL, fail, &worst_c)
+                fails += count(fail, ncol)
+                checked += nr + ncol
+                failed += fails
+                if fails:
+                    continue
+                ok[p] = 1
+                largest = max(largest, worst_r, worst_c)
+                grow(&bvals, nvals + <Py_ssize_t>ka * kb, sizeof(double))
+                memcpy(<double *>bvals.p + nvals, cp, <Py_ssize_t>ka * kb * sizeof(double))
+                nvals += <Py_ssize_t>ka * kb
+                ca[ncp], cb[ncp], cs[ncp], cat[ncp + 1] = x, y, v, nvals
+                ncp += 1
+            j0 = j1
+        pooled = np.empty(nvals)
+        if nvals:
+            pv = pooled
+            memcpy(&pv[0], bvals.p, nvals * sizeof(double))
+    finally:
+        free(bmeta.p)
+        free(brc.p)
+        free(bS.p)
+        free(bT.p)
+        free(bV.p)
+        free(bU.p)
+        free(bA.p)
+        free(bR.p)
+        free(bW.p)
+        free(bZ.p)
+        free(bC.p)
+        free(bconds.p)
+        free(bfl.p)
+        free(bckr.p)
+        free(bckc.p)
+        free(bfail.p)
+        free(bvals.p)
+    couplings = Couplings(
+        np.asarray(ca)[:ncp].copy(), np.asarray(cb)[:ncp].copy(), np.asarray(cs)[:ncp].copy(),
+        np.asarray(cat)[: ncp + 1].copy(), pooled,
+    )
+    return passed, check, couplings, values, checked, failed, largest
+
+
+def summary(plan, tree, far, near, failed, ranks):
+    """H2.summary on the pooled bases: the near terms whose far parents failed and the far pairs of full rank on both
+    sides are summed exactly."""
+    depth = tree.depth
+    targets = np.bincount(tree.target_boxes, minlength=2**depth)
+    sources = np.bincount(tree.source_boxes, minlength=2**depth)
+    terms = int((targets[near[0]] * sources[near[1]]).sum())
+    exact = int((targets[failed[0]] * sources[failed[1]]).sum())
+    for level, pairs in enumerate(far):
+        if not len(pairs.a):
+            continue
+        t0, t1 = (plan.bases[level, TARGET, side].rank[pairs.a] for side in (0, 1))
+        s0, s1 = (plan.bases[level, SOURCE, side].rank[pairs.b] for side in (0, 1))
+        source_side = pairs.a > pairs.b
+        ra, rb = np.where(source_side, t0, t1), np.where(source_side, s1, s0)
+        live_a, live_b = plan.live(level, TARGET, pairs.a), plan.live(level, SOURCE, pairs.b)
+        full = (ra == live_a) & (rb == live_b) & (ra > 0) & (rb > 0)
+        both = targets.reshape(2**level, -1).sum(1)[pairs.a] * sources.reshape(2**level, -1).sum(1)[pairs.b]
+        exact += int(both[full].sum())
+    every = np.concatenate([r[r >= 0] for r in ranks.values()] or [python.EMPTY])
+    return python.Report(
+        levels=depth,
+        ranks=(int(np.median(every)), int(every.max())) if len(every) else (0, 0),
+        checked=plan.checked,
+        failed=plan.failed,
+        largest=plan.largest,
+        bound=max((float(pool.bound.max(initial=0.0)) for pool in plan.bases.values()), default=0.0),
+        exact=exact / max(1, len(plan.s) * len(plan.t)),
+        boxes=tuple(sorted(plan.boxes)),
+        limits=tuple(sorted(plan.limits)),
+        values=plan.values + terms,
+    )
+
+
 class Plan(python.Planner):
     """backends.h2.Planner on the core kernel (M10b1): the screen by the core FMM's curves, the bases of each level in
     C; kernel values in r."""
@@ -604,6 +1007,33 @@ class Plan(python.Planner):
         sources = np.ascontiguousarray(kern.mapped(self.t), float)
         self.r = [sources[self.order[SOURCE]], targets[self.order[TARGET]]]  # per role, its sorted points in r
         self.coords = [self.s[self.order[TARGET]], self.t[self.order[SOURCE]]]  # per role, the partner's in t
+        self.tables = {}
+
+    def build(self, far):
+        """Planner.build, then the tables of each role and side."""
+        super().build(far)
+        depth = self.tree.depth
+        self.tables = {
+            (role, side): Tables(self.bases, role, side, depth, self.start[role]) for role in (SOURCE, TARGET)
+            for side in (0, 1)
+        }
+
+    def check_pairs(self, int level, a, b):
+        """Planner.check_pairs in C."""
+        if not len(a):
+            empty_pairs = np.zeros(0, np.int64)
+            self.couplings[level] = Couplings(empty_pairs, empty_pairs, empty_pairs, np.zeros(1, np.int64), np.zeros(0))
+            return np.zeros(0, bool), np.zeros(0)
+        passed, check, couplings, values, checked, failed, largest = pair_checks(
+            self.kern, self.tables, level, self.tree.depth, a, b, self.kernel.condition(level, a, b),
+            self.r[TARGET], self.r[SOURCE], self.eps, python.CALL, python.QC,
+        )
+        self.couplings[level] = couplings
+        self.values += values
+        self.checked += checked
+        self.failed += failed
+        self.largest = max(self.largest, largest)
+        return passed, check
 
     def screen(self, int level, a, b):
         """Planner.screen: the curves by the core FMM's clear and kern.general, the terms by the core kernel."""
@@ -676,8 +1106,17 @@ def setup(Kern kern, points, double eps):
     plan = Plan(kern, points, eps, tree)
     if python_fmm.outer(plan.left, plan.right, points) is not None:
         raise Fallback("a term that is not finite")
-    far, _ = plan.structure()
-    plan.build(far)
+    structure, near = plan.structure()
+    plan.build(structure)
+    far, failed = plan.descend(structure)
+    near = tuple(np.ascontiguousarray(np.concatenate([near[k], failed[k]]), np.int64) for k in (0, 1))
+    ranks = {
+        (level, side, role): plan.bases[level, role, side].rank.copy()
+        for level in range(2, tree.depth + 1)
+        for side in (0, 1)
+        for role in (SOURCE, TARGET)
+    }
+    report = summary(plan, tree, far, near, failed, ranks)
     return {
         "depth": tree.depth,
         "size": tree.size,
@@ -686,12 +1125,15 @@ def setup(Kern kern, points, double eps):
         "sources": len(plan.t),
         "left": plan.left,
         "right": plan.right,
-        "ranks": {
-            (level, side, role): plan.bases[level, role, side].rank.copy()
-            for level in range(2, tree.depth + 1)
-            for side in (0, 1)
-            for role in (SOURCE, TARGET)
-        },
-        "boxes": tuple(sorted(plan.boxes)),
-        "limits": tuple(sorted(plan.limits)),
+        "ranks": ranks,
+        "boxes": report.boxes,
+        "limits": report.limits,
+        "far": far,
+        "near": near,
+        "blocks": near_field(kern, points, tree, near),
+        "order": plan.order,
+        "bases": plan.bases,
+        "couplings": plan.couplings,
+        "report": report,
+        "messages": python.warning(report),
     }

@@ -1,3 +1,5 @@
+from typing import Any
+
 import numpy as np
 
 from openconv._core.kernel import Kern
@@ -28,7 +30,15 @@ class Pool:
 
 def empty(size: int) -> Pool: ...
 
+class Couplings:
+    a: np.ndarray
+    b: np.ndarray
+    side: np.ndarray
+    at: np.ndarray
+    values: np.ndarray
+    def __init__(self, a: np.ndarray, b: np.ndarray, side: np.ndarray, at: np.ndarray, values: np.ndarray) -> None: ...
+
 class Plan(python.Planner):
     def __init__(self, kern: Kern, points: Points, eps: float, tree: Tree) -> None: ...
 
-def setup(kern: Kern, points: Points, eps: float) -> dict[str, object]: ...
+def setup(kern: Kern, points: Points, eps: float) -> dict[str, Any]: ...
