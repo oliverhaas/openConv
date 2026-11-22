@@ -72,9 +72,8 @@ def test_h2_matches_dense_per_output_on_random_points(kernel, curves):
     left_out = (rng.integers(0, 3007, 50), rng.integers(0, 3000, 50))
     points = random_points(kernel, left_out=left_out, curves=curves)
     f = data(3000)
-    reference = Reference(points, f)
     for eps in (MACHINE, 1e-8):
-        reference.check(H2(points, eps).apply(f), eps)
+        matches(points, f, H2(points, eps).apply(f), eps)
 
 
 def test_h2_matches_dense_per_output_on_a_layout():
@@ -84,7 +83,7 @@ def test_h2_matches_dense_per_output_on_a_layout():
     weights = np.where(rng.random(n) < 0.1, 0.0, h)
     scale = rng.uniform(1, 2, n)
     points = Points((i + 0.25) * h, i * h, weights, exponential, NONE, scale, (lambda s: s + 0j,), Layout(0.0, h, 0.25))
-    Reference(points, data(n)).check(H2(points, EPS).apply(data(n)))
+    matches(points, data(n), H2(points, EPS).apply(data(n)))
 
 
 def test_left_out_pairs_and_zero_weights_can_hold_infinite_terms():
@@ -102,7 +101,7 @@ def test_left_out_pairs_and_zero_weights_can_hold_infinite_terms():
         curves=(lambda s: s + 0j,),
         layout=Layout(0.0, h, 0.0),
     )
-    Reference(points, data(n)).check(H2(points, EPS).apply(data(n)))
+    matches(points, data(n), H2(points, EPS).apply(data(n)))
 
 
 def test_complex_data_and_columns_give_the_dense_result():
@@ -113,7 +112,7 @@ def test_complex_data_and_columns_give_the_dense_result():
     assert got.shape == (3007, 9)
     assert h2.apply(f[:, 0]).shape == (3007,)
     for part, value in ((f.real, got.real), (f.imag, got.imag)):
-        Reference(points, part).check(value)
+        matches(points, part, value)
 
 
 @pytest.mark.filterwarnings("error::RuntimeWarning")
@@ -142,7 +141,7 @@ def test_terms_that_are_not_finite_raise_at_the_same_pair_as_dense(case):
 def test_terms_outside_the_support_are_zero_whatever_the_kernel_gives_there(kind):
     points = one_sided(kind)
     h2 = H2(points, EPS)
-    Reference(points, data(3000)).check(h2.apply(data(3000)))
+    matches(points, data(3000), h2.apply(data(3000)))
     assert h2.report.boxes == ()
 
 
@@ -154,7 +153,7 @@ def test_an_infinite_term_off_the_diagonal_raises_at_the_first_pair_not_left_out
 
 def test_a_toeplitz_form_leaves_out_pairs_like_dense():
     points = left_out_twice()
-    Reference(points, data(3000)).check(H2(points, EPS).apply(data(3000)))
+    matches(points, data(3000), H2(points, EPS).apply(data(3000)))
 
 
 @pytest.mark.parametrize(("kernel", "grid", "theta"), SHARED, ids=IDS)
@@ -163,22 +162,21 @@ def test_shared_bases_give_the_dense_sum(kernel, grid, theta):
     h2 = H2(points, EPS)
     assert h2.shared
     assert all(len(ranks) == 1 for ranks in h2.ranks.values())
-    Reference(points, data(grid.n)).check(h2.apply(data(grid.n)))
+    matches(points, data(grid.n), h2.apply(data(grid.n)))
 
 
 @pytest.mark.parametrize(("kernel", "grid", "theta"), BUILT_INS.values(), ids=BUILT_INS.keys())
 def test_every_output_meets_criterion_4_on_the_built_ins(kernel, grid, theta):
     points = rule(kernel, grid, theta)
     f = data(N)
-    reference = Reference(points, f)
     for eps in (MACHINE, 1e-8):
-        reference.check(H2(points, eps).apply(f), eps)
+        matches(points, f, H2(points, eps).apply(f), eps)
 
 
 @pytest.mark.parametrize(("kernel", "grid", "theta"), FIRST.values(), ids=FIRST.keys())
 def test_outputs_from_a_later_node_meet_criterion_4(kernel, grid, theta):
     points = Sites(kernel, grid, order=0, theta=theta, result=RESULT, first=N // 3).rule().points
-    Reference(points, data(N)).check(H2(points, EPS).apply(data(N)))
+    matches(points, data(N), H2(points, EPS).apply(data(N)))
 
 
 @pytest.mark.parametrize("shared", [True, False], ids=["shared", "per-box"])
@@ -193,7 +191,7 @@ def test_shared_bases_hold_partial_boxes_at_the_grid_end():
     points = Sites(builtin.gaussian(0.05), grid, order=0, theta=0.25, result=RESULT, first=1000).rule().points
     h2 = H2(points, EPS)
     assert h2.shared
-    Reference(points, data(grid.n)).check(h2.apply(data(grid.n)))
+    matches(points, data(grid.n), h2.apply(data(grid.n)))
 
 
 @pytest.mark.parametrize("n", [600, 1000, 3000])
@@ -208,7 +206,7 @@ def test_a_sampled_kernel_keeps_its_bases_where_the_points_end_inside_a_box(n):
 
 def test_a_kernel_that_changes_sign_meets_criterion_4():
     points = random_points(gabor)
-    Reference(points, data(3000)).check(H2(points, EPS).apply(data(3000)))
+    matches(points, data(3000), H2(points, EPS).apply(data(3000)))
 
 
 def test_far_and_near_pairs_cover_every_pair_of_leaves_once():
@@ -228,7 +226,7 @@ def test_clustered_unsorted_points_give_the_dense_sum():
     targets = rng.uniform(0, 1, 401)
     points = Points(targets, sources, rng.uniform(0.5, 1.5, 3000) / 3000, gauss(0.3), NONE)
     f = data(3000)
-    Reference(points, f).check(H2(points, EPS).apply(f))
+    matches(points, f, H2(points, EPS).apply(f))
 
 
 @pytest.mark.parametrize("unit", [2.0**-660, 2.0**660])
@@ -273,6 +271,12 @@ CHUNK = 1024
 
 def chunks(n):
     return np.array_split(np.arange(n), -(-n // CHUNK))
+
+
+def matches(points, f, got, eps=EPS):
+    """Criterion 4 on every output, against a dense sum built CHUNK rows at a time."""
+    for rows in chunks(len(points.targets)):
+        Reference(points, f, rows).check(got, eps)
 
 
 def goal(points, f, got, eps):
@@ -389,7 +393,7 @@ def test_a_limit_falls_back_to_exact_sums_and_is_named(monkeypatch):
     monkeypatch.setattr(skeleton, "MAX_RANK", 2)
     points = random_points(gauss(0.3))
     h2 = H2(points, EPS)
-    Reference(points, data(3000)).check(h2.apply(data(3000)), EPS)
+    matches(points, data(3000), h2.apply(data(3000)), EPS)
     assert "MAX_RANK" in h2.report.limits
     assert any("MAX_RANK" in m for m in h2.messages)
 
@@ -486,9 +490,7 @@ def test_every_case_meets_goal_2(name, eps, n):
 @pytest.mark.parametrize("name", CASES)
 def test_every_case_meets_the_default_bound(name, n):
     points = CASES[name](n, EPS)
-    got = H2(points, EPS).apply(data(n))
-    for rows in chunks(n):
-        Reference(points, data(n), rows).check(got, EPS)
+    matches(points, data(n), H2(points, EPS).apply(data(n)))
 
 
 @pytest.mark.parametrize(("values", "kwargs", "grid", "theta"), SAMPLED.values(), ids=SAMPLED.keys())
@@ -498,7 +500,7 @@ def test_every_output_meets_criterion_4_on_sampled_kernels(values, kwargs, grid,
     kernel = Sampled(values(np.exp(x) if "homogeneous" in kwargs else x), **kwargs)
     for eps, f in ((MACHINE, data(N)), (1e-8, data(N)[:, SPREAD])):
         points = rule(kernel.bind(grid, theta, order=0, eps=eps), grid, theta)
-        Reference(points, f).check(H2(points, eps).apply(f), eps)
+        matches(points, f, H2(points, eps).apply(f), eps)
 
 
 @pytest.mark.slow
