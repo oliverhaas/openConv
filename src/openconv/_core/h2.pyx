@@ -1,6 +1,6 @@
 # cython: boundscheck=False, wraparound=False, initializedcheck=False, cdivision=True
-"""The H² of core plans (M10b1, Section 6.12): backends.h2.Planner on the core kernel, with its screen, samples, bases
-and checks in C over pooled tables."""
+"""The H² of core plans (Section 6.12): backends.h2.Planner on the core kernel, with its screen, samples, bases and
+checks in C over pooled tables, and SharedPlanner on Toeplitz forms over one table of the core at every lag."""
 
 from libc.math cimport fabs, isfinite, ldexp
 from libc.stdint cimport int64_t, uint8_t, uint64_t
@@ -14,6 +14,7 @@ from openconv._core import Fallback
 from openconv._core.fmm import EDGES, MAX_BLAS
 from openconv._core.dense import join, split
 from openconv._core.fmm import blocks as near_field
+from openconv._core.fmm import diagonals
 from openconv.backends import fmm as python_fmm
 from openconv.backends import h2 as python
 from openconv.backends import skeleton as python_skeleton
@@ -1295,6 +1296,7 @@ def shared(points, double eps, tree):
         for role in (SOURCE, TARGET)
     }
     report = summary(plan, tree, far, near, failed, ranks)
+    blocks, held = diagonals(points, tree, near)
     return {
         "shared": True,
         "depth": tree.depth,
@@ -1309,6 +1311,8 @@ def shared(points, double eps, tree):
         "limits": report.limits,
         "far": far,
         "near": near,
+        "blocks": blocks,
+        "held": held,
         "report": report,
         "messages": python.warning(report),
         "tables": {
@@ -1357,6 +1361,7 @@ def setup(Kern kern, points, double eps):
         "far": far,
         "near": near,
         "blocks": near_field(kern, points, tree, near),
+        "held": None,
         "order": [ints(x) for x in plan.order],
         "bases": plan.bases,
         "tables": plan.tables,
@@ -1476,6 +1481,75 @@ cdef int far_field(backend, int cols, const double *G, int ld, double *O) except
     return 0
 
 
+cdef int shifted(backend, int cols, const double *G, double *O) except -1:
+    """The far field of a shared plan: moments up each source side, couplings per offset into the other side, then down
+    each target side; G and O hold cols columns of 2^depth leaf slots, box x of a level at column c 2^level + x."""
+    cdef int depth = backend.depth, leaf = backend.size, level, u, v, k, kl, kt, ks, wide, half, run
+    cdef Py_ssize_t B, q, i, hi, r, c, a0, d
+    cdef double one = 1.0, zero = 0.0
+    cdef char no = b'N', tr = b'T'
+    cdef const double[:, ::1] T
+    cdef double[::1] mu, here, loc
+    cdef const int64_t[::1] delta, side, starts, a, at
+    cdef const double[::1] values
+    cdef const double *cp
+    cdef double *mp
+    cdef double *hp
+    tables, moments = backend.tables, {}
+    for v in range(2):
+        for level in range(depth, SEPARATED - 1, -1):
+            if (level, SOURCE, v) not in tables:
+                break
+            T = tables[level, SOURCE, v]
+            k, kl, wide = T.shape[0], T.shape[1], cols << level
+            mu = np.zeros(max(1, k * wide))
+            if k and kl:
+                if level == depth:
+                    mp = <double *>G
+                else:
+                    here = moments[level + 1, v]
+                    mp = &here[0]
+                dgemm(&tr, &no, &k, &wide, &kl, &one, &T[0, 0], &kl, mp, &kl, &zero, &mu[0], &k)
+            moments[level, v] = mu
+    for u in range(2):
+        v, started, kt = 1 - u, False, 0
+        for level in range(SEPARATED, depth + 1):
+            if (level, TARGET, u) not in tables:
+                continue
+            kt, B = tables[level, TARGET, u].shape[0], 1 << level
+            here = np.zeros(max(1, kt * (cols << level)))
+            if started:
+                T = tables[level - 1, TARGET, u]
+                k, kl, half = T.shape[0], T.shape[1], cols << (level - 1)
+                if k and kl:
+                    dgemm(&no, &no, &kl, &half, &k, &one, &T[0, 0], &kl, &loc[0], &k, &zero, &here[0], &kl)
+            started, loc = True, here
+            if kt == 0 or (level, SOURCE, v) not in tables:
+                continue
+            ks, mu, s = tables[level, SOURCE, v].shape[0], moments[level, v], backend.shifts[level]
+            if ks == 0:
+                continue
+            delta, side, starts, a, at, values = s.delta, s.side, s.starts, s.a, s.at, s.values
+            with nogil:
+                for q in range(delta.shape[0]):
+                    if side[q] != v:
+                        continue
+                    cp, d, i, hi = &values[at[q]], delta[q], starts[q], starts[q + 1]
+                    while i < hi:
+                        r = i + 1
+                        while r < hi and a[r] == a[r - 1] + 1:
+                            r += 1
+                        run, a0 = <int>(r - i), a[i]
+                        for c in range(cols):
+                            mp, hp = &mu[(c * B + a0 + d) * ks], &here[(c * B + a0) * kt]
+                            dgemm(&tr, &no, &kt, &run, &ks, &one, <double *>cp, &ks, mp, &ks, &one, hp, &kt)
+                        i = r
+        if started and kt:
+            T, wide = tables[depth, TARGET, u], cols << depth
+            dgemm(&no, &no, &leaf, &wide, &kt, &one, &T[0, 0], &leaf, &loc[0], &kt, &one, O, &leaf)
+    return 0
+
+
 def run(backend, f, corrections):
     """T f, plus C f where corrections is given, for f of shape (n,) or (n, m), real or complex: H2.apply in C, each
     column scaled by its own power of 2 within 2^SPAN and the columns in chunks, as in fmm.run."""
@@ -1510,7 +1584,11 @@ def run(backend, f, corrections):
                     G[c * N + j] = right[j] * ldexp(X[j, c0 + c], -k[c0 + c])
             memset(&O[0], 0, N * ch * sizeof(double))
         group(backend.blocks, size, cols, &G[0], ld, &O[0], ld)
-        if depth >= SEPARATED:
+        if backend.held is not None:
+            group(backend.held, size, cols, &G[0], ld, &O[0], ld)
+        if backend.shared:
+            shifted(backend, cols, &G[0], &O[0])
+        elif depth >= SEPARATED:
             far_field(backend, cols, &G[0], ld, &O[0])
         with nogil:
             for c in range(ch):

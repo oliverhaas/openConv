@@ -211,7 +211,8 @@ class CoreFMM:
 
 
 class CoreH2:
-    """The H² on a core plan (M10b1, Section 6.12): its tree, pooled bases, couplings and near blocks, set up in C."""
+    """The H² on a core plan (Section 6.12), set up in C: its tree and near blocks, with pooled bases and couplings, or
+    on a Toeplitz form shared tables and shifts."""
 
     depth: int
     size: int
@@ -241,11 +242,9 @@ class CoreH2:
 
 
 def choose(name: str, kern: Kern, points: Points, eps: float) -> CoreDense | CoreFMM | CoreH2:
-    """T on the kernel in the core: the FMM for "fmm", and for "auto" past CORE_DENSE_LIMIT sources, the H² for "h2"
-    off Toeplitz forms (M10b1), else dense."""
+    """T on the kernel in the core: the FMM for "fmm", and for "auto" past CORE_DENSE_LIMIT sources, the H² for "h2",
+    else dense."""
     if name == "h2":
-        if points.toeplitz is not None:
-            raise Fallback("backend h2 on a Toeplitz form")
         return CoreH2(kern, points, eps)
     if name == "fmm" or (name == "auto" and len(points.sources) > CORE_DENSE_LIMIT):
         return CoreFMM(kern, points, eps)
