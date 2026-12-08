@@ -23,7 +23,7 @@
       
       
       <link rel="icon" href="../assets/images/favicon.png">
-      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.0">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.1">
     
     
       
@@ -540,6 +540,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Sampled kernels">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#samples-on-a-grid-of-their-own" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Samples on a grid of their own
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
     </ul>
@@ -594,6 +611,34 @@
     
   
     Backends and accuracy
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../benchmarks/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Benchmarks
   
 
     
@@ -1459,6 +1504,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../examples/example107/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    example107_sampled_on_its_grid
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../examples/example201/" class="md-nav__link">
         
   
@@ -1495,6 +1568,34 @@
     
   
     example202_screened_hydrogen
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../examples/example203/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    example203_chains_on_every_grid
   
 
     
@@ -1711,6 +1812,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Sampled kernels">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#samples-on-a-grid-of-their-own" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Samples on a grid of their own
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
     </ul>
@@ -1902,8 +2020,8 @@ plots this example.</p>
   so a black box with an absolute error fails where <span class="arithmatex">\(s\)</span> decays (<a href="../examples/example102/">example102</a>).</li>
 </ul>
 <h2 id="sampled-kernels">Sampled kernels<a class="headerlink" href="#sampled-kernels" title="Permanent link">&para;</a></h2>
-<p><code>oc.kernels.Sampled(values, *, difference=None, homogeneous=None, parity=None, support="all", form=None)</code> takes the
-kernel from its values at the offsets of one grid. A difference kernel, the default, plans on a Uniform grid, and a
+<p><code>oc.kernels.Sampled(values, *, difference=None, homogeneous=None, parity=None, support="all", form=None, grid=None)</code>
+takes the kernel from its values at the offsets of one grid. A difference kernel, the default, plans on a Uniform grid, and a
 homogeneous one, <code>homogeneous=q</code>, on a Log grid:</p>
 <table>
 <thead>
@@ -1939,7 +2057,7 @@ homogeneous one, <code>homogeneous=q</code>, on a Log grid:</p>
 plan. <code>parity</code> declares <span class="arithmatex">\(\kappa(-x) = \pm \kappa(x)\)</span>, which needs <span class="arithmatex">\(\theta = 0\)</span> or <span class="arithmatex">\(1/2\)</span>. With data that is even or odd,
 the nodes span the full line, and the values cover its offsets too. A wrong count raises a <code>ValueError</code> that names the
 count and the offsets that the plan needs. A one-sided support, <code>"r &gt; y"</code> or <code>"r &lt; y"</code>, takes values that continue the
-kernel smoothly past <span class="arithmatex">\(r = y\)</span>. The values belong to one grid, so a Sampled kernel serves the plans on that grid only.</p>
+kernel smoothly past <span class="arithmatex">\(r = y\)</span>. Without <code>grid</code>, the values belong to one grid, so a Sampled kernel serves the plans on that grid only.</p>
 <p>A singular kernel declares its singular structure with <code>form</code>, an <code>oc.Form</code> in the variable <span class="arithmatex">\(x = y - r\)</span> with its point
 at 0, or <span class="arithmatex">\(\rho = r / y\)</span> with its point at 1 for a homogeneous kernel. The values then hold the kernel divided by the
 factors of the form, which is smooth. The kernel <span class="arithmatex">\(e^{-(y - r)^2} \log |y - r|\)</span> from its samples:</p>
@@ -1952,8 +2070,9 @@ factors of the form, which is smooth. The kernel <span class="arithmatex">\(e^{-
 </span><span id="__span-4-7"><a id="__codelineno-4-7" name="__codelineno-4-7" href="#__codelineno-4-7"></a><span class="n">reference</span> <span class="o">=</span> <span class="n">oc</span><span class="o">.</span><span class="n">Conv</span><span class="p">(</span><span class="n">declared</span><span class="p">,</span> <span class="n">grid</span><span class="p">)</span><span class="o">.</span><span class="n">execute</span><span class="p">(</span><span class="n">f</span><span class="p">)</span>
 </span><span id="__span-4-8"><a id="__codelineno-4-8" name="__codelineno-4-8" href="#__codelineno-4-8"></a><span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"largest difference </span><span class="si">{</span><span class="n">np</span><span class="o">.</span><span class="n">abs</span><span class="p">(</span><span class="n">g</span><span class="w"> </span><span class="o">-</span><span class="w"> </span><span class="n">reference</span><span class="p">)</span><span class="o">.</span><span class="n">max</span><span class="p">()</span><span class="si">:</span><span class="s2">.1e</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
 </span></code></pre></div>
-<p>It prints a largest difference of 0. The Hilbert kernel <span class="arithmatex">\(1/(\pi x)\)</span> in the same way takes <code>parity="odd"</code>, the form
-<code>oc.Form(oc.power(-1, at=0, odd=True))</code> and the values <span class="arithmatex">\(1/\pi\)</span>.</p>
+<p>It prints a largest difference of 0 or about <span class="arithmatex">\(4 \times 10^{-16}\)</span>: the two plans hold the same <span class="arithmatex">\(T\)</span> and <span class="arithmatex">\(C\)</span>, and the
+compiled core, which plans the declaration, sums them in another order than NumPy. The Hilbert kernel <span class="arithmatex">\(1/(\pi x)\)</span> in
+the same way takes <code>parity="odd"</code>, the form <code>oc.Form(oc.power(-1, at=0, odd=True))</code> and the values <span class="arithmatex">\(1/\pi\)</span>.</p>
 <ul>
 <li><strong>Extra families.</strong> The result of another plan can carry terms such as <span class="arithmatex">\(x^2 \log |x|\)</span> at <span class="arithmatex">\(x = 0\)</span>, which its samples
   cannot show. The form declares them as extra families, <code>oc.Form(extra=[oc.power(2, at=0, logs=1)])</code>. For a difference
@@ -1969,6 +2088,63 @@ factors of the form, which is smooth. The kernel <span class="arithmatex">\(e^{-
   16, of the values or of their logarithm, and where the polynomials miss <code>eps</code> it warns and sums those pairs directly,
   which takes more time and memory. Where the kernel is smooth, samples on a finer grid avoid that. Noise in the
   samples, float32 rounding or a kink keep the polynomials from holding them.</li>
+</ul>
+<h3 id="samples-on-a-grid-of-their-own">Samples on a grid of their own<a class="headerlink" href="#samples-on-a-grid-of-their-own" title="Permanent link">&para;</a></h3>
+<p>With <code>grid=W</code>, the values are the kernel at the nodes <span class="arithmatex">\(x_k\)</span> of W, for a difference kernel (<code>difference=True</code>), at
+<span class="arithmatex">\(x \ge 0\)</span> only under parity. The plan then takes any data grid and solves no weights: it integrates the product of the
+interpolated kernel and the interpolated data on the data grid, the trapezoid in <span class="arithmatex">\(t\)</span> with windows of tanh-sinh pieces
+at <span class="arithmatex">\(r = y\)</span>, at <span class="arithmatex">\(r = 0\)</span> and at the grid ends. The projection <span class="arithmatex">\(2|x| K_1(|x|)\)</span> of <span class="arithmatex">\(e^{-r}\)</span>, sampled on an Atomic grid and
+convolved with itself on a Sinh grid:</p>
+<div class="language-python highlight"><pre><span></span><code><span id="__span-5-1"><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">scipy.special</span><span class="w"> </span><span class="kn">import</span> <span class="n">k1</span>
+</span><span id="__span-5-2"><a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a>
+</span><span id="__span-5-3"><a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a>
+</span><span id="__span-5-4"><a id="__codelineno-5-4" name="__codelineno-5-4" href="#__codelineno-5-4"></a><span class="k">def</span><span class="w"> </span><span class="nf">projection</span><span class="p">(</span><span class="n">x</span><span class="p">):</span>
+</span><span id="__span-5-5"><a id="__codelineno-5-5" name="__codelineno-5-5" href="#__codelineno-5-5"></a>    <span class="n">a</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">abs</span><span class="p">(</span><span class="n">x</span><span class="p">)</span>
+</span><span id="__span-5-6"><a id="__codelineno-5-6" name="__codelineno-5-6" href="#__codelineno-5-6"></a>    <span class="k">return</span> <span class="n">np</span><span class="o">.</span><span class="n">where</span><span class="p">(</span><span class="n">a</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">,</span> <span class="mi">2</span> <span class="o">*</span> <span class="n">a</span> <span class="o">*</span> <span class="n">k1</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">where</span><span class="p">(</span><span class="n">a</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">,</span> <span class="n">a</span><span class="p">,</span> <span class="mf">1.0</span><span class="p">)),</span> <span class="mf">2.0</span><span class="p">)</span>
+</span><span id="__span-5-7"><a id="__codelineno-5-7" name="__codelineno-5-7" href="#__codelineno-5-7"></a>
+</span><span id="__span-5-8"><a id="__codelineno-5-8" name="__codelineno-5-8" href="#__codelineno-5-8"></a>
+</span><span id="__span-5-9"><a id="__codelineno-5-9" name="__codelineno-5-9" href="#__codelineno-5-9"></a><span class="n">own</span> <span class="o">=</span> <span class="n">oc</span><span class="o">.</span><span class="n">grids</span><span class="o">.</span><span class="n">Atomic</span><span class="p">(</span><span class="n">r0</span><span class="o">=</span><span class="mf">0.5</span><span class="p">,</span> <span class="n">h</span><span class="o">=</span><span class="mi">1</span> <span class="o">/</span> <span class="mi">64</span><span class="p">,</span> <span class="n">n</span><span class="o">=</span><span class="mi">321</span><span class="p">)</span>  <span class="c1"># x from 0 to 74</span>
+</span><span id="__span-5-10"><a id="__codelineno-5-10" name="__codelineno-5-10" href="#__codelineno-5-10"></a><span class="n">sinh</span> <span class="o">=</span> <span class="n">oc</span><span class="o">.</span><span class="n">grids</span><span class="o">.</span><span class="n">Sinh</span><span class="p">(</span><span class="n">r0</span><span class="o">=</span><span class="mf">0.5</span><span class="p">,</span> <span class="n">h</span><span class="o">=</span><span class="mi">1</span> <span class="o">/</span> <span class="mi">64</span><span class="p">,</span> <span class="n">n</span><span class="o">=</span><span class="mi">321</span><span class="p">)</span>  <span class="c1"># r from 0 to 37</span>
+</span><span id="__span-5-11"><a id="__codelineno-5-11" name="__codelineno-5-11" href="#__codelineno-5-11"></a><span class="n">family</span> <span class="o">=</span> <span class="n">oc</span><span class="o">.</span><span class="n">Form</span><span class="p">(</span><span class="n">extra</span><span class="o">=</span><span class="p">[</span><span class="n">oc</span><span class="o">.</span><span class="n">power</span><span class="p">(</span><span class="mi">2</span><span class="p">,</span> <span class="n">at</span><span class="o">=</span><span class="mi">0</span><span class="p">,</span> <span class="n">logs</span><span class="o">=</span><span class="mi">1</span><span class="p">)])</span>
+</span><span id="__span-5-12"><a id="__codelineno-5-12" name="__codelineno-5-12" href="#__codelineno-5-12"></a><span class="n">kernel</span> <span class="o">=</span> <span class="n">oc</span><span class="o">.</span><span class="n">kernels</span><span class="o">.</span><span class="n">Sampled</span><span class="p">(</span><span class="n">projection</span><span class="p">(</span><span class="n">own</span><span class="o">.</span><span class="n">r</span><span class="p">),</span> <span class="n">grid</span><span class="o">=</span><span class="n">own</span><span class="p">,</span> <span class="n">difference</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span> <span class="n">parity</span><span class="o">=</span><span class="s2">"even"</span><span class="p">,</span> <span class="n">form</span><span class="o">=</span><span class="n">family</span><span class="p">)</span>
+</span><span id="__span-5-13"><a id="__codelineno-5-13" name="__codelineno-5-13" href="#__codelineno-5-13"></a><span class="n">conv</span> <span class="o">=</span> <span class="n">oc</span><span class="o">.</span><span class="n">Conv</span><span class="p">(</span><span class="n">kernel</span><span class="p">,</span> <span class="n">sinh</span><span class="p">,</span> <span class="n">parity</span><span class="o">=</span><span class="s2">"even"</span><span class="p">,</span> <span class="n">data</span><span class="o">=</span><span class="n">family</span><span class="p">,</span> <span class="n">eps</span><span class="o">=</span><span class="mf">1e-12</span><span class="p">)</span>
+</span><span id="__span-5-14"><a id="__codelineno-5-14" name="__codelineno-5-14" href="#__codelineno-5-14"></a><span class="nb">print</span><span class="p">(</span><span class="n">conv</span><span class="o">.</span><span class="n">summary</span><span class="p">())</span>
+</span></code></pre></div>
+<p>Among the lines of its summary:</p>
+<div class="language-text highlight"><pre><span></span><code><span id="__span-6-1"><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a>route: product (spec M8)
+</span><span id="__span-6-2"><a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a>windows per output: 2 to 3, half-width 10, Euler-Maclaurin to B_12, tanh-sinh 129 nodes per piece
+</span><span id="__span-6-3"><a id="__codelineno-6-3" name="__codelineno-6-3" href="#__codelineno-6-3"></a>interpolation: degree 9, check passed
+</span><span id="__span-6-4"><a id="__codelineno-6-4" name="__codelineno-6-4" href="#__codelineno-6-4"></a>planner: product route in the core
+</span></code></pre></div>
+<div class="language-python highlight"><pre><span></span><code><span id="__span-7-1"><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a><span class="n">y</span> <span class="o">=</span> <span class="n">conv</span><span class="o">.</span><span class="n">y</span>
+</span><span id="__span-7-2"><a id="__codelineno-7-2" name="__codelineno-7-2" href="#__codelineno-7-2"></a><span class="n">out</span> <span class="o">=</span> <span class="n">conv</span><span class="o">.</span><span class="n">execute</span><span class="p">(</span><span class="n">projection</span><span class="p">(</span><span class="n">sinh</span><span class="o">.</span><span class="n">r</span><span class="p">))</span>
+</span><span id="__span-7-3"><a id="__codelineno-7-3" name="__codelineno-7-3" href="#__codelineno-7-3"></a><span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"largest error </span><span class="si">{</span><span class="n">np</span><span class="o">.</span><span class="n">abs</span><span class="p">(</span><span class="n">out</span><span class="w"> </span><span class="o">-</span><span class="w"> </span><span class="n">np</span><span class="o">.</span><span class="n">pi</span><span class="o">**</span><span class="mi">2</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="mi">4</span><span class="w"> </span><span class="o">*</span><span class="w"> </span><span class="n">np</span><span class="o">.</span><span class="n">exp</span><span class="p">(</span><span class="o">-</span><span class="n">y</span><span class="p">)</span><span class="w"> </span><span class="o">*</span><span class="w"> </span><span class="p">(</span><span class="mi">3</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="mi">3</span><span class="w"> </span><span class="o">*</span><span class="w"> </span><span class="n">y</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="n">y</span><span class="o">**</span><span class="mi">2</span><span class="p">))</span><span class="o">.</span><span class="n">max</span><span class="p">()</span><span class="si">:</span><span class="s2">.1e</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
+</span></code></pre></div>
+<p>It prints a largest error of <span class="arithmatex">\(1.8 \times 10^{-13}\)</span> against the convolution of the projection with itself on the line,
+<span class="arithmatex">\(\frac{\pi^2}{4} e^{-y} (3 + 3y + y^2)\)</span>.</p>
+<ul>
+<li><strong>Reach.</strong> The plan reads the kernel at <span class="arithmatex">\(y - r\)</span>, and under parity at <span class="arithmatex">\(y + r\)</span>, up to twice the range of the data.
+  Past the last node of W the kernel counts as 0 where the last 16 samples lie below <code>eps</code> times the largest, and
+  elsewhere the plan raises a <code>ValueError</code> that names the offset. Without parity, W holds the offsets <span class="arithmatex">\(x &lt; 0\)</span> too.</li>
+<li><strong>Families.</strong> The form declares the families of the kernel at <span class="arithmatex">\(x = 0\)</span>, and the data form those of the data at
+  <span class="arithmatex">\(r = 0\)</span>. On the grids whose map is linear at <span class="arithmatex">\(r = 0\)</span> the data need them. On Log and DoubleExp grids they need none
+  where the data integrate to below <code>eps</code> below the first node, as <span class="arithmatex">\(r^2 \log r\)</span> does, and on every grid a power
+  <span class="arithmatex">\(r^\alpha\)</span> with <span class="arithmatex">\(\alpha &lt; 0\)</span> takes a factor (<a href="../grids/#ends-on-the-product-route">ends on the product route</a>).
+  The plan checks the samples: at the midpoints of W it compares their interpolant of degree 9 with one of degree 11
+  and warns, with the point, where the two differ by more than <code>eps</code> times the largest sample. Without the family in the kernel form, the plan above warns near
+  <span class="arithmatex">\(x = 0.007\)</span> and misses by <span class="arithmatex">\(2.4 \times 10^{-8}\)</span>. Without the family in the data form, nothing warns and it misses as
+  much; <code>estimate_error</code> shows it by its order 3 (<a href="../examples/example107/">example107</a>). A W that starts past
+  <span class="arithmatex">\(x = 0\)</span> takes the kernel below its first node as 0 where its first 16 samples lie below <code>eps</code> times the largest.
+  Elsewhere it takes, of fits on 16 or more nodes from W's first nodes to those up to about <span class="arithmatex">\(3 x_1\)</span> under parity and
+  <span class="arithmatex">\(9 x_1\)</span> without, the one whose error estimate from the fits two and four degrees lower is least, and the plan warns
+  where that estimate passes <code>eps</code>.</li>
+<li><strong>eps.</strong> Pass the <code>eps</code> that the samples hold on the steps of W. At the default, <span class="arithmatex">\(10 \epsilon_{\text{mach}}\)</span>, the
+  check warns even for samples exact to rounding where the interpolant on the steps of W holds them to less: for the
+  projection above it passes from <span class="arithmatex">\(10^{-12}\)</span> on the Sinh and Atomic grids of <a href="../examples/example203/">example203</a>,
+  from <span class="arithmatex">\(10^{-10}\)</span> on its Uniform grid with steps <span class="arithmatex">\(1/16\)</span>, and at the default on its Log and DoubleExp grids.</li>
+<li><strong>Planner.</strong> The compiled core makes the plan on every built-in grid, and the Python planner on a <code>Mapped</code> grid;
+  <code>summary()</code> names which and why. The backends are those of other plans
+  (<a href="../backends-and-accuracy/">backends and accuracy</a>).</li>
 </ul>
 
 
@@ -2024,7 +2200,7 @@ factors of the form, which is smooth. The kernel <span class="arithmatex">\(e^{-
       <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["navigation.instant", "navigation.instant.progress", "navigation.tracking", "navigation.sections", "navigation.expand", "content.code.copy", "content.code.annotate"], "search": "../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": {"provider": "mike"}}</script>
     
     
-      <script src="../assets/javascripts/bundle.c21346df.min.js"></script>
+      <script src="../assets/javascripts/bundle.a5f9d56c.min.js"></script>
       
         <script src="../javascripts/mathjax.js"></script>
       

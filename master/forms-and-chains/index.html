@@ -23,7 +23,7 @@
       
       
       <link rel="icon" href="../assets/images/favicon.png">
-      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.0">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.1">
     
     
       
@@ -583,6 +583,34 @@
     
   
     Backends and accuracy
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../benchmarks/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Benchmarks
   
 
     
@@ -1448,6 +1476,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../examples/example107/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    example107_sampled_on_its_grid
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../examples/example201/" class="md-nav__link">
         
   
@@ -1484,6 +1540,34 @@
     
   
     example202_screened_hydrogen
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../examples/example203/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    example203_chains_on_every_grid
   
 
     
@@ -1838,7 +1922,9 @@ plan's result form and its grid is the previous <code>output_grid</code>. The ru
 <p>A plan returns samples and passes the families on as declarations. It does not split a result into its parts <span class="arithmatex">\(g_0\)</span> and
 <span class="arithmatex">\(g_1\)</span>: the split holds only near <span class="arithmatex">\(y_*\)</span>, and a polynomial for <span class="arithmatex">\(g_1\)</span> from <span class="arithmatex">\(k\)</span> nodes, extended over <span class="arithmatex">\(L\)</span> nodes, multiplies
 the rounding errors by about <span class="arithmatex">\((2L)^k\)</span>. <a href="../examples/example201/">example201</a> chains four plans, with a Sampled kernel
-between them, for the self-convolution of <span class="arithmatex">\(e^{-r}\)</span> in the plane.</p>
+between them, for the self-convolution of <span class="arithmatex">\(e^{-r}\)</span> in the plane. <a href="../examples/example203/">example203</a> chains two Abel
+transforms and a convolution on each of the five grids, with a kernel from samples on a grid of its own, and
+<a href="../examples/example107/">example107</a> shows that kernel alone.</p>
 
 
 
@@ -1893,7 +1979,7 @@ between them, for the self-convolution of <span class="arithmatex">\(e^{-r}\)</s
       <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["navigation.instant", "navigation.instant.progress", "navigation.tracking", "navigation.sections", "navigation.expand", "content.code.copy", "content.code.annotate"], "search": "../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": {"provider": "mike"}}</script>
     
     
-      <script src="../assets/javascripts/bundle.c21346df.min.js"></script>
+      <script src="../assets/javascripts/bundle.a5f9d56c.min.js"></script>
       
         <script src="../javascripts/mathjax.js"></script>
       

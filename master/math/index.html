@@ -13,7 +13,7 @@
         <link rel="canonical" href="https://oliverhaas.github.io/openConv/master/math/">
       
       
-        <link rel="prev" href="../backends-and-accuracy/">
+        <link rel="prev" href="../benchmarks/">
       
       
         <link rel="next" href="../examples/">
@@ -23,7 +23,7 @@
       
       
       <link rel="icon" href="../assets/images/favicon.png">
-      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.0">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.1">
     
     
       
@@ -492,6 +492,34 @@
     
   
     Backends and accuracy
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../benchmarks/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Benchmarks
   
 
     
@@ -1492,6 +1520,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../examples/example107/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    example107_sampled_on_its_grid
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../examples/example201/" class="md-nav__link">
         
   
@@ -1528,6 +1584,34 @@
     
   
     example202_screened_hydrogen
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../examples/example203/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    example203_chains_on_every_grid
   
 
     
@@ -2030,13 +2114,13 @@ but the point <span class="arithmatex">\(r = -y\)</span> moves with the map:</p>
 <td>Log</td>
 <td><span class="arithmatex">\(r = r_0 e^t\)</span></td>
 <td><span class="arithmatex">\(t = s + \mathrm{i}\pi\)</span>, <span class="arithmatex">\(\pi/h\)</span> steps off the axis</td>
-<td>universal weights at every <span class="arithmatex">\(y\)</span></td>
+<td>universal weights at every <span class="arithmatex">\(y\)</span> where <span class="arithmatex">\(\pi/h\)</span> lies past end reach, 172 steps at the default order and <code>eps</code>; nearer, by Euler-Maclaurin at <span class="arithmatex">\(y\)</span> and folded at the far end, with weights that all outputs share, since <span class="arithmatex">\(\varphi(t) + y = y\,(e^{t - s} + 1)\)</span>. From <span class="arithmatex">\(h = 0.0365\)</span> the point <span class="arithmatex">\(r = y\)</span> takes an axis shape, and the weights at <span class="arithmatex">\(y\)</span> and at the far end come from Euler-Maclaurin per output</td>
 </tr>
 <tr>
 <td>Atomic</td>
 <td><span class="arithmatex">\(r = r_0 (e^t - 1)\)</span></td>
 <td><span class="arithmatex">\(t = \ln(1 - y/r_0)\)</span>: between nodes for <span class="arithmatex">\(y &lt; r_0\)</span>, off the axis for <span class="arithmatex">\(y &gt; r_0\)</span></td>
-<td>per output for <span class="arithmatex">\(y &lt; r_0\)</span>, universal for <span class="arithmatex">\(y &gt; r_0\)</span></td>
+<td>per output for <span class="arithmatex">\(y &lt; r_0\)</span>; for <span class="arithmatex">\(y &gt; r_0\)</span> with the reaches of the Log row, per output</td>
 </tr>
 </tbody>
 </table>
@@ -2046,8 +2130,25 @@ is <span class="arithmatex">\(w_n(\xi)\)</span> times a smooth factor:</p>
 \frac{r}{\sqrt{r^2 - y^2}} = \frac{n + \xi}{\sqrt{\xi (\xi + 2n)}} \cdot \frac{\operatorname{sinhc}(t)}{\sqrt{\operatorname{sinhc}(h \xi)\, \operatorname{sinhc}\bigl(h (\xi + 2n)\bigr)}}, \qquad \operatorname{sinhc}(x) = \frac{\sinh x}{x} .
 \]</div>
 <p>On a Log grid the kernel is <span class="arithmatex">\((1 - e^{-2\tau})^{-1/2}\)</span> with <span class="arithmatex">\(\tau = t - s\)</span>, a function of <span class="arithmatex">\(t - s\)</span> alone. A real point
-that a map sends off the axis stays in <span class="arithmatex">\(u\)</span>: since <span class="arithmatex">\(\varphi(\bar\tau) = \varphi(\tau)\)</span>, its factor has its exponent at
-<span class="arithmatex">\(\tau\)</span> and at <span class="arithmatex">\(\bar\tau\)</span>.</p>
+<span class="arithmatex">\(\sigma\)</span> that a map sends off the axis has its exponent <span class="arithmatex">\(\alpha\)</span> at <span class="arithmatex">\(\tau\)</span> and at <span class="arithmatex">\(\bar\tau\)</span>, since
+<span class="arithmatex">\(\varphi(\bar\tau) = \varphi(\tau)\)</span>. Beyond reach it stays in <span class="arithmatex">\(u\)</span>. Within reach <span class="arithmatex">\(W\)</span> holds it as a pair factor
+<span class="arithmatex">\(\lvert t - \tau \rvert^{2\alpha}\)</span>, and <span class="arithmatex">\(u\)</span> takes the smooth factor
+<span class="arithmatex">\(\bigl(\lvert \varphi(t) - \sigma \rvert / \lvert t - \tau \rvert^2\bigr)^{\alpha}\)</span>. A map can send <span class="arithmatex">\(\sigma\)</span> to more
+points than <span class="arithmatex">\(\tau\)</span> and <span class="arithmatex">\(\bar\tau\)</span>: on Log and Atomic grids to <span class="arithmatex">\(\tau + 2\pi\mathrm{i}m\)</span>, on DoubleExp grids to the
+other branches of the Lambert W, which near the first node lie about three times as far off the axis. For
+<span class="arithmatex">\(-1 \le \alpha &lt; 0\)</span> without logs or an odd sign, on these grids <span class="arithmatex">\(W\)</span> holds the whole factor, every such point at once.
+Below <span class="arithmatex">\(-1\)</span>, <span class="arithmatex">\(u\,\varphi'\)</span> would grow like <span class="arithmatex">\(\varphi^{\alpha + 1}\)</span> towards the start, faster than the corrections follow,
+and <span class="arithmatex">\(W\)</span> holds the pair alone. With
+<span class="arithmatex">\(\varphi(t) - \sigma = c\,(e^{g} + 1)\)</span> and <span class="arithmatex">\(g\)</span> real on the axis, <span class="arithmatex">\(W\)</span> holds <span class="arithmatex">\((1 + e^{-g})^{\alpha}\)</span> and <span class="arithmatex">\(u\)</span> takes
+<span class="arithmatex">\((c\,e^{g})^{\alpha}\)</span>. On Log and Atomic grids <span class="arithmatex">\(g = t - \operatorname{Re}\tau\)</span>, a function of the distance in steps,
+and on Log grids, where <span class="arithmatex">\(\operatorname{Re}\tau = s\)</span>, all outputs share the weights. On DoubleExp grids
+<span class="arithmatex">\(g = t - e^{-t} - \log(\lvert\sigma\rvert / r_0)\)</span>.</p>
+<p>The point <span class="arithmatex">\(r = y\)</span> that stays at <span class="arithmatex">\(t = s\)</span> has further preimages off the axis: <span class="arithmatex">\(\varphi(t) = y\)</span> at <span class="arithmatex">\(t = s + 2\pi\mathrm{i}m\)</span>
+on Log and Atomic grids, <span class="arithmatex">\(2\pi/h\)</span> steps apart, and on DoubleExp grids at roots that near the first node come as close
+to the axis as a few steps. Where one lies within end reach, a kernel point with <span class="arithmatex">\(-1 \le \alpha &lt; 0\)</span> and no logs, odd
+or not, takes an axis shape: with <span class="arithmatex">\(\varphi(t) - y = c\,(e^{g} - 1)\)</span>, <span class="arithmatex">\(g = t - s\)</span> on Log and Atomic grids and
+<span class="arithmatex">\(g = t - e^{-t} - (s - e^{-s})\)</span> on DoubleExp grids, <span class="arithmatex">\(W\)</span> holds <span class="arithmatex">\(\lvert\varphi(t) - y\rvert^{\alpha}\varphi'(t)/\varphi'(s)\)</span>
+up to a constant, every root at once, and <span class="arithmatex">\(u\)</span> takes the rest of the kernel times the data.</p>
 <p><strong>Toeplitz forms.</strong> Where <span class="arithmatex">\(K\bigl(\varphi(s), \varphi(t)\bigr)\, \varphi'(t)\)</span> is a function of <span class="arithmatex">\(t - s\)</span> times factors of
 each output and each node, the matrix of <span class="arithmatex">\(T\)</span> is Toeplitz. That holds for difference kernels, functions of <span class="arithmatex">\(y - r\)</span>, on
 Uniform grids, and for homogeneous kernels of degree <span class="arithmatex">\(q\)</span>, with <span class="arithmatex">\(K(c y, c r) = c^q K(y, r)\)</span>, on Log grids, with the
@@ -2269,7 +2370,7 @@ the smooth corrections of the 2020 openConv are one Vandermonde system with a ze
       <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["navigation.instant", "navigation.instant.progress", "navigation.tracking", "navigation.sections", "navigation.expand", "content.code.copy", "content.code.annotate"], "search": "../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": {"provider": "mike"}}</script>
     
     
-      <script src="../assets/javascripts/bundle.c21346df.min.js"></script>
+      <script src="../assets/javascripts/bundle.a5f9d56c.min.js"></script>
       
         <script src="../javascripts/mathjax.js"></script>
       

@@ -23,7 +23,7 @@
       
       
       <link rel="icon" href="../assets/images/favicon.png">
-      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.0">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.1">
     
     
       
@@ -770,6 +770,34 @@
     
   
     Backends and accuracy
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../benchmarks/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Benchmarks
   
 
     
@@ -1635,6 +1663,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../examples/example107/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    example107_sampled_on_its_grid
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../examples/example201/" class="md-nav__link">
         
   
@@ -1671,6 +1727,34 @@
     
   
     example202_screened_hydrogen
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../examples/example203/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    example203_chains_on_every_grid
   
 
     
@@ -2285,6 +2369,7 @@ or <code>Atomic</code> with <code>t0=0</code> or <code>t0=h / 2</code> (<a href=
 <th>kernels</th>
 <th>Uniform</th>
 <th>Log</th>
+<th>DoubleExp</th>
 <th>Sinh</th>
 <th>Atomic</th>
 </tr>
@@ -2296,17 +2381,28 @@ or <code>Atomic</code> with <code>t0=0</code> or <code>t0=h / 2</code> (<a href=
 <td></td>
 <td></td>
 <td></td>
+<td></td>
 </tr>
 <tr>
 <td>2, 3</td>
 <td>any start</td>
 <td>yes</td>
+<td>yes</td>
 <td>any start</td>
 <td>from <span class="arithmatex">\(r = 0\)</span> and from half a step</td>
 </tr>
 <tr>
-<td>12 to 15</td>
+<td>12, 13, 15</td>
 <td>from <span class="arithmatex">\(r = 0\)</span> and from half a step</td>
+<td>yes</td>
+<td></td>
+<td></td>
+<td>from <span class="arithmatex">\(r = 0\)</span> and from half a step</td>
+</tr>
+<tr>
+<td>14</td>
+<td>from <span class="arithmatex">\(r = 0\)</span> and from half a step</td>
+<td>yes</td>
 <td>yes</td>
 <td></td>
 <td>from <span class="arithmatex">\(r = 0\)</span> and from half a step</td>
@@ -2315,6 +2411,7 @@ or <code>Atomic</code> with <code>t0=0</code> or <code>t0=h / 2</code> (<a href=
 <td>16, 18, 19</td>
 <td></td>
 <td>yes</td>
+<td>yes</td>
 <td></td>
 <td>from <span class="arithmatex">\(r = 0\)</span> and from half a step</td>
 </tr>
@@ -2322,12 +2419,14 @@ or <code>Atomic</code> with <code>t0=0</code> or <code>t0=h / 2</code> (<a href=
 <td>17</td>
 <td>from <span class="arithmatex">\(r = 0\)</span></td>
 <td>yes</td>
+<td>yes</td>
 <td>from <span class="arithmatex">\(r = 0\)</span> and from half a step</td>
 <td></td>
 </tr>
 <tr>
 <td>20</td>
 <td></td>
+<td>yes</td>
 <td>yes</td>
 <td></td>
 <td></td>
@@ -2360,10 +2459,10 @@ K(y, r) = \frac{a}{\pi \bigl((y - r)^2 + a^2\bigr)}
 <p><code>lorentzian(a)</code> has poles at <span class="arithmatex">\(y \pm \mathrm{i} a\)</span>, off the real axis. One complex point declares the pair. As <span class="arithmatex">\(a\)</span>
 shrinks the poles come near the axis, and the corrections keep their accuracy at any distance, so the steps need not
 resolve <span class="arithmatex">\(a\)</span>. It is a difference kernel. It supports Uniform and Sinh grids from any start, such as lines with <span class="arithmatex">\(r = 0\)</span> in
-their middle, Log grids, and Atomic grids from <span class="arithmatex">\(r = 0\)</span> and from half a step. On Uniform grids the moments depend on
-<span class="arithmatex">\(a/h\)</span>. On the other grids the poles move with the output in <span class="arithmatex">\(t\)</span>, and a first plan computes moments for each output.
-<a href="../examples/example002/">example002</a> applies it with <span class="arithmatex">\(a = 0.1\)</span> to <span class="arithmatex">\(e^{-r^2}\)</span> on a Uniform grid from <span class="arithmatex">\(-6\)</span> to 6, against
-the Voigt profile, the real part of the Faddeeva function.</p>
+their middle, Log and DoubleExp grids, and Atomic grids from <span class="arithmatex">\(r = 0\)</span> and from half a step. On Uniform grids the moments
+depend on <span class="arithmatex">\(a/h\)</span>. On the other grids the poles move with the output in <span class="arithmatex">\(t\)</span>, and a first plan computes moments for each
+output. <a href="../examples/example002/">example002</a> applies it with <span class="arithmatex">\(a = 0.1\)</span> to <span class="arithmatex">\(e^{-r^2}\)</span> on a Uniform grid from <span class="arithmatex">\(-6\)</span> to 6,
+against the Voigt profile, the real part of the Faddeeva function.</p>
 <p><img alt="Kernel 2: the result against the reference, and the error." src="../examples/example002_lorentzian.png" /></p>
 <h2 id="3-soft-coulomb">3. Soft Coulomb<a class="headerlink" href="#3-soft-coulomb" title="Permanent link">&para;</a></h2>
 <div class="arithmatex">\[
@@ -2391,9 +2490,9 @@ the plan raises. <a href="../examples/example004/">example004</a> applies it wit
 K(y, r) = e^{-(y - r)/\tau} \quad \text{for } r &lt; y, \qquad 0 \quad \text{for } r &gt; y
 \]</div>
 <p><code>causal_exponential(tau)</code> jumps at <span class="arithmatex">\(y\)</span>. It is a difference kernel and supports Uniform grids, and for data that is even
-or odd about <span class="arithmatex">\(r = 0\)</span> also Log grids and Atomic grids from <span class="arithmatex">\(r = 0\)</span> and from half a step. The steps need <span class="arithmatex">\(h \le \tau/2\)</span>.
-<a href="../examples/example005/">example005</a> applies it with <span class="arithmatex">\(\tau = 1/2\)</span> to <span class="arithmatex">\(e^{-r^2}\)</span> on a Uniform grid from 0 to 3, against
-the closed form in erf.</p>
+or odd about <span class="arithmatex">\(r = 0\)</span> also Log grids, DoubleExp grids and Atomic grids from <span class="arithmatex">\(r = 0\)</span> and from half a step. The steps need
+<span class="arithmatex">\(h \le \tau/2\)</span>. <a href="../examples/example005/">example005</a> applies it with <span class="arithmatex">\(\tau = 1/2\)</span> to <span class="arithmatex">\(e^{-r^2}\)</span> on a Uniform grid from 0
+to 3, against the closed form in erf.</p>
 <p><img alt="Kernel 5: the result against the reference, and the error." src="../examples/example005_causal_exponential.png" /></p>
 <h2 id="6-running-integral">6. Running integral<a class="headerlink" href="#6-running-integral" title="Permanent link">&para;</a></h2>
 <div class="arithmatex">\[
@@ -2434,9 +2533,10 @@ K(y, r) = \frac{1}{\pi (y - r)}
 \]</div>
 <p><code>hilbert()</code> has a principal value at <span class="arithmatex">\(y\)</span>, which needs nodes on both sides of <span class="arithmatex">\(y\)</span>. On an output at a grid end the
 integral diverges, and the plan raises and suggests <code>output_shift=0.5</code>. It is a difference kernel and supports Uniform
-grids, and for data that is even or odd about <span class="arithmatex">\(r = 0\)</span> also Log grids, Atomic grids from <span class="arithmatex">\(r = 0\)</span> and from half a step,
-and Sinh grids from <span class="arithmatex">\(r = 0\)</span> and from half a step. <a href="../examples/example010/">example010</a> applies it to <span class="arithmatex">\(e^r\)</span> on a Uniform
-grid from 0 to 3, with the outputs half a step past the nodes, against the closed form in exponential integrals.</p>
+grids, and for data that is even or odd about <span class="arithmatex">\(r = 0\)</span> also Log grids, DoubleExp grids, Atomic grids from <span class="arithmatex">\(r = 0\)</span> and
+from half a step, and Sinh grids from <span class="arithmatex">\(r = 0\)</span> and from half a step. <a href="../examples/example010/">example010</a> applies it to
+<span class="arithmatex">\(e^r\)</span> on a Uniform grid from 0 to 3, with the outputs half a step past the nodes, against the closed form in exponential
+integrals.</p>
 <p><img alt="Kernel 10: the result against the reference, and the error." src="../examples/example010_hilbert.png" /></p>
 <h2 id="11-finite-hilbert">11. Finite Hilbert<a class="headerlink" href="#11-finite-hilbert" title="Permanent link">&para;</a></h2>
 <div class="arithmatex">\[
@@ -2452,9 +2552,10 @@ K(y, r) = \frac{2r}{\sqrt{r^2 - y^2}} \quad \text{for } r &gt; y, \qquad 0 \quad
 \]</div>
 <p><code>abel()</code> gives the integral of a radial function <span class="arithmatex">\(f(r)\)</span> in the plane along a line at distance <span class="arithmatex">\(y\)</span> from its center. It
 has powers at <span class="arithmatex">\(y\)</span> and at <span class="arithmatex">\(-y\)</span>, which meets <span class="arithmatex">\(y\)</span> at <span class="arithmatex">\(y = 0\)</span>, and declares the zero of <span class="arithmatex">\(2r\)</span> at <span class="arithmatex">\(r = 0\)</span>. It is homogeneous
-of degree 0 and supports Log grids, and Atomic and Uniform grids from <span class="arithmatex">\(r = 0\)</span> and from half a step.
-<a href="../examples/example012/">example012</a> applies it to <span class="arithmatex">\(e^{-r^2}\)</span> on a Log grid from <span class="arithmatex">\(10^{-3}\)</span> to 8.1, against
-<span class="arithmatex">\(\sqrt{\pi}\, e^{-y^2}\)</span>.</p>
+of degree 0 and supports Log grids, and Atomic and Uniform grids from <span class="arithmatex">\(r = 0\)</span> and from half a step. On DoubleExp grids
+its orders miss those of its accuracy tests by a little, with errors near <span class="arithmatex">\(3 \times 10^{-12}\)</span> at order 6 and <span class="arithmatex">\(h = 1/64\)</span>,
+so it warns there. <a href="../examples/example012/">example012</a> applies it to <span class="arithmatex">\(e^{-r^2}\)</span> on a Log grid from <span class="arithmatex">\(10^{-3}\)</span> to 8.1,
+against <span class="arithmatex">\(\sqrt{\pi}\, e^{-y^2}\)</span>.</p>
 <p><img alt="Kernel 12: the result against the reference, and the error." src="../examples/example012_abel.png" /></p>
 <h2 id="13-inverse-abel-kernel">13. Inverse Abel kernel<a class="headerlink" href="#13-inverse-abel-kernel" title="Permanent link">&para;</a></h2>
 <div class="arithmatex">\[
@@ -2474,15 +2575,15 @@ K(y, r) = \frac{2r\, T_n(y/r)}{\sqrt{r^2 - y^2}} \quad \text{for } r &gt; y, \qq
 has the points of kernel 12, and for <span class="arithmatex">\(n \ge 2\)</span> a pole of order <span class="arithmatex">\(n - 1\)</span> at <span class="arithmatex">\(r = 0\)</span>, which it declares. For large <span class="arithmatex">\(n\)</span> the
 pole leaves float64 at the first nodes of a grid from <span class="arithmatex">\(r = 0\)</span>: <span class="arithmatex">\(r^{1 - n}\)</span> passes <span class="arithmatex">\(10^{308}\)</span> at <span class="arithmatex">\(r = 0.01\)</span> from
 <span class="arithmatex">\(n = 156\)</span> on, and the plan refuses such a grid with an error that names the factor. It is homogeneous of degree 0 and
-supports the grids of kernel 12. Data of order <span class="arithmatex">\(n\)</span> vanish like <span class="arithmatex">\(r^n\)</span> at <span class="arithmatex">\(r = 0\)</span>, and on the grids from
-<span class="arithmatex">\(r = 0\)</span> or half a step the data form declares that zero, such as <code>power(3, at=0)</code> for <code>cormack(3)</code>. Without it the order
-of <code>cormack(3)</code> near the grid start drops from about 6.7 to between 4 and 5.3 at order 6. Next to <span class="arithmatex">\(r = y\)</span>,
-<span class="arithmatex">\(T_n(y/r)\)</span> changes on about <span class="arithmatex">\(1/(2n^2)\)</span> in <span class="arithmatex">\(\log r\)</span>, and data of order <span class="arithmatex">\(n\)</span> put the largest errors at the outputs near
-the grid end. So for <span class="arithmatex">\(n \ge 2\)</span> it warns where the last six steps span more than <span class="arithmatex">\(\ln\cosh(6/n)\)</span> in <span class="arithmatex">\(\log r\)</span>, about
-<span class="arithmatex">\(3/n^2\)</span> per step for large <span class="arithmatex">\(n\)</span>. At order 6 that keeps its errors near <span class="arithmatex">\(10^{-3}\)</span> or below, up to <span class="arithmatex">\(3.4 \times 10^{-3}\)</span> on
-grids of 9 to 21 nodes for <span class="arithmatex">\(n = 3\)</span> to 6, and they grow 5 to 27 times at 1.5 times the bound.
-<a href="../examples/example014/">example014</a> applies it with <span class="arithmatex">\(n = 3\)</span> to <span class="arithmatex">\(r^3 e^{-r^2}\)</span> on a Log grid from <span class="arithmatex">\(10^{-3}\)</span> to 8.1,
-against <span class="arithmatex">\(\sqrt{\pi}\, y (y^2 - 3/2)\, e^{-y^2}\)</span>, a Hermite polynomial times a Gaussian.</p>
+supports the grids of kernel 12 and DoubleExp grids. Data of order <span class="arithmatex">\(n\)</span> vanish like <span class="arithmatex">\(r^n\)</span> at <span class="arithmatex">\(r = 0\)</span>, and on the grids
+from <span class="arithmatex">\(r = 0\)</span> or half a step the data form declares that zero, such as <code>power(3, at=0)</code> for <code>cormack(3)</code>. Without it the
+order of <code>cormack(3)</code> near the grid start drops from about 6.7 to between 4 and 5.3 at order 6. Next to <span class="arithmatex">\(r = y\)</span>,
+<span class="arithmatex">\(T_n(y/r)\)</span> changes on about <span class="arithmatex">\(1/(2n^2)\)</span> in <span class="arithmatex">\(\log r\)</span>, and data of order <span class="arithmatex">\(n\)</span> put the largest errors at the outputs near the
+grid end. So for <span class="arithmatex">\(n \ge 2\)</span> it warns where the last six steps span more than <span class="arithmatex">\(\ln\cosh(6/n)\)</span> in <span class="arithmatex">\(\log r\)</span>, about <span class="arithmatex">\(3/n^2\)</span>
+per step for large <span class="arithmatex">\(n\)</span>. At order 6 that keeps its errors near <span class="arithmatex">\(10^{-3}\)</span> or below, up to <span class="arithmatex">\(3.4 \times 10^{-3}\)</span> on grids of
+9 to 21 nodes for <span class="arithmatex">\(n = 3\)</span> to 6, and they grow 5 to 27 times at 1.5 times the bound. <a href="../examples/example014/">example014</a>
+applies it with <span class="arithmatex">\(n = 3\)</span> to <span class="arithmatex">\(r^3 e^{-r^2}\)</span> on a Log grid from <span class="arithmatex">\(10^{-3}\)</span> to 8.1, against
+<span class="arithmatex">\(\sqrt{\pi}\, y (y^2 - 3/2)\, e^{-y^2}\)</span>, a Hermite polynomial times a Gaussian.</p>
 <p><img alt="Kernel 14: the result against the reference, and the error." src="../examples/example014_cormack.png" /></p>
 <h2 id="15-erdelyi-kober">15. Erdélyi-Kober<a class="headerlink" href="#15-erdelyi-kober" title="Permanent link">&para;</a></h2>
 <div class="arithmatex">\[
@@ -2499,10 +2600,10 @@ against <span class="arithmatex">\(e^{-y^2}\)</span>.</p>
 K(y, r) = \frac{1}{y + r}
 \]</div>
 <p><code>stieltjes()</code> has a pole at <span class="arithmatex">\(r = -y\)</span>, which meets the grid start <span class="arithmatex">\(r = 0\)</span> at <span class="arithmatex">\(y = 0\)</span>. It is homogeneous of degree <span class="arithmatex">\(-1\)</span>
-and supports Log grids, and Atomic grids from <span class="arithmatex">\(r = 0\)</span> and from half a step. On the Atomic grids the data form declares a
-zero of the data at <span class="arithmatex">\(r = 0\)</span>, such as <code>power(1, at=0)</code> for <span class="arithmatex">\(r e^{-r}\)</span>. With data that is even or odd about <span class="arithmatex">\(r = 0\)</span> the
-line holds the pole, and the plan raises. <a href="../examples/example016/">example016</a> applies it to <span class="arithmatex">\(r e^{-r}\)</span> on a Log grid
-from <span class="arithmatex">\(10^{-3}\)</span> to 41, against the closed form in exponential integrals.</p>
+and supports Log and DoubleExp grids, and Atomic grids from <span class="arithmatex">\(r = 0\)</span> and from half a step. On the Atomic grids the data
+form declares a zero of the data at <span class="arithmatex">\(r = 0\)</span>, such as <code>power(1, at=0)</code> for <span class="arithmatex">\(r e^{-r}\)</span>. With data that is even or odd
+about <span class="arithmatex">\(r = 0\)</span> the line holds the pole, and the plan raises. <a href="../examples/example016/">example016</a> applies it to
+<span class="arithmatex">\(r e^{-r}\)</span> on a Log grid from <span class="arithmatex">\(10^{-3}\)</span> to 41, against the closed form in exponential integrals.</p>
 <p><img alt="Kernel 16: the result against the reference, and the error." src="../examples/example016_stieltjes.png" /></p>
 <h2 id="17-kramers-kronig">17. Kramers-Kronig<a class="headerlink" href="#17-kramers-kronig" title="Permanent link">&para;</a></h2>
 <div class="arithmatex">\[
@@ -2513,10 +2614,10 @@ K(y, r) = \frac{2}{\pi} \frac{r}{r^2 - y^2}
 \chi'(\omega) = \frac{2}{\pi}\, \mathrm{p.v.} \int_0^\infty \frac{\omega' \chi''(\omega')}{\omega'^2 - \omega^2}\, \mathrm{d}\omega'
 \]</div>
 <p>It has a principal value at <span class="arithmatex">\(y\)</span> and a pole at <span class="arithmatex">\(-y\)</span>, and declares the zero of <span class="arithmatex">\(r\)</span> at <span class="arithmatex">\(r = 0\)</span>. It is homogeneous of degree
-<span class="arithmatex">\(-1\)</span> and supports Log grids, Uniform grids from <span class="arithmatex">\(r = 0\)</span>, and Sinh grids from <span class="arithmatex">\(r = 0\)</span> and from half a step, all with
-<code>output_shift=0.5</code>. With data that is even or odd about <span class="arithmatex">\(r = 0\)</span> the line holds its pole <span class="arithmatex">\(-y\)</span>, and the plan raises.
-<a href="../examples/example017/">example017</a> applies it to <span class="arithmatex">\(r e^{-r}\)</span> on a Log grid from <span class="arithmatex">\(10^{-3}\)</span> to 41, with the outputs half
-a step past the nodes, against the closed form in exponential integrals.</p>
+<span class="arithmatex">\(-1\)</span> and supports Log and DoubleExp grids, Uniform grids from <span class="arithmatex">\(r = 0\)</span>, and Sinh grids from <span class="arithmatex">\(r = 0\)</span> and from half a step,
+all with <code>output_shift=0.5</code>. With data that is even or odd about <span class="arithmatex">\(r = 0\)</span> the line holds its pole <span class="arithmatex">\(-y\)</span>, and the plan
+raises. <a href="../examples/example017/">example017</a> applies it to <span class="arithmatex">\(r e^{-r}\)</span> on a Log grid from <span class="arithmatex">\(10^{-3}\)</span> to 41, with the
+outputs half a step past the nodes, against the closed form in exponential integrals.</p>
 <p><img alt="Kernel 17: the result against the reference, and the error." src="../examples/example017_kramers_kronig.png" /></p>
 <h2 id="18-multipole">18. Multipole<a class="headerlink" href="#18-multipole" title="Permanent link">&para;</a></h2>
 <div class="arithmatex">\[
@@ -2526,8 +2627,11 @@ K(y, r) = \frac{r_&lt;^l}{r_&gt;^{l + 1}}
 <span class="arithmatex">\(1 / \lvert \mathbf{x} - \mathbf{x}' \rvert\)</span>. For a charge density <span class="arithmatex">\(\rho(r) P_l(\cos \theta)\)</span> in space, the data
 <span class="arithmatex">\(r^2 \rho(r)\)</span> give the potential <span class="arithmatex">\(\frac{4\pi}{2l + 1}\, g(y)\, P_l(\cos \theta)\)</span>. It has a kink at <span class="arithmatex">\(y\)</span>, and is declared
 as two pieces with their own support: the piece for <span class="arithmatex">\(r &lt; y\)</span> declares its zero <span class="arithmatex">\(r^l\)</span> at <span class="arithmatex">\(r = 0\)</span>, and the piece for
-<span class="arithmatex">\(r &gt; y\)</span> its pole <span class="arithmatex">\(r^{-(l + 1)}\)</span>. It is homogeneous of degree <span class="arithmatex">\(-1\)</span> and supports Log grids, and Atomic grids from <span class="arithmatex">\(r = 0\)</span>
-and from half a step. The steps need <span class="arithmatex">\(l h \le 0.3\)</span> in <span class="arithmatex">\(t\)</span>, since <span class="arithmatex">\((r/y)^l\)</span> changes by <span class="arithmatex">\(e^{l h}\)</span> from step to step.
+<span class="arithmatex">\(r &gt; y\)</span> its pole <span class="arithmatex">\(r^{-(l + 1)}\)</span>. It is homogeneous of degree <span class="arithmatex">\(-1\)</span> and supports Log and DoubleExp grids, and Atomic grids
+from <span class="arithmatex">\(r = 0\)</span> and from half a step. The steps need <span class="arithmatex">\(l h \le 0.3\)</span> in <span class="arithmatex">\(t\)</span> on Log and Atomic grids, since <span class="arithmatex">\((r/y)^l\)</span>
+changes by <span class="arithmatex">\(e^{l h}\)</span> from step to step. On DoubleExp grids the first step in <span class="arithmatex">\(\log r\)</span> is the largest,
+<span class="arithmatex">\(h + e^{-t_0} (1 - e^{-h})\)</span> or about <span class="arithmatex">\(21 h\)</span> from <span class="arithmatex">\(t_0 = -3\)</span>, and <span class="arithmatex">\(l\)</span> times it must stay below 0.3. Data that vanish like
+<span class="arithmatex">\(r^{l + 2}\)</span> at <span class="arithmatex">\(r = 0\)</span>, as <span class="arithmatex">\(r^2 \rho\)</span> of a smooth density does, keep their accuracy past that bound, but the plan warns.
 <a href="../examples/example018/">example018</a> applies it with <span class="arithmatex">\(l = 2\)</span> to <span class="arithmatex">\(r^4 e^{-r^2}\)</span> on a Log grid from <span class="arithmatex">\(10^{-3}\)</span> to 8.1, the
 quadrupole potential of the density <span class="arithmatex">\(r^2 e^{-r^2}\)</span>, against the closed form in the incomplete gamma function.</p>
 <p><img alt="Kernel 18: the result against the reference, and the error." src="../examples/example018_multipole.png" /></p>
@@ -2538,9 +2642,9 @@ K(y, r) = (2l + 1)\, \kappa\, i_l(\kappa r_&lt;)\, k_l(\kappa r_&gt;)
 <p><code>screened_multipole(l, kappa)</code> is the coefficient of <span class="arithmatex">\(P_l(\cos \gamma)\)</span> in the expansion of the Yukawa potential
 <span class="arithmatex">\(e^{-\kappa \lvert \mathbf{x} - \mathbf{x}' \rvert} / \lvert \mathbf{x} - \mathbf{x}' \rvert\)</span>, and tends to kernel 18 as
 <span class="arithmatex">\(\kappa \to 0\)</span>. It has a kink at <span class="arithmatex">\(y\)</span>, and is declared as two pieces, with the zero and the pole at <span class="arithmatex">\(r = 0\)</span> of kernel 18.
-It has no structure, and supports Log grids, and Atomic grids from <span class="arithmatex">\(r = 0\)</span> and from half a step. The steps need
-<span class="arithmatex">\(l h \le 0.3\)</span> in <span class="arithmatex">\(t\)</span>, as for kernel 18, and <span class="arithmatex">\(\kappa \Delta r \le 1/2\)</span> for the largest step <span class="arithmatex">\(\Delta r\)</span>, as for kernel 4.
-A first plan computes the moments of its powers at <span class="arithmatex">\(r = 0\)</span>. <a href="../examples/example019/">example019</a> applies it with <span class="arithmatex">\(l = 0\)</span>
+It has no structure, and supports Log and DoubleExp grids, and Atomic grids from <span class="arithmatex">\(r = 0\)</span> and from half a step. The steps
+need what kernel 18 needs for <span class="arithmatex">\(l\)</span>, and <span class="arithmatex">\(\kappa \Delta r \le 1/2\)</span> for the largest step <span class="arithmatex">\(\Delta r\)</span>, as for kernel 4. A
+first plan computes the moments of its powers at <span class="arithmatex">\(r = 0\)</span>. <a href="../examples/example019/">example019</a> applies it with <span class="arithmatex">\(l = 0\)</span>
 and <span class="arithmatex">\(\kappa = 3\)</span> to <span class="arithmatex">\(r^2 e^{-r^2}\)</span> on an Atomic grid from 0 to 5, the Yukawa potential of the density <span class="arithmatex">\(e^{-r^2}\)</span>, with
 the factor <span class="arithmatex">\(r^2\)</span> in the data form, against the closed form in erf.</p>
 <p><img alt="Kernel 19: the result against the reference, and the error." src="../examples/example019_screened_multipole.png" /></p>
@@ -2551,10 +2655,10 @@ K(y, r) = \frac{4r}{r + y}\, K\Bigl(\frac{4ry}{(r + y)^2}\Bigr)
 <p><code>thin_disc()</code> gives the potential in its plane of a thin disc with the surface density <span class="arithmatex">\(f(r)\)</span>. It has a log at <span class="arithmatex">\(y\)</span>. It
 is declared as the log times its coefficient in closed form, and a rest that is smooth at <span class="arithmatex">\(y\)</span>. Its terms grow with
 <span class="arithmatex">\(\lvert \log r \rvert\)</span> and cancel, so units in which the grid ends near <span class="arithmatex">\(r = 1\)</span> keep them small. It is homogeneous of
-degree 0 and supports Log grids only: its coefficient behaves like <span class="arithmatex">\(r \log r\)</span> at <span class="arithmatex">\(r = 0\)</span>, so a plan on a grid from
-<span class="arithmatex">\(r = 0\)</span> raises. So does a plan of data that are even or odd about <span class="arithmatex">\(r = 0\)</span>, since the kernel is NaN at <span class="arithmatex">\(r &lt; 0\)</span>.
-<a href="../examples/example020/">example020</a> applies it to 1 on a Log grid from <span class="arithmatex">\(10^{-3}\)</span> to 2.98, the potential
-of a uniform annulus, against the closed form in complete elliptic integrals.</p>
+degree 0 and supports Log and DoubleExp grids only: its coefficient behaves like <span class="arithmatex">\(r \log r\)</span> at <span class="arithmatex">\(r = 0\)</span>, so a plan on a
+grid from <span class="arithmatex">\(r = 0\)</span> raises. So does a plan of data that are even or odd about <span class="arithmatex">\(r = 0\)</span>, since the kernel is NaN at <span class="arithmatex">\(r &lt; 0\)</span>.
+<a href="../examples/example020/">example020</a> applies it to 1 on a Log grid from <span class="arithmatex">\(10^{-3}\)</span> to 2.98, the potential of a uniform
+annulus, against the closed form in complete elliptic integrals.</p>
 <p><img alt="Kernel 20: the result against the reference, and the error." src="../examples/example020_thin_disc.png" /></p>
 
 
@@ -2610,7 +2714,7 @@ of a uniform annulus, against the closed form in complete elliptic integrals.</p
       <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["navigation.instant", "navigation.instant.progress", "navigation.tracking", "navigation.sections", "navigation.expand", "content.code.copy", "content.code.annotate"], "search": "../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": {"provider": "mike"}}</script>
     
     
-      <script src="../assets/javascripts/bundle.c21346df.min.js"></script>
+      <script src="../assets/javascripts/bundle.a5f9d56c.min.js"></script>
       
         <script src="../javascripts/mathjax.js"></script>
       

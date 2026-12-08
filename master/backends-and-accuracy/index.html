@@ -16,14 +16,14 @@
         <link rel="prev" href="../forms-and-chains/">
       
       
-        <link rel="next" href="../math/">
+        <link rel="next" href="../benchmarks/">
       
       
         
       
       
       <link rel="icon" href="../assets/images/favicon.png">
-      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.0">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.1">
     
     
       
@@ -602,6 +602,34 @@
   
 </nav>
       
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../benchmarks/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Benchmarks
+  
+
+    
+  </span>
+  
+  
+
+      </a>
     </li>
   
 
@@ -1459,6 +1487,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../examples/example107/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    example107_sampled_on_its_grid
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../examples/example201/" class="md-nav__link">
         
   
@@ -1495,6 +1551,34 @@
     
   
     example202_screened_hydrogen
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../examples/example203/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    example203_chains_on_every_grid
   
 
     
@@ -1766,10 +1850,18 @@ the singular points and the grid ends, a few entries per output. The backend app
 <td><span class="arithmatex">\(n \log n\)</span></td>
 <td><span class="arithmatex">\(n\)</span></td>
 </tr>
+<tr>
+<td><code>"h2"</code></td>
+<td>never</td>
+<td><span class="arithmatex">\(n k\)</span>, <span class="arithmatex">\(k\)</span> the rank of the far field</td>
+<td>60 to 250 bytes per node where the boxes share their bases, 600 to 950 bytes per node otherwise; planning peaks at 2 to 26 kB per node</td>
+</tr>
 </tbody>
 </table>
 <p>On the full line of data that are even or odd, <code>"auto"</code> counts its <span class="arithmatex">\(2n - 1\)</span> or <span class="arithmatex">\(2n\)</span> nodes
-(<a href="../grids/#data-that-is-even-or-odd">grids</a>).</p>
+(<a href="../grids/#data-that-is-even-or-odd">grids</a>). Plans that the compiled core takes (<code>planner: core</code> in <code>summary()</code>) build
+<span class="arithmatex">\(T\)</span> and apply <span class="arithmatex">\(T f + C f\)</span> in compiled code, and there <code>"auto"</code> takes the dense matrix up to <span class="arithmatex">\(n = 400\)</span> and the FMM
+above, where the FMM is faster.</p>
 <ul>
 <li><strong>dense</strong> stores <span class="arithmatex">\(T\)</span> as a matrix and sums it with NumPy, so its error is the rounding of the sums. The tests take it
   as the reference.</li>
@@ -1782,6 +1874,14 @@ the singular points and the grid ends, a few entries per output. The backend app
   <span class="arithmatex">\(\sigma = 0.05\)</span> on a Sinh grid of 20000 nodes it keeps 56 kB per node, 14 times as much as at the default <code>eps</code>, and
   up to about 130 kB per node at other widths. It reads the kernel of the far pairs at its interpolation nodes only, so
   it can miss a kernel that is not finite at a node, which the dense backend reports.</li>
+<li><strong>h2</strong> builds the far field from kernel values only: nested bases on the FMM's tree, from interpolative decompositions
+  of sampled rows. It needs no rate, no fit and no knowledge of the kernel, so oscillating, growing and sampled kernels,
+  which keep most pairs near in the FMM, take a few numbers per box. As in adaptive quadrature, it checks every far pair
+  against exact terms at rows it draws, splits the pairs that fail, and sums them exactly at the leaves. So it can miss
+  a feature that no drawn row or column reaches, such as a bump a few steps wide at one place in the kernel. It takes
+  complex terms. Plans of the compiled core (<code>planner: core</code> in <code>summary()</code>) build it in C, and <code>"auto"</code> never takes it.
+  Where more than a quarter of the terms are summed exactly, the plan warns: noise in the samples, float32 rounding, a
+  feature the steps do not resolve or a kernel that falls by many orders of magnitude across a box causes it.</li>
 <li><strong>fft</strong> is a comparison only. It applies to difference kernels on Uniform grids and homogeneous kernels on Log grids
   where the terms are the same at every output. It raises otherwise and names the dense and FMM backends, which take
   these sums: on a Log grid with <span class="arithmatex">\((n + 1) h\)</span> above 709.78, at the limit rows of a result form, where <span class="arithmatex">\(y^{q + 1}\)</span> of a
@@ -1813,7 +1913,8 @@ The result peaks at 0.69 near <span class="arithmatex">\(y = 0.47\)</span> and f
 misses each output by up to <span class="arithmatex">\(4.4 \times 10^{-16}\)</span>, about the rounding of the largest output, so the outputs near <span class="arithmatex">\(y = 8\)</span>
 are off by up to 210 times their size. On the machine that built these pages the FMM planned in 0.6 s and executed in 3
 ms, and the dense backend took 1.2 s and 8 ms. <a href="../examples/example105/">example105</a> plots the times to plan and to
-execute from 257 to 4097 nodes, and the error at every output.</p>
+execute from 257 to 4097 nodes, and the error at every output. <a href="../benchmarks/">Benchmarks</a> gives the times and errors on
+every grid up to <span class="arithmatex">\(10^4\)</span> nodes.</p>
 <h2 id="order-and-eps">Order and eps<a class="headerlink" href="#order-and-eps" title="Permanent link">&para;</a></h2>
 <p><code>order</code>, <span class="arithmatex">\(k\)</span> from 0 to 19, sets the corrections. Near a point with the exponent <span class="arithmatex">\(\alpha\)</span> the error falls like
 <span class="arithmatex">\(h^{k + 1 + \alpha}\)</span>, and like <span class="arithmatex">\(h^{k + 1}\)</span> at a grid end with smooth data, so a higher order gains digits fast on data
@@ -1847,14 +1948,15 @@ The default is 6.</p>
 <span class="arithmatex">\(\varepsilon \sum_j |K_{ij} f_j|\)</span>, plus the rounding of the points of the kernel. The default is <span class="arithmatex">\(2.22 \times 10^{-15}\)</span>,
 ten times the machine epsilon. The dense backend and the corrections meet it by construction. The FMM takes its <span class="arithmatex">\(p\)</span> from
 it, 5 at <span class="arithmatex">\(10^{-4}\)</span>, 10 at <span class="arithmatex">\(10^{-8}\)</span> and 19 at the default, and keeps every output within about ten times the goal, also
-in the tails of kernels that decay exponentially. An output whose terms are all zero, such as <span class="arithmatex">\(y = 0\)</span> on an Atomic
-grid for <code>multipole(l)</code> and <code>screened_multipole(l)</code> with <span class="arithmatex">\(l \ge 1\)</span>, gets the rounding of the interpolation instead,
-up to <span class="arithmatex">\(1.4 \times 10^{-17}\)</span> for data near 1 at <code>eps</code> from <span class="arithmatex">\(10^{-12}\)</span> to <span class="arithmatex">\(10^{-6}\)</span>. <code>eps</code> also sets how far the
-corrections at the grid ends look for the points of the kernel in the range: 163 steps at the default order and <code>eps</code>,
-55 at order 10, and more than 4000 at order 3 and below, where on Log, Sinh and Atomic grids the corrections at the
-range ends hold every pair of an output: about 2.5 ms per output on a Log grid at order 2, against 0.1 to 0.6 ms at
-order 6. They hold a point beyond the other end of the range within their stencils, or farther where its factor is
-steep, such as <span class="arithmatex">\(\lvert r + 0.3 \rvert^{-2}\)</span>; past that, in <span class="arithmatex">\(u\)</span>, it costs order <span class="arithmatex">\(k + 1\)</span> (<a href="../math/#sites-with-several-points">the
+in the tails of kernels that decay exponentially. The H² does so down to the default <code>eps</code>. Below it, its checks stop at
+the rounding of the products of its bases, so it keeps the bound of the default. An output whose terms are all zero,
+such as <span class="arithmatex">\(y = 0\)</span> on an Atomic grid for <code>multipole(l)</code> and <code>screened_multipole(l)</code> with <span class="arithmatex">\(l \ge 1\)</span>, gets the rounding of
+the interpolation instead, up to <span class="arithmatex">\(1.4 \times 10^{-17}\)</span> for data near 1 at <code>eps</code> from <span class="arithmatex">\(10^{-12}\)</span> to <span class="arithmatex">\(10^{-6}\)</span>. <code>eps</code> also
+sets how far the corrections at the grid ends look for the points of the kernel in the range: 163 steps at the default
+order and <code>eps</code>, 55 at order 10, and more than 4000 at order 3 and below, where on Log, Sinh and Atomic grids the
+corrections at the range ends hold every pair of an output: about 2.5 ms per output on a Log grid at order 2, against
+0.1 to 0.6 ms at order 6. They hold a point beyond the other end of the range within their stencils, or farther where
+its factor is steep, such as <span class="arithmatex">\(\lvert r + 0.3 \rvert^{-2}\)</span>; past that, in <span class="arithmatex">\(u\)</span>, it costs order <span class="arithmatex">\(k + 1\)</span> (<a href="../math/#sites-with-several-points">the
 math</a>). The error of the corrections at order <span class="arithmatex">\(k\)</span>, which <code>eps</code> does not bound,
 usually decides the accuracy, so a larger <code>eps</code> gains little.</p>
 <h2 id="the-error-estimate">The error estimate<a class="headerlink" href="#the-error-estimate" title="Permanent link">&para;</a></h2>
@@ -1913,13 +2015,22 @@ offsets from the nodes. So one set serves every grid with the same local problem
   the cache. Deleting the directory clears it.</li>
 <li><strong>Solved weights.</strong> The weights solved from the moments are kept too. The package ships those of the built-ins, and
   other weights go to one file, <code>core-1.bin</code>, in the same folder. Parallel processes append to it under a lock, and it
-  stops growing at 64 MiB, with one warning. A plan whose weights an earlier run solved solves none.</li>
+  stops growing at 64 MiB, with one warning. Past it a process keeps the weights it solves in memory, and deleting
+  the file starts it again. A plan whose weights an earlier run solved solves none.</li>
 </ul>
 <p><code>summary()</code> counts the weights that the plan reads and where they came from, as in
 <code>weights: 4 shipped, 0 cached, 33 computed</code> for the first run of the declared plan above. A later run reads them from
 the cache in milliseconds: <code>weights: 4 shipped, 33 cached, 0 computed</code>. The next line names the planner: <code>planner: core</code>
-where the compiled core found the sites and built <span class="arithmatex">\(C\)</span>, which it does for kernels of one term without logs on Uniform
-grids, else <code>planner: Python</code> and the reason the core left the plan.</p>
+where the compiled core found the sites and built <span class="arithmatex">\(C\)</span>, which it does for kernels on Uniform and mapped grids, points
+that are not affine in <span class="arithmatex">\(y\)</span>, complex points within reach of the grid, real points beyond it, difference kernels, kernels
+of several terms, kernels with a value, <code>Sampled</code> kernels, principal values, jumps, log factors, data and result forms,
+extra families of a data form or of the kernel, points off the lattice, output shifts such as 1/1024 or 0.7071, exact
+numbers past int64, kinks that a range end carries, plans of order 0 and parity on every grid among them, else
+<code>planner: Python</code> and the reason the core left the plan, such as "a record the store lacks" where the store keeps no
+more solved weights. A first plan whose weights the store lacks stays in the core: the Python planner solves them for
+the outputs that need them: few for a kernel alone, every output with a data form or extra families. A <code>Sampled</code>
+kernel with a grid of its own plans by the product route instead and solves no weights: <code>planner: product route in
+the core</code>, or <code>planner: product route in Python</code> and the reason, such as "a Mapped grid".</p>
 <h2 id="memory-and-threads">Memory and threads<a class="headerlink" href="#memory-and-threads" title="Permanent link">&para;</a></h2>
 <p><code>summary()</code> gives the memory of <span class="arithmatex">\(T\)</span> and <span class="arithmatex">\(C\)</span> as the bytes of their arrays, the backend and its parameters, and the time
 each part of the plan took. A plan holds no state that <code>execute</code> changes, so threads can share one plan.
@@ -1978,7 +2089,7 @@ each part of the plan took. A plan holds no state that <code>execute</code> chan
       <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["navigation.instant", "navigation.instant.progress", "navigation.tracking", "navigation.sections", "navigation.expand", "content.code.copy", "content.code.annotate"], "search": "../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": {"provider": "mike"}}</script>
     
     
-      <script src="../assets/javascripts/bundle.c21346df.min.js"></script>
+      <script src="../assets/javascripts/bundle.a5f9d56c.min.js"></script>
       
         <script src="../javascripts/mathjax.js"></script>
       

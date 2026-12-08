@@ -21,7 +21,7 @@
       
       
       <link rel="icon" href="assets/images/favicon.png">
-      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.0">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.1">
     
     
       
@@ -570,6 +570,34 @@
     
   
     Backends and accuracy
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="benchmarks/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Benchmarks
   
 
     
@@ -1435,6 +1463,34 @@
   
   
     <li class="md-nav__item">
+      <a href="examples/example107/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    example107_sampled_on_its_grid
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="examples/example201/" class="md-nav__link">
         
   
@@ -1471,6 +1527,34 @@
     
   
     example202_screened_hydrogen
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="examples/example203/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    example203_chains_on_every_grid
   
 
     
@@ -1712,8 +1796,11 @@ order up to 19, and a fast multipole method applies the sum in <span class="arit
 </ul>
 <h2 id="quick-start">Quick start<a class="headerlink" href="#quick-start" title="Permanent link">&para;</a></h2>
 <p>openConv needs Python 3.14 on Linux or macOS; the free-threaded build 3.14t works too. pip installs a wheel on Linux
-x86_64 and macOS arm64, and elsewhere builds the package from the sdist, which needs GCC or Clang. It installs NumPy,
-SciPy, mpmath and platformdirs with it.</p>
+x86_64 and on macOS 15 or later on arm64, and elsewhere builds the package from the sdist, which needs GCC or Clang and
+the headers of GMP, MPFR and FLINT 3.0 or later: <code>libgmp-dev libmpfr-dev libflint-dev</code> on Debian 13 and Ubuntu 24.04,
+<code>gmp-devel mpfr-devel flint-devel</code> on Fedora, and on macOS <code>brew install gmp mpfr flint</code> with
+<code>export CPATH=$(brew --prefix)/include LIBRARY_PATH=$(brew --prefix)/lib</code>, as the compiler does not search the folders
+of Homebrew on arm64. It installs NumPy, SciPy, mpmath and platformdirs with it.</p>
 <div class="language-bash highlight"><pre><span></span><code><span id="__span-0-1"><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>pip<span class="w"> </span>install<span class="w"> </span>openconv
 </span></code></pre></div>
 <p>The Abel transform of <span class="arithmatex">\(e^{-r^2}\)</span> is <span class="arithmatex">\(\sqrt{\pi} e^{-y^2}\)</span>:</p>
@@ -1732,6 +1819,7 @@ SciPy, mpmath and platformdirs with it.</p>
 <a href="https://oliverhaas.github.io/openConv/latest/getting-started/">getting started</a> and has a script with its plot for each
 kernel and each task in the <a href="https://oliverhaas.github.io/openConv/latest/examples/">examples</a>.</p>
 <h2 id="development">Development<a class="headerlink" href="#development" title="Permanent link">&para;</a></h2>
+<p>A checkout builds the compiled modules in <code>uv sync</code>, which needs the GMP, MPFR and FLINT headers of the quick start:</p>
 <div class="language-bash highlight"><pre><span></span><code><span id="__span-2-1"><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a>git<span class="w"> </span>clone<span class="w"> </span>https://github.com/oliverhaas/openConv
 </span><span id="__span-2-2"><a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a><span class="nb">cd</span><span class="w"> </span>openConv
 </span><span id="__span-2-3"><a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a>uv<span class="w"> </span>sync
@@ -1739,6 +1827,9 @@ kernel and each task in the <a href="https://oliverhaas.github.io/openConv/lates
 </span><span id="__span-2-5"><a id="__codelineno-2-5" name="__codelineno-2-5" href="#__codelineno-2-5"></a>uv<span class="w"> </span>run<span class="w"> </span>pre-commit<span class="w"> </span>install<span class="w">  </span><span class="c1"># ruff and the other hooks on commit, ty on push</span>
 </span><span id="__span-2-6"><a id="__codelineno-2-6" name="__codelineno-2-6" href="#__codelineno-2-6"></a>uv<span class="w"> </span>run<span class="w"> </span>mkdocs<span class="w"> </span>serve<span class="w">        </span><span class="c1"># the documentation at http://127.0.0.1:8000</span>
 </span></code></pre></div>
+<p>The workers of a test run share one empty cache folder for the moments and weights that the package does not ship. With
+<code>OPENCONV_TEST_CACHE</code> set to a folder, a run keeps them there and later runs read them, which takes minutes off a run.
+After a change to the moments or the weights, start from an empty folder.</p>
 <p>The design is in the <a href="https://github.com/oliverhaas/openConv/blob/master/docs/superpowers/specs/2026-09-28-openconv-core-design.md">core design
 spec</a>. The
 2020 code is in the git history at <a href="https://github.com/oliverhaas/openConv/tree/0d44c57">commit 0d44c57</a>.</p>
@@ -1800,7 +1891,7 @@ spec</a>. The
       <script id="__config" type="application/json">{"annotate": null, "base": ".", "features": ["navigation.instant", "navigation.instant.progress", "navigation.tracking", "navigation.sections", "navigation.expand", "content.code.copy", "content.code.annotate"], "search": "assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": {"provider": "mike"}}</script>
     
     
-      <script src="assets/javascripts/bundle.c21346df.min.js"></script>
+      <script src="assets/javascripts/bundle.a5f9d56c.min.js"></script>
       
         <script src="javascripts/mathjax.js"></script>
       
