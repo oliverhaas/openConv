@@ -429,3 +429,50 @@ A bump is caught only where a checked row or column lies within its reach, and a
 At $10^{-10}$ the median rank is 1 or 2 at every level, no term is summed exactly, and the floor changes nothing. The ranks of 114 in the probes came from the column-scaled frame without the floor. At the default `eps` the floor keeps the ranks below 75, where $4u$ alone reaches `MAX_RANK` and `MAX_SWAPS`. What remains summed exactly there comes from rows of one sign that fall by many orders of magnitude across a box, each of whose terms must meet `eps` (`MAX_ROUNDS`), not from the ranks.
 
 At $\kappa = 100$ the column divisors spread past $2^{256}$. A table bounded in the two-sided frame reaches $10^{20}$ to $10^{26}$ in the data frame and underflows the local coefficients; tables bounded in the data frame (Sections 6.3 and 6.9) meet goal 2.
+
+## 12. M10b measurements
+
+### Time and memory against the core FMM
+
+`benchmarks/far_fields.py <case> <n> 1e-10 core`, one case and size per process, at $\varepsilon = 10^{-10}$, on a quiet machine with one BLAS thread. Build is $T$ in seconds as `summary` gives it, apply the median of `execute` ($T f + C f$) in milliseconds, held the memory of $T$ in MiB, the error as in Section 11, and each ratio the H² over the core FMM. The green cases have no core plan. Screened-3, 30 and 100 sit on the Atomic grid, where the FMM stores an operator per pair; the others sit on uniform grids, as Toeplitz forms.
+
+| case | n | build s FMM | build s H² | ratio | apply ms FMM | apply ms H² | ratio | held MiB FMM | held MiB H² | ratio | error H² |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| screened-3 | 10,000 | 0.0561 | 0.498 | 8.9 | 1.87 | 0.686 | 0.37 | 12.5 | 7.24 | 0.58 | 3.0e-16 |
+| screened-30 | 10,000 | 0.114 | 0.539 | 4.7 | 7.29 | 0.692 | 0.095 | 19.2 | 7.24 | 0.38 | 5.7e-15 |
+| screened-100 | 10,000 | 0.246 | 0.538 | 2.2 | 12.7 | 0.698 | 0.055 | 31.4 | 7.25 | 0.23 | 9.0e-15 |
+| sampled-10 | 10,000 | 0.0368 | 0.0457 | 1.2 | 1.94 | 0.37 | 0.19 | 3.57 | 0.48 | 0.13 | 1.7e-14 |
+| sampled-40 | 10,000 | 0.162 | 0.0488 | 0.3 | 5.22 | 0.408 | 0.078 | 10.3 | 0.531 | 0.052 | 5.8e-15 |
+| airy | 10,000 | 0.0413 | 0.085 | 2.1 | 1.84 | 0.505 | 0.27 | 4.72 | 1.89 | 0.4 | 2.7e-14 |
+| riesz | 10,000 | 0.0056 | 0.0378 | 6.8 | 0.41 | 0.373 | 0.91 | 0.534 | 0.377 | 0.71 | 1.9e-14 |
+| gaussian | 10,000 | 0.0069 | 0.0773 | 11 | 0.441 | 0.424 | 0.96 | 1.07 | 1.18 | 1.1 | 3.2e-15 |
+| abel | 10,000 | 0.0137 | 0.0246 | 1.8 | 0.316 | 0.295 | 0.93 | 1.89 | 1.78 | 0.94 | 1.0e-14 |
+| screened-3 | 100,000 | 0.395 | 7.25 | 18 | 20 | 8.62 | 0.43 | 123 | 86.7 | 0.7 | 9.7e-17 |
+| screened-30 | 100,000 | 0.486 | 7.91 | 16 | 65.9 | 8.48 | 0.13 | 130 | 86.7 | 0.67 | 1.6e-15 |
+| screened-100 | 100,000 | 0.628 | 8.29 | 13 | 102 | 8.49 | 0.083 | 140 | 86.7 | 0.62 | 6.4e-15 |
+| sampled-10 | 100,000 | 0.0354 | 0.186 | 5.3 | 3.26 | 2.56 | 0.79 | 4.93 | 2.76 | 0.56 | 1.4e-15 |
+| sampled-40 | 100,000 | 0.248 | 0.182 | 0.73 | 29.3 | 2.56 | 0.087 | 45.8 | 2.8 | 0.061 | 4.1e-15 |
+| airy | 100,000 | 0.0364 | 0.318 | 8.7 | 3.16 | 2.79 | 0.88 | 6.12 | 4.29 | 0.7 | 1.8e-15 |
+| riesz | 100,000 | 0.0139 | 0.176 | 13 | 3.42 | 2.78 | 0.81 | 3.44 | 2.65 | 0.77 | 3.9e-15 |
+| gaussian | 100,000 | 0.00985 | 0.285 | 29 | 1.67 | 2.64 | 1.6 | 2.46 | 3.65 | 1.5 | 2.2e-15 |
+| abel | 100,000 | 0.0472 | 0.134 | 2.8 | 3.17 | 2.83 | 0.89 | 21.6 | 21.3 | 0.99 | 7.3e-15 |
+
+The share of the terms the core FMM keeps near is 1.0 on sampled-40 at $10^4$, 0.0007 to 0.011 on the other cases at $10^4$ and at most 0.0012 at $10^5$.
+
+### The gates of goal 5
+
+- Apply time at most the FMM's: holds on 17 of 18, misses on gaussian at $10^5$ by 1.6 times (2.64 against 1.67 ms).
+- Memory at most the FMM's: holds on 16 of 18, misses on gaussian by 1.1 times at $10^4$ and 1.5 times at $10^5$.
+- Apply at most a fifth of the FMM's where it keeps more than half of its terms near: only sampled-40 at $10^4$ qualifies, at 0.078; holds.
+- Build at most twice the FMM's on Toeplitz forms: holds on sampled-10 at $10^4$, sampled-40 at both sizes and abel at $10^4$; misses on the other 8 by 2.1 to 29 times.
+- Build at most the FMM's where it stores an operator per pair: misses on all 6 screened rows, by 2.2 to 18 times.
+
+The H² builds $T$ in at most 0.32 s on Toeplitz forms and 8.3 s on screened at $10^5$; the core FMM takes at most 0.63 s, from rates per kernel that a black box does not have (goal 1). On screened the H² applies 2.3 to 18 times faster and holds 0.23 to 0.7 of the memory.
+
+### Pair checks level by level
+
+On Toeplitz forms the pair checks carry the coupling down the tables of each level to the leaves instead of composing the tables to the slots, and take the floors and misses of each row in one pass over the lags. At $10^5$ this builds $T$ 1.2 to 2.2 times faster (gaussian 0.61 to 0.29 s, airy 0.70 to 0.32 s), with the same plans. The table above includes it.
+
+### The default `eps` at rank 236
+
+Sampled-10 at $n = 8192$ and the default `eps` reaches rank 236. Its checks keep errors up to $412u$ at that rank, below their threshold of about $474u$, and one output of a single source reached 1.06 times $100u$ with threaded BLAS and 0.93 times with one thread. The bound of goal 2 at the default `eps` is therefore $100u$ or the threshold of the checks at the largest rank, where that is larger.

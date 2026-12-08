@@ -11,7 +11,7 @@ $C$. `execute` calls no kernel, so its cost is the cost of the two products.
 | `"dense"` | up to $n = 2000$ | $n^2$ | $8 n^2$ bytes, 32 MB at $n = 2000$ |
 | `"fmm"` | above $n = 2000$ | $n p$ | a few hundred bytes to 10 kB per node, up to 130 kB for `eps` above $3.5 \times 10^{-4}$ |
 | `"fft"` | never | $n \log n$ | $n$ |
-| `"h2"` | never | $n k$, $k$ the rank of the far field | 60 to 250 bytes per node where the boxes share their bases, 600 to 950 bytes per node otherwise; planning peaks at 2 to 26 kB per node |
+| `"h2"` | never | $n k$, $k$ the rank of the far field | 30 to 250 bytes per node where the boxes share their bases, 600 to 950 bytes per node otherwise; planning peaks at 2 to 26 kB per node |
 
 On the full line of data that are even or odd, `"auto"` counts its $2n - 1$ or $2n$ nodes
 ([grids](grids.md#data-that-is-even-or-odd)). Plans that the compiled core takes (`planner: core` in `summary()`) build
