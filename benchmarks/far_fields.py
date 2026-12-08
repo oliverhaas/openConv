@@ -1,7 +1,7 @@
 """Build and apply times, memory, kernel values and errors per output of the Python FMM, the core FMM and the H² on the
 cases of spec M10a Section 2 and the Abel transform of tables.py, one case and size per process.
 
-Usage: python benchmarks/far_fields.py CASE N [EPS [BACKEND]], BACKEND one of FMM, H2, core; all three by default.
+Usage: python benchmarks/far_fields.py CASE N [EPS [BACKEND]], BACKEND FMM, H2 or core (core FMM and H²); all if none.
 """
 
 import contextlib
@@ -194,19 +194,21 @@ def matched(pattern: str, text: str) -> re.Match[str]:
     return found
 
 
-def compiled(arguments: dict, eps: float, f: np.ndarray) -> Row | None:
-    """The row of the core FMM from its plan's summary, where the core takes the plan: T's build, execute (T f + C f)
-    and T's memory; its error is the Python FMM's to rounding."""
-    conv = oc.Conv(**arguments, order=0, eps=eps, backend="fmm")
+def compiled(arguments: dict, eps: float, f: np.ndarray, name: str, reference: Dense) -> Row | None:
+    """The row of the core FMM or H² from its plan's summary, where the core takes the plan: T's build, execute
+    (T f + C f), T's memory, and the error per output of T f."""
+    conv = oc.Conv(**arguments, order=0, eps=eps, backend=name)
     text = conv.summary()
     if "planner: core" not in text:
         return None
     build = float(matched(r"\bT (\S+) s", text)[1])
-    number, unit = matched(r"^T: FMM.*, (\S+) (bytes|kB|MB|GB)$", text).groups()
+    number, unit = matched(r"^T: (?:FMM|H²).*, (\S+) (bytes|kB|MB|GB)$", text).groups()
     held = float(number) * {"bytes": 1, "kB": 1e3, "MB": 1e6, "GB": 1e9}[unit]
     apply, _ = applied(conv.execute, f)
-    top = peak(lambda: oc.Conv(**arguments, order=0, eps=eps, backend="fmm"))
-    return Row("core FMM", build, apply, held, top, "in C", "", "as FMM")
+    got = vars(conv)["_backend"].apply(f)
+    error = np.abs(got[reference.rows] - reference.exact[:, 0]) / reference.plain[:, 0]
+    top = peak(lambda: oc.Conv(**arguments, order=0, eps=eps, backend=name))
+    return Row("core FMM" if name == "fmm" else "core H²", build, apply, held, top, "in C", "", f"{error.max():.1e}")
 
 
 def main(case: str, n: int, eps: float = 1e-10, backend: str = "") -> None:
@@ -214,13 +216,17 @@ def main(case: str, n: int, eps: float = 1e-10, backend: str = "") -> None:
     rng = np.random.default_rng(0)
     f = rng.uniform(-1, 1, n)
     rows = np.sort(rng.choice(n, min(ROWS, n), replace=False))
-    kinds = [kind for kind in (FMM, H2) if backend in ("", kind.__name__)]
-    if kinds:
-        reference = tests("test_fmm").Reference(points, f[:, None], rows)
-        for kind in kinds:
+    reference = tests("test_fmm").Reference(points, f[:, None], rows)
+    for kind in (FMM, H2):
+        if backend in ("", kind.__name__):
             print(python(kind, points, eps, f, reference).line(case, n), flush=True)
-    if backend in ("", "core") and arguments is not None and (found := compiled(arguments, eps, f)) is not None:
-        print(found.line(case, n), flush=True)
+    for name in ("fmm", "h2"):
+        if (
+            backend in ("", "core")
+            and arguments is not None
+            and (found := compiled(arguments, eps, f, name, reference))
+        ):
+            print(found.line(case, n), flush=True)
 
 
 if __name__ == "__main__":
