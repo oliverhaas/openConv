@@ -65,8 +65,10 @@ def test_a_basis_reproduces_held_out_rows(module):
 
 
 def kahan(n=60, c=0.285):
+    """Kahan's matrix, its diagonal raised by 1000 u (n - i) so that column pivots keep its order under any rounding."""
     s = np.sqrt(1 - c * c)
-    return np.diag(s ** np.arange(n)) @ (np.eye(n) - c * np.triu(np.ones((n, n)), 1))
+    m = np.diag(s ** np.arange(n)) @ (np.eye(n) - c * np.triu(np.ones((n, n)), 1))
+    return m + 1000 * np.finfo(float).eps * np.diag(np.arange(n, 0, -1.0))
 
 
 def test_the_table_stays_within_two_where_column_pivots_do_not(module):

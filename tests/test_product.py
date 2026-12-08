@@ -123,6 +123,14 @@ def test_check_stays_silent_for_ga_with_its_family():
     assert Kappa(kernel, 9, 1e-12).check() is None
 
 
+@pytest.mark.parametrize("ulps", [1, 4])
+def test_check_stays_silent_for_ga_with_its_family_and_rounding_noise(ulps):
+    for seed in range(10):
+        noise = 1 + ulps * np.finfo(float).eps * np.random.default_rng(seed).uniform(-1, 1, SINH.n)
+        kernel = Sampled(ga(SINH.r) * noise, grid=SINH, parity="even", form=FAMILY)
+        assert Kappa(kernel, 9, 1e-12).check() is None
+
+
 def test_plan_stays_silent_where_a_smooth_kernel_holds_eps_below_its_first_node():
     own = oc.grids.Uniform(h=1 / 32, n=385, start=0.3)
     kernel = Sampled(np.exp(-(own.r**2)), grid=own, parity="even")
