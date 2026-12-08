@@ -34,7 +34,6 @@ CHUNK = 256  # outputs per batch of window points
 __all__ = [
     "CHUNK",
     "GAP_POINTS",
-    "LEBESGUE",
     "MAX_DEGREE",
     "MAX_HALF_WIDTH",
     "MAX_PIECE_NODES",
@@ -48,20 +47,6 @@ __all__ = [
     "tanh_sinh",
     "windows",
 ]
-
-
-def _lebesgue(p: int) -> float:
-    """The Lebesgue constant of p + 1 equispaced nodes at the points between their two central nodes."""
-    nodes = np.arange(p + 1)
-    u = p // 2 + np.linspace(0.0, 1.0, 1001)
-    total = np.zeros(u.size)
-    for k in nodes:
-        others = nodes[nodes != k]
-        total += np.abs(np.prod((u[:, None] - others) / (k - others), axis=1))
-    return float(total.max())
-
-
-LEBESGUE = (1.0, *(_lebesgue(p) for p in range(1, MAX_DEGREE + 1)))  # by degree p: the centered stencils of p + 1 nodes
 
 
 def degree(order: int) -> int:
@@ -98,9 +83,11 @@ class Kappa:
             self._gap = (float(error[0]), float(floor[0]))
         # the error of degree p from degree p + 2, which degree p - 2 overstates next to a family; p - 2 past MAX_DEGREE
         other = Interpolant(grid, degree + 2 if degree + 2 <= MAX_DEGREE else degree - 2, kernel.form, parity=parity)
-        self._mid = grid.shifted(0.5).r[:-1]
-        plain = np.abs(self.interpolant.values(v, self._mid) - other.values(v, self._mid))
-        logged = np.abs(self.interpolant.values(v, self._mid, logs=True) - other.values(v, self._mid, logs=True))
+        mid = self._mid = grid.shifted(0.5).r[:-1]
+        plain = np.abs(self.interpolant.values(v, mid) - other.values(v, mid))
+        logged = np.abs(self.interpolant.values(v, mid, logs=True) - other.values(v, mid, logs=True))
+        size = np.abs(v)
+        self._floor = 4 * MACHINE * (abs(self.interpolant.rows(mid)) @ size + abs(other.rows(mid)) @ size)
         self._logs = logged < plain
         self._error = np.minimum(plain, logged)
 
@@ -139,11 +126,8 @@ class Kappa:
 
     @cached_property
     def _worst(self) -> float | None:
-        p, v, mid = self.degree, self.kernel.values, self._mid
-        rows = self.interpolant.rows(mid)
-        rows.data = np.abs(v)[rows.indices]
-        stencil = rows.max(axis=1).toarray().ravel()
-        excess = self._error - (self.eps * float(np.abs(v).max()) + 4 * MACHINE * LEBESGUE[p] * stencil)
+        p, mid = self.degree, self._mid
+        excess = self._error - (self.eps * float(np.abs(self.kernel.values).max()) + self._floor)
         if not np.any(excess > 0):
             return None
         k = int(np.argmax(excess))

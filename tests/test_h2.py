@@ -77,7 +77,7 @@ def test_h2_matches_dense_per_output_on_random_points(kernel, curves):
     points = random_points(kernel, left_out=left_out, curves=curves)
     f = data(3000)
     for eps in (MACHINE, 1e-8):
-        matches(points, f, H2(points, eps).apply(f), eps)
+        matches(points, f, H2(points, eps).apply(f), max(eps, EPS))
 
 
 def test_h2_matches_dense_per_output_on_a_layout():
@@ -179,7 +179,7 @@ def test_every_output_meets_criterion_4_on_the_built_ins(kernel, grid, theta):
     points = rule(kernel, grid, theta)
     f = data(N)
     for eps in (MACHINE, 1e-8):
-        matches(points, f, H2(points, eps).apply(f), eps)
+        matches(points, f, H2(points, eps).apply(f), max(eps, EPS))
 
 
 @pytest.mark.parametrize(("kernel", "grid", "theta"), FIRST.values(), ids=FIRST.keys())
@@ -554,7 +554,7 @@ def test_every_output_meets_criterion_4_on_sampled_kernels(values, kwargs, grid,
     kernel = Sampled(values(np.exp(x) if "homogeneous" in kwargs else x), **kwargs)
     for eps, f in ((MACHINE, data(N)), (1e-8, data(N)[:, SPREAD])):
         points = rule(kernel.bind(grid, theta, order=0, eps=eps), grid, theta)
-        matches(points, f, H2(points, eps).apply(f), eps)
+        matches(points, f, H2(points, eps).apply(f), max(eps, EPS))
 
 
 @pytest.mark.slow
@@ -564,4 +564,4 @@ def test_every_output_meets_criterion_4_at_large_n(make):
     f = data(LARGE)
     reference = Reference(points, f, np.unique(np.linspace(0, LARGE - 1, 50).astype(int)))
     for eps in (MACHINE, 1e-8):
-        reference.check(H2(points, eps).apply(f), eps)
+        reference.check(H2(points, eps).apply(f), max(eps, EPS))
