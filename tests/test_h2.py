@@ -77,7 +77,8 @@ def test_h2_matches_dense_per_output_on_random_points(kernel, curves):
     points = random_points(kernel, left_out=left_out, curves=curves)
     f = data(3000)
     for eps in (MACHINE, 1e-8):
-        matches(points, f, H2(points, eps).apply(f), max(eps, EPS))
+        h2, at = checked(points, eps)
+        matches(points, f, h2.apply(f), at)
 
 
 def test_h2_matches_dense_per_output_on_a_layout():
@@ -87,7 +88,8 @@ def test_h2_matches_dense_per_output_on_a_layout():
     weights = np.where(rng.random(n) < 0.1, 0.0, h)
     scale = rng.uniform(1, 2, n)
     points = Points((i + 0.25) * h, i * h, weights, exponential, NONE, scale, (lambda s: s + 0j,), Layout(0.0, h, 0.25))
-    matches(points, data(n), H2(points, EPS).apply(data(n)))
+    h2, at = checked(points, EPS)
+    matches(points, data(n), h2.apply(data(n)), at)
 
 
 def test_left_out_pairs_and_zero_weights_can_hold_infinite_terms():
@@ -105,7 +107,8 @@ def test_left_out_pairs_and_zero_weights_can_hold_infinite_terms():
         curves=(lambda s: s + 0j,),
         layout=Layout(0.0, h, 0.0),
     )
-    matches(points, data(n), H2(points, EPS).apply(data(n)))
+    h2, at = checked(points, EPS)
+    matches(points, data(n), h2.apply(data(n)), at)
 
 
 @pytest.mark.parametrize(
@@ -179,7 +182,8 @@ def test_every_output_meets_criterion_4_on_the_built_ins(kernel, grid, theta):
     points = rule(kernel, grid, theta)
     f = data(N)
     for eps in (MACHINE, 1e-8):
-        matches(points, f, H2(points, eps).apply(f), max(eps, EPS))
+        h2, at = checked(points, eps)
+        matches(points, f, h2.apply(f), at)
 
 
 @pytest.mark.parametrize(("kernel", "grid", "theta"), FIRST.values(), ids=FIRST.keys())
@@ -325,6 +329,13 @@ CHUNK = 1024
 
 def chunks(n):
     return np.array_split(np.arange(n), -(-n // CHUNK))
+
+
+def checked(points, eps):
+    """The H² at eps and the goal its checks keep: eps, or where larger the default eps or the rounding of the products
+    of its largest rank k, 2 (k + 1) u (Section 6.5)."""
+    h2 = H2(points, eps)
+    return h2, max(eps, EPS, (h2.report.ranks[1] + 1) * MACHINE / 5)
 
 
 def matches(points, f, got, eps=EPS):
@@ -544,7 +555,8 @@ def test_every_case_meets_goal_2(name, eps, n):
 @pytest.mark.parametrize("name", CASES)
 def test_every_case_meets_the_default_bound(name, n):
     points = CASES[name](n, EPS)
-    matches(points, data(n), H2(points, EPS).apply(data(n)))
+    h2, at = checked(points, EPS)
+    matches(points, data(n), h2.apply(data(n)), at)
 
 
 @pytest.mark.parametrize(("values", "kwargs", "grid", "theta"), SAMPLED.values(), ids=SAMPLED.keys())
@@ -554,7 +566,8 @@ def test_every_output_meets_criterion_4_on_sampled_kernels(values, kwargs, grid,
     kernel = Sampled(values(np.exp(x) if "homogeneous" in kwargs else x), **kwargs)
     for eps, f in ((MACHINE, data(N)), (1e-8, data(N)[:, SPREAD])):
         points = rule(kernel.bind(grid, theta, order=0, eps=eps), grid, theta)
-        matches(points, f, H2(points, eps).apply(f), max(eps, EPS))
+        h2, at = checked(points, eps)
+        matches(points, f, h2.apply(f), at)
 
 
 @pytest.mark.slow
@@ -564,4 +577,5 @@ def test_every_output_meets_criterion_4_at_large_n(make):
     f = data(LARGE)
     reference = Reference(points, f, np.unique(np.linspace(0, LARGE - 1, 50).astype(int)))
     for eps in (MACHINE, 1e-8):
-        reference.check(H2(points, eps).apply(f), max(eps, EPS))
+        h2, at = checked(points, eps)
+        reference.check(h2.apply(f), at)
