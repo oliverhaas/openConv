@@ -209,10 +209,10 @@ def checked_shape(shape: object, logs: int, *, odd: bool, lift: Fraction, alpha:
     if kind in AXIS:
         if logs or lift or h == 0 or not -1 <= alpha < 0:
             raise ValueError("an axis shape needs a real point without logs, -1 <= alpha < 0 and a step h other than 0")
-        return (kind, h, *map(exact, rest))  # ty: ignore[invalid-return-type]
+        return (kind, h, *map(exact, rest))  # ty: ignore[invalid-explicit-return]
     if logs or odd or not lift or h == 0:
         raise ValueError("a shape needs a complex point without logs or an odd version, and a step h other than 0")
-    return (kind, h, *map(exact, rest))  # ty: ignore[invalid-return-type]
+    return (kind, h, *map(exact, rest))  # ty: ignore[invalid-explicit-return]
 
 
 def axis(f: Factor) -> bool:
