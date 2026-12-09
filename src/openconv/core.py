@@ -7,11 +7,12 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 
 from openconv import limits
-from openconv._core import Fallback, dense, fmm, h2
+from openconv._core import Fallback, OverBudgetError, dense, fmm, h2
 from openconv._core.assemble import assemble, wanting
 from openconv._core.kernel import describe
 from openconv._core.sites import analyse
 from openconv.backends.dense import Dense
+from openconv.memory import held, size
 from openconv.trapezoid import Sites
 from openconv.weights import stored, tables
 
@@ -194,6 +195,7 @@ class CoreFMM:
     shared: bool
     own: list[Own]
     bases: list[tuple[np.ndarray, np.ndarray] | None]
+    against: str | None = None
     h: float
     theta: float
 
@@ -228,6 +230,7 @@ class CoreH2:
     messages: list[str]
     shared: bool
     bound: int
+    against: str | None = None
 
     def __init__(self, kern: Kern, points: Points, eps: float, budget: int | None = None) -> None:
         vars(self).update(h2.setup(kern, points, eps, budget))
@@ -243,13 +246,34 @@ class CoreH2:
 
 
 def choose(name: str, kern: Kern, points: Points, eps: float) -> CoreDense | CoreFMM | CoreH2:
-    """T on the kernel in the core: the FMM for "fmm", and for "auto" past CORE_DENSE_LIMIT sources, the H² for "h2",
-    else dense."""
+    """T on the kernel in the core: the FMM for "fmm", the H² for "h2", for "auto" past CORE_DENSE_LIMIT sources the
+    lighter of the two, else dense."""
     if name == "h2":
         return CoreH2(kern, points, eps)
-    if name == "fmm" or (name == "auto" and len(points.sources) > CORE_DENSE_LIMIT):
+    if name == "fmm":
         return CoreFMM(kern, points, eps)
+    if name == "auto" and len(points.sources) > CORE_DENSE_LIMIT:
+        return lighter(kern, points, eps)
     return CoreDense(kern, points)
+
+
+def lighter(kern: Kern, points: Points, eps: float) -> CoreFMM | CoreH2:
+    """Of the FMM and the H², the one that holds fewer bytes, at equal bytes the FMM; its against names the other."""
+    by_fmm = CoreFMM(kern, points, eps)
+    budget = held(by_fmm)
+    try:
+        by_h2 = CoreH2(kern, points, eps, budget)
+    except OverBudgetError:
+        by_fmm.against = f"auto kept it against the H², stopped past {size(budget)}"
+        return by_fmm
+    except Fallback as err:
+        by_fmm.against = f"auto kept it against an H² that the core does not build here ({err})"
+        return by_fmm
+    if held(by_h2) < budget:
+        by_h2.against = f"auto kept it against the FMM of {size(budget)}"
+        return by_h2
+    by_fmm.against = f"auto kept it against the H² of {size(held(by_h2))}"
+    return by_fmm
 
 
 def backend(name: str, sites: Sites, points: Points, eps: float) -> CoreDense | CoreFMM | CoreH2:

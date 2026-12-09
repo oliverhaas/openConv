@@ -7,24 +7,25 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, NamedTuple, cast
 
 import numpy as np
-from scipy import sparse
 
 from openconv import meetings
 from openconv import parity as mirrors
 from openconv.backends.dense import Dense
 from openconv.backends.fft import FFT
 from openconv.backends.h2 import H2
-from openconv.core import CoreH2
+from openconv.core import CoreFMM, CoreH2
 from openconv.grids import Atomic, DoubleExp, Log
 from openconv.kernels.builtin import Builtin
 from openconv.kernels.fitted import Fitted, Panels, Piece
 from openconv.kernels.sampled import DEGREE, Bound, Sampled
+from openconv.memory import held, size
 
 if TYPE_CHECKING:
     from fractions import Fraction
 
+    from scipy import sparse
+
     from openconv.backends.fmm import FMM
-    from openconv.core import CoreFMM
     from openconv.grids import Grid
     from openconv.kernels.builtin import Supported
     from openconv.kernels.terms import Kernel
@@ -242,6 +243,8 @@ def summary(
         own = sum(len(o.a) for o in backend.own)
         t = f"T: FMM with p = {backend.p}, {backend.tree.depth} levels and {'shared' if backend.shared else 'per-pair'}"
         t += " operators" + (f", {own:,} far pairs at rates of their own" if own else "") + f", {size(held(backend))}"
+    if isinstance(backend, CoreFMM | CoreH2) and backend.against:
+        t += f"; {backend.against}"
     c = f"C: {corrections.nnz:,} entries, {size(held(corrections))}"
     if mirror is not None:
         c += f", and the map onto the full line, {size(held(mirror))}"
@@ -270,35 +273,6 @@ def name(kernel: Kernel) -> str:
         return "a Sampled kernel"
     count = len(kernel.terms)
     return f"a declared kernel of {count} term{'s' if count > 1 else ''}"
-
-
-def held(x: object, seen: set[int] | None = None) -> int:
-    """The bytes of the arrays that x holds, each buffer once, however many views share it."""
-    seen = set() if seen is None else seen
-    while isinstance(x, np.ndarray) and isinstance(x.base, np.ndarray):
-        x = x.base
-    if id(x) in seen:
-        return 0
-    seen.add(id(x))
-    if isinstance(x, np.ndarray):
-        return x.nbytes
-    if isinstance(x, sparse.sparray):
-        parts = [getattr(x, a) for a in ("data", "indices", "indptr", "coords", "offsets") if hasattr(x, a)]
-    elif isinstance(x, (list, tuple)):
-        parts = list(x)
-    elif isinstance(x, dict):
-        parts = list(x.values())
-    else:
-        parts = list(vars(x).values()) if hasattr(x, "__dict__") else []
-    return sum(held(y, seen) for y in parts)
-
-
-def size(n: int) -> str:
-    """A number of bytes as summary prints it."""
-    for unit, scale in (("GB", 1e9), ("MB", 1e6), ("kB", 1e3)):
-        if n >= scale:
-            return f"{n / scale:.3g} {unit}"
-    return f"{n} bytes"
 
 
 class Estimate(NamedTuple):

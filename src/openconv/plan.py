@@ -9,7 +9,7 @@ from typing import Any
 import numpy as np
 from numpy.typing import ArrayLike  # noqa: TC002
 
-from openconv import core, diagnostics, product
+from openconv import core, diagnostics, memory, product
 from openconv import parity as mirrors
 from openconv._core import Fallback
 from openconv.backends import Layout, check, choose, fmm
@@ -236,7 +236,7 @@ class Conv:
         nodes = "every second and every fourth node"
         if fine is not None:
             nodes = f"the first {fine.output_grid.n} nodes and on every second and every fourth of them"
-        return f"{text}\nestimate_error: plans on {nodes}, {diagnostics.size(diagnostics.held(parts))}"
+        return f"{text}\nestimate_error: plans on {nodes}, {memory.size(memory.held(parts))}"
 
     def estimate_error(self, f: ArrayLike) -> Estimate:
         """The error of every fourth output and its observed order, from the transform on every second and every

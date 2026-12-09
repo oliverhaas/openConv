@@ -20,7 +20,7 @@ from test_fmm import offsets as fmm_offsets
 from test_h2 import SPREAD, goal, leaf_cover, matches
 
 import openconv as oc
-from openconv import core, diagnostics, parity
+from openconv import core, memory, parity
 from openconv._core import Fallback, OverBudgetError
 from openconv._core import assemble as assembly
 from openconv._core import h2 as core_h2
@@ -3118,7 +3118,7 @@ def test_the_core_h2_stops_past_its_budget_before_its_exact_blocks(form, name, m
 def test_the_bound_of_the_core_h2_lies_below_its_bytes(form, name):
     sites, rule = H2_FORMS[form](name)
     backend = core.CoreH2(describe(sites), rule.points, 1e-10)
-    assert diagnostics.held(backend.blocks["values"]) <= backend.bound <= diagnostics.held(backend)
+    assert memory.held(backend.blocks["values"]) <= backend.bound <= memory.held(backend)
 
 
 @pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
@@ -3129,6 +3129,78 @@ def test_a_budget_it_meets_leaves_the_core_h2_as_without(form, name):
     budgeted = core.CoreH2(describe(sites), rule.points, 1e-10, budget=plain.bound)
     f = data(2048)
     assert np.array_equal(budgeted.apply(f), plain.apply(f))
+
+
+AUTO = {
+    "screened-30": (
+        lambda: K.screened_multipole(0, 30.0),
+        oc.grids.Atomic(r0=0.01, h=0.0034 * 2.048, n=1000),
+        {"output_shift": 0.5, "data": Form(K.power(2.0, at=0.0))},
+    ),
+    "gaussian": (lambda: K.gaussian(1.0), U(h=0.02048, n=1000, start=-10), {"output_shift": 0.25}),
+}
+
+
+def auto(name, backend="auto"):
+    kernel, grid, options = AUTO[name]
+    with warnings.catch_warnings():
+        warnings.filterwarnings("ignore", "screened_multipole", UserWarning)
+        return oc.Conv(kernel(), grid, order=0, backend=backend, eps=1e-10, **options)
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+def test_auto_keeps_the_h2_where_it_holds_fewer_bytes():
+    conv, dense = auto("screened-30"), auto("screened-30", "dense")
+    assert "T: H²" in conv.summary()
+    assert "auto kept it against the FMM of" in conv.summary()
+    kernel, grid, options = AUTO["screened-30"]
+    points = core.CoreSites(kernel(), grid, order=0, theta=0.5, data=options["data"]).rule().points
+    f = data(1000)
+    reference = Reference(points, f)
+    bound = 1e-10 * reference.plain + 10 * MACHINE * reference.conditioned + TINY * reference.data
+    assert np.all(np.abs(conv.execute(f) - dense.execute(f)) <= np.maximum(bound, TINY))
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+def test_auto_keeps_the_fmm_where_the_h2_holds_more():
+    text = auto("gaussian").summary()
+    assert "T: FMM" in text
+    assert "auto kept it against the H²" in text
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+def test_auto_keeps_the_fmm_without_the_warning_of_an_h2_it_drops():
+    grid = U(h=0.02 * 2.048, n=1000, start=-20)
+    x = fmm_offsets(grid, 0.25) * grid.h
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        conv = oc.Conv(K.Sampled(np.cos(10 * x) / (1 + x**2 / 25)), grid, order=0, output_shift=0.25)
+    assert "auto kept it against the H²" in conv.summary()
+    assert not any("backend h2: " in str(warning.message) for warning in caught)
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+def test_auto_keeps_the_fmm_where_the_core_builds_no_h2(monkeypatch):
+    def refuse(*_args):
+        raise Fallback("a probe")
+
+    monkeypatch.setattr(core_h2, "setup", refuse)
+    text = auto("screened-30").summary()
+    assert "planner: core" in text
+    assert "T: FMM" in text
+    assert "(a probe)" in text
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+@pytest.mark.parametrize("name", AUTO)
+def test_a_copy_of_an_auto_plan_keeps_its_far_field_and_its_line(name):
+    conv = auto(name)
+    other = copy.deepcopy(conv)
+    f = data(1000)
+    line = next(line for line in conv.summary().splitlines() if line.startswith("T: "))
+    assert "; auto kept it against" in line
+    assert line.split("; ")[-1] in other.summary()
+    np.testing.assert_array_equal(other.execute(f), conv.execute(f))
 
 
 @pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
@@ -3312,9 +3384,9 @@ def test_a_core_plan_builds_t_in_the_core(backend, kind):
 
 
 @pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
-def test_auto_takes_the_core_fmm_past_the_core_dense_limit():
+def test_auto_takes_a_core_far_field_past_the_core_dense_limit():
     grid = U(h=1 / 64, n=core.CORE_DENSE_LIMIT + 1, start=0.5 / 64)
-    assert isinstance(oc.Conv(K.abel(), grid, order=6)._backend, core.CoreFMM)  # noqa: SLF001
+    assert "auto kept it against" in oc.Conv(K.abel(), grid, order=6).summary()
 
 
 @pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")

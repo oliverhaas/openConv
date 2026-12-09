@@ -46,8 +46,8 @@ def mirror_conv():
 
 @pytest.fixture(scope="module")
 def fmm_conv():
-    """A plan above the dense limit of 2000 nodes, where "auto" takes the FMM."""
-    return oc.Conv(RL, BIG)
+    """A plan on the FMM above the dense limit."""
+    return oc.Conv(RL, BIG, backend="fmm")
 
 
 def poly(r):
@@ -173,14 +173,14 @@ def test_execute_asks_for_the_limit_of_f_over_s_where_the_data_form_is_0():
         conv.execute(f)
 
 
-def test_auto_takes_the_fmm_above_the_dense_limit(fmm_conv):
-    """The FMM result, which matches dense to rounding: criterion 4 itself is tested on T in test_fmm."""
+def test_auto_takes_a_far_field_above_the_dense_limit(fmm_conv):
+    """A far field, which matches dense to rounding: criterion 4 itself is tested on T in test_fmm and test_h2."""
     f = np.exp(-BIG.r) * np.cos(40 * BIG.r)
-    got = fmm_conv.execute(f)
-    assert np.array_equal(got, oc.Conv(RL, BIG, backend="fmm").execute(f))
     dense = oc.Conv(RL, BIG, backend="dense").execute(f)
-    assert not np.array_equal(got, dense)
-    assert np.max(np.abs(got - dense)) < 1e-13 * np.max(np.abs(dense))
+    for conv in (oc.Conv(RL, BIG), fmm_conv):
+        got = conv.execute(f)
+        assert not np.array_equal(got, dense)
+        assert np.max(np.abs(got - dense)) < 1e-13 * np.max(np.abs(dense))
 
 
 def test_an_fmm_plan_takes_complex_data_and_columns(fmm_conv):
