@@ -224,6 +224,13 @@
   on a Log grid, now also build their H² with shared bases in the core: 3 to 7 times faster than the Python H² at
   10000 and 100000 nodes (28 to 48 times for an Airy kernel), and they apply 2 to 3 times faster. No action is
   needed.
+- Plans of the compiled core above 400 nodes took the FMM under `backend="auto"`, also where its far field kept many
+  terms near: `screened_multipole()` on an Atomic grid of 100000 nodes executed in 20 to 103 ms. `"auto"` now builds
+  the FMM and the H² there and keeps the H² where it holds at most 0.8 of the bytes of the FMM. Those plans now
+  execute in 8.4 to 8.7 ms, 2.4 to 12 times faster, with 0.62 to 0.70 of the memory, and `Sampled`, Airy and Riesz
+  kernels on Uniform grids up to 12 times faster. As they build both far fields, these plans take longer to build:
+  $T$ 1.2 to 30 times as long, warm plans of `abel()` 1.6 to 9.7 times. Pass `backend="fmm"` for the plans of
+  before. The line of $T$ in `summary()` names the far field that `"auto"` did not keep.
 - On the FMM backend, plans with left-out pairs on shared operators, such as `exponential()` or `logarithmic()` on a
   Uniform grid, rounded a small kept sum away next to a large left-out term of the same near block: the near field
   added each left-out term and subtracted it again. The near blocks that hold left-out pairs now keep values of their

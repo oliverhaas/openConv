@@ -11,12 +11,17 @@ $C$. `execute` calls no kernel, so its cost is the cost of the two products.
 | `"dense"` | up to $n = 2000$ | $n^2$ | $8 n^2$ bytes, 32 MB at $n = 2000$ |
 | `"fmm"` | above $n = 2000$ | $n p$ | a few hundred bytes to 10 kB per node, up to 130 kB for `eps` above $3.5 \times 10^{-4}$ |
 | `"fft"` | never | $n \log n$ | $n$ |
-| `"h2"` | never | $n k$, $k$ the rank of the far field | 30 to 250 bytes per node where the boxes share their bases, 600 to 950 bytes per node otherwise; planning peaks at 2 to 26 kB per node |
+| `"h2"` | in the compiled core, where it holds at most 0.8 of the memory of the FMM | $n k$, $k$ the rank of the far field | 30 to 250 bytes per node where the boxes share their bases, 600 to 950 bytes per node otherwise; planning peaks at 2 to 26 kB per node |
 
 On the full line of data that are even or odd, `"auto"` counts its $2n - 1$ or $2n$ nodes
 ([grids](grids.md#data-that-is-even-or-odd)). Plans that the compiled core takes (`planner: core` in `summary()`) build
-$T$ and apply $T f + C f$ in compiled code, and there `"auto"` takes the dense matrix up to $n = 400$ and the FMM
-above, where the FMM is faster.
+$T$ and apply $T f + C f$ in compiled code. There `"auto"` takes the dense matrix up to $n = 400$. Above, it builds
+the FMM, then the H² with 0.8 of the bytes of the FMM as its budget, and keeps the H² where it holds at most that,
+else the FMM. The H² stops past its budget before it sums its exact blocks. The plan builds both far fields, so its
+$T$ takes 1.2 to 30 times as long as the FMM alone ([benchmarks](benchmarks.md#both-far-fields)); `backend="fmm"`
+builds the FMM alone. The line of $T$ in `summary()` names the far field that `"auto"` did not keep, as in
+`T: H² with 5 levels and per-box bases, ..., 2.39 MB; auto kept it against the FMM of 7.28 MB` or
+`T: FMM with p = 19, 7 levels and per-pair operators, 3.46 MB; auto kept it against the H², stopped past 2.77 MB`.
 
 - **dense** stores $T$ as a matrix and sums it with NumPy, so its error is the rounding of the sums. The tests take it
   as the reference.
@@ -34,9 +39,10 @@ above, where the FMM is faster.
   which keep most pairs near in the FMM, take a few numbers per box. As in adaptive quadrature, it checks every far pair
   against exact terms at rows it draws, splits the pairs that fail, and sums them exactly at the leaves. So it can miss
   a feature that no drawn row or column reaches, such as a bump a few steps wide at one place in the kernel. It takes
-  complex terms. Plans of the compiled core (`planner: core` in `summary()`) build it in C, and `"auto"` never takes it.
-  Where more than a quarter of the terms are summed exactly, the plan warns: noise in the samples, float32 rounding, a
-  feature the steps do not resolve or a kernel that falls by many orders of magnitude across a box causes it.
+  complex terms. Plans of the compiled core (`planner: core` in `summary()`) build it in C, and `"auto"` takes it there
+  where it holds at most 0.8 of the bytes of the FMM. Where more than a quarter of the terms are summed exactly, a plan
+  that keeps it warns: noise in the samples, float32 rounding, a feature the steps do not resolve or a kernel that
+  falls by many orders of magnitude across a box causes it.
 - **fft** is a comparison only. It applies to difference kernels on Uniform grids and homogeneous kernels on Log grids
   where the terms are the same at every output. It raises otherwise and names the dense and FMM backends, which take
   these sums: on a Log grid with $(n + 1) h$ above 709.78, at the limit rows of a result form, where $y^{q + 1}$ of a

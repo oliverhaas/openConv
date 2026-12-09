@@ -19,42 +19,46 @@ grids, as its accuracy tests do not cover them. The tables give their measured e
 
 Each time is the least of 3 rounds, and the rounds interleave the cells. The times do not include `import openconv`.
 The machine: AMD Ryzen 9 5950X, cores 8 to 15 and 24 to 31 (8 cores with 2 threads each), `nice` 19, Python 3.14.2,
-openConv 0.1.0.dev0 at commit `067b094`. The load average was 1.65 and 1.59 before the two runs and 7.02 and 3.48
+openConv 0.1.0.dev0 at commit `014a353`. The load average was 1.35 and 1.47 before the two runs and 1.42 and 1.26
 after them.
 
 ## By number of nodes
 
 | grid | n | backend | cold plan (ms) | warm plan (ms) | execute (ms) | error |
 |---|---|---|---|---|---|---|
-| Uniform | 500 | FMM | 7.47 | 7.55 | 0.0562 | 4.6e-13 |
-| Log | 500 | FMM | 257 | 11 | 0.0476 | 7.2e-10 |
-| Sinh | 500 | FMM | 9.52 | 9.52 | 0.0564 | 5.2e-12 |
-| Atomic | 500 | FMM | 295 | 9.43 | 0.0559 | 2.8e-12 |
-| DoubleExp | 500 | FMM | 4031 | 17.1 | 0.0553 | 3.8e-12 |
-| Uniform | 1000 | FMM | 11.2 | 11.5 | 0.0837 | 5.4e-15 |
-| Log | 1000 | FMM | 11.7 | 11.6 | 0.0637 | 8.4e-12 |
-| Sinh | 1000 | FMM | 14.7 | 14.7 | 0.0835 | 5.7e-14 |
-| Atomic | 1000 | FMM | 384 | 14.9 | 0.0838 | 3.1e-14 |
-| DoubleExp | 1000 | FMM | 3977 | 24 | 0.0818 | 4.2e-14 |
-| Uniform | 2000 | FMM | 19.5 | 19.4 | 0.135 | 8.8e-16 |
-| Log | 2000 | FMM | 17 | 17.1 | 0.0942 | 9.3e-14 |
-| Sinh | 2000 | FMM | 26.2 | 26.2 | 0.136 | 5.0e-15 |
-| Atomic | 2000 | FMM | 562 | 26 | 0.137 | 5.3e-15 |
-| DoubleExp | 2000 | FMM | 3010 | 37.8 | 0.137 | 3.1e-15 |
-| Uniform | 5000 | FMM | 45.3 | 45.3 | 0.308 | 1.3e-15 |
-| Log | 5000 | FMM | 33 | 33.1 | 0.203 | 3.5e-15 |
-| Sinh | 5000 | FMM | 62.1 | 62 | 0.308 | 7.6e-15 |
-| Atomic | 5000 | FMM | 1103 | 63.2 | 0.312 | 9.4e-15 |
-| DoubleExp | 5000 | FMM | 366 | 87.8 | 0.315 | 6.6e-15 |
-| Uniform | 10000 | FMM | 83 | 83.1 | 0.563 | 2.3e-15 |
-| Log | 10000 | FMM | 57.4 | 57.3 | 0.369 | 2.9e-15 |
-| Sinh | 10000 | FMM | 113 | 114 | 0.558 | 1.3e-14 |
-| Atomic | 10000 | FMM | 1981 | 114 | 0.552 | 1.1e-14 |
-| DoubleExp | 10000 | FMM | 152 | 152 | 0.586 | 1.1e-14 |
+| Uniform | 500 | FMM | 19.4 | 19.5 | 0.0565 | 4.6e-13 |
+| Log | 500 | H² | 263 | 19.6 | 0.0527 | 7.2e-10 |
+| Sinh | 500 | FMM | 21.5 | 21.6 | 0.0556 | 5.2e-12 |
+| Atomic | 500 | FMM | 307 | 21.3 | 0.0563 | 2.8e-12 |
+| DoubleExp | 500 | FMM | 4032 | 31.2 | 0.0561 | 3.8e-12 |
+| Uniform | 1000 | FMM | 41.2 | 41.4 | 0.0822 | 5.4e-15 |
+| Log | 1000 | H² | 23.6 | 23.4 | 0.0726 | 8.4e-12 |
+| Sinh | 1000 | FMM | 44.8 | 44.7 | 0.0828 | 5.7e-14 |
+| Atomic | 1000 | FMM | 414 | 44.1 | 0.0837 | 3.1e-14 |
+| DoubleExp | 1000 | FMM | 3997 | 55.4 | 0.0831 | 4.2e-14 |
+| Uniform | 2000 | FMM | 95.3 | 95.6 | 0.136 | 8.8e-16 |
+| Log | 2000 | FMM | 33.1 | 33.1 | 0.101 | 9.3e-14 |
+| Sinh | 2000 | FMM | 102 | 100 | 0.135 | 5.0e-15 |
+| Atomic | 2000 | FMM | 638 | 99.9 | 0.135 | 5.3e-15 |
+| DoubleExp | 2000 | FMM | 3077 | 112 | 0.135 | 3.1e-15 |
+| Uniform | 5000 | FMM | 345 | 346 | 0.295 | 1.3e-15 |
+| Log | 5000 | FMM | 57.4 | 57.3 | 0.218 | 3.5e-15 |
+| Sinh | 5000 | FMM | 376 | 376 | 0.299 | 7.6e-15 |
+| Atomic | 5000 | FMM | 1417 | 377 | 0.299 | 9.4e-15 |
+| DoubleExp | 5000 | FMM | 681 | 405 | 0.31 | 6.6e-15 |
+| Uniform | 10000 | FMM | 812 | 809 | 0.545 | 2.3e-15 |
+| Log | 10000 | FMM | 91.2 | 91.7 | 0.407 | 2.9e-15 |
+| Sinh | 10000 | FMM | 865 | 861 | 0.541 | 1.3e-14 |
+| Atomic | 10000 | FMM | 2695 | 838 | 0.538 | 1.1e-14 |
+| DoubleExp | 10000 | FMM | 910 | 915 | 0.573 | 1.1e-14 |
 
-- Every grid scales almost linearly in $n$. From 500 to 10000 nodes, 20 times more, the warm plans take 5 to 12 times
-  longer and `execute` 8 to 11 times longer.
-- `backend="auto"` takes the FMM above 400 nodes, so every row here uses it.
+- `execute` scales almost linearly in $n$: from 500 to 10000 nodes, 20 times more, it takes 8 to 10 times longer.
+- Above 400 nodes `backend="auto"` builds the FMM and the H² and keeps the H² where it holds at most 0.8 of the bytes
+  of the FMM: here on Log grids of 500 and 1000 nodes, where its $T$ applies in the time of the FMM's to 2 % longer.
+  Building both makes the warm plans 1.6 to 9.7 times as long as those of the FMM alone, which `backend="fmm"`
+  builds: on Uniform grids 7.6 against 19.5 ms at 500 nodes and 83 against 809 ms at 10000. Most of that time is the
+  H² of `abel()` on the grids other than Log, where its boxes do not share their bases. There the warm plans grow 29
+  to 41 times from 500 to 10000 nodes, and 4.7 times on Log grids.
 - On Atomic grids the outputs below $y = r_0 = 0.01$, about a tenth of them, have the kernel point $r = -y$ within
   reach below the first node. Their weights are per site, and computing them adds 0.3 s at 500 nodes to 1.9 s at
   10000 to a cold plan. The cache keeps them, so a second plan of the same grid takes the warm time.
@@ -76,23 +80,24 @@ the scan meets the target. The error is the error at that $n$.
 
 | grid | target | n | backend | cold plan (ms) | warm plan (ms) | execute (ms) | error |
 |---|---|---|---|---|---|---|---|
-| Uniform | 1e-06 | 64 | dense | 3.09 | 3.06 | 0.0185 | 4.2e-07 |
-| Uniform | 1e-09 | 181 | dense | 3.73 | 3.65 | 0.0285 | 4.9e-10 |
-| Uniform | 1e-12 | 512 | FMM | 7.64 | 7.61 | 0.0565 | 4.0e-13 |
-| Log | 1e-06 | 181 | dense | 1476 | 5.62 | 0.0285 | 4.5e-07 |
-| Log | 1e-09 | 512 | FMM | 255 | 11.1 | 0.0468 | 6.2e-10 |
-| Log | 1e-12 | 1448 | FMM | 14.4 | 14.4 | 0.0819 | 7.6e-13 |
-| Sinh | 1e-06 | 91 | dense | 3.43 | 3.4 | 0.02 | 3.2e-07 |
-| Sinh | 1e-09 | 256 | dense | 4.92 | 4.94 | 0.0376 | 4.0e-10 |
-| Sinh | 1e-12 | 724 | FMM | 12.6 | 12.6 | 0.0724 | 4.6e-13 |
-| Atomic | 1e-06 | 91 | dense | 1449 | 4.05 | 0.0201 | 1.7e-07 |
-| Atomic | 1e-09 | 256 | dense | 561 | 6.32 | 0.0384 | 2.0e-10 |
-| Atomic | 1e-12 | 724 | FMM | 337 | 12.5 | 0.0712 | 2.5e-13 |
-| DoubleExp | 1e-06 | 91 | dense | 2878 | 5.27 | 0.02 | 2.0e-07 |
-| DoubleExp | 1e-09 | 256 | dense | 4834 | 11.4 | 0.038 | 2.5e-10 |
-| DoubleExp | 1e-12 | 724 | FMM | 4122 | 22 | 0.0722 | 3.4e-13 |
+| Uniform | 1e-06 | 64 | dense | 3.15 | 3.16 | 0.0187 | 4.2e-07 |
+| Uniform | 1e-09 | 181 | dense | 3.79 | 3.74 | 0.0289 | 4.9e-10 |
+| Uniform | 1e-12 | 512 | FMM | 18.8 | 18.9 | 0.0567 | 4.0e-13 |
+| Log | 1e-06 | 181 | dense | 1463 | 5.74 | 0.0286 | 4.5e-07 |
+| Log | 1e-09 | 512 | H² | 262 | 19.5 | 0.0531 | 6.2e-10 |
+| Log | 1e-12 | 1448 | H² | 29.3 | 29.2 | 0.0924 | 7.6e-13 |
+| Sinh | 1e-06 | 91 | dense | 3.49 | 3.47 | 0.0207 | 3.2e-07 |
+| Sinh | 1e-09 | 256 | dense | 4.98 | 5.02 | 0.0378 | 4.0e-10 |
+| Sinh | 1e-12 | 724 | H² | 38.5 | 38.6 | 0.0754 | 4.6e-13 |
+| Atomic | 1e-06 | 91 | dense | 1435 | 4.15 | 0.0203 | 1.7e-07 |
+| Atomic | 1e-09 | 256 | dense | 553 | 6.29 | 0.0394 | 2.0e-10 |
+| Atomic | 1e-12 | 724 | H² | 359 | 38.5 | 0.0766 | 2.5e-13 |
+| DoubleExp | 1e-06 | 91 | dense | 2855 | 5.32 | 0.0205 | 2.0e-07 |
+| DoubleExp | 1e-09 | 256 | dense | 4800 | 11.6 | 0.0381 | 2.5e-10 |
+| DoubleExp | 1e-12 | 724 | H² | 4105 | 48.9 | 0.0753 | 3.4e-13 |
 
-- Every target up to $10^{-12}$ takes at most 1448 nodes, a warm plan of at most 22 ms and an `execute` below 0.1 ms.
+- Every target up to $10^{-12}$ takes at most 1448 nodes, a warm plan of at most 49 ms and an `execute` below 0.1 ms.
+  At $10^{-12}$ `backend="auto"` keeps the H² on every grid but Uniform.
 - Each factor of 1000 in the target costs about 3 times the nodes, as $h^{6.5}$ gives. A higher `order` gives fewer
   nodes at a target, see [order and eps](backends-and-accuracy.md#order-and-eps).
 - On DoubleExp grids a cold plan computes the weights of 90 sites that hold $r = -y$ at 91 nodes, 255 at 256 and 374
@@ -100,14 +105,61 @@ the scan meets the target. The error is the error at that $n$.
   of 91, $h$ lies above 0.037, every kernel point holds its whole factor and these weights depend on $h$: a cold plan
   takes about 1.5 s instead of 0.3 s. A second plan of the same grid takes the warm time.
 
+## Both far fields
+
+Above 400 nodes `backend="auto"` builds both far fields of a plan in the compiled core and keeps the H² where it holds
+at most 0.8 of the bytes of the FMM. The table gives $T$ of nine kernels at `eps=1e-10` and order 0:
+
+- screened-$\kappa$: `screened_multipole(0, kappa)` for $\kappa$ = 3, 30 and 100 on an Atomic grid, with the data
+  factor $r^2$,
+- sampled-$k$: `Sampled` kernels $\cos(k x) / (1 + x^2 / 25)$ for $k$ = 10 and 40, and Airy's $\mathrm{Ai}$ as a
+  `Fitted` difference kernel, `riesz(0.5)` and `gaussian(1.0)`, on Uniform grids,
+- `abel()` on the Log grids of the tables above.
+
+Build is the build of $T$ as `summary()` gives it, execute the median of 5 calls, memory that of $T$. Every error per
+output lies below $3 \times 10^{-14}$. The runs took one case and size per process, at a load average of 1.2 to 2.4.
+
+| kernel | n | auto keeps | build FMM (s) | build H² (s) | build auto (s) | execute FMM (ms) | execute auto (ms) | memory FMM (MiB) | memory auto (MiB) |
+|---|---|---|---|---|---|---|---|---|---|
+| screened-3 | 10,000 | H² | 0.0545 | 0.506 | 0.579 | 1.84 | 0.705 | 12.5 | 7.24 |
+| screened-30 | 10,000 | H² | 0.115 | 0.519 | 0.697 | 7.37 | 0.692 | 19.2 | 7.24 |
+| screened-100 | 10,000 | H² | 0.243 | 0.532 | 0.831 | 12.6 | 0.717 | 31.4 | 7.25 |
+| sampled-10 | 10,000 | H² | 0.0326 | 0.046 | 0.0741 | 1.95 | 0.368 | 3.57 | 0.48 |
+| sampled-40 | 10,000 | H² | 0.169 | 0.0497 | 0.207 | 5.17 | 0.414 | 10.3 | 0.531 |
+| airy | 10,000 | H² | 0.0416 | 0.0863 | 0.12 | 1.85 | 0.502 | 4.72 | 1.89 |
+| riesz | 10,000 | H² | 0.00574 | 0.0383 | 0.0439 | 0.404 | 0.37 | 0.534 | 0.377 |
+| gaussian | 10,000 | FMM | 0.00703 | 0.0781 | 0.0831 | 0.437 | 0.437 | 1.07 | 1.07 |
+| abel | 10,000 | FMM | 0.00978 | 0.0245 | 0.0326 | 0.313 | 0.316 | 1.89 | 1.89 |
+| screened-3 | 100,000 | H² | 0.393 | 7.14 | 7.65 | 19.9 | 8.44 | 123 | 86.7 |
+| screened-30 | 100,000 | H² | 0.494 | 7.95 | 8.57 | 67.4 | 8.72 | 130 | 86.7 |
+| screened-100 | 100,000 | H² | 0.623 | 8.36 | 9.27 | 103 | 8.4 | 140 | 86.7 |
+| sampled-10 | 100,000 | H² | 0.0311 | 0.187 | 0.217 | 3.22 | 2.53 | 4.93 | 2.76 |
+| sampled-40 | 100,000 | H² | 0.25 | 0.184 | 0.426 | 29.6 | 2.61 | 45.8 | 2.8 |
+| airy | 100,000 | H² | 0.0378 | 0.324 | 0.371 | 3.16 | 2.78 | 6.12 | 4.29 |
+| riesz | 100,000 | H² | 0.0141 | 0.177 | 0.192 | 3.48 | 2.84 | 3.44 | 2.65 |
+| gaussian | 100,000 | FMM | 0.00996 | 0.289 | 0.302 | 1.7 | 1.74 | 2.46 | 2.46 |
+| abel | 100,000 | FMM | 0.0445 | 0.138 | 0.181 | 3.2 | 3.33 | 21.6 | 21.6 |
+
+- `"auto"` keeps the H² on the screened, sampled, Airy and Riesz kernels. There it executes in 0.06 to 0.92 of the
+  time of the FMM and holds 0.05 to 0.77 of its memory. On the Gaussian the H² holds 1.1 and 1.5 times the bytes of
+  the FMM and on `abel()` 0.94 and 0.99 times, so `"auto"` keeps the FMM.
+- The build of `"auto"` is about the sum of the two: 1.2 to 30 times that of the FMM alone. On the screened kernels at
+  $10^5$ nodes it takes 7.7 to 9.3 s against 0.39 to 0.62 s. Pass `backend="fmm"` where plans must build fast.
+- Up to 400 nodes `"auto"` takes the dense matrix, which builds faster than both far fields. From 400 nodes the far
+  field that `"auto"` keeps executes faster than the dense matrix on all 14 cases tried, these and `abel()` on the
+  five grids, and at 300 nodes on 10 of them.
+
 ## Run them
 
 ```bash
 python benchmarks/tables.py size
 python benchmarks/tables.py accuracy
+python benchmarks/far_fields.py screened-30 100000 1e-10 core
 ```
 
 `--grids` takes a subset of the grids, `size --sizes` other sizes, `accuracy --targets` and `--scan` other targets and
 sizes, `--rounds` and `--executes` the number of rounds and of calls to `execute`. The script prints the load average
 before and after its run. It keeps its caches, one per cell for the warm plans, in a temporary folder that it deletes
 at the end. Time on a quiet machine: other work in the same cores makes the times longer.
+`far_fields.py` takes one case and size per process; `core` limits it to the two far fields of the compiled core and
+`"auto"`.

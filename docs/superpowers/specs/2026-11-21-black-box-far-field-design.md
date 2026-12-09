@@ -204,7 +204,7 @@ The Python version decomposes complex blocks unchanged: QR over complex numbers,
 
 - **M10a. The H² in Python.** `backend="h2"`, Sections 6.1 to 6.13 except the C version, and the tests of Section 7. It measures build time, apply time, memory and kernel values at $n = 2048$, 8192, $10^4$ and $10^5$ against the Python FMM and the core FMM, and the default `eps` against goal 2.
 - **M10b. The H² in C** for core plans (Section 6.12), with the gates of goal 5. Where a gate misses, the author rules, as for M8c.
-- **M10c. The default.** `"auto"` takes the H² above `CORE_DENSE_LIMIT` (and `DENSE_LIMIT` for the Python planner) where the gates hold, with both limits measured again for the H². Docs: the backends page, the `summary` line, and the benchmarks page with both far fields.
+- **M10c. The default.** `"auto"` takes the H² above `CORE_DENSE_LIMIT` (and `DENSE_LIMIT` for the Python planner) where the gates hold, with both limits measured again for the H². Docs: the backends page, the `summary` line, and the benchmarks page with both far fields. Done 2026-12-09 in the core, with the share of the author's ruling (Sections 9 and 13).
 
 ## 9. Who decided what
 
@@ -215,6 +215,7 @@ The Python version decomposes complex blocks unchanged: QR over complex numbers,
 
 - 2026-11-21, the author confirmed the six spec changes of the M10a plan: pair checks, the norm, limits that fall back, Toeplitz samples over the union of offsets, the warning's count of full-rank pairs, and blocks from $m = 0$.
 - 2026-12-09, the author accepted the misses of the build gates of goal 5 in M10b (Section 12): the H² builds from kernel values only. In M10c `"auto"` takes the H² where it applies faster and holds less memory than the FMM, and keeps the FMM elsewhere.
+- 2026-12-09, the author chose "Build both, keep clear wins" after the rule of fewer bytes (spec change 1 of the M10c plan) kept the H² of `abel()` at 500 to 5000 nodes on Uniform, Sinh, Atomic and DoubleExp grids: 0.87 to 0.94 of the bytes of the FMM, 8 to 18 % slower to apply, and warm plans 2.7 to 10 times slower. `"auto"` builds both far fields past `CORE_DENSE_LIMIT` and keeps the H² where it holds at most 0.8 of the bytes of the FMM (Section 13).
 
 ## 10. Left to the builder
 
@@ -477,3 +478,56 @@ On Toeplitz forms the pair checks carry the coupling down the tables of each lev
 ### The default `eps` at rank 236
 
 Sampled-10 at $n = 8192$ and the default `eps` reaches rank 236. Its checks keep errors up to $412u$ at that rank, below their threshold of about $474u$, and one output of a single source reached $120u$ times $\sum_j \lvert K_{ij} w_j f_j \rvert$, 1.06 times the bound of the tests ($100u$ of that sum and $10u$ of the conditioned sum) with threaded BLAS and 0.93 times with one thread. The bound of goal 2 at the default `eps` is therefore $100u$ or the threshold of the checks at the largest rank, where that is larger.
+
+## 13. M10c measurements
+
+### Spec changes
+
+1. In the core, `"auto"` past `CORE_DENSE_LIMIT` builds the FMM, then the H² with `AUTO_H2_SHARE` = 0.8 of the bytes of the FMM (`memory.held`) as its budget, and keeps the H² where it holds at most that, else the FMM. The plan had the H² where it holds fewer bytes; the author's ruling of Section 9 set the share.
+2. The H² stops past its budget after its descent and before its exact blocks, from a lower bound of its bytes: tables, couplings and 8 bytes per entry of its exact blocks (per pair, or per distinct offset on shared bases). Explicit `backend="h2"` has no budget.
+3. A `Fallback` of the H² under `"auto"` keeps the FMM; the H²'s warnings reach the caller only where `"auto"` keeps it.
+4. The `summary` line of the far field that `"auto"` kept names the other: `; auto kept it against the FMM of 7.28 MB`, `; auto kept it against the H² of 3.83 MB`, `; auto kept it against the H², stopped past 2.77 MB`, or `; auto kept it against an H² that the core does not build here (<why>)`.
+5. The Python planner keeps the FMM past `DENSE_LIMIT`: its H² builds in 65 to 146 s at $10^5$ against 1.5 to 6.1 s (Section 11).
+6. `CORE_DENSE_LIMIT` stays 400 (below).
+
+### The dense limit
+
+Dense against `"auto"` with `CORE_DENSE_LIMIT = 0`, 3 rounds interleaved, at the default `eps`, on the 14 cases of `benchmarks/far_fields.py` (the green cases have no core plan) and `abel()` on the five grids of `benchmarks/tables.py`. Build is $T$ in ms; the ratio is the execute of `"auto"` over that of dense.
+
+| n | build dense | build auto | execute ratio | auto executes faster | auto keeps the H² |
+|---|---|---|---|---|---|
+| 200 | 0.13 to 1.1 | 5.4 to 13 | 1.15 to 1.56 | 0 of 14 | 10 |
+| 300 | 0.17 to 2.3 | 5.7 to 16 | 0.85 to 1.12 | 10 of 14 | 6 |
+| 400 | 0.23 to 4.0 | 11 to 26 | 0.61 to 0.96 | 14 of 14 | 9 |
+| 600 | 0.40 to 8.6 | 12 to 37 | 0.51 to 0.79 | 14 of 14 | 6 |
+| 800 | 0.65 to 16 | 15 to 79 | 0.36 to 0.67 | 14 of 14 | 7 |
+| 1200 | 1.4 to 35 | 15 to 128 | 0.20 to 0.47 | 14 of 14 | 4 |
+
+Dense builds faster at every size. From 400 nodes the far field that `"auto"` keeps executes faster on every case, so the limit stays.
+
+### Both far fields
+
+`benchmarks/far_fields.py <case> <n> 1e-10 core` at $10^4$ and $10^5$, as in Section 12, with a row for `"auto"`; the table is in `docs/benchmarks.md`. `"auto"` keeps the H² on screened, sampled, airy and riesz at both sizes: execute 0.06 to 0.92 of the FMM's, memory 0.05 to 0.77. It keeps the FMM on gaussian (the H² holds 1.1 and 1.5 times its bytes) and abel (0.94 and 0.99). The build of `"auto"` is 1.2 to 30 times that of the FMM alone: 7.7 to 9.3 s against 0.39 to 0.62 s on screened at $10^5$.
+
+### Tables of `abel()`
+
+`benchmarks/tables.py size` and `accuracy` at commit `014a353`. The errors match the earlier tables (`067b094`). `"auto"` keeps the H² on Log grids of 500 and 1000 nodes, on Log at 512 nodes for $10^{-9}$, and at $10^{-12}$ on every grid but Uniform (Log 1448, the others 724 nodes). Warm plans take 1.6 to 9.7 times as long as those of the FMM alone: 7.6 against 19.5 ms on Uniform at 500 nodes and 83 against 809 ms at 10000, where the H² with per-box bases takes most of the time and is dropped.
+
+### Bytes and apply time at small n
+
+The share does not order apply time below a few thousand nodes. $T$ applied in turn, 5 rounds of 41 calls, the least time:
+
+| case | n | H² bytes / FMM | H² apply / FMM |
+|---|---|---|---|
+| abel, Log | 500 | 0.67 | 1.00 |
+| abel, Log | 1000 | 0.78 | 1.02 |
+| abel, Log | 1448 | 0.77 | 0.97 |
+| abel, Sinh | 724 | 0.78 | 1.07 |
+| abel, Atomic | 724 | 0.79 | 1.07 |
+| abel, DoubleExp | 724 | 0.74 | 1.06 |
+| riesz | 500 | 0.43 | 1.13 |
+| riesz | 1000 | 0.46 | 1.09 |
+| riesz | 2000 | 0.50 | 1.02 |
+| screened-3, 30, 100 | 500 to 2000 | 0.25 to 0.44 | 0.25 to 0.80 |
+
+Where `"auto"` keeps the H² it applies up to 13 % slower on these rows; on the screened kernels it applies 1.25 to 4 times faster.
