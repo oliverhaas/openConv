@@ -4,7 +4,7 @@ import itertools
 import pickle
 import warnings
 from concurrent.futures import ThreadPoolExecutor
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import pytest
@@ -39,6 +39,9 @@ from openconv.kernels.terms import inside
 from openconv.trapezoid import AXIS, SENT, SHAPED, Sites
 from openconv.trapezoid import EPS as PLAN_EPS
 from openconv.weights import mixed, stored, tables
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 K, U = oc.kernels, oc.grids.Uniform
 GRID = U(h=1 / 64, n=60, start=0.5 / 64)
@@ -3118,7 +3121,7 @@ def test_the_core_h2_stops_past_its_budget_before_its_exact_blocks(form, name, m
 def test_the_bound_of_the_core_h2_lies_below_its_bytes(form, name):
     sites, rule = H2_FORMS[form](name)
     backend = core.CoreH2(describe(sites), rule.points, 1e-10)
-    assert memory.held(backend.blocks["values"]) <= backend.bound <= memory.held(backend)
+    assert memory.held(vars(backend)["blocks"]["values"]) <= backend.bound <= memory.held(backend)
 
 
 @pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
@@ -3131,7 +3134,7 @@ def test_a_budget_it_meets_leaves_the_core_h2_as_without(form, name):
     assert np.array_equal(budgeted.apply(f), plain.apply(f))
 
 
-AUTO = {
+AUTO: dict[str, tuple[Callable[[], oc.Kernel], oc.grids.Grid, dict[str, Any]]] = {
     "screened-30": (
         lambda: K.screened_multipole(0, 30.0),
         oc.grids.Atomic(r0=0.01, h=0.0034 * 2.048, n=1000),
