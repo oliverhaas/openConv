@@ -214,6 +214,7 @@ The Python version decomposes complex blocks unchanged: QR over complex numbers,
 - 2026-11-21, the builder proposed and the author agreed: a strong rank-revealing QR, checks at random held-out rows with refinement, declared curves summed exactly, boxes that do not compress summed exactly, and a full check only where it is cheap; Section 5 finds it is not cheap at plan time, so it runs in the tests.
 
 - 2026-11-21, the author confirmed the six spec changes of the M10a plan: pair checks, the norm, limits that fall back, Toeplitz samples over the union of offsets, the warning's count of full-rank pairs, and blocks from $m = 0$.
+- 2026-12-09, the author accepted the misses of the build gates of goal 5 in M10b (Section 12): the H² builds from kernel values only. In M10c `"auto"` takes the H² where it applies faster and holds less memory than the FMM, and keeps the FMM elsewhere.
 
 ## 10. Left to the builder
 
@@ -467,12 +468,12 @@ The share of the terms the core FMM keeps near is 1.0 on sampled-40 at $10^4$, 0
 - Build at most twice the FMM's on Toeplitz forms: holds on sampled-10 at $10^4$, sampled-40 at both sizes and abel at $10^4$; misses on the other 8 by 2.1 to 29 times.
 - Build at most the FMM's where it stores an operator per pair: misses on all 6 screened rows, by 2.2 to 18 times.
 
-The H² builds $T$ in at most 0.32 s on Toeplitz forms and 8.3 s on screened at $10^5$; the core FMM takes at most 0.63 s, from rates per kernel that a black box does not have (goal 1). On screened the H² applies 2.3 to 18 times faster and holds 0.23 to 0.7 of the memory.
+The H² builds $T$ in at most 0.32 s on Toeplitz forms and 8.3 s on screened at $10^5$; the core FMM takes at most 0.63 s, from rates per kernel that a black box does not have (goal 1). On screened the H² applies 2.3 to 18 times faster and holds 0.23 to 0.7 of the memory. The author accepted the misses of the build gates (Section 9).
 
 ### Pair checks level by level
 
-On Toeplitz forms the pair checks carry the coupling down the tables of each level to the leaves instead of composing the tables to the slots, and take the floors and misses of each row in one pass over the lags. At $10^5$ this builds $T$ 1.2 to 2.2 times faster (gaussian 0.61 to 0.29 s, airy 0.70 to 0.32 s), with the same plans. The table above includes it.
+On Toeplitz forms the pair checks carry the coupling down the tables of each level to the leaves instead of composing the tables to the slots, and take the floors and misses of each row in one pass over the lags. At $10^5$ this builds $T$ 1.2 to 2.2 times faster (gaussian 0.61 to 0.29 s, airy 0.70 to 0.32 s), with the same pairs, couplings and checks. At $\varepsilon \le 10^{-12}$ the count of failed rows and the largest error of the report differ in rounding, on rows of pairs that fail either way. The table above includes it.
 
 ### The default `eps` at rank 236
 
-Sampled-10 at $n = 8192$ and the default `eps` reaches rank 236. Its checks keep errors up to $412u$ at that rank, below their threshold of about $474u$, and one output of a single source reached 1.06 times $100u$ with threaded BLAS and 0.93 times with one thread. The bound of goal 2 at the default `eps` is therefore $100u$ or the threshold of the checks at the largest rank, where that is larger.
+Sampled-10 at $n = 8192$ and the default `eps` reaches rank 236. Its checks keep errors up to $412u$ at that rank, below their threshold of about $474u$, and one output of a single source reached $120u$ times $\sum_j \lvert K_{ij} w_j f_j \rvert$, 1.06 times the bound of the tests ($100u$ of that sum and $10u$ of the conditioned sum) with threaded BLAS and 0.93 times with one thread. The bound of goal 2 at the default `eps` is therefore $100u$ or the threshold of the checks at the largest rank, where that is larger.
