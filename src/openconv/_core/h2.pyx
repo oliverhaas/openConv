@@ -1481,10 +1481,8 @@ class SharedPlan(python.SharedPlanner):
 
     def chain(self, int level, int role, int side):
         """The tables of a role and side from a level down to the leaves."""
-        return [
-            self.bases[j, role, side].tables.reshape(int(self.bases[j, role, side].rank[0]), -1)
-            for j in range(level, self.tree.depth + 1)
-        ]
+        pools = [self.bases[j, role, side] for j in range(level, self.tree.depth + 1)]
+        return [pool.tables.reshape(int(pool.rank[0]), int(pool.cols[0])) for pool in pools]
 
     def check_pairs(self, int level, a, b):
         """SharedPlanner.check_pairs with the checks of each offset in C on the lags; keeps one Shifted per level."""

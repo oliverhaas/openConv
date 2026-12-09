@@ -3053,6 +3053,19 @@ def test_a_plan_on_h2_takes_the_core_on_toeplitz_forms():
 
 
 @pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+def test_a_narrow_kernel_whose_far_levels_have_rank_0_plans_on_the_core_h2():
+    kernel, grid = K.gaussian(0.02), U(h=0.01, n=2048, start=-10)
+    conv = oc.Conv(kernel, grid, order=0, output_shift=0.25, backend="h2", eps=1e-10)
+    dense = oc.Conv(kernel, grid, order=0, output_shift=0.25, backend="dense", eps=1e-10)
+    assert "planner: core" in conv.summary()
+    points = core.CoreSites(kernel, grid, order=0, theta=0.25).rule().points
+    f = data(2048)
+    reference = Reference(points, f)
+    bound = 1e-10 * reference.plain + 10 * MACHINE * reference.conditioned + TINY * reference.data
+    assert np.all(np.abs(conv.execute(f) - dense.execute(f)) <= np.maximum(bound, TINY))
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
 @pytest.mark.parametrize(
     ("module", "name", "value"),
     [(skeleton, "MAX_RANK", 2), (python_h2, "MAX_ROWS", 4), (python_h2, "MAX_ROUNDS", 1)],
