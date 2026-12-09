@@ -20,8 +20,8 @@ from test_fmm import offsets as fmm_offsets
 from test_h2 import SPREAD, goal, leaf_cover, matches
 
 import openconv as oc
-from openconv import core, parity
-from openconv._core import Fallback
+from openconv import core, diagnostics, parity
+from openconv._core import Fallback, OverBudgetError
 from openconv._core import assemble as assembly
 from openconv._core import h2 as core_h2
 from openconv._core import sites as core_sites
@@ -3090,6 +3090,45 @@ def test_the_core_h2_warning_reaches_the_caller(monkeypatch):
         conv = oc.Conv(kernel(), grid, order=0, output_shift=0.5, backend="h2", eps=1e-10)
     assert "planner: core" in conv.summary()
     assert any("MAX_RANK" in str(warning.message) for warning in caught)
+
+
+H2_FORMS = {"toeplitz": toeplitz, "general": general}
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+@pytest.mark.parametrize(("form", "name"), [("toeplitz", "gaussian"), ("general", "ridge")])
+def test_the_core_h2_stops_past_its_budget_before_its_exact_blocks(form, name, monkeypatch):
+    sites, rule = H2_FORMS[form](name)
+
+    def exact(*args):
+        raise AssertionError(args)
+
+    monkeypatch.setattr(core_h2, "near_field", exact)
+    monkeypatch.setattr(core_h2, "diagonals", exact)
+    with pytest.raises(OverBudgetError) as caught:
+        core.CoreH2(describe(sites), rule.points, 1e-10, budget=1)
+    assert caught.value.bound > 1
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+@pytest.mark.parametrize(
+    ("form", "name"),
+    [*(("toeplitz", name) for name in TOEPLITZ), *(("general", name) for name in GENERAL)],
+)
+def test_the_bound_of_the_core_h2_lies_below_its_bytes(form, name):
+    sites, rule = H2_FORMS[form](name)
+    backend = core.CoreH2(describe(sites), rule.points, 1e-10)
+    assert diagnostics.held(backend.blocks["values"]) <= backend.bound <= diagnostics.held(backend)
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+@pytest.mark.parametrize(("form", "name"), [("toeplitz", "gaussian"), ("general", "ridge")])
+def test_a_budget_it_meets_leaves_the_core_h2_as_without(form, name):
+    sites, rule = H2_FORMS[form](name)
+    plain = core.CoreH2(describe(sites), rule.points, 1e-10)
+    budgeted = core.CoreH2(describe(sites), rule.points, 1e-10, budget=plain.bound)
+    f = data(2048)
+    assert np.array_equal(budgeted.apply(f), plain.apply(f))
 
 
 @pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")

@@ -227,9 +227,10 @@ class CoreH2:
     report: Report
     messages: list[str]
     shared: bool
+    bound: int
 
-    def __init__(self, kern: Kern, points: Points, eps: float) -> None:
-        vars(self).update(h2.setup(kern, points, eps))
+    def __init__(self, kern: Kern, points: Points, eps: float, budget: int | None = None) -> None:
+        vars(self).update(h2.setup(kern, points, eps, budget))
         self.tree = CoreTree(self.depth, self.size)
 
     def apply(self, f: np.ndarray) -> np.ndarray:

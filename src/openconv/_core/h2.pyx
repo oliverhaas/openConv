@@ -10,7 +10,7 @@ from scipy.linalg.cython_blas cimport dgemm
 
 import numpy as np
 
-from openconv._core import Fallback
+from openconv._core import Fallback, OverBudgetError
 from openconv._core.fmm import EDGES, MAX_BLAS
 from openconv._core.dense import join, split
 from openconv._core.fmm import blocks as near_field
@@ -1519,7 +1519,21 @@ class SharedPlan(python.SharedPlanner):
         return passed, check
 
 
-def shared(points, double eps, tree):
+def budgeted(arrays, Py_ssize_t blocks, Py_ssize_t size, budget):
+    """A lower bound on the bytes of a plan: the buffers under arrays, each once, and blocks exact blocks of size by
+    size; OverBudgetError past the budget."""
+    seen = {}
+    for x in arrays:
+        while isinstance(x.base, np.ndarray):
+            x = x.base
+        seen[id(x)] = x.nbytes
+    bound = sum(seen.values()) + 8 * blocks * size * size
+    if budget is not None and bound > budget:
+        raise OverBudgetError(bound)
+    return bound
+
+
+def shared(points, double eps, tree, budget=None):
     """The shared bases of a core plan on a Toeplitz form (M10b2), as the attributes of CoreH2."""
     plan = SharedPlan(points, eps, tree)
     if python_fmm.outer(plan.left, plan.right, points) is not None:
@@ -1528,6 +1542,11 @@ def shared(points, double eps, tree):
     plan.build(structure)
     far, failed = plan.descend(structure)
     near = tuple(np.ascontiguousarray(np.concatenate([near[k], failed[k]]), np.int64) for k in (0, 1))
+    kept = [pool.tables for pool in plan.bases.values() if pool.rank[0] >= 0]
+    bound = budgeted(
+        kept + [x for shift in plan.shifts.values() for x in vars(shift).values()],
+        len(np.unique(near[1] - near[0])), tree.size, budget,
+    )
     ranks = {
         (level, side, role): plan.bases[level, role, side].rank.copy()
         for level in range(2, tree.depth + 1)
@@ -1537,6 +1556,7 @@ def shared(points, double eps, tree):
     report = summary(plan, tree, far, near, failed, ranks)
     blocks, held = diagonals(points, tree, near)
     return {
+        "bound": bound,
         "shared": True,
         "depth": tree.depth,
         "size": tree.size,
@@ -1563,14 +1583,14 @@ def shared(points, double eps, tree):
     }
 
 
-def setup(Kern kern, points, double eps):
+def setup(Kern kern, points, double eps, budget=None):
     """The tree, bases and report of a core plan on backend h2 (M10b1), as the attributes of CoreH2."""
     p = python_fmm.order(eps)
     tree = python_fmm.tree(points, p)
     if 2**tree.depth * max(tree.size, p) > MAX_BLAS:
         raise Fallback("a tree past the ints of BLAS")
     if points.layout is not None and points.toeplitz is not None:
-        return shared(points, eps, tree)
+        return shared(points, eps, tree, budget)
     plan = Plan(kern, points, eps, tree)
     if python_fmm.outer(plan.left, plan.right, points) is not None:
         raise Fallback("a term that is not finite")
@@ -1578,6 +1598,10 @@ def setup(Kern kern, points, double eps):
     plan.build(structure)
     far, failed = plan.descend(structure)
     near = tuple(np.ascontiguousarray(np.concatenate([near[k], failed[k]]), np.int64) for k in (0, 1))
+    bound = budgeted(
+        [x for part in (*plan.bases.values(), *plan.couplings.values()) for x in vars(part).values()],
+        len(near[0]), tree.size, budget,
+    )
     ranks = {
         (level, side, role): plan.bases[level, role, side].rank.copy()
         for level in range(2, tree.depth + 1)
@@ -1586,6 +1610,7 @@ def setup(Kern kern, points, double eps):
     }
     report = summary(plan, tree, far, near, failed, ranks)
     return {
+        "bound": bound,
         "shared": False,
         "depth": tree.depth,
         "size": tree.size,
