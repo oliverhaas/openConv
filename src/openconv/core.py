@@ -28,6 +28,7 @@ if TYPE_CHECKING:
 
 CANDIDATES = 2**20  # pairs of output and node at a time in CoreSites.kept_pair
 CORE_DENSE_LIMIT = 400  # "auto" takes the core's dense backend up to 400 sources, where it builds and runs faster
+AUTO_H2_SHARE = 0.8  # "auto" keeps the H² where it holds at most this share of the bytes of the FMM
 
 
 def reason(options: dict[str, Any]) -> str | None:
@@ -246,8 +247,8 @@ class CoreH2:
 
 
 def choose(name: str, kern: Kern, points: Points, eps: float) -> CoreDense | CoreFMM | CoreH2:
-    """T on the kernel in the core: the FMM for "fmm", the H² for "h2", for "auto" past CORE_DENSE_LIMIT sources the
-    lighter of the two, else dense."""
+    """T on the kernel in the core: the FMM for "fmm", the H² for "h2", for "auto" past CORE_DENSE_LIMIT sources the one
+    that lighter keeps, else dense."""
     if name == "h2":
         return CoreH2(kern, points, eps)
     if name == "fmm":
@@ -258,9 +259,9 @@ def choose(name: str, kern: Kern, points: Points, eps: float) -> CoreDense | Cor
 
 
 def lighter(kern: Kern, points: Points, eps: float) -> CoreFMM | CoreH2:
-    """Of the FMM and the H², the one that holds fewer bytes, at equal bytes the FMM; its against names the other."""
+    """The H² where it holds at most AUTO_H2_SHARE of the bytes of the FMM, else the FMM; its against names the other."""
     by_fmm = CoreFMM(kern, points, eps)
-    budget = held(by_fmm)
+    budget = int(AUTO_H2_SHARE * held(by_fmm))
     try:
         by_h2 = CoreH2(kern, points, eps, budget)
     except OverBudgetError:
@@ -269,8 +270,8 @@ def lighter(kern: Kern, points: Points, eps: float) -> CoreFMM | CoreH2:
     except Fallback as err:
         by_fmm.against = f"auto kept it against an H² that the core does not build here ({err})"
         return by_fmm
-    if held(by_h2) < budget:
-        by_h2.against = f"auto kept it against the FMM of {size(budget)}"
+    if held(by_h2) <= budget:
+        by_h2.against = f"auto kept it against the FMM of {size(held(by_fmm))}"
         return by_h2
     by_fmm.against = f"auto kept it against the H² of {size(held(by_h2))}"
     return by_fmm

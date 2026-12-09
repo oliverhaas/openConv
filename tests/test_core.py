@@ -3138,6 +3138,7 @@ AUTO = {
         {"output_shift": 0.5, "data": Form(K.power(2.0, at=0.0))},
     ),
     "gaussian": (lambda: K.gaussian(1.0), U(h=0.02048, n=1000, start=-10), {"output_shift": 0.25}),
+    "abel": (K.abel, U(h=8 / 599, n=600), {}),
 }
 
 
@@ -3169,6 +3170,14 @@ def test_auto_keeps_the_fmm_where_the_h2_holds_more():
 
 
 @pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+def test_auto_keeps_the_fmm_where_the_h2_holds_more_than_its_share_of_the_fmm():
+    conv = auto("abel")
+    assert memory.held(auto("abel", "h2")) < memory.held(conv)
+    assert "T: FMM" in conv.summary()
+    assert "auto kept it against the H²" in conv.summary()
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
 def test_auto_keeps_the_fmm_without_the_warning_of_an_h2_it_drops():
     grid = U(h=0.02 * 2.048, n=1000, start=-20)
     x = fmm_offsets(grid, 0.25) * grid.h
@@ -3196,7 +3205,7 @@ def test_auto_keeps_the_fmm_where_the_core_builds_no_h2(monkeypatch):
 def test_a_copy_of_an_auto_plan_keeps_its_far_field_and_its_line(name):
     conv = auto(name)
     other = copy.deepcopy(conv)
-    f = data(1000)
+    f = data(AUTO[name][1].n)
     line = next(line for line in conv.summary().splitlines() if line.startswith("T: "))
     assert "; auto kept it against" in line
     assert line.split("; ")[-1] in other.summary()
