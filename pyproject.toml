@@ -49,10 +49,10 @@ dev = [
   "pre-commit==4.7.0",
   "pytest==9.2.0",
   "pytest-xdist==3.8.0",
-  "ruff==0.17.4",
-  "ty==0.0.101",
+  "ruff==0.17.6",
+  "ty==0.0.111",
 ]
-docs = ["mike==2.2.0", "mkdocs==1.6.1", "mkdocs-material==9.8.1"]
+docs = ["mike==2.2.0", "mkdocs==1.6.1", "mkdocs-material==9.8.2"]
 # The example scripts, which tests/test_examples.py runs and skips without it.
 examples = ["matplotlib==3.11.2"]
 
