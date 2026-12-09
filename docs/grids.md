@@ -157,7 +157,8 @@ It prints a largest error of $2.4 \times 10^{-16}$. The plan uses one of two met
 - **The full line.** On Uniform grids with `start` 0 or $h/2$ and Sinh grids with `t0` 0 or $h/2$, the map is odd about
   $r = 0$, and the plan sums over the grid and its mirror image: $2n - 1$ nodes from $r = 0$, and $2n$ from half a step.
   The full line has no end at $r = 0$, so where the data are smooth on it the errors fall to rounding. It doubles the
-  nodes, and `backend="auto"` counts them, so it takes the FMM from $n > 1000$ on.
+  nodes, and `backend="auto"` counts them, so it takes a far field from $n > 1000$ on, or from $n > 200$ on in the
+  compiled core ([backends](backends-and-accuracy.md)).
 - **The fold.** On Log, DoubleExp, Atomic and Mapped grids the plan folds the kernel into $K(y, r) \pm K(y, -r)$ on the grid, and
   declares the mirror images of its points. So the Hilbert kernel with odd data becomes the Kramers-Kronig kernel, up to
   its sign. The fold keeps the nodes of the grid and has its end at $r = 0$, where it converges at the order of the

@@ -8,8 +8,8 @@ $C$. `execute` calls no kernel, so its cost is the cost of the two products.
 
 | backend | `"auto"` takes it | time per execute | memory |
 |---|---|---|---|
-| `"dense"` | up to $n = 2000$ | $n^2$ | $8 n^2$ bytes, 32 MB at $n = 2000$ |
-| `"fmm"` | above $n = 2000$ | $n p$ | a few hundred bytes to 10 kB per node, up to 130 kB for `eps` above $3.5 \times 10^{-4}$ |
+| `"dense"` | up to $n = 2000$, in the compiled core up to $n = 400$ | $n^2$ | $8 n^2$ bytes, 32 MB at $n = 2000$ |
+| `"fmm"` | above $n = 2000$, in the compiled core above $n = 400$ where it keeps no H² | $n p$ | a few hundred bytes to 10 kB per node, up to 130 kB for `eps` above $3.5 \times 10^{-4}$ |
 | `"fft"` | never | $n \log n$ | $n$ |
 | `"h2"` | in the compiled core, where it holds at most 0.8 of the memory of the FMM | $n k$, $k$ the rank of the far field | 30 to 250 bytes per node where the boxes share their bases, 600 to 950 bytes per node otherwise; planning peaks at 2 to 26 kB per node |
 
@@ -17,9 +17,14 @@ On the full line of data that are even or odd, `"auto"` counts its $2n - 1$ or $
 ([grids](grids.md#data-that-is-even-or-odd)). Plans that the compiled core takes (`planner: core` in `summary()`) build
 $T$ and apply $T f + C f$ in compiled code. There `"auto"` takes the dense matrix up to $n = 400$. Above, it builds
 the FMM, then the H² with 0.8 of the bytes of the FMM as its budget, and keeps the H² where it holds at most that,
-else the FMM. The H² stops past its budget before it sums its exact blocks. The plan builds both far fields, so its
-$T$ takes 1.2 to 30 times as long as the FMM alone ([benchmarks](benchmarks.md#both-far-fields)); `backend="fmm"`
-builds the FMM alone. The line of $T$ in `summary()` names the far field that `"auto"` did not keep, as in
+else the FMM. The H² stops past its budget before it sums its exact blocks. The plan builds both far fields, so it
+takes longer and needs more memory than with the FMM alone ([benchmarks](benchmarks.md#both-far-fields)). Its $T$
+takes 1.2 to 30 times as long on the kernels of the benchmarks, and for `abel()` on grids other than Log, where the
+H² does not share its bases and is dropped, 9 to 21 times as long at $n = 10^4$ and 61 times on a Uniform grid of
+$10^5$ nodes: 9.6 s against 0.16 s. While it plans, the plan holds both far fields: that plan peaks at 597 MB
+against 318 MB. Below a few thousand nodes, an H² that `"auto"` keeps can apply up to 13 % slower than the FMM.
+`backend="fmm"` builds the FMM alone. The line of $T$ in `summary()` names the far field that `"auto"` did not
+keep, as in
 `T: H² with 5 levels and per-box bases, ..., 2.39 MB; auto kept it against the FMM of 7.28 MB` or
 `T: FMM with p = 19, 7 levels and per-pair operators, 3.46 MB; auto kept it against the H², stopped past 2.77 MB`.
 

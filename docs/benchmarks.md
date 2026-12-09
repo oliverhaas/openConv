@@ -144,7 +144,9 @@ output lies below $3 \times 10^{-14}$. The runs took one case and size per proce
   time of the FMM and holds 0.05 to 0.77 of its memory. On the Gaussian the H² holds 1.1 and 1.5 times the bytes of
   the FMM and on `abel()` 0.94 and 0.99 times, so `"auto"` keeps the FMM.
 - The build of `"auto"` is about the sum of the two: 1.2 to 30 times that of the FMM alone. On the screened kernels at
-  $10^5$ nodes it takes 7.7 to 9.3 s against 0.39 to 0.62 s. Pass `backend="fmm"` where plans must build fast.
+  $10^5$ nodes it takes 7.7 to 9.3 s against 0.39 to 0.62 s. While it plans, it holds both far fields: a plan of
+  `abel()` on a Uniform grid of $10^5$ nodes, where the H² does not share its bases and is dropped, takes 10 s
+  against 0.58 s and peaks at 597 MB against 318 MB. Pass `backend="fmm"` where plans must build fast.
 - Up to 400 nodes `"auto"` takes the dense matrix, which builds faster than both far fields. From 400 nodes the far
   field that `"auto"` keeps executes faster than the dense matrix on all 14 cases tried, these and `abel()` on the
   five grids, and at 300 nodes on 10 of them.

@@ -228,9 +228,12 @@
   terms near: `screened_multipole()` on an Atomic grid of 100000 nodes executed in 20 to 103 ms. `"auto"` now builds
   the FMM and the H² there and keeps the H² where it holds at most 0.8 of the bytes of the FMM. Those plans now
   execute in 8.4 to 8.7 ms, 2.4 to 12 times faster, with 0.62 to 0.70 of the memory, and `Sampled`, Airy and Riesz
-  kernels on Uniform grids up to 12 times faster. As they build both far fields, these plans take longer to build:
-  $T$ 1.2 to 30 times as long, warm plans of `abel()` 1.6 to 9.7 times. Pass `backend="fmm"` for the plans of
-  before. The line of $T$ in `summary()` names the far field that `"auto"` did not keep.
+  kernels on Uniform grids up to 12 times faster. As they build both far fields, these plans take longer to build
+  and hold both while they plan: $T$ takes 1.2 to 30 times as long. The H² of `abel()` on grids other than Log does
+  not share its bases and is dropped after its build: a plan on a Uniform grid of 100000 nodes takes 10 s against
+  0.58 s and peaks at 597 MB against 318 MB. Below a few thousand nodes, an H² that `"auto"` keeps can apply up to
+  13 % slower than the FMM. Pass `backend="fmm"` for the plans of before. The line of $T$ in `summary()` names the
+  far field that `"auto"` did not keep.
 - On the FMM backend, plans with left-out pairs on shared operators, such as `exponential()` or `logarithmic()` on a
   Uniform grid, rounded a small kept sum away next to a large left-out term of the same near block: the near field
   added each left-out term and subtracted it again. The near blocks that hold left-out pairs now keep values of their
