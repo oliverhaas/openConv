@@ -1854,7 +1854,7 @@ the singular points and the grid ends, a few entries per output. The backend app
 <td><code>"h2"</code></td>
 <td>never</td>
 <td><span class="arithmatex">\(n k\)</span>, <span class="arithmatex">\(k\)</span> the rank of the far field</td>
-<td>60 to 250 bytes per node where the boxes share their bases, 600 to 950 bytes per node otherwise; planning peaks at 2 to 26 kB per node</td>
+<td>30 to 250 bytes per node where the boxes share their bases, 600 to 950 bytes per node otherwise; planning peaks at 2 to 26 kB per node</td>
 </tr>
 </tbody>
 </table>
@@ -1948,8 +1948,9 @@ The default is 6.</p>
 <span class="arithmatex">\(\varepsilon \sum_j |K_{ij} f_j|\)</span>, plus the rounding of the points of the kernel. The default is <span class="arithmatex">\(2.22 \times 10^{-15}\)</span>,
 ten times the machine epsilon. The dense backend and the corrections meet it by construction. The FMM takes its <span class="arithmatex">\(p\)</span> from
 it, 5 at <span class="arithmatex">\(10^{-4}\)</span>, 10 at <span class="arithmatex">\(10^{-8}\)</span> and 19 at the default, and keeps every output within about ten times the goal, also
-in the tails of kernels that decay exponentially. The H² does so down to the default <code>eps</code>. Below it, its checks stop at
-the rounding of the products of its bases, so it keeps the bound of the default. An output whose terms are all zero,
+in the tails of kernels that decay exponentially. The H² does so down to the default <code>eps</code>. Below it, and where its
+ranks pass 50, its checks stop at the rounding of the products of its bases, <span class="arithmatex">\(2 (k + 1) u\)</span> at rank <span class="arithmatex">\(k\)</span>: on an
+oscillating kernel at rank 236 single sources reach <span class="arithmatex">\(120u\)</span>. An output whose terms are all zero,
 such as <span class="arithmatex">\(y = 0\)</span> on an Atomic grid for <code>multipole(l)</code> and <code>screened_multipole(l)</code> with <span class="arithmatex">\(l \ge 1\)</span>, gets the rounding of
 the interpolation instead, up to <span class="arithmatex">\(1.4 \times 10^{-17}\)</span> for data near 1 at <code>eps</code> from <span class="arithmatex">\(10^{-12}\)</span> to <span class="arithmatex">\(10^{-6}\)</span>. <code>eps</code> also
 sets how far the corrections at the grid ends look for the points of the kernel in the range: 163 steps at the default
