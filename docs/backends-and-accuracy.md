@@ -21,8 +21,8 @@ else the FMM. The H² stops as it builds, as soon as a lower bound of its bytes 
 both far fields, so it takes longer and needs more memory than with the FMM alone
 ([benchmarks](benchmarks.md#both-far-fields)). Its $T$ takes 1.2 to 30 times as long on the kernels of the
 benchmarks, and for `abel()` on grids other than Log, where the H² does not share its bases and is dropped, 7.5 to
-9.4 times as long at $n = 10^4$ and 17 times on a Uniform grid of $10^5$ nodes: 2.7 s against 0.16 s. The H² builds
-the bases of its leaves before its bytes can pass the budget, and that build needs about 2.5 kB per node: that plan
+9.4 times as long at $n = 10^4$ and 17 times on a Uniform grid of $10^5$ nodes: 2.7 s against 0.16 s. There the H²
+builds the bases of its leaves before its bytes pass the budget, and that build needs about 2.5 kB per node: the plan
 peaks at 593 MB against 317 MB. Below a few thousand nodes, an H² that `"auto"` keeps can apply up to 13 % slower
 than the FMM.
 `backend="fmm"` builds the FMM alone. The line of $T$ in `summary()` names the far field that `"auto"` did not

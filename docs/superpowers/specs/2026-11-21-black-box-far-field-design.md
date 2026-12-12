@@ -557,7 +557,7 @@ Where `"auto"` keeps the H² it applies up to 13 % slower on these rows; on the 
 - On Uniform, Sinh and Atomic grids the H² stops after the checks of the leaves' far pairs: $T$ takes 2.2 to 2.3 times less, 7.5 to 9.4 times that of the FMM alone against 17 to 22 times.
 - On DoubleExp grids the bound passes the budget only after the descent, with the couplings of every level; $T$ takes 4 % less.
 - On Log grids the H² shares its bases, and both builds are cheap; nothing changes.
-- On the Uniform grid of $10^5$ nodes the H² stops before the bases of level 11, and $T$ takes 3.6 times less. The peak stays: before the bases of the leaves the bound is 40 MB of a budget of 65.5 MB, and building those bases takes the process from 300 to 545 MB, about 2.5 kB per node of working memory that the H² does not keep. A lower bound of the bytes the H² keeps cannot stop it earlier; a build of the leaves' bases that caps its working memory would.
+- On the Uniform grid of $10^5$ nodes the H² stops while it builds the bases of level 11, and $T$ takes 3.6 times less. The peak stays: before the bases of the leaves the bound is 40 MB of a budget of 65.5 MB, and building those bases takes the process from 300 to 545 MB, about 2.5 kB per node of working memory that the H² does not keep. A lower bound of the bytes the H² keeps cannot stop it earlier; a build of the leaves' bases that caps its working memory would.
 
 `benchmarks/far_fields.py ... 1e-10 core`, the same rounds: the build of `"auto"` on the Gaussian at $10^4$ takes 0.0778 s against 0.0856 s, on the Gaussian at $10^5$ and `abel()` on Log grids it is the same within 4 %, and on screened-30 at $10^5$, where `"auto"` keeps the H², 8.42 to 8.61 s against 8.45 to 8.62 s: the checks cost nothing measurable.
 

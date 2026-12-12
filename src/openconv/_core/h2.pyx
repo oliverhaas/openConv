@@ -1569,8 +1569,8 @@ class SharedPlan(python.SharedPlanner):
         return [pool.tables.reshape(int(pool.rank[0]), int(pool.cols[0])) for pool in pools]
 
     def check_pairs(self, int level, a, b):
-        """SharedPlanner.check_pairs with the checks of each offset in C on the lags, after the budget; keeps one Shifted per
-        level."""
+        """SharedPlanner.check_pairs with the checks of each offset in C on the lags, after the budget; keeps one
+        Shifted per level."""
         self.spend()
         passed, check = np.zeros(len(a), bool), np.zeros(len(a))
         m, d = self.slots(level), b - a
