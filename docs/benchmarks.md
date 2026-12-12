@@ -120,34 +120,34 @@ at most 0.8 of the bytes of the FMM. The table gives $T$ of nine kernels at `eps
 - `abel()` on the Log grids of the tables above.
 
 Build is the build of $T$ as `summary()` gives it, execute the median of 5 calls, memory that of $T$. Every error per
-output lies below $3 \times 10^{-14}$. The runs took one case and size per process, at a load average of 1.2 to 2.4.
+output lies below $10^{-13}$. The runs took one case and size per process, at a load average of 0.9 to 1.4.
 
 | kernel | n | auto keeps | build FMM (s) | build H² (s) | build auto (s) | execute FMM (ms) | execute auto (ms) | memory FMM (MiB) | memory auto (MiB) |
 |---|---|---|---|---|---|---|---|---|---|
-| screened-3 | 10,000 | H² | 0.0545 | 0.506 | 0.579 | 1.84 | 0.705 | 12.5 | 7.24 |
-| screened-30 | 10,000 | H² | 0.115 | 0.519 | 0.697 | 7.37 | 0.692 | 19.2 | 7.24 |
-| screened-100 | 10,000 | H² | 0.243 | 0.532 | 0.831 | 12.6 | 0.717 | 31.4 | 7.25 |
-| sampled-10 | 10,000 | H² | 0.0326 | 0.046 | 0.0741 | 1.95 | 0.368 | 3.57 | 0.48 |
-| sampled-40 | 10,000 | H² | 0.169 | 0.0497 | 0.207 | 5.17 | 0.414 | 10.3 | 0.531 |
-| airy | 10,000 | H² | 0.0416 | 0.0863 | 0.12 | 1.85 | 0.502 | 4.72 | 1.89 |
-| riesz | 10,000 | H² | 0.00574 | 0.0383 | 0.0439 | 0.404 | 0.37 | 0.534 | 0.377 |
-| gaussian | 10,000 | FMM | 0.00703 | 0.0781 | 0.0778 | 0.437 | 0.437 | 1.07 | 1.07 |
-| abel | 10,000 | FMM | 0.00978 | 0.0245 | 0.0326 | 0.313 | 0.316 | 1.89 | 1.89 |
-| screened-3 | 100,000 | H² | 0.393 | 7.14 | 7.65 | 19.9 | 8.44 | 123 | 86.7 |
-| screened-30 | 100,000 | H² | 0.494 | 7.95 | 8.57 | 67.4 | 8.72 | 130 | 86.7 |
-| screened-100 | 100,000 | H² | 0.623 | 8.36 | 9.27 | 103 | 8.4 | 140 | 86.7 |
-| sampled-10 | 100,000 | H² | 0.0311 | 0.187 | 0.217 | 3.22 | 2.53 | 4.93 | 2.76 |
-| sampled-40 | 100,000 | H² | 0.25 | 0.184 | 0.426 | 29.6 | 2.61 | 45.8 | 2.8 |
-| airy | 100,000 | H² | 0.0378 | 0.324 | 0.371 | 3.16 | 2.78 | 6.12 | 4.29 |
-| riesz | 100,000 | H² | 0.0141 | 0.177 | 0.192 | 3.48 | 2.84 | 3.44 | 2.65 |
-| gaussian | 100,000 | FMM | 0.00996 | 0.289 | 0.302 | 1.7 | 1.74 | 2.46 | 2.46 |
-| abel | 100,000 | FMM | 0.0445 | 0.138 | 0.181 | 3.2 | 3.33 | 21.6 | 21.6 |
+| screened-3 | 10,000 | H² | 0.0545 | 0.541 | 0.593 | 1.85 | 0.697 | 12.5 | 7.24 |
+| screened-30 | 10,000 | H² | 0.115 | 0.531 | 0.701 | 7.35 | 0.686 | 19.2 | 7.24 |
+| screened-100 | 10,000 | H² | 0.242 | 0.549 | 0.826 | 13.1 | 0.692 | 31.4 | 7.25 |
+| sampled-10 | 10,000 | H² | 0.0328 | 0.0493 | 0.0775 | 1.97 | 0.372 | 3.57 | 0.482 |
+| sampled-40 | 10,000 | H² | 0.165 | 0.0504 | 0.205 | 5.19 | 0.391 | 10.3 | 0.518 |
+| airy | 10,000 | H² | 0.0413 | 0.087 | 0.122 | 1.85 | 0.502 | 4.72 | 1.88 |
+| riesz | 10,000 | H² | 0.00573 | 0.0385 | 0.0442 | 0.404 | 0.381 | 0.534 | 0.377 |
+| gaussian | 10,000 | FMM | 0.0069 | 0.0776 | 0.077 | 0.426 | 0.444 | 1.07 | 1.07 |
+| abel | 10,000 | FMM | 0.00982 | 0.0248 | 0.0336 | 0.32 | 0.316 | 1.89 | 1.89 |
+| screened-3 | 100,000 | H² | 0.404 | 7.37 | 7.81 | 20 | 8.53 | 123 | 86.7 |
+| screened-30 | 100,000 | H² | 0.505 | 8.1 | 8.88 | 66.2 | 8.56 | 130 | 86.7 |
+| screened-100 | 100,000 | H² | 0.646 | 8.8 | 9.31 | 103 | 8.42 | 140 | 86.7 |
+| sampled-10 | 100,000 | H² | 0.0318 | 0.216 | 0.251 | 3.22 | 2.73 | 4.93 | 2.75 |
+| sampled-40 | 100,000 | H² | 0.258 | 0.202 | 0.48 | 29.9 | 2.52 | 45.8 | 2.78 |
+| airy | 100,000 | H² | 0.0369 | 0.343 | 0.384 | 3.16 | 2.68 | 6.12 | 4.29 |
+| riesz | 100,000 | H² | 0.0139 | 0.177 | 0.193 | 3.37 | 2.75 | 3.44 | 2.65 |
+| gaussian | 100,000 | FMM | 0.00973 | 0.284 | 0.297 | 1.67 | 1.68 | 2.46 | 2.46 |
+| abel | 100,000 | FMM | 0.0513 | 0.147 | 0.18 | 3.12 | 3.32 | 21.6 | 21.6 |
 
-- `"auto"` keeps the H² on the screened, sampled, Airy and Riesz kernels. There it executes in 0.06 to 0.92 of the
+- `"auto"` keeps the H² on the screened, sampled, Airy and Riesz kernels. There it executes in 0.05 to 0.94 of the
   time of the FMM and holds 0.05 to 0.77 of its memory. On the Gaussian the H² holds 1.1 and 1.5 times the bytes of
   the FMM and on `abel()` 0.94 and 0.99 times, so `"auto"` keeps the FMM.
-- The build of `"auto"` is at most about the sum of the two: 1.2 to 30 times that of the FMM alone. On the screened
-  kernels at $10^5$ nodes it takes 7.7 to 9.3 s against 0.39 to 0.62 s. The H² stops as it builds, as soon as a
+- The build of `"auto"` is at most about the sum of the two: 1.2 to 31 times that of the FMM alone. On the screened
+  kernels at $10^5$ nodes it takes 7.8 to 9.3 s against 0.40 to 0.65 s. The H² stops as it builds, as soon as a
   lower bound of its bytes passes its budget. While it plans, it holds both far fields: a plan of `abel()` on a
   Uniform grid of $10^5$ nodes, where the H² does not share its bases and is dropped, takes 3.15 s against 0.59 s and
   peaks at 593 MB against 317 MB, as the H² builds the bases of its leaves before its bytes pass the budget. Pass

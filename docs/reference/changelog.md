@@ -234,6 +234,15 @@
   grid of 100000 nodes takes 3.15 s against 0.59 s and peaks at 593 MB against 317 MB. Below a few thousand nodes,
   an H² that `"auto"` keeps can apply up to 13 % slower than the FMM. Pass `backend="fmm"` for the plans of before.
   The line of $T$ in `summary()` names the far field that `"auto"` did not keep.
+- Plans with `backend="h2"` on oscillating or sampled kernels at `eps=1e-12` or the default `eps`, such as a
+  `Sampled` table of $\cos(10 x) / (1 + x^2 / 25)$ or an Airy kernel on a Uniform grid, summed up to 99 % of their
+  terms exactly, warned, and held 8 to 35 MB at 2048 to 8192 nodes; `"auto"` kept the FMM there. The H² now takes
+  the rounding that such kernel values carry from their arguments into account. On `Sampled` kernels it sums no term
+  exactly, keeps ranks of 16 to 30, holds 0.26 to 0.66 MB and builds 3.2 to 19 times faster, and `"auto"` keeps it.
+  On the Airy kernel 3 to 19 % of the terms stay exact and the H² builds 1.4 to 3.2 times faster. The errors per
+  output stay below 5e-15 of $\sum_j \lvert K_{ij} w_j f_j \rvert$, against 1.5e-15 before. Kernels of one sign, such
+  as `screened_multipole()` or `gaussian()`, plan as before, up to 3 % slower. At `eps=1e-10` the H² holds within 3 %
+  of its bytes before, and on a `Sampled` kernel at $10^5$ nodes it builds up to 12 % slower. No action is needed.
 - On the FMM backend, plans with left-out pairs on shared operators, such as `exponential()` or `logarithmic()` on a
   Uniform grid, rounded a small kept sum away next to a large left-out term of the same near block: the near field
   added each left-out term and subtracted it again. The near blocks that hold left-out pairs now keep values of their

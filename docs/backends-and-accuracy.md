@@ -48,8 +48,8 @@ keep, as in
   a feature that no drawn row or column reaches, such as a bump a few steps wide at one place in the kernel. It takes
   complex terms. Plans of the compiled core (`planner: core` in `summary()`) build it in C, and `"auto"` takes it there
   where it holds at most 0.8 of the bytes of the FMM. Where more than a quarter of the terms are summed exactly, a plan
-  that keeps it warns: noise in the samples, float32 rounding, a feature the steps do not resolve or a kernel that
-  falls by many orders of magnitude across a box causes it.
+  that keeps it warns: noise in the samples beyond the rounding of their arguments, float32 rounding, a feature the
+  steps do not resolve or a kernel that falls by many orders of magnitude across a box causes it.
 - **fft** is a comparison only. It applies to difference kernels on Uniform grids and homogeneous kernels on Log grids
   where the terms are the same at every output. It raises otherwise and names the dense and FMM backends, which take
   these sums: on a Log grid with $(n + 1) h$ above 709.78, at the limit rows of a result form, where $y^{q + 1}$ of a

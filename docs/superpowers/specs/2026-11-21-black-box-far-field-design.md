@@ -564,3 +564,43 @@ Where `"auto"` keeps the H² it applies up to 13 % slower on these rows; on the 
 ### Tables of `abel()`
 
 `benchmarks/tables.py size` and `accuracy` at commit `c2311ab`, and `size` with `backend="fmm"` in the same session. The errors and the far fields that `"auto"` keeps match Section 13. Warm plans of `"auto"` take 1.6 to 7.5 times as long as those of the FMM alone, against 1.6 to 9.7: 19.4 against 7.6 ms on Uniform at 500 nodes and 373 against 82 ms at 10000 (809 ms in Section 13). From 500 to 2000 nodes the warm plans of Sinh and Atomic grids take 15 to 30 % less, and those of Uniform grids 0.5 % at 500 nodes (the H² stops only after its descent), 31 % at 1000 and 41 % at 2000. At 5000 nodes the H² holds at least 0.82 of the bytes of the FMM and its bound passes the budget only after the descent (4.69 MB of 4.57 MB on Uniform), so the warm plans take at most 4 % less. The accuracy table keeps the H² wherever it did, and its times match.
+
+## 15. M10e measurements
+
+### Spec changes
+
+1. The floor per row of Section 6.3 takes real rows not of one sign, with zeros or both signs, as $(4 c_i D_i (n - 1) / M_i + 1)\, u$; rows of one sign keep the FMM's noise, complex blocks $4u$. The factor 4 measured best of 1, 2, 4 and 8 on sampled-10, sampled-40 and Airy at $n$ = 2048 and 8192.
+2. Goal 2 carries the $\kappa$ term of criterion 4 of the core spec, $10 u \sum_j \kappa_{ij} \lvert K_{ij} w_j f_j \rvert$, which the tests took already. Where a kernel has values only at its lattice, such as a `Sampled` kernel between its lags, $\kappa$ comes from the slope of the neighbouring samples; the tests took $\kappa = 0$ there.
+3. At the default `eps` the bound of goal 2 takes the threshold of the checks of Section 6.5, $2 (k + 1) u + 2\, \text{floor}_i$, where that is above $100u$; it took $2 (k + 1) u$. No factor of the floor meets $100u$ on data at one source, a spike or a narrow bump: a rank cut at the noise of a row spreads that noise over the row, and only full rank keeps it where it was. At factors 1, 2 and 4 sampled-10, sampled-40, Airy and the Gabor kernel of the tests miss by 1.3 to 5100 times there; data over many sources stay below 0.33 of the bound.
+4. Section 11 asked for this floor ("Noise in the samples"); with it the sampled kernels and Airy no longer run near $n^2$ at $\varepsilon \le 10^{-12}$ and at the default `eps` (below).
+
+### Floors
+
+The Python H² at the default `eps` on the cases of Section 2 at $n = 2048$. The largest floor per case, in units of $u$: 4 on riesz, 230 on gaussian, 214, 2066 and 8190 on screened 3, 30 and 100, 899 and 3573 on green 10 and 40, 1444 and 4028 on sampled 10 and 40, 2698 on airy, and 21801 on the Gabor kernel. The share of the terms summed exactly is 0 on the sampled kernels (ranks 18 to 25) and the Green's functions, 0.031 on airy and 0.30 on the Gabor kernel; on riesz, gaussian and the screened kernels it is that of Section 11.
+
+### The core H² at $10^{-12}$ and the default `eps`
+
+`backend="h2"` and `"auto"` at order 0 on the plans of `benchmarks/far_fields.py`, master (M10d) and M10e interleaved, 3 rounds, one case and size per process, load average 0.7 to 1.1. Ranks are the median and the largest; build is $T$ as `summary()` gives it, the median of the 3 rounds; error is the largest per output over $\sum_j \lvert K_{ij} w_j f_j \rvert$ at 256 rows, for data uniform in $[-1, 1]$.
+
+| case | n | eps | exact master | exact M10e | ranks master | ranks M10e | bytes master | bytes M10e | build master (s) | build M10e (s) | error M10e |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| sampled-10 | 2048 | $10^{-12}$ | 98 % | 0 % | 64, 256 | 17, 21 | 9.85 MB | 270 kB | 0.322 | 0.0300 | 1.2e-15 |
+| sampled-10 | 2048 | default | 95 % | 0 % | 96, 256 | 18, 20 | 9.84 MB | 261 kB | 0.299 | 0.0265 | 1.4e-15 |
+| sampled-10 | 8192 | $10^{-12}$ | 2 % | 0 % | 80, 226 | 16, 20 | 15.7 MB | 663 kB | 0.318 | 0.0993 | 6.9e-16 |
+| sampled-10 | 8192 | default | 3 % | 0 % | 102, 236 | 18, 20 | 16.9 MB | 502 kB | 0.300 | 0.0596 | 6.3e-16 |
+| sampled-40 | 2048 | $10^{-12}$ | 98 % | 0 % | 64, 256 | 19, 27 | 9.85 MB | 314 kB | 0.533 | 0.0302 | 3.9e-15 |
+| sampled-40 | 2048 | default | 95 % | 0 % | 96, 256 | 20, 25 | 9.84 MB | 298 kB | 0.494 | 0.0257 | 3.3e-15 |
+| sampled-40 | 8192 | $10^{-12}$ | 99 % | 0 % | 64, 256 | 17, 30 | 35.2 MB | 536 kB | 0.439 | 0.0505 | 2.6e-15 |
+| sampled-40 | 8192 | default | 99 % | 0 % | 96, 256 | 18, 25 | 35.2 MB | 491 kB | 0.542 | 0.0481 | 2.4e-15 |
+| airy | 2048 | $10^{-12}$ | 53 % | 4 % | 62, 256 | 35, 230 | 7.67 MB | 3.17 MB | 0.287 | 0.0894 | 4.6e-15 |
+| airy | 2048 | default | 51 % | 3 % | 90, 256 | 49, 236 | 8.11 MB | 3.63 MB | 0.250 | 0.0779 | 4.5e-15 |
+| airy | 8192 | $10^{-12}$ | 53 % | 7 % | 57, 256 | 26, 247 | 23 MB | 6.43 MB | 0.462 | 0.318 | 3.0e-15 |
+| airy | 8192 | default | 61 % | 19 % | 64, 256 | 34, 215 | 21.7 MB | 5.53 MB | 0.413 | 0.251 | 1.5e-15 |
+
+- Master warns on every H² of the table but sampled-10 at 8192 nodes; M10e warns on none. The errors of master are $3 \times 10^{-17}$ to $1.5 \times 10^{-15}$.
+- `"auto"` kept the FMM on every row of master. M10e keeps the H² on the sampled kernels, where it holds 0.05 to 0.29 of the bytes of the FMM, and the FMM on Airy. Its build takes 0.23 to 0.85 of master's, except on sampled-10 at 8192 nodes and $10^{-12}$, where master dropped the H² past its budget and M10e builds and keeps it: 0.138 s against 0.112 s.
+- On screened-30 and the Gaussian ranks, shares, bytes and errors are those of master, and the builds take up to 3 % longer: 1.51 s against 1.48 s for the H² of screened-30 at 8192 nodes and the default `eps`.
+
+### Far fields at $10^{-10}$
+
+The table "Both far fields" of `docs/benchmarks.md`, `benchmarks/far_fields.py` at `eps=1e-10` on its nine kernels, rerun on M10e at a load average of 0.9 to 1.4; the H² row of sampled-10 at $10^5$ nodes was taken again in a second process after a load spike. The bytes are those of M10d within 3 %, and `"auto"` keeps the same far fields. On the sampled kernels and Airy the floors pass $\tau = 10^{-3} \varepsilon$: on sampled-10 at $10^5$ nodes the median rank falls from 11 to 10, 35 of 4,044 checked rows fail against 30, the bytes fall from 2.89 to 2.88 MB, and the H² builds in 0.212 and 0.213 s against 0.194 and 0.188 s in two quiet interleaved rounds. On sampled-40 at $10^5$ nodes no checked row fails against 27. The largest error, $8.5 \times 10^{-14}$ of the FMM on sampled-10 at $10^4$ nodes, is that of M10d; the page gave $3 \times 10^{-14}$ as its bound.
