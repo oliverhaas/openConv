@@ -2747,6 +2747,11 @@ GENERAL = {
         ATOMIC,
         {"theta": 0.5},
     ),
+    "wave": (
+        lambda: K.Fitted(lambda x: np.cos(10 * x) / (1 + x**2 / 25), difference=True),
+        ATOMIC,
+        {"theta": 0.5},
+    ),
 }
 
 
@@ -2948,6 +2953,23 @@ def test_the_core_h2_takes_the_shared_pairs_and_report_of_the_python_h2(name):
     assert [getattr(plan["report"], k) for k in fields] == [getattr(python.report, k) for k in fields]
     assert plan["report"].largest == pytest.approx(python.report.largest, rel=1e-6)
     assert plan["report"].bound == max(np.abs(table).max(initial=0.0) for table in plan["tables"].values())
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+@pytest.mark.parametrize("name", ["wave", "sampled-10", "airy"])
+def test_the_core_h2_takes_the_python_h2_on_rows_of_both_signs(name):
+    sites, rule = general(name) if name in GENERAL else toeplitz(name)
+    plan = core_h2.setup(describe(sites), rule.points, 1e-12)
+    python = H2(rule.points, 1e-12)
+    assert plan["ranks"].keys() == python.ranks.keys()
+    assert all(np.array_equal(plan["ranks"][k], python.ranks[k]) for k in python.ranks)
+    common = total = 0
+    for ours, theirs in zip(plan["far"], python.far, strict=True):
+        a = {(x, y): c for x, y, c in zip(ours.a.tolist(), ours.b.tolist(), ours.check.tolist(), strict=True)}
+        b = {(x, y): c for x, y, c in zip(theirs.a.tolist(), theirs.b.tolist(), theirs.check.tolist(), strict=True)}
+        assert [a[k] for k in a.keys() & b.keys()] == [b[k] for k in a.keys() & b.keys()]
+        common, total = common + len(a.keys() & b.keys()), total + len(b)
+    assert common >= 0.99 * total
 
 
 @pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")

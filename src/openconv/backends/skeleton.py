@@ -105,12 +105,20 @@ def identify(m: np.ndarray, tau: float, scales: np.ndarray | None = None) -> tup
 
 
 def floor(block: np.ndarray, condition: float | np.ndarray) -> np.ndarray:
-    """Per row, the rounding of the samples relative to their size: the FMM's noise of the row across the candidates at
-    the row's condition, at least 4u; 4u in complex blocks."""
+    """Per row, the rounding of the samples relative to their size, at least 4u (4u in complex blocks): on rows of one
+    sign the FMM's noise at the row's condition c, on others (4 c D (n - 1) / M + 1) u, with D the largest step between
+    neighbouring candidates and M the largest entry, of the entries as scan keeps them."""
     if np.iscomplexobj(block) or block.size == 0:
         return np.full(len(block), 4 * MACHINE)
     rows = np.broadcast_to(np.asarray(condition, float), (len(block),))
-    return np.maximum(4 * MACHINE, noise(block[:, None, :], rows))
+    mixed = ~(np.all(block > 0, axis=1) | np.all(block < 0, axis=1))
+    with np.errstate(all="ignore"):
+        a = np.where(np.isfinite(block) & (np.abs(block) >= TINY), block, 0.0)
+        big = np.abs(a).max(axis=1)
+        step = np.abs(np.diff(a, axis=1)).max(axis=1, initial=0.0)
+        swing = (4 * rows * np.minimum(step / big, 2.0) * (block.shape[1] - 1) + 1) * MACHINE
+    swing = np.where(mixed & (big > 0), swing, 0.0)
+    return np.maximum(4 * MACHINE, np.maximum(noise(block[:, None, :], rows), swing))
 
 
 def frame(

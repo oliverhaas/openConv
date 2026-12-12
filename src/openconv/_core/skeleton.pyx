@@ -121,18 +121,31 @@ cdef int checked_into(int64_t m, uint64_t state, int qc, int64_t *out) noexcept 
     return kept
 
 
+cdef double swing(double condition, double step, double big, int n) noexcept nogil:
+    """skeleton.floor's noise of a real row not of one sign, from its largest step and largest entry; 0 where that
+    entry is 0."""
+    return (4 * condition * min(step / big, 2.0) * (n - 1) + 1) * MACHINE if big > 0 else 0.0
+
+
 cdef void floors(const double *block, int rows, int cols, const double *conditions, double *out) noexcept nogil:
-    """skeleton.floor of a real block, row-major: per row the FMM's noise across the columns, at least 4u."""
+    """skeleton.floor of a real block, row-major: per row the FMM's noise across the columns on rows of one sign, else
+    swing, at least 4u."""
     cdef int i, j
     cdef bint pos, neg
-    cdef double lo, hi, x, noise
+    cdef double lo, hi, x, a, last, step, big, noise
     for i in range(rows):
-        pos, neg, lo, hi = True, True, INFINITY, 0.0
+        pos, neg, lo, hi, last, step, big = True, True, INFINITY, 0.0, 0.0, 0.0, 0.0
         for j in range(cols):
             x = block[<Py_ssize_t>i * cols + j]
             pos, neg = pos and x > 0, neg and x < 0
             lo, hi = min(lo, fabs(x)), max(hi, fabs(x))
-        noise = (conditions[i] * (log(hi) - log(lo)) + 1) * MACHINE if cols > 0 and (pos or neg) else 0.0
+            a = x if isfinite(x) and fabs(x) >= TINY else 0.0
+            step = max(step, fabs(a - last)) if j > 0 else step
+            big, last = max(big, fabs(a)), a
+        if cols > 0 and (pos or neg):
+            noise = (conditions[i] * (log(hi) - log(lo)) + 1) * MACHINE
+        else:
+            noise = swing(conditions[i], step, big, cols)
         out[i] = max(4 * MACHINE, noise)
 
 

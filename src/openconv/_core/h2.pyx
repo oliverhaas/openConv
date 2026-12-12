@@ -36,6 +36,7 @@ from openconv._core.skeleton cimport (
     limits_t,
     rank_into,
     scale_into,
+    swing,
     tolerance_of,
     work_size,
 )
@@ -1231,7 +1232,8 @@ cdef class Side:
         return self.L + self.base[q] + self.step * self.v[j]
 
     cdef void tolerances(self, double cond, double eps, int rank, double *out) noexcept nogil:
-        """floors and tolerance_of per row, in one pass over its exact entries."""
+        """floors and tolerance_of per row: one pass over its exact entries, and on rows not of one sign a second
+        for the largest step between neighbouring slots."""
         cdef int q, u
         cdef row_t *s
         cdef double noise
@@ -1239,8 +1241,22 @@ cdef class Side:
             s = &self.stats[q]
             for u in range(self.runs):
                 scan_row(self.at(q, self.starts[u]), self.step, self.ends[u] - self.starts[u], s)
-            noise = (cond * (log(s.hi) - log(s.lo)) + 1) * MACHINE if self.n > 0 and self.one(q) else 0.0
+            if self.n > 0 and self.one(q):
+                noise = (cond * (log(s.hi) - log(s.lo)) + 1) * MACHINE
+            else:
+                noise = swing(cond, self.rise(q), s.r, self.n)
             out[q] = tolerance_of(eps, rank, max(4 * MACHINE, noise))
+
+    cdef double rise(self, int q) noexcept nogil:
+        """The largest |x_j - x_(j-1)| of row q over its slots in order, of the entries as skeleton.floor keeps them."""
+        cdef Py_ssize_t j
+        cdef double x, a, last = 0.0, step = 0.0
+        for j in range(self.n):
+            x = self.at(q, j)[0]
+            a = x if kept(fabs(x)) > 0 else 0.0
+            step = max(step, fabs(a - last)) if j > 0 else step
+            last = a
+        return step
 
     cdef inline bint one(self, int q) noexcept nogil:
         return self.stats[q].pos == self.n or self.stats[q].neg == self.n

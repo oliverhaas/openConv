@@ -219,7 +219,8 @@ def test_a_sampled_kernel_keeps_its_bases_where_the_points_end_inside_a_box(n):
 
 def test_a_kernel_that_changes_sign_meets_criterion_4():
     points = random_points(gabor)
-    matches(points, data(3000), H2(points, EPS).apply(data(3000)))
+    h2, at = checked(points, EPS)
+    matches(points, data(3000), h2.apply(data(3000)), at)
 
 
 def test_far_and_near_pairs_cover_every_pair_of_leaves_once():
@@ -332,10 +333,9 @@ def chunks(n):
 
 
 def checked(points, eps):
-    """The H² at eps and the goal its checks keep: eps, or where larger the default eps or the rounding of the products
-    of its largest rank k, 2 (k + 1) u (Section 6.5)."""
+    """The H² at eps and the goal its checks keep: eps, the default eps or a tenth of its largest CHECK."""
     h2 = H2(points, eps)
-    return h2, max(eps, EPS, (h2.report.ranks[1] + 1) * MACHINE / 5)
+    return h2, max(eps, EPS, max((far.check.max(initial=0.0) for far in h2.far), default=0.0) / 10)
 
 
 def matches(points, f, got, eps=EPS):
@@ -517,13 +517,6 @@ def test_screened_kappa_100_keeps_float64():
 
 
 SIZES = [2048, pytest.param(8192, marks=pytest.mark.slow)]
-NOISY = {
-    ("sampled-10", 1e-12, 2048),
-    ("sampled-40", 1e-12, 2048),
-    ("sampled-40", 1e-12, 8192),
-    ("airy", 1e-12, 2048),
-    ("airy", 1e-12, 8192),
-}
 SPREAD = [0, 1, 2, 3, 4, 7, 8]
 
 
@@ -531,7 +524,7 @@ SPREAD = [0, 1, 2, 3, 4, 7, 8]
 @pytest.mark.parametrize("eps", [1e-6, 1e-10, 1e-12])
 @pytest.mark.parametrize("name", CASES)
 def test_every_case_meets_goal_2(name, eps, n):
-    """Goal 2 on data over many sources; the cases in NOISY sum most terms exactly and warn (spec 6.6)."""
+    """Goal 2 on data over many sources, with no warning: the noise of the samples sets the floor (spec 6.3)."""
     points = CASES[name](n, eps)
     h2 = H2(points, eps)
     f, g = data(n)[:, SPREAD], data(n, seed=1)[:, SPREAD]
@@ -544,11 +537,7 @@ def test_every_case_meets_goal_2(name, eps, n):
         r = grids.Atomic(r0=0.01, h=0.0034 * 2048 / n, n=n).r
         e = np.exp(float(name.split("-")[1]) * (r - r.max()))[:, None]
         goal(points, e, h2.apply(e), eps)
-    if (name, eps, n) in NOISY:
-        assert h2.report.exact > 0.25
-        assert len(h2.messages) == 1
-    else:
-        assert h2.messages == []
+    assert h2.messages == []
 
 
 @pytest.mark.parametrize("n", SIZES)

@@ -176,6 +176,13 @@ def test_far_pairs_keep_clear_of_the_curves(points, mostly_own):
     assert (own > far) == mostly_own
 
 
+def slope(core, u, h):
+    """|u K'(u)| of a kernel known only at the lags u + m h, from its neighbouring samples."""
+    up, at, down = core(u + h), core(u), core(u - h)
+    one = np.where(np.isfinite(up), np.abs(up - at), np.abs(at - down))
+    return np.abs(u) / h * np.where(np.isfinite(up - down), np.abs(up - down) / 2, one)
+
+
 def kept(points, rows):
     """The terms the sum keeps at the sorted rows, zero elsewhere, and kappa |K| with kappa = 1 + |x d log K / dx|."""
     keep = np.ones((len(rows), len(points.sources)), bool)
@@ -190,6 +197,7 @@ def kept(points, rows):
         if z is not None and lay is not None:
             u = (np.arange(len(z.right))[None, :] - rows[:, None] - lay.first - lay.theta) * lay.h
             d = np.abs(z.core(u * (1 + delta)) - z.core(u * (1 - delta)))
+            d = np.where(np.isfinite(d), d, 2 * delta * slope(z.core, u, lay.h))
             outer = np.abs(z.left[rows])[:, None] * np.abs(z.right)
         else:
             s, t = points.targets[rows][:, None], points.sources[None, :]
