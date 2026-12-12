@@ -3126,6 +3126,39 @@ def test_the_bound_of_the_core_h2_lies_below_its_bytes(form, name):
 
 @pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
 @pytest.mark.parametrize(("form", "name"), [("toeplitz", "gaussian"), ("general", "ridge")])
+def test_the_core_h2_stops_before_its_bases_where_its_exact_blocks_pass_the_budget(form, name, monkeypatch):
+    sites, rule = H2_FORMS[form](name)
+
+    def bases(*args):
+        raise AssertionError(args)
+
+    monkeypatch.setattr(core_h2.Plan, "level", bases)
+    monkeypatch.setattr(core_h2.SharedPlan, "level", bases)
+    with pytest.raises(OverBudgetError):
+        core.CoreH2(describe(sites), rule.points, 1e-10, budget=1)
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+@pytest.mark.parametrize("name", GENERAL)
+def test_the_core_h2_checks_the_pairs_of_its_leaves_first_to_the_same_plan(name, monkeypatch):
+    sites, rule = general(name)
+    first = core_h2.setup(describe(sites), rule.points, 1e-10)
+    monkeypatch.setattr(core_h2.Plan, "descend", python_h2.Planner.descend)
+    down = core_h2.setup(describe(sites), rule.points, 1e-10)
+    assert len(first["couplings"][-1].a) > 0
+    for level, (x, y) in enumerate(zip(first["couplings"], down["couplings"], strict=True)):
+        assert all(np.array_equal(u, v) for u, v in zip(vars(x).values(), vars(y).values(), strict=True)), level
+    for x, y in zip(first["far"], down["far"], strict=True):
+        assert all(np.array_equal(u, v) for u, v in zip(vars(x).values(), vars(y).values(), strict=True))
+    assert all(np.array_equal(u, v) for u, v in zip(first["near"], down["near"], strict=True))
+    assert first["report"] == down["report"]
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+@pytest.mark.parametrize(
+    ("form", "name"),
+    [*(("toeplitz", name) for name in TOEPLITZ), *(("general", name) for name in GENERAL)],
+)
 def test_a_budget_it_meets_leaves_the_core_h2_as_without(form, name):
     sites, rule = H2_FORMS[form](name)
     plain = core.CoreH2(describe(sites), rule.points, 1e-10)
@@ -3178,6 +3211,23 @@ def test_auto_keeps_the_fmm_where_the_h2_holds_more_than_its_share_of_the_fmm():
     assert memory.held(auto("abel", "h2")) < memory.held(conv)
     assert "T: FMM" in conv.summary()
     assert "auto kept it against the H²" in conv.summary()
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+def test_auto_drops_the_h2_of_abel_before_it_checks_the_pairs_above_its_leaves(monkeypatch):
+    above = []
+    check = core_h2.Plan.check_pairs
+
+    def record(plan, level, a, b):
+        if len(a):
+            above.append(level < plan.tree.depth)
+        return check(plan, level, a, b)
+
+    monkeypatch.setattr(core_h2.Plan, "check_pairs", record)
+    text = oc.Conv(K.abel(), U(h=8 / 999, n=1000), backend="auto").summary()
+    assert "T: FMM" in text
+    assert "stopped past" in text
+    assert above == [False]
 
 
 @pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")

@@ -205,6 +205,7 @@ The Python version decomposes complex blocks unchanged: QR over complex numbers,
 - **M10a. The H² in Python.** `backend="h2"`, Sections 6.1 to 6.13 except the C version, and the tests of Section 7. It measures build time, apply time, memory and kernel values at $n = 2048$, 8192, $10^4$ and $10^5$ against the Python FMM and the core FMM, and the default `eps` against goal 2.
 - **M10b. The H² in C** for core plans (Section 6.12), with the gates of goal 5. Where a gate misses, the author rules, as for M8c.
 - **M10c. The default.** `"auto"` takes the H² above `CORE_DENSE_LIMIT` (and `DENSE_LIMIT` for the Python planner) where the gates hold, with both limits measured again for the H². Docs: the backends page, the `summary` line, and the benchmarks page with both far fields. Done 2026-12-09 in the core, with the share of the author's ruling (Sections 9 and 13).
+- **M10d. The budget as the H² builds.** Under `"auto"` the core H² stops as soon as a lower bound of its bytes passes its budget, and checks the far pairs of its leaves first off Toeplitz forms. Plans stay the same bit for bit.
 
 ## 9. Who decided what
 

@@ -629,6 +629,15 @@ class Couplings:
         self.a, self.b, self.side, self.at, self.values = a, b, side, at, values
 
 
+def joined(first, second):
+    """The couplings of first, then those of second."""
+    return Couplings(
+        np.concatenate([first.a, second.a]), np.concatenate([first.b, second.b]),
+        np.concatenate([first.side, second.side]), np.concatenate([first.at, second.at[1:] + len(first.values)]),
+        np.concatenate([first.values, second.values]),
+    )
+
+
 class Shifted:
     """The couplings of one level of a shared plan (M10b2): per offset b - a that passed, its source side, its target
     boxes from starts[q] in a, sorted, and its coupling from at[q] in values (target rank by source rank, row-major)."""
@@ -1349,7 +1358,7 @@ class Plan(python.Planner):
     """backends.h2.Planner on the core kernel (M10b1): the screen by the core FMM's curves, the bases of each level in
     C; kernel values in r."""
 
-    def __init__(self, Kern kern, points, double eps, tree):
+    def __init__(self, Kern kern, points, double eps, tree, budget=None):
         super().__init__(points, eps, tree)
         self.kern, self.dtype = kern, float
         targets = np.ascontiguousarray(kern.mapped(self.s), float)
@@ -1357,6 +1366,48 @@ class Plan(python.Planner):
         self.r = [sources[self.order[SOURCE]], targets[self.order[TARGET]]]  # per role, its sorted points in r
         self.coords = [self.s[self.order[TARGET]], self.t[self.order[SOURCE]]]  # per role, the partner's in t
         self.tables = {}
+        self.budget, self.exact, self.unchecked = budget, 0, None  # exact blocks, far pairs of the leaves to check
+
+    def structure(self):
+        """Planner.structure; its exact blocks and the far pairs of its leaves count against the budget."""
+        far, near = super().structure()
+        self.exact, self.unchecked = len(near[0]), far[self.tree.depth]
+        self.spend()
+        return far, near
+
+    def spend(self):
+        """OverBudgetError where the bases, couplings and exact blocks so far and the least that the far pairs of the
+        leaves still to check hold pass the budget."""
+        if self.budget is None:
+            return
+        pools = [self.bases.get((self.tree.depth, role, side)) for role in (TARGET, SOURCE) for side in (0, 1)]
+        pending = 0
+        if self.unchecked is not None and all(pool is not None for pool in pools):
+            a, b = self.unchecked
+            after = a > b
+            ka = np.where(after, pools[0].rank[a], pools[1].rank[a])
+            kb = np.where(after, pools[3].rank[b], pools[2].rank[b])
+            pending = owed(ka, kb, self.tree.size)
+        budgeted(
+            [x for part in (*self.bases.values(), *self.couplings.values()) for x in vars(part).values()],
+            self.exact, self.tree.size, self.budget, pending,
+        )
+
+    def descend(self, far):
+        """Planner.descend with the far pairs of the leaves from admission checked first, as they cost least; each pair
+        is checked on its own, so the plan is the same."""
+        depth = self.tree.depth
+        a, b = far[depth]
+        passed, check = self.check_pairs(depth, a, b)
+        first = self.couplings[depth]
+        self.exact += len(a) - int(passed.sum())
+        self.unchecked = None
+        out, (na, nb) = super().descend([*far[:depth], (python.EMPTY, python.EMPTY)])
+        self.couplings[depth] = joined(first, self.couplings[depth])
+        x, y = np.concatenate([a[passed], out[depth].a]), np.concatenate([b[passed], out[depth].b])
+        order = np.lexsort((y, x))
+        out[depth] = python.Far(x[order], y[order], np.concatenate([check[passed], out[depth].check])[order])
+        return out, (np.concatenate([a[~passed], na]), np.concatenate([b[~passed], nb]))
 
     def build(self, far):
         """Planner.build, then the tables of each role and side."""
@@ -1368,7 +1419,8 @@ class Plan(python.Planner):
         }
 
     def check_pairs(self, int level, a, b):
-        """Planner.check_pairs in C."""
+        """Planner.check_pairs in C, after the budget."""
+        self.spend()
         if not len(a):
             empty_pairs = np.zeros(0, np.int64)
             self.couplings[level] = Couplings(empty_pairs, empty_pairs, empty_pairs, np.zeros(1, np.int64), np.zeros(0))
@@ -1411,7 +1463,9 @@ class Plan(python.Planner):
         return found, drop
 
     def level(self, int level, int role, int side, rows, below):
-        """Planner.level with the samples, bases and block checks in C; a box whose child has no basis has none."""
+        """Planner.level with the samples, bases and block checks in C, after the budget; a box whose child has no basis
+        has none."""
+        self.spend()
         boxes = np.unique(rows[0])
         if below is None:
             lo, hi, pool = self.start[role][boxes], self.start[role][boxes + 1], None
@@ -1450,13 +1504,43 @@ class SharedPlan(python.SharedPlanner):
     """backends.h2.SharedPlanner with the samples, bases and checks in C on one table of the core at every lag between
     slots (M10b2)."""
 
-    def __init__(self, points, double eps, tree):
+    def __init__(self, points, double eps, tree, budget=None):
         super().__init__(points, eps, tree)
         slots = 2**tree.depth * self.leaf
         self.lags = np.ascontiguousarray(self.core(np.arange(1 - slots, slots)), float)
+        self.budget, self.exact, self.unchecked = budget, python.EMPTY, None  # offsets of exact blocks, of leaf pairs
+
+    def structure(self):
+        """SharedPlanner.structure; the offsets of its exact blocks and of the far pairs of its leaves count against the
+        budget."""
+        far, near = super().structure()
+        a, b = far[self.tree.depth]
+        self.exact = np.unique(near[1] - near[0])
+        self.unchecked = np.setdiff1d(b - a, self.exact)
+        self.spend()
+        return far, near
+
+    def spend(self):
+        """Plan.spend on the shared bases: one exact block per offset, and the offsets of the leaves hold at least a
+        coupling or a block each."""
+        if self.budget is None:
+            return
+        pools = [self.bases.get((self.tree.depth, role, side)) for role in (TARGET, SOURCE) for side in (0, 1)]
+        pending = 0
+        if self.unchecked is not None and all(pool is not None for pool in pools):
+            after = self.unchecked > 0
+            kt = np.where(after, pools[1].rank[0], pools[0].rank[0])
+            ks = np.where(after, pools[2].rank[0], pools[3].rank[0])
+            pending = owed(kt, ks, self.tree.size)
+        kept = [pool.tables for pool in self.bases.values() if pool.rank[0] >= 0]
+        budgeted(
+            kept + [x for shift in self.shifts.values() for x in vars(shift).values()],
+            len(self.exact), self.tree.size, self.budget, pending,
+        )
 
     def level(self, int level, int role, int side, rows, below):
-        """SharedPlanner.level with the samples, bases and block checks in C on the lags."""
+        """SharedPlanner.level with the samples, bases and block checks in C on the lags, after the budget."""
+        self.spend()
         taken = self.sampled(level, role, rows)
         if not len(taken[0]) or (below is not None and below.rank[0] < 0):
             return empty(1)
@@ -1485,7 +1569,9 @@ class SharedPlan(python.SharedPlanner):
         return [pool.tables.reshape(int(pool.rank[0]), int(pool.cols[0])) for pool in pools]
 
     def check_pairs(self, int level, a, b):
-        """SharedPlanner.check_pairs with the checks of each offset in C on the lags; keeps one Shifted per level."""
+        """SharedPlanner.check_pairs with the checks of each offset in C on the lags, after the budget; keeps one Shifted per
+        level."""
+        self.spend()
         passed, check = np.zeros(len(a), bool), np.zeros(len(a))
         m, d = self.slots(level), b - a
         found = []
@@ -1519,15 +1605,21 @@ class SharedPlan(python.SharedPlanner):
         return passed, check
 
 
-def budgeted(arrays, Py_ssize_t blocks, Py_ssize_t size, budget):
-    """A lower bound on the bytes of a plan: the buffers under arrays, each once, and blocks exact blocks of size by
-    size; OverBudgetError past the budget."""
+def owed(ka, kb, Py_ssize_t size):
+    """The least bytes that far pairs of ranks ka by kb hold: a coupling, or an exact block of size by size where they
+    fail, as where a box has no basis."""
+    return 8 * int(np.where((ka < 0) | (kb < 0), size * size, ka * kb).sum())
+
+
+def budgeted(arrays, Py_ssize_t blocks, Py_ssize_t size, budget, pending=0):
+    """A lower bound on the bytes of a plan: the buffers under arrays, each once, blocks exact blocks of size by size
+    and pending bytes; OverBudgetError past the budget."""
     seen = {}
     for x in arrays:
         while isinstance(x.base, np.ndarray):
             x = x.base
         seen[id(x)] = x.nbytes
-    bound = sum(seen.values()) + 8 * blocks * size * size
+    bound = sum(seen.values()) + 8 * blocks * size * size + pending
     if budget is not None and bound > budget:
         raise OverBudgetError(bound)
     return bound
@@ -1535,7 +1627,7 @@ def budgeted(arrays, Py_ssize_t blocks, Py_ssize_t size, budget):
 
 def shared(points, double eps, tree, budget=None):
     """The shared bases of a core plan on a Toeplitz form (M10b2), as the attributes of CoreH2."""
-    plan = SharedPlan(points, eps, tree)
+    plan = SharedPlan(points, eps, tree, budget)
     if python_fmm.outer(plan.left, plan.right, points) is not None:
         raise Fallback("a term that is not finite")
     structure, near = plan.structure()
@@ -1591,7 +1683,7 @@ def setup(Kern kern, points, double eps, budget=None):
         raise Fallback("a tree past the ints of BLAS")
     if points.layout is not None and points.toeplitz is not None:
         return shared(points, eps, tree, budget)
-    plan = Plan(kern, points, eps, tree)
+    plan = Plan(kern, points, eps, tree, budget)
     if python_fmm.outer(plan.left, plan.right, points) is not None:
         raise Fallback("a term that is not finite")
     structure, near = plan.structure()
