@@ -17,12 +17,14 @@ On the full line of data that are even or odd, `"auto"` counts its $2n - 1$ or $
 ([grids](grids.md#data-that-is-even-or-odd)). Plans that the compiled core takes (`planner: core` in `summary()`) build
 $T$ and apply $T f + C f$ in compiled code. There `"auto"` takes the dense matrix up to $n = 400$. Above, it builds
 the FMM, then the H² with 0.8 of the bytes of the FMM as its budget, and keeps the H² where it holds at most that,
-else the FMM. The H² stops past its budget before it sums its exact blocks. The plan builds both far fields, so it
-takes longer and needs more memory than with the FMM alone ([benchmarks](benchmarks.md#both-far-fields)). Its $T$
-takes 1.2 to 30 times as long on the kernels of the benchmarks, and for `abel()` on grids other than Log, where the
-H² does not share its bases and is dropped, 9 to 21 times as long at $n = 10^4$ and 61 times on a Uniform grid of
-$10^5$ nodes: 9.6 s against 0.16 s. While it plans, the plan holds both far fields: that plan peaks at 597 MB
-against 318 MB. Below a few thousand nodes, an H² that `"auto"` keeps can apply up to 13 % slower than the FMM.
+else the FMM. The H² stops as it builds, as soon as a lower bound of its bytes passes its budget. The plan builds
+both far fields, so it takes longer and needs more memory than with the FMM alone
+([benchmarks](benchmarks.md#both-far-fields)). Its $T$ takes 1.2 to 30 times as long on the kernels of the
+benchmarks, and for `abel()` on grids other than Log, where the H² does not share its bases and is dropped, 7.5 to
+9.4 times as long at $n = 10^4$ and 17 times on a Uniform grid of $10^5$ nodes: 2.7 s against 0.16 s. The H² builds
+the bases of its leaves before its bytes can pass the budget, and that build needs about 2.5 kB per node: that plan
+peaks at 593 MB against 317 MB. Below a few thousand nodes, an H² that `"auto"` keeps can apply up to 13 % slower
+than the FMM.
 `backend="fmm"` builds the FMM alone. The line of $T$ in `summary()` names the far field that `"auto"` did not
 keep, as in
 `T: H² with 5 levels and per-box bases, ..., 2.39 MB; auto kept it against the FMM of 7.28 MB` or

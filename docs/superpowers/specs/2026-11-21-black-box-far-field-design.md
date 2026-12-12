@@ -485,7 +485,7 @@ Sampled-10 at $n = 8192$ and the default `eps` reaches rank 236. Its checks keep
 ### Spec changes
 
 1. In the core, `"auto"` past `CORE_DENSE_LIMIT` builds the FMM, then the H² with `AUTO_H2_SHARE` = 0.8 of the bytes of the FMM (`memory.held`) as its budget, and keeps the H² where it holds at most that, else the FMM. The plan had the H² where it holds fewer bytes; the author's ruling of Section 9 set the share.
-2. The H² stops past its budget after its descent and before its exact blocks, from a lower bound of its bytes: tables, couplings and 8 bytes per entry of its exact blocks (per pair, or per distinct offset on shared bases). Explicit `backend="h2"` has no budget.
+2. The H² stops past its budget, from a lower bound of its bytes: tables, couplings and 8 bytes per entry of its exact blocks (per pair, or per distinct offset on shared bases). M10d checks that bound as the H² builds; M10c checked it after the descent, before the exact blocks (Section 14). Explicit `backend="h2"` has no budget.
 3. A `Fallback` of the H² under `"auto"` keeps the FMM; the H²'s warnings reach the caller only where `"auto"` keeps it.
 4. The `summary` line of the far field that `"auto"` kept names the other: `; auto kept it against the FMM of 7.28 MB`, `; auto kept it against the H² of 3.83 MB`, `; auto kept it against the H², stopped past 2.77 MB`, or `; auto kept it against an H² that the core does not build here (<why>)`.
 5. The Python planner keeps the FMM past `DENSE_LIMIT`: its H² builds in 65 to 146 s at $10^5$ against 1.5 to 6.1 s (Section 11).
@@ -532,3 +532,35 @@ The share does not order apply time below a few thousand nodes. $T$ applied in t
 | screened-3, 30, 100 | 500 to 2000 | 0.25 to 0.44 | 0.25 to 0.80 |
 
 Where `"auto"` keeps the H² it applies up to 13 % slower on these rows; on the screened kernels it applies 1.25 to 4 times faster.
+
+## 14. M10d measurements
+
+### Spec changes
+
+1. The H² checks its budget after admission, before the bases of each level, before the pair checks of each level and after its descent. Its bound there: the buffers built so far, each counted one time; 8 size² bytes per exact block found so far (per offset on shared bases); and, until the far pairs of the leaves are checked, 8 ka kb bytes per far pair of the leaves that admission found (on shared bases per offset that no exact block has), with size² where a box has no basis.
+2. Off Toeplitz forms the H² checks the far pairs of the leaves that admission found before the levels above, and joins the couplings of the leaves in the order of before. On shared bases the checks of an offset use the slots of all its pairs, so the order stays top-down.
+3. Section 13's spec change 2 reads "as it builds".
+
+### Build and peak
+
+`abel()` at the default `eps` under `"auto"`, master (M10c) and M10d interleaved, 3 rounds, one plan per process, load average 1.0 to 2.0; $T$ as `summary()` gives it (median), and the peak RSS of the process. `"auto"` keeps the FMM on every row.
+
+| grid | n | T master (s) | T M10d (s) | T FMM alone (s) | peak master (MB) | peak M10d (MB) | peak FMM alone (MB) |
+|---|---|---|---|---|---|---|---|
+| Uniform | $10^4$ | 0.775 | 0.334 | 0.0355 | 165 | 130 | 110 |
+| Log | $10^4$ | 0.0442 | 0.0449 | 0.0100 | 100 | 100 | 96 |
+| Sinh | $10^4$ | 0.805 | 0.354 | 0.0470 | 168 | 131 | 110 |
+| Atomic | $10^4$ | 0.774 | 0.348 | 0.0418 | 179 | 141 | 122 |
+| DoubleExp | $10^4$ | 0.870 | 0.836 | 0.0979 | 168 | 168 | 110 |
+| Uniform | $10^5$ | 9.70 | 2.72 | 0.161 | 596 | 593 | 317 |
+
+- On Uniform, Sinh and Atomic grids the H² stops after the checks of the leaves' far pairs: $T$ takes 2.2 to 2.3 times less, 7.5 to 9.4 times that of the FMM alone against 17 to 22 times.
+- On DoubleExp grids the bound passes the budget only after the descent, with the couplings of every level; $T$ takes 4 % less.
+- On Log grids the H² shares its bases, and both builds are cheap; nothing changes.
+- On the Uniform grid of $10^5$ nodes the H² stops before the bases of level 11, and $T$ takes 3.6 times less. The peak stays: before the bases of the leaves the bound is 40 MB of a budget of 65.5 MB, and building those bases takes the process from 300 to 545 MB, about 2.5 kB per node of working memory that the H² does not keep. A lower bound of the bytes the H² keeps cannot stop it earlier; a build of the leaves' bases that caps its working memory would.
+
+`benchmarks/far_fields.py ... 1e-10 core`, the same rounds: the build of `"auto"` on the Gaussian at $10^4$ takes 0.0778 s against 0.0856 s, on the Gaussian at $10^5$ and `abel()` on Log grids it is the same within 4 %, and on screened-30 at $10^5$, where `"auto"` keeps the H², 8.42 to 8.61 s against 8.45 to 8.62 s: the checks cost nothing measurable.
+
+### Tables of `abel()`
+
+`benchmarks/tables.py size` and `accuracy` at commit `c2311ab`, and `size` with `backend="fmm"` in the same session. The errors and the far fields that `"auto"` keeps match Section 13. Warm plans of `"auto"` take 1.6 to 7.5 times as long as those of the FMM alone, against 1.6 to 9.7: 19.4 against 7.6 ms on Uniform at 500 nodes and 373 against 82 ms at 10000 (809 ms in Section 13). From 500 to 2000 nodes the warm plans of Sinh and Atomic grids take 15 to 30 % less, and those of Uniform grids 0.5 % at 500 nodes (the H² stops only after its descent), 31 % at 1000 and 41 % at 2000. At 5000 nodes the H² holds at least 0.82 of the bytes of the FMM and its bound passes the budget only after the descent (4.69 MB of 4.57 MB on Uniform), so the warm plans take at most 4 % less. The accuracy table keeps the H² wherever it did, and its times match.
