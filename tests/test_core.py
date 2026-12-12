@@ -2956,9 +2956,9 @@ def test_the_core_h2_takes_the_shared_pairs_and_report_of_the_python_h2(name):
 
 
 @pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
-@pytest.mark.parametrize("name", ["wave", "sampled-10", "airy"])
+@pytest.mark.parametrize("name", ["sampled-10", "airy"])
 def test_the_core_h2_takes_the_python_h2_on_rows_of_both_signs(name):
-    sites, rule = general(name) if name in GENERAL else toeplitz(name)
+    sites, rule = toeplitz(name)
     plan = core_h2.setup(describe(sites), rule.points, 1e-12)
     python = H2(rule.points, 1e-12)
     assert plan["ranks"].keys() == python.ranks.keys()
@@ -3254,11 +3254,11 @@ def test_auto_drops_the_h2_of_abel_before_it_checks_the_pairs_above_its_leaves(m
 
 @pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
 def test_auto_keeps_the_fmm_without_the_warning_of_an_h2_it_drops():
-    grid = U(h=0.02 * 2.048, n=1000, start=-20)
-    x = fmm_offsets(grid, 0.25) * grid.h
+    grid = oc.grids.Atomic(r0=0.01, h=0.0034 * 2.048, n=1000)
+    kernel = K.Fitted(lambda x: np.cos(40 * x) / (1 + x**2 / 25), difference=True)
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
-        conv = oc.Conv(K.Sampled(np.cos(10 * x) / (1 + x**2 / 25)), grid, order=0, output_shift=0.25)
+        conv = oc.Conv(kernel, grid, order=0, output_shift=0.5)
     assert "auto kept it against the H²" in conv.summary()
     assert not any("backend h2: " in str(warning.message) for warning in caught)
 

@@ -386,7 +386,7 @@ cdef class Level:
                 if self.gsize[g] <= count or b.failed or not finite(s.vals, <Py_ssize_t>s.n * b.nc):
                     continue
                 work = doubles(&self.work, work_size(s.n, b.nc))
-                if rank_into(s.vals, s.n, b.nc, self.eps, s.conds, work) >= s.n - 1:
+                if rank_into(s.vals, s.n, b.nc, self.eps, s.conds, self.shared, work) >= s.n - 1:
                     if 2 * count > self.max_rows:
                         b.failed = ROWS
                     else:
@@ -426,8 +426,8 @@ cdef class Level:
             if skeleton == NULL or table == NULL:
                 raise MemoryError
             status = basis_into(
-                <double *>self.block.p, <int>rows, b.nc, self.eps, <double *>self.conds.p, &self.lim, skeleton, table,
-                &rank, &floor, &bound, work,
+                <double *>self.block.p, <int>rows, b.nc, self.eps, <double *>self.conds.p, self.shared, &self.lim,
+                skeleton, table, &rank, &floor, &bound, work,
             )
         except BaseException:
             free(skeleton)
@@ -524,7 +524,7 @@ cdef class Level:
             else:
                 memset(ap, 0, <Py_ssize_t>m * nc * sizeof(double))
             fl, ck = doubles(&self.fl, m), doubles(&self.chk, m)
-            floors(E, m, nc, &cv[j], fl)
+            floors(E, m, nc, &cv[j], self.shared, fl)
             for q in range(m):
                 ck[q] = tolerance_of(self.eps, k, fl[q])
             grow(&self.fail, m, sizeof(bint))
@@ -940,10 +940,10 @@ def pair_checks(Kern kern, tables, int level, int depth, a, b, cond, r_t, r_s, d
                 for q in range(max(nr, ncol)):
                     conds[q] = cv[p]
                 fl, ckr, ckc = doubles(&bfl, max(nr, ncol)), doubles(&bckr, nr), doubles(&bckc, ncol)
-                floors(er, nr, nb, conds, fl)
+                floors(er, nr, nb, conds, False, fl)
                 for q in range(nr):
                     ckr[q] = tolerance_of(eps, kk, fl[q])
-                floors(ec, ncol, na, conds, fl)
+                floors(ec, ncol, na, conds, False, fl)
                 for q in range(ncol):
                     ckc[q] = tolerance_of(eps, kk, fl[q])
                 chk[p] = max(most(ckr, nr), most(ckc, ncol))

@@ -240,9 +240,12 @@
   the rounding that such kernel values carry from their arguments into account. On `Sampled` kernels it sums no term
   exactly, keeps ranks of 16 to 30, holds 0.26 to 0.66 MB and builds 3.2 to 19 times faster, and `"auto"` keeps it.
   On the Airy kernel 3 to 19 % of the terms stay exact and the H² builds 1.4 to 3.2 times faster. The errors per
-  output stay below 5e-15 of $\sum_j \lvert K_{ij} w_j f_j \rvert$, against 1.5e-15 before. Kernels of one sign, such
-  as `screened_multipole()` or `gaussian()`, plan as before, up to 3 % slower. At `eps=1e-10` the H² holds within 3 %
-  of its bytes before, and on a `Sampled` kernel at $10^5$ nodes it builds up to 12 % slower. No action is needed.
+  output stay below 5e-15 of $\sum_j \lvert K_{ij} w_j f_j \rvert$ for random data, against 1.5e-15 before, and
+  at the default `eps` within 1.1e-13 of the largest such sum of the result for data at single nodes or in narrow
+  blocks. Kernels of one sign, such as `screened_multipole()` or `gaussian()`, plan as before, up to 3 % slower, and
+  so do kernels other than difference kernels on Uniform grids and homogeneous kernels on Log grids. At `eps=1e-10`
+  the H² holds within 3 % of its bytes before, and on a `Sampled` kernel at $10^5$ nodes it builds up to 12 % slower.
+  No action is needed.
 - On the FMM backend, plans with left-out pairs on shared operators, such as `exponential()` or `logarithmic()` on a
   Uniform grid, rounded a small kept sum away next to a large left-out term of the same near block: the near field
   added each left-out term and subtracted it again. The near blocks that hold left-out pairs now keep values of their

@@ -104,13 +104,15 @@ def identify(m: np.ndarray, tau: float, scales: np.ndarray | None = None) -> tup
     return None
 
 
-def floor(block: np.ndarray, condition: float | np.ndarray) -> np.ndarray:
-    """Per row, the rounding of the samples relative to their size, at least 4u (4u in complex blocks): on rows of one
-    sign the FMM's noise at the row's condition c, on others (4 c D (n - 1) / M + 1) u, with D the largest step between
-    neighbouring candidates and M the largest entry, of the entries as scan keeps them."""
+def floor(block: np.ndarray, condition: float | np.ndarray, *, lags: bool = False) -> np.ndarray:
+    """Per row, the rounding of the samples relative to their size, at least 4u (4u in complex blocks): the FMM's noise
+    at the row's condition c, and where c counts lags, on rows not of one sign (4 c D (n - 1) / M + 1) u, with D the
+    largest step between neighbouring candidates and M the largest entry, of the entries as scan keeps them."""
     if np.iscomplexobj(block) or block.size == 0:
         return np.full(len(block), 4 * MACHINE)
     rows = np.broadcast_to(np.asarray(condition, float), (len(block),))
+    if not lags:
+        return np.maximum(4 * MACHINE, noise(block[:, None, :], rows))
     mixed = ~(np.all(block > 0, axis=1) | np.all(block < 0, axis=1))
     with np.errstate(all="ignore"):
         a = np.where(np.isfinite(block) & (np.abs(block) >= TINY), block, 0.0)
@@ -125,10 +127,12 @@ def frame(
     block: np.ndarray,
     eps: float,
     condition: float | np.ndarray,
+    *,
+    lags: bool = False,
 ) -> tuple[np.ndarray, np.ndarray, float, np.ndarray]:
     """The block as the decomposition takes it, its column divisors, the tolerance and the floors: each row over its
     maximum and weighted by the least row tolerance over its own, so that every row's rounding sits at the least."""
-    floors = floor(block, condition)
+    floors = floor(block, condition, lags=lags)
     tol = np.maximum(1e-3 * eps, floors)
     least = float(tol.min()) if tol.size else max(1e-3 * eps, 4 * MACHINE)
     m, _, cols = scaled(block, least / tol)
@@ -201,12 +205,12 @@ def forced(block: np.ndarray, j: np.ndarray, table: np.ndarray, check: np.ndarra
     return s, out
 
 
-def basis(block: np.ndarray, eps: float, condition: float | np.ndarray) -> Basis | str:
+def basis(block: np.ndarray, eps: float, condition: float | np.ndarray, *, lags: bool = False) -> Basis | str:
     """The basis of the block's columns at eps, each row to its own rounding and the table as it acts on the data, or
     the reason there is none: "not finite", "MAX_RANK" or "MAX_SWAPS"."""
     if not np.isfinite(block).all():
         return "not finite"
-    m, cols, least, floors = frame(block, eps, condition)
+    m, cols, least, floors = frame(block, eps, condition, lags=lags)
     found = identify(m, least, cols)
     if found is None:
         return "MAX_SWAPS"

@@ -127,9 +127,11 @@ cdef double swing(double condition, double step, double big, int n) noexcept nog
     return (4 * condition * min(step / big, 2.0) * (n - 1) + 1) * MACHINE if big > 0 else 0.0
 
 
-cdef void floors(const double *block, int rows, int cols, const double *conditions, double *out) noexcept nogil:
+cdef void floors(
+    const double *block, int rows, int cols, const double *conditions, bint lags, double *out,
+) noexcept nogil:
     """skeleton.floor of a real block, row-major: per row the FMM's noise across the columns on rows of one sign, else
-    swing, at least 4u."""
+    swing where the conditions count lags, at least 4u."""
     cdef int i, j
     cdef bint pos, neg
     cdef double lo, hi, x, a, last, step, big, noise
@@ -145,7 +147,7 @@ cdef void floors(const double *block, int rows, int cols, const double *conditio
         if cols > 0 and (pos or neg):
             noise = (conditions[i] * (log(hi) - log(lo)) + 1) * MACHINE
         else:
-            noise = swing(conditions[i], step, big, cols)
+            noise = swing(conditions[i], step, big, cols) if lags else 0.0
         out[i] = max(4 * MACHINE, noise)
 
 
@@ -216,12 +218,12 @@ cdef void scale_into(
 
 
 cdef double frame_into(
-    const double *block, int rows, int cols, double eps, const double *conditions, scratch_t *s,
+    const double *block, int rows, int cols, double eps, const double *conditions, bint lags, scratch_t *s,
 ) noexcept nogil:
     """skeleton.frame: floors in s.Fl, the scaled block in s.mF, its column divisors in s.D; returns the tolerance."""
     cdef int i
     cdef double least = INFINITY
-    floors(block, rows, cols, conditions, s.Fl)
+    floors(block, rows, cols, conditions, lags, s.Fl)
     for i in range(rows):
         s.W[i] = max(1e-3 * eps, s.Fl[i])
         least = min(least, s.W[i])
@@ -477,6 +479,7 @@ cdef int basis_into(
     int cols,
     double eps,
     const double *conditions,
+    bint lags,
     const limits_t *limits,
     int64_t *skeleton,
     double *table,
@@ -495,7 +498,7 @@ cdef int basis_into(
         if not isfinite(block[e]):
             return NOT_FINITE
     lay(work, rows, cols, &s)
-    least = frame_into(block, rows, cols, eps, conditions, &s)
+    least = frame_into(block, rows, cols, eps, conditions, lags, &s)
     status = identify_into(rows, cols, least, s.D, limits, &s, &k)
     if status != FOUND:
         return status
@@ -511,14 +514,14 @@ cdef int basis_into(
 
 
 cdef int rank_into(
-    const double *block, int rows, int cols, double eps, const double *conditions, double *work,
+    const double *block, int rows, int cols, double eps, const double *conditions, bint lags, double *work,
 ) noexcept nogil:
     """skeleton.rank of the framed block at its tolerance, as Planner.sample takes it. work: work_size(rows, cols)."""
     cdef int info = 0, lda = max(1, rows), lwork, i, k = 0
     cdef double least
     cdef scratch_t s
     lay(work, rows, cols, &s)
-    least = frame_into(block, rows, cols, eps, conditions, &s)
+    least = frame_into(block, rows, cols, eps, conditions, lags, &s)
     if rows == 0 or cols == 0:
         return 0
     memset(s.piv, 0, cols * sizeof(int))
@@ -682,7 +685,7 @@ def identify(m: object, tau: float, scales: object = None) -> tuple[np.ndarray, 
     return j, t
 
 
-def floor(block: object, condition: object) -> np.ndarray:
+def floor(block: object, condition: object, *, lags: bool = False) -> np.ndarray:
     """Per row, the rounding of the samples relative to their size, at least 4u; 4u in complex blocks."""
     raw = np.asarray(block)
     if np.iscomplexobj(raw) or raw.size == 0:
@@ -693,11 +696,13 @@ def floor(block: object, condition: object) -> np.ndarray:
     cdef const double[:, ::1] av = a
     cdef const double[::1] cv = cond
     cdef double[::1] ov = out
-    floors(&av[0, 0], rows, cols, &cv[0], &ov[0])
+    floors(&av[0, 0], rows, cols, &cv[0], lags, &ov[0])
     return out
 
 
-def frame(block: object, eps: float, condition: object) -> tuple[np.ndarray, np.ndarray, float, np.ndarray]:
+def frame(
+    block: object, eps: float, condition: object, *, lags: bool = False,
+) -> tuple[np.ndarray, np.ndarray, float, np.ndarray]:
     """The block as the decomposition takes it, its column divisors, the tolerance and the floors."""
     a = real(block)
     rows, cols = a.shape
@@ -705,7 +710,7 @@ def frame(block: object, eps: float, condition: object) -> tuple[np.ndarray, np.
     cond = per_row(condition, rows)
     cdef const double[:, ::1] av = a
     cdef const double[::1] cv = cond
-    least = frame_into(&av[0, 0] if a.size else NULL, rows, cols, eps, &cv[0] if rows else NULL, &work.s)
+    least = frame_into(&av[0, 0] if a.size else NULL, rows, cols, eps, &cv[0] if rows else NULL, lags, &work.s)
     m = np.array(<double[:rows * cols]>work.s.mF).reshape(cols, rows).T if a.size else np.zeros((rows, cols))
     d = np.array(<double[:cols]>work.s.D) if a.size else np.zeros(cols)
     fl = np.array(<double[:rows]>work.s.Fl) if rows else np.zeros(0)
@@ -806,7 +811,7 @@ def forced(block: object, j: object, table: object, check: object) -> tuple[np.n
 REASONS = {NOT_FINITE: "not finite", SWAPS: "MAX_SWAPS", RANK: "MAX_RANK"}
 
 
-def basis(block: object, eps: float, condition: object) -> python.Basis | str:
+def basis(block: object, eps: float, condition: object, *, lags: bool = False) -> python.Basis | str:
     """The basis of the block's columns at eps, each row to its own rounding and the table as it acts on the data, or
     the reason there is none: "not finite", "MAX_RANK" or "MAX_SWAPS"."""
     a = real(block)
@@ -822,7 +827,7 @@ def basis(block: object, eps: float, condition: object) -> python.Basis | str:
     cdef int k = 0
     cdef double least = 0.0, bound = 0.0
     status = basis_into(
-        &av[0, 0], rows, cols, eps, &cv[0] if rows else NULL, &lim, &sv[0], &tv[0], &k, &least, &bound, &wv[0],
+        &av[0, 0], rows, cols, eps, &cv[0] if rows else NULL, lags, &lim, &sv[0], &tv[0], &k, &least, &bound, &wv[0],
     )
     if status != FOUND:
         return REASONS[status]

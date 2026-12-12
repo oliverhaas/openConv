@@ -219,8 +219,14 @@ def test_a_sampled_kernel_keeps_its_bases_where_the_points_end_inside_a_box(n):
 
 def test_a_kernel_that_changes_sign_meets_criterion_4():
     points = random_points(gabor)
-    h2, at = checked(points, EPS)
-    matches(points, data(3000), h2.apply(data(3000)), at)
+    matches(points, data(3000), H2(points, EPS).apply(data(3000)))
+
+
+@pytest.mark.parametrize("seed", [0, 2])
+def test_a_kernel_that_changes_sign_meets_goal_2_at_1e_12(seed):
+    points = random_points(gabor, seed=seed)
+    f = data(3000, seed=seed)
+    goal(points, f, H2(points, 1e-12).apply(f), 1e-12)
 
 
 def test_far_and_near_pairs_cover_every_pair_of_leaves_once():
@@ -332,10 +338,24 @@ def chunks(n):
     return np.array_split(np.arange(n), -(-n // CHUNK))
 
 
+def swings(points):
+    """Whether the points form a Toeplitz form whose kernel takes both signs, where rows of both signs take a floor."""
+    z, lay = points.toeplitz, points.layout
+    if z is None or lay is None:
+        return False
+    with np.errstate(all="ignore"):
+        k = z.core((np.arange(1 - len(z.left), len(z.right)) - lay.first - lay.theta) * lay.h)
+    return bool((k > 0).any() and (k < 0).any())
+
+
 def checked(points, eps):
-    """The H² at eps and the goal its checks keep: eps, the default eps or a tenth of its largest CHECK."""
+    """The H² at eps and the goal its checks keep: eps, or where larger the default eps, the rounding of the products of
+    its largest rank k, 2 (k + 1) u, or where the points swing a tenth of its largest CHECK (Sections 6.5 and 15)."""
     h2 = H2(points, eps)
-    return h2, max(eps, EPS, max((far.check.max(initial=0.0) for far in h2.far), default=0.0) / 10)
+    at = max(eps, EPS, (h2.report.ranks[1] + 1) * MACHINE / 5)
+    if swings(points):
+        at = max(at, max((far.check.max(initial=0.0) for far in h2.far), default=0.0) / 10)
+    return h2, at
 
 
 def matches(points, f, got, eps=EPS):

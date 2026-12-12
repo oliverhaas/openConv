@@ -107,7 +107,12 @@ ten times the machine epsilon. The dense backend and the corrections meet it by 
 it, 5 at $10^{-4}$, 10 at $10^{-8}$ and 19 at the default, and keeps every output within about ten times the goal, also
 in the tails of kernels that decay exponentially. The H² does so down to the default `eps`. Below it, and where its
 ranks pass 50, its checks stop at the rounding of the products of its bases, $2 (k + 1) u$ at rank $k$: on an
-oscillating kernel at rank 236 single sources reach $120u$. An output whose terms are all zero,
+oscillating kernel at rank 236 single sources reach $120u$. On a Toeplitz form ([math](math.md#grids)) whose kernel
+takes both signs, they also stop at the rounding of the samples in rows of both signs, which grows with the spread
+of the values in a row. At the default `eps` on 2048 nodes, `Sampled` values of $\cos(kx) / (1 + x^2 / 25)$ at
+$k = 10$ and 40 and a `Fitted` Airy function keep the outputs of random data, blocks, spikes and a cosine within
+$92u$ to $500u$ of the largest $\sum_j |K_{ij} f_j|$ of the result, about $2 \times 10^{-14}$ to
+$1.1 \times 10^{-13}$. An output whose terms are all zero,
 such as $y = 0$ on an Atomic grid for `multipole(l)` and `screened_multipole(l)` with $l \ge 1$, gets the rounding of
 the interpolation instead, up to $1.4 \times 10^{-17}$ for data near 1 at `eps` from $10^{-12}$ to $10^{-6}$. `eps` also
 sets how far the corrections at the grid ends look for the points of the kernel in the range: 163 steps at the default

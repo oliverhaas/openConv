@@ -174,6 +174,8 @@ def ldexp(x: np.ndarray, k: np.ndarray) -> np.ndarray:
 class Planner:
     """The state of one plan while it is built; H2 keeps only what apply needs."""
 
+    LAGS = False  # whether conditions count lags, which skeleton.floor needs to bound rows of both signs
+
     def __init__(self, points: Points, eps: float, tree: fmm.Tree) -> None:
         self.points, self.eps, self.tree = points, eps, tree
         self.kernel: fmm.General | fmm.Shared = fmm.General(points, tree)
@@ -436,7 +438,7 @@ class Planner:
                 x, block = int(w.groups.box[g]), w.values[g]
                 if w.groups.size[g] <= count or x in w.failed or not np.isfinite(block).all():
                     continue
-                m, _, least, _ = frame(block, self.eps, self.conditions(w, g, w.samples[g]))
+                m, _, least, _ = frame(block, self.eps, self.conditions(w, g, w.samples[g]), lags=self.LAGS)
                 if rank(m, least) >= len(block) - 1:
                     if 2 * count > MAX_ROWS:
                         w.failed[x] = "MAX_ROWS"
@@ -457,7 +459,7 @@ class Planner:
         parts = [w.values[g] for g in w.mine[x]]
         block = np.concatenate(parts) if parts else np.zeros((0, len(w.cands[x])), self.dtype)
         conds = [self.conditions(w, g, w.samples[g]) for g in w.mine[x]]
-        b = basis(block, self.eps, np.concatenate(conds) if conds else np.zeros(0))
+        b = basis(block, self.eps, np.concatenate(conds) if conds else np.zeros(0), lags=self.LAGS)
         if isinstance(b, str):
             w.failed[x] = b
         else:
@@ -485,7 +487,7 @@ class Planner:
             cols = scaled(np.concatenate([w.values[g] for g in w.mine[x]]))[2]
             e0 = np.where(np.isfinite(e) & (np.abs(e) >= TINY), e, 0)
             conds = np.concatenate([self.conditions(w, g, wanted[g]) for g in mine])
-            check = tolerance(self.eps, len(b.skeleton), skeleton.floor(e, conds))
+            check = tolerance(self.eps, len(b.skeleton), skeleton.floor(e, conds, lags=self.LAGS))
             fail, worst = compare(e, e0[:, b.skeleton] @ b.table, check, cols)
             self.checked += len(e)
             self.failed += int(fail.sum())
@@ -581,6 +583,8 @@ class Planner:
 class SharedPlanner(Planner):
     """The planner on a Toeplitz form (M10a, Section 6.7): one basis per level, role and side in slots relative to the
     box, with source j in slot j and target i in slot first + i; one check and coupling per b - a."""
+
+    LAGS = True
 
     def __init__(self, points: Points, eps: float, tree: fmm.Tree) -> None:
         super().__init__(points, eps, tree)
@@ -722,8 +726,8 @@ class SharedPlanner(Planner):
             c, e_rows, e_cols = (x.reshape(lag.shape) for x, lag in zip(values, lags, strict=True))
             ua, vb = tb.composed[0].T, sb.composed[0]
             cond = float(self.kernel.condition(level, a[at[:1]], b[at[:1]])[0])
-            check_r = tolerance(self.eps, max(c.shape), skeleton.floor(e_rows, cond))
-            check_c = tolerance(self.eps, max(c.shape), skeleton.floor(e_cols.T, cond))
+            check_r = tolerance(self.eps, max(c.shape), skeleton.floor(e_rows, cond, lags=True))
+            check_c = tolerance(self.eps, max(c.shape), skeleton.floor(e_cols.T, cond, lags=True))
             check[at] = max(check_r.max(initial=0.0), check_c.max(initial=0.0))
             if not np.isfinite(c).all():
                 continue
