@@ -2,28 +2,25 @@
 
 ## Install
 
-openConv needs Python 3.14 on Linux or macOS; the free-threaded build 3.14t works too. pip installs a wheel on Linux
-x86_64 and on macOS 15 or later on arm64, and elsewhere builds the package from the sdist, which needs GCC or Clang and
-the headers of GMP, MPFR and FLINT 3.0 or later: `libgmp-dev libmpfr-dev libflint-dev` on Debian 13 and Ubuntu 24.04,
-`gmp-devel mpfr-devel flint-devel` on Fedora, and on macOS `brew install gmp mpfr flint` with
-`export CPATH=$(brew --prefix)/include LIBRARY_PATH=$(brew --prefix)/lib`, as the compiler does not search the folders
-of Homebrew on arm64. It installs NumPy, SciPy, mpmath and platformdirs with it.
-
 ```bash
 pip install openconv
 ```
 
-A checkout of the repository installs the package with the tools for the tests, the examples and the docs. It
-builds the compiled modules, so it needs the GMP, MPFR and FLINT headers as well:
+openConv needs Python 3.14 on Linux or macOS; the free-threaded build 3.14t works too. pip installs a wheel on Linux
+x86_64 and on macOS 15 or later on arm64, together with NumPy, SciPy, mpmath and platformdirs. On other systems pip
+builds openConv from source. That build needs GCC or Clang and the headers of GMP, MPFR and FLINT 3.0 or later:
+
+| system | install first |
+|---|---|
+| Debian 13, Ubuntu 24.04 | `apt install libgmp-dev libmpfr-dev libflint-dev` |
+| Fedora | `dnf install gmp-devel mpfr-devel flint-devel` |
+| macOS | `brew install gmp mpfr flint` |
+
+On macOS, also tell the compiler where Homebrew keeps the headers and libraries:
 
 ```bash
-git clone https://github.com/oliverhaas/openConv
-cd openConv
-uv sync
-uv run pytest -n 4
+export CPATH=$(brew --prefix)/include LIBRARY_PATH=$(brew --prefix)/lib
 ```
-
-`-n 4` runs the tests on 4 cores; each worker takes up to about 1 GB of memory.
 
 ## A first transform
 
@@ -33,8 +30,9 @@ $$
 g(y) = \int_y^\infty \frac{2r\, f(r)}{\sqrt{r^2 - y^2}}\, \mathrm{d}r
 $$
 
-of $f(r) = e^{-r^2}$ is $\sqrt{\pi}\, e^{-y^2}$. Its kernel is a built-in, and a Log grid holds the data from near
-$r = 0$ to far out with few nodes:
+of $f(r) = e^{-r^2}$ is $\sqrt{\pi}\, e^{-y^2}$. Its kernel is a built-in. A Log grid puts its nodes at
+$r_j = r_0 e^{jh}$ for $j = 0, \dots, n - 1$, so it holds the data from near $r = 0$ to far out with few nodes. The grid
+below has 289 nodes from $r = 0.001$ to $0.001\, e^{288/32} = 8.1$:
 
 ```python
 import numpy as np
@@ -50,43 +48,76 @@ reference = np.sqrt(np.pi) * np.exp(-(abel.y**2))
 print(f"largest error {np.abs(g - reference).max():.1e}")
 ```
 
-It prints a largest error of about $10^{-9}$, and each halving of the step $h$ divides it by about 90, as the order 6.5
-of the corrections at the point $r = y$ predicts. `oc.Conv` makes the plan: it takes the kernel and the grid, computes
-the weights that correct the trapezoidal sum near the singular points of the kernel and near the grid ends, and keeps
-them. `execute` applies the plan to the samples at the nodes `grid.r` and returns the result at the outputs `abel.y`,
-here the nodes themselves. One plan serves any number of data sets, each at the cost of a matrix product, and samples of
-shape `(n, m)` transform `m` data sets in one call.
+It prints a largest error of about $10^{-9}$.
+
+The two calls do the work:
+
+1. `oc.Conv(kernel, grid)` makes a plan. The plan holds the weights of the trapezoidal sum over the nodes, plus
+   correction weights near the points where the kernel is singular, here $r = y$, and near the two grid ends.
+2. `abel.execute(f)` takes the samples of $f$ at the nodes `grid.r` and returns $g$ at the outputs `abel.y`, here the
+   nodes themselves.
+
+Make the plan once and execute it on any number of data sets: `execute` reuses everything that the plan computed.
+Samples of shape `(n, m)` transform `m` data sets in one call.
+
+The `order` of the plan, 6 by default, sets how fast the error falls as the step $h$ shrinks. Here the error falls like
+$h^{6.5}$, so each halving of $h$ divides it by about 90. A higher order, up to 19, makes the error fall faster
+([order and eps](backends-and-accuracy.md#order-and-eps)). The [kernel catalogue](kernels.md) gives the grid that suits
+each built-in kernel.
 
 ## What the plan did
 
-`summary()` reports the backend, the memory, the sites of the corrections and where their moments came from, the points
-where the result can turn singular, and the time that each part of the plan took:
+`summary()` reports how the plan computes the sum:
 
 ```python
 print(abel.summary())
 ```
 
-The line of the meeting points says that the result can carry the terms $(8.1 - y)^{1/2}$, $(8.1 - y)^{3/2}$ and so on
-near the grid end, where the point $r = y$ of the kernel meets it. A plan that takes this result as its data declares
-them ([forms and chains](forms-and-chains.md)).
+Among its lines are these:
+
+```text
+T: dense, a 289 x 289 matrix, 668 kB
+C: 3,423 entries, 57.6 kB
+meeting points, where the result can carry the terms |y - y*|^e:
+  y* = 8.10308: kernel point y, grid end 8.10308, support r > y; e = 1/2, 3/2, 5/2, 7/2, 9/2, 11/2; warning: no family declared
+```
+
+The plan computes $g = T f + C f$. $T$ is the trapezoidal sum over all nodes, here a dense matrix, and $C$ holds the
+correction weights near the singular points and the grid ends. On large grids a fast method takes the place of the dense
+$T$ ([backends and accuracy](backends-and-accuracy.md)). The other lines give the time of each part of the plan and
+where the weights came from.
+
+The meeting points tell where the result $g$ itself can turn singular. The grid stops at $r = 8.1$, and the singular
+point $r = y$ of the kernel meets that end at $y = 8.1$. So $g$ can carry the terms $(8.1 - y)^{1/2}$,
+$(8.1 - y)^{3/2}$ and so on there. A plan that takes this $g$ as its data must know these terms
+([forms and chains](forms-and-chains.md)).
+
+## How accurate the result is
 
 `estimate_error(f)` reruns the transform on every second and every fourth node and returns, for every fourth output, an
-estimate of the error and the order that the three grids show:
+estimate of the error and the order that the three grids show. It needs $n - 1$ divisible by 4, as 289 nodes have:
 
 ```python
 estimate = abel.estimate_error(f)
 print(f"largest estimate {estimate.error.max():.1e}, median order {np.nanmedian(estimate.order):.1f}")
 ```
 
-It prints the largest estimate $1.4 \times 10^{-9}$ and the median order 6.8. An order well below the order of the plan,
-6 by default, points to a singular point of the kernel or of the data that the plan does not know of. [Backends and
-accuracy](backends-and-accuracy.md) says how far the estimate holds.
+It prints the largest estimate $1.4 \times 10^{-9}$ and the median order 6.8, close to the 6.5 to 7 that a plan of order
+6 gives here. Where the estimate is too large:
+
+- halve the step $h$, with $2n - 1$ nodes over the same range;
+- raise the `order`;
+- where the order that the grids show lies well below that of the plan, look for a singular point of the data that the
+  plan does not know about, and name it in a form (next section).
+
+[Backends and accuracy](backends-and-accuracy.md#the-error-estimate) says how far the estimate holds.
 
 ## Singular data
 
-The plan corrects the singular points of its kernel by itself. Singular points of the data, such as $\sqrt{r}$ at
-$r = 0$, it knows only from a form: with `data=oc.Form(oc.power(0.5, at=0))`, `execute` takes the samples of the smooth
-rest $f(r) / \sqrt{r}$, and the plan builds $\sqrt{r}$ into its weights. The running integral of $\sqrt{r}\, e^{-r}$
+The plan corrects the singular points of its kernel by itself, but it takes the data as smooth. Where the data carry a
+known singular factor, such as $\sqrt{r}$ at $r = 0$, name that factor in a form. With
+`data=oc.Form(oc.power(0.5, at=0))`, the plan builds $\sqrt{r}$ into its weights, and `execute` takes the samples of
+the smooth rest $f(r) / \sqrt{r}$. The running integral of $\sqrt{r}\, e^{-r}$
 from 0 to $y$ is $\gamma(3/2, y)$, the lower incomplete gamma function:
 
 ```python
@@ -101,8 +132,9 @@ print(f"largest error {np.abs(g - reference).max():.1e}")
 ```
 
 It prints a largest error of $7.3 \times 10^{-12}$. The same plan without the form, on the samples of
-$\sqrt{r}\, e^{-r}$, misses by $1.2 \times 10^{-3}$. A result form returns a result that is singular at a known point as
-smooth samples, so that it can be the data of the next plan. [Forms and chains](forms-and-chains.md) shows both.
+$\sqrt{r}\, e^{-r}$, misses by $1.2 \times 10^{-3}$. A result form does the same for the result: it divides a known
+singular factor out of $g$, so that `execute` returns smooth samples that the next plan can take as its data.
+[Forms and chains](forms-and-chains.md) shows both.
 
 ## Outputs between the nodes
 
@@ -113,7 +145,7 @@ g(y) = \frac{1}{\pi} \, \mathrm{p.v.} \int_0^3 \frac{f(r)}{y - r}\, \mathrm{d}r
 $$
 
 is a principal value, which needs nodes on both sides of $y$. The outputs can sit a fixed fraction of a step past the
-nodes, here half a step:
+nodes, here half a step, at $y = h/2, 3h/2, \dots$. The integral still runs over $[0, 3]$:
 
 ```python
 from scipy.special import expi
@@ -133,14 +165,14 @@ a `ValueError` that names the output and suggests `output_shift=0.5`.
 
 ## Next steps
 
+- [Grids](grids.md) shows the grids, how to size them, the outputs, and data that are even or odd about $r = 0$.
 - [The kernel catalogue](kernels.md) lists the 20 built-in kernels and the grids each one supports.
-- [Grids](grids.md) shows the grids, the outputs and the data that are even or odd about $r = 0$.
-- [Declaring kernels](declaring-kernels.md) shows how to declare a kernel of your own by its singular points, fit one
-  from a function, or take one from its samples.
 - [Forms and chains](forms-and-chains.md) shows how a plan takes data and returns results that are singular at known
   points, so that the result of one plan is the data of the next.
-- [Backends and accuracy](backends-and-accuracy.md) compares the backends and shows how the order and the accuracy goal
-  set the error.
+- [Backends and accuracy](backends-and-accuracy.md) shows how the order and the accuracy goal set the error, how to
+  estimate the error of a result, and when a fast method takes the place of the dense sum.
+- [Declaring kernels](declaring-kernels.md) shows how to declare a kernel of your own by its singular points, fit one
+  from a function, or take one from its samples.
 - [The math](math.md) derives the corrections and their weights.
 - [The examples](examples/index.md) show each kernel and each of these tasks in a script with its plot.
 - [The API reference](reference/api.md) lists the signatures, the defaults and the errors.
