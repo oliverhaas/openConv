@@ -337,8 +337,7 @@
 
 ### Packaging and tooling
 
-- New package `openconv` in a `src/` layout. It replaces the 2020 code, which stays in the git history at commit
-  0d44c57.
+- New package `openconv` in a `src/` layout. It replaces the 2020 code.
 - Python 3.14 on NumPy, SciPy, mpmath and platformdirs, with the local problems of the planner compiled with Cython,
   the exact numbers of the compiled core past int64 in GMP and MPFR, and the sums of Abel-Plana of the moments in
   FLINT's Arb. Wheels for Python 3.14 and the free-threaded 3.14t on Linux x86_64 and macOS 15 or later on arm64,
