@@ -251,6 +251,7 @@
   added each left-out term and subtracted it again. The near blocks that hold left-out pairs now keep values of their
   own, zero at those pairs, in Python and in the compiled core. Other outputs change by rounding, and such plans hold
   up to 160 bytes more per node, as `logarithmic()` does on a Uniform grid of 20000 nodes. No action is needed.
+- Warnings, errors and `summary()` state the cause and the remedy without citing sections of the design spec.
 
 ### Kernels
 
