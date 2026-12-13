@@ -82,6 +82,28 @@ It prints the largest estimate $1.4 \times 10^{-9}$ and the median order 6.8. An
 6 by default, points to a singular point of the kernel or of the data that the plan does not know of. [Backends and
 accuracy](backends-and-accuracy.md) says how far the estimate holds.
 
+## Singular data
+
+The plan corrects the singular points of its kernel by itself. Singular points of the data, such as $\sqrt{r}$ at
+$r = 0$, it knows only from a form: with `data=oc.Form(oc.power(0.5, at=0))`, `execute` takes the samples of the smooth
+rest $f(r) / \sqrt{r}$, and the plan builds $\sqrt{r}$ into its weights. The running integral of $\sqrt{r}\, e^{-r}$
+from 0 to $y$ is $\gamma(3/2, y)$, the lower incomplete gamma function:
+
+```python
+from scipy.special import gamma, gammainc
+
+grid = oc.grids.Uniform(h=1 / 16, n=257)  # from r = 0 to 16
+running = oc.Conv(oc.kernels.running_integral(), grid, data=oc.Form(oc.power(0.5, at=0)))
+g = running.execute(np.exp(-grid.r))  # the samples of f / sqrt(r)
+
+reference = gamma(1.5) * gammainc(1.5, running.y)
+print(f"largest error {np.abs(g - reference).max():.1e}")
+```
+
+It prints a largest error of $7.3 \times 10^{-12}$. The same plan without the form, on the samples of
+$\sqrt{r}\, e^{-r}$, misses by $1.2 \times 10^{-3}$. A result form returns a result that is singular at a known point as
+smooth samples, so that it can be the data of the next plan. [Forms and chains](forms-and-chains.md) shows both.
+
 ## Outputs between the nodes
 
 The Hilbert transform
