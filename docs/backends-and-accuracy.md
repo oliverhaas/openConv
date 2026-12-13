@@ -1,64 +1,55 @@
 # Backends and accuracy
 
+Most plans need none of the options on this page: leave `backend="auto"` and `eps` at their defaults, and start with
+`order=6`.
+
 A plan computes $g = T f + C f$. $T$ is the trapezoidal sum over all pairs of nodes, and $C$ holds the corrections near
 the singular points and the grid ends, a few entries per output. The backend applies $T$, and `scipy.sparse` applies
 $C$. `execute` calls no kernel, so its cost is the cost of the two products.
 
 ## The backends
 
-| backend | `"auto"` takes it | time per execute | memory |
-|---|---|---|---|
-| `"dense"` | up to $n = 2000$, in the compiled core up to $n = 400$ | $n^2$ | $8 n^2$ bytes, 32 MB at $n = 2000$ |
-| `"fmm"` | above $n = 2000$, in the compiled core above $n = 400$ where it keeps no H² | $n p$ | a few hundred bytes to 10 kB per node, up to 130 kB for `eps` above $3.5 \times 10^{-4}$ |
-| `"fft"` | never | $n \log n$ | $n$ |
-| `"h2"` | in the compiled core, where it holds at most 0.8 of the memory of the FMM | $n k$, $k$ the rank of the far field | 30 to 250 bytes per node where the boxes share their bases, 600 to 950 bytes per node otherwise; planning peaks at 2 to 26 kB per node |
+Leave `backend="auto"`: it takes the dense matrix on small grids and a fast method on large ones. Pass
+`backend="dense"` to test a kernel of your own on a small grid, and `backend="fmm"` where a plan on a large grid must
+build fast.
 
-On the full line of data that are even or odd, `"auto"` counts its $2n - 1$ or $2n$ nodes
-([grids](grids.md#data-that-is-even-or-odd)). Plans that the compiled core takes (`planner: core` in `summary()`) build
-$T$ and apply $T f + C f$ in compiled code. There `"auto"` takes the dense matrix up to $n = 400$. Above, it builds
-the FMM, then the H² with 0.8 of the bytes of the FMM as its budget, and keeps the H² where it holds at most that,
-else the FMM. The H² stops as it builds, as soon as a lower bound of its bytes passes its budget. The plan builds
-both far fields, so it takes longer and needs more memory than with the FMM alone
-([benchmarks](benchmarks.md#both-far-fields)). Its $T$ takes 1.2 to 30 times as long on the kernels of the
-benchmarks, and for `abel()` on grids other than Log, where the H² does not share its bases and is dropped, 7.5 to
-9.4 times as long at $n = 10^4$ and 17 times on a Uniform grid of $10^5$ nodes: 2.7 s against 0.16 s. There the H²
-builds the bases of its leaves before its bytes pass the budget, and that build needs about 2.5 kB per node: the plan
-peaks at 593 MB against 317 MB. Below a few thousand nodes, an H² that `"auto"` keeps can apply up to 13 % slower
-than the FMM.
-`backend="fmm"` builds the FMM alone. The line of $T$ in `summary()` names the far field that `"auto"` did not
-keep, as in
-`T: H² with 5 levels and per-box bases, ..., 2.39 MB; auto kept it against the FMM of 7.28 MB` or
-`T: FMM with p = 19, 7 levels and per-pair operators, 3.46 MB; auto kept it against the H², stopped past 2.77 MB`.
+| backend | use it for | time per execute | memory |
+|---|---|---|---|
+| `"dense"` | small grids, and as the reference in tests | $n^2$ | $8 n^2$ bytes, 32 MB at $n = 2000$ |
+| `"fmm"` | large grids, with a fast build | $n p$ | a few hundred bytes to 10 kB per node, up to 130 kB for `eps` above $3.5 \times 10^{-4}$ |
+| `"h2"` | large grids, with the least memory on kernels that oscillate or grow and on sampled kernels | $n k$, $k$ the rank of the far field | 30 to 950 bytes per node; the build peaks at 2 to 26 kB per node |
+| `"fft"` | comparisons only | $n \log n$ | $n$ |
+
+The compiled core makes nearly every plan, and `summary()` shows `planner: core`. Where it does not, the Python planner
+makes the plan, and `summary()` shows `planner: Python` and the reason, such as `backend="fft"`. Both planners give the
+same result, up to rounding.
+
+`"auto"` takes the dense matrix up to $n = 400$, and up to 2000 in the Python planner, which takes the FMM above that.
+Above 400 nodes the compiled core builds both the FMM and the H², and keeps the H² where it needs at most 0.8 of the
+memory of the FMM, else the FMM. A build of both takes 1.2 to 31 times as long as the FMM alone
+([benchmarks](benchmarks.md#both-far-fields)). On data that are even or odd, `"auto"` counts the $2n - 1$ or $2n$
+nodes of the full line ([grids](grids.md#data-that-is-even-or-odd)). The line of $T$ in `summary()` names the far
+field that `"auto"` kept and the one it dropped, as in
+`T: H² with 5 levels and per-box bases, ..., 2.39 MB; auto kept it against the FMM of 7.28 MB`.
 
 - **dense** stores $T$ as a matrix and sums it with NumPy, so its error is the rounding of the sums. The tests take it
   as the reference.
-- **fmm** is a fast multipole method with Chebyshev interpolation of $p$ nodes per box, $p = 19$ at the default `eps`.
-  Where the kernel is a function of $y - r$ on a Uniform grid, or homogeneous on a Log grid, the boxes share their
-  operators, and the FMM takes a few hundred bytes per node. Other kernels store an operator per pair of boxes, 15 to 30
-  times $n p$ bytes, plus 0.5 to 2 kB per node near the diagonal. At the default `eps`, a narrow Gaussian on a grid that
-  does not share operators takes the most, up to about 10 kB per node. For `eps` above $3.5 \times 10^{-4}$ the FMM
-  interpolates with $p = 4$ and can keep far more, mostly near the diagonal, and a wide Gaussian takes the most: with
-  $\sigma = 0.05$ on a Sinh grid of 20000 nodes it keeps 56 kB per node, 14 times as much as at the default `eps`, and
-  up to about 130 kB per node at other widths. It reads the kernel of the far pairs at its interpolation nodes only, so
-  it can miss a kernel that is not finite at a node, which the dense backend reports.
-- **h2** builds the far field from kernel values only: nested bases on the FMM's tree, from interpolative decompositions
-  of sampled rows. It needs no rate, no fit and no knowledge of the kernel, so oscillating, growing and sampled kernels,
-  which keep most pairs near in the FMM, take a few numbers per box. As in adaptive quadrature, it checks every far pair
-  against exact terms at rows it draws, splits the pairs that fail, and sums them exactly at the leaves. So it can miss
-  a feature that no drawn row or column reaches, such as a bump a few steps wide at one place in the kernel. It takes
-  complex terms. Plans of the compiled core (`planner: core` in `summary()`) build it in C, and `"auto"` takes it there
-  where it holds at most 0.8 of the bytes of the FMM. Where more than a quarter of the terms are summed exactly, a plan
-  that keeps it warns: noise in the samples beyond the rounding of their arguments, float32 rounding, a feature the
-  steps do not resolve or a kernel that falls by many orders of magnitude across a box causes it.
-- **fft** is a comparison only. It applies to difference kernels on Uniform grids and homogeneous kernels on Log grids
-  where the terms are the same at every output. It raises otherwise and names the dense and FMM backends, which take
-  these sums: on a Log grid with $(n + 1) h$ above 709.78, at the limit rows of a result form, where $y^{q + 1}$ of a
-  homogeneous kernel of degree $q$, over $R$, leaves the normal floats, and where the kernel is finite at a pair but its
-  value as a function of $t - s$ overflows, as for `erdelyi_kober(nu)` of high order. `"auto"` never takes it. Its error
-  scales with the largest output, not with each output. The convolution also sums outputs past the end of the grid. The
-  FFT drops them, but their error spreads to every output, so it raises where these sums exceed 10 times the largest
-  output: at plan time for some homogeneous kernels of positive degree on Log grids, and at execute time for data that
-  fall fast where the kernel grows.
+- **fmm** is a fast multipole method. It groups the nodes into boxes and, between boxes far apart, interpolates the
+  kernel on $p$ nodes per box, $p = 19$ at the default `eps` ([the math](math.md#the-fast-multipole-method)). Where the
+  kernel is a function of $y - r$ on a Uniform grid, or homogeneous on a Log grid, the boxes share their operators and
+  the FMM takes a few hundred bytes per node. It reads the kernel of boxes far apart at its interpolation nodes only,
+  so it can miss a kernel that is not finite at a node. The dense backend reports such a kernel.
+- **h2** compresses the blocks of $T$ between boxes far apart from samples of the kernel alone, so it needs nothing
+  known about the kernel. Kernels that oscillate or grow, and sampled kernels, which the FMM sums mostly pair by pair,
+  take a few numbers per box. It checks each block against exact sums at rows that it draws, and sums the blocks that
+  fail exactly. So it can miss a feature that no drawn row reaches, such as a bump a few steps wide at one place in the
+  kernel. It takes complex terms. Where it sums more than a quarter of the terms exactly, a plan that keeps it warns.
+  Noise in the samples beyond rounding, float32 samples, a feature that the steps do not resolve or a kernel that falls
+  by many orders of magnitude across a box causes that ([the math](math.md#the-h2-matrix)).
+- **fft** is for comparisons only, and `"auto"` never takes it. It applies to difference kernels on Uniform grids and
+  homogeneous kernels on Log grids, where the terms are the same at every output, and raises on the plans that it
+  cannot sum ([the API reference](reference/api.md#openconvconv)). Its error scales with the largest output, not with
+  each output, so small outputs lose their digits.
 
 The Gaussian $e^{-(y - r)^2 / (2 \sigma^2)}$ with $\sigma = 1/2$ applied to $e^{-r^2}$ on $[0, 8]$ shows the difference.
 The result peaks at 0.69 near $y = 0.47$ and falls to $3 \times 10^{-19}$ at $y = 8$:
@@ -82,57 +73,58 @@ for backend in ["dense", "fmm", "fft"]:
 
 It prints $6.4 \times 10^{-15}$ for the dense backend, $5.6 \times 10^{-15}$ for the FMM and 210 for the FFT. The FFT
 misses each output by up to $4.4 \times 10^{-16}$, about the rounding of the largest output, so the outputs near $y = 8$
-are off by up to 210 times their size. On the machine that built these pages the FMM planned in 0.6 s and executed in 3
-ms, and the dense backend took 1.2 s and 8 ms. [example105](examples/example105.md) plots the times to plan and to
-execute from 257 to 4097 nodes, and the error at every output. [Benchmarks](benchmarks.md) gives the times and errors on
-every grid up to $10^4$ nodes.
+are off by up to 210 times their size. [example105](examples/example105.md) plots the times to plan and to execute from
+257 to 4097 nodes, and the error at every output. [Benchmarks](benchmarks.md) gives the times and errors on every grid
+up to $10^4$ nodes.
 
 ## Order and eps
 
-`order`, $k$ from 0 to 19, sets the corrections. Near a point with the exponent $\alpha$ the error falls like
-$h^{k + 1 + \alpha}$, and like $h^{k + 1}$ at a grid end with smooth data, so a higher order gains digits fast on data
-that are smooth on the scale of the steps. The Abel transform of [getting started](getting-started.md) on its Log grid
-misses by
+Raise `order` for more digits on data that are smooth on the scale of the steps, and refine the grid for data with
+features a few steps wide. Leave `eps` at its default.
+
+`order`, from 0 to 19, sets the corrections. Near a point with the exponent $\alpha$ the error falls like
+$h^{\mathrm{order} + 1 + \alpha}$, and like $h^{\mathrm{order} + 1}$ at a grid end with smooth data. The Abel transform
+of [getting started](getting-started.md) on its Log grid misses by
 
 | `order` | 2 | 4 | 6 | 8 | 10 |
 |---|---|---|---|---|---|
 | largest error | $3.2 \times 10^{-5}$ | $1.1 \times 10^{-7}$ | $1.2 \times 10^{-9}$ | $2.1 \times 10^{-11}$ | $6.9 \times 10^{-13}$ |
 
-A grid needs $n \ge k + 2$ nodes, and data with features on the scale of a few steps gain little from a higher order.
-The default is 6.
+A higher order costs little: on that grid a first plan at orders 10 to 19 takes under 0.1 s, and $C$ grows from 3,423
+entries at order 6 to 10,602 at order 19. A grid needs at least `order + 2` nodes, and data with features on the scale
+of a few steps gain little from a higher order. Orders 3 and below plan slowly on Log, Sinh and Atomic grids, where the
+corrections at the grid ends reach every node: 2.5 s on that grid at order 2, against 0.25 s at order 6.
 
-`eps`, from the machine epsilon to $10^{-2}$, is the accuracy goal of each output beside the error of the order: about
-$\varepsilon \sum_j |K_{ij} f_j|$, plus the rounding of the points of the kernel. The default is $2.22 \times 10^{-15}$,
-ten times the machine epsilon. The dense backend and the corrections meet it by construction. The FMM takes its $p$ from
-it, 5 at $10^{-4}$, 10 at $10^{-8}$ and 19 at the default, and keeps every output within about ten times the goal, also
-in the tails of kernels that decay exponentially. The H² does so down to the default `eps`. Below it, and where its
-ranks pass 50, its checks stop at the rounding of the products of its bases, $2 (k + 1) u$ at rank $k$: on an
-oscillating kernel at rank 236 single sources reach $120u$. On a Toeplitz form ([math](math.md#grids)) whose kernel
-takes both signs, they also stop at the rounding of the samples in rows of both signs, which grows with the spread
-of the values in a row. At the default `eps` on 2048 nodes, `Sampled` values of $\cos(kx) / (1 + x^2 / 25)$ at
-$k = 10$ and 40 and a `Fitted` Airy function keep the outputs of random data, blocks, spikes and a cosine within
-$92u$ to $500u$ of the largest $\sum_j |K_{ij} f_j|$ of the result, about $2 \times 10^{-14}$ to
-$1.1 \times 10^{-13}$. An output whose terms are all zero,
-such as $y = 0$ on an Atomic grid for `multipole(l)` and `screened_multipole(l)` with $l \ge 1$, gets the rounding of
-the interpolation instead, up to $1.4 \times 10^{-17}$ for data near 1 at `eps` from $10^{-12}$ to $10^{-6}$. `eps` also
-sets how far the corrections at the grid ends look for the points of the kernel in the range: 163 steps at the default
-order and `eps`, 55 at order 10, and more than 4000 at order 3 and below, where on Log, Sinh and Atomic grids the
-corrections at the range ends hold every pair of an output: about 2.5 ms per output on a Log grid at order 2, against
-0.1 to 0.6 ms at order 6. They hold a point beyond the other end of the range within their stencils, or farther where
-its factor is steep, such as $\lvert r + 0.3 \rvert^{-2}$; past that, in $u$, it costs order $k + 1$ ([the
-math](math.md#sites-with-several-points)). The error of the corrections at order $k$, which `eps` does not bound,
-usually decides the accuracy, so a larger `eps` gains little.
+`eps`, from the machine epsilon to $10^{-2}$, is the accuracy goal of the sums of each output, relative to the size of
+its terms: about `eps` times $\sum_j |K_{ij} f_j|$, plus the rounding of the points of the kernel. The default is
+$2.22 \times 10^{-15}$, ten times the machine epsilon. The error of the corrections at the chosen order, which `eps`
+does not bound, usually decides the accuracy, so a larger `eps` gains little. A `Sampled` kernel takes the `eps` that
+its samples hold ([the API reference](reference/api.md#sampled)).
+
+- The dense backend and the corrections meet the goal by construction.
+- The FMM takes its $p$ from `eps`: 5 at $10^{-4}$, 10 at $10^{-8}$ and 19 at the default. It keeps every output within
+  about ten times the goal, also in the tails of kernels that decay exponentially.
+- The H² meets the goal down to the default `eps`. Below it, and on kernels that need a high rank, its own rounding sets
+  the floor: up to $1.1 \times 10^{-13}$ of the largest sum of terms in the tests ([the math](math.md#the-h2-matrix)).
+- An output whose terms are all zero, such as $y = 0$ on an Atomic grid for `multipole(l)` and
+  `screened_multipole(l)` with $l \ge 1$, gets the rounding of the interpolation, up to $1.4 \times 10^{-17}$ for data
+  near 1.
+
+`eps` also sets how far the corrections at the grid ends look for the points of the kernel: 163 steps at the default
+order and `eps`, and 55 at order 10 ([the math](math.md#sites-with-several-points)).
 
 ## The error estimate
 
-`estimate_error(f)` runs the transform again on every second and every fourth node, with the same kernel and options,
-and returns `Estimate(y, error, order)` at every fourth output, where the three grids share their outputs. With $g_1$,
-$g_2$ and $g_4$ the results on the three grids, the order is $\log_2 \left(|g_2 - g_4| / |g_1 - g_2|\right)$, and the
-error is $|g_1 - g_2| / (2^q - 1)$, with $q$ the order clipped to $[1, k + 2]$. The order is NaN where the differences
-reach the floor $\varepsilon \max |g_1|$.
+`estimate_error(f)` estimates the error at every fourth output without a reference result. An estimated order well
+below the order of the plan points to a singular point that the plan does not know of.
 
-An order well below the order of the plan points to a singular point that the plan does not know of. The running
-integral of $\sqrt{r}\, e^{-r}$ has the point $r^{1/2}$ at the grid end:
+It runs the transform again on every second and every fourth node, with the same kernel and options, and returns
+`Estimate(y, error, order)` at every fourth output, where the three grids share their outputs. With $g_1$, $g_2$ and
+$g_4$ the results on the three grids, the order is $q = \log_2 \left(|g_2 - g_4| / |g_1 - g_2|\right)$, and the error
+is $|g_1 - g_2| / (2^q - 1)$, with $q$ clipped to $[1, \mathrm{order} + 2]$. The order is NaN where the differences
+reach the floor $\mathrm{eps} \cdot \max |g_1|$.
+
+The running integral of $\sqrt{r}\, e^{-r}$ has the point $r^{1/2}$ at the grid end:
 
 ```python
 grid = oc.grids.Uniform(h=1 / 16, n=257)  # from r = 0 to 16
@@ -147,62 +139,50 @@ for name, conv, samples in [("undeclared", undeclared, np.sqrt(r) * np.exp(-r)),
 Undeclared, it prints the largest estimate $1.2 \times 10^{-3}$ and the median order 1.5, the order of the corrections
 at the point $r^{1/2}$ that they treat as smooth. With the point declared in the data form ([forms and
 chains](forms-and-chains.md)) it prints $5.4 \times 10^{-12}$ and 7.1. The true errors are $1.2 \times 10^{-3}$ and
-$7.3 \times 10^{-12}$. The declared plan computes the moments of its corrections on its first run, for about half a
-minute. [example106](examples/example106.md) plots the estimates against the errors.
+$7.3 \times 10^{-12}$. [example106](examples/example106.md) plots the estimates against the errors.
 
 How far the estimate holds:
 
-- With the outputs on the nodes, `output_shift=0`, on a grid that does not start half a step from $r = 0$, the estimate
-  follows the error. Measured on the built-in kernels at order 6, the median of the estimate over the error lies
-  between 1.0 and 1.8, and the largest estimate between 0.9 and 5.4 times the largest error. One exception: where the
-  largest error lies at a grid end, as for `multipole(2)`, the estimate can fall to a quarter of it.
-- With the outputs half a step off the nodes, the outputs lie a half, a quarter and an eighth of a step off the nodes of
-  the three grids, where the errors of the corrections differ. A grid that starts half a step from $r = 0$ has the same
-  effect, also with the outputs on the nodes, since its coarser grids start a quarter and an eighth of their step from
-  it. Then the estimate gives the order of magnitude: at order 6 the median of the estimate over the error lies between
-  0.06 and 12. For `screened_multipole` on an Atomic grid from half a step it is 0.06 to 1.8 in the tests, so the
-  estimate can be ten times low at most outputs, but the largest estimate stays above the largest error.
-- Within a few coarse steps of a grid end or a meeting point the order can fall to $k$ without a wrong declaration.
-- Where the errors reach the rounding of the result, the estimate is its floor, ten times the machine epsilon times the
-  largest output at the default `eps`.
+- With the outputs on the nodes, `output_shift=0`, on a grid that does not start half a step from $r = 0$, the
+  estimate follows the error. At order 6 on the built-in kernels it lies at 1.0 to 1.8 times the error at the median
+  output, and the largest estimate at 0.9 to 5.4 times the largest error. Where the largest error lies at a grid end,
+  as for `multipole(2)`, the estimate can fall to a quarter of it.
+- With the outputs half a step off the nodes, or on a grid that starts half a step from $r = 0$, the outputs lie at
+  different places between the nodes of the three grids, and the estimate gives only the order of magnitude: at order
+  6 the median of the estimate over the error lies between 0.06 and 12. It can be ten times low at most outputs, as for
+  `screened_multipole` on an Atomic grid from half a step, but there the largest estimate stays above the largest
+  error.
+- Within a few coarse steps of a grid end or a meeting point, the order can fall to `order` without a wrong
+  declaration.
+- Where the errors reach the rounding of the result, the estimate gives its floor, `eps` times the largest output.
 
-It needs $n - 1$ divisible by 4. Otherwise it uses the largest leading part of the grid that is, and warns. It raises
-below $4k + 5$ nodes, where every fourth node leaves fewer than $k + 2$, and under parity on a grid that starts half
-a step from $r = 0$. Where a plan on fewer nodes raises, the message names its nodes. The plans on every second and
-every fourth node are built on the first call and kept, and they repeat the warnings of the plan, since every fourth
-node can leave the kernel short of steps where the grid itself resolves it. `summary()` lists them and their memory.
+It needs $n - 1$ divisible by 4, as on a grid of 289 nodes ([choosing a grid](grids.md#choosing-a-grid-and-its-size)).
+Otherwise it uses the largest leading part of the grid that is, and warns. It raises below `4 * order + 5` nodes, where
+every fourth node leaves fewer than `order + 2`, and under parity on a grid that starts half a step from $r = 0$. Where
+a plan on fewer nodes raises, the message names its nodes. The first call builds the plans on every second and every
+fourth node and keeps them, and `summary()` lists them with their memory. They repeat the warnings of the plan, since
+every fourth node can leave the kernel short of steps where the grid itself resolves it.
 
 ## The cache
 
-The corrections come from the moments of the singular factors over the nodes near each site, computed with mpmath at 40
-digits. The moments depend on the local problem in units of the step: the types of the points near a site and their
-offsets from the nodes. So one set serves every grid with the same local problem, and every order up to 19.
+The first plan of a kernel on a grid computes the weights of its corrections and stores them on disk, so later plans,
+also in other processes, read them in milliseconds. The weights come from moments: integrals of the singular factors
+of the kernel times powers of $r$ over the steps near each singular point, computed to 40 digits. Moments and weights
+depend only on the local problem in units of the step: the types of the points near a site and their offsets from the
+nodes. So one set of moments serves every grid with the same local problem, and every order up to 19.
 
-- **Shipped.** The built-in kernels ship the moments that depend on no parameter for their natural grids, with the
-  outputs on the nodes or half a step off them, so most of their plans compute none. Kernels 2, 3, 7, 8, 14, 15, 18
-  and 19 compute the moments of their parameters at the first plan ([the kernel
-  catalogue](kernels.md#grids-steps-and-moments)).
-- **Cached.** Other moments are computed at first use and written to `.npy` files in `$OPENCONV_CACHE_DIR`, or in
-  `platformdirs.user_cache_dir("openconv")` if it is not set. Files are written atomically, so parallel processes share
-  the cache. Deleting the directory clears it.
-- **Solved weights.** The weights solved from the moments are kept too. The package ships those of the built-ins, and
-  other weights go to one file, `core-1.bin`, in the same folder. Parallel processes append to it under a lock, and it
-  stops growing at 64 MiB, with one warning. Past it a process keeps the weights it solves in memory, and deleting
-  the file starts it again. A plan whose weights an earlier run solved solves none.
+- **Shipped.** The package ships the moments of the built-in kernels that depend on no parameter of the kernel, on
+  their natural grids, with the outputs on the nodes or half a step off them, and the weights solved from them at the
+  default order. `lorentzian`, `soft_coulomb`, `riesz`, `riemann_liouville`, `cormack`, `erdelyi_kober`, `multipole`
+  and `screened_multipole` compute the moments for their parameters at the first plan ([the kernel
+  catalogue](kernels.md#grids-steps-and-weights)).
+- **Cached.** Other moments and weights are computed at first use and stored in `$OPENCONV_CACHE_DIR`, or in
+  `platformdirs.user_cache_dir("openconv")` where it is not set. Parallel processes share the cache. Delete the folder
+  to clear it. [The API reference](reference/api.md#convsummary) gives its files and their limits.
 
-`summary()` counts the weights that the plan reads and where they came from, as in
-`weights: 4 shipped, 0 cached, 33 computed` for the first run of the declared plan above. A later run reads them from
-the cache in milliseconds: `weights: 4 shipped, 33 cached, 0 computed`. The next line names the planner: `planner: core`
-where the compiled core found the sites and built $C$, which it does for kernels on Uniform and mapped grids, points
-that are not affine in $y$, complex points within reach of the grid, real points beyond it, difference kernels, kernels
-of several terms, kernels with a value, `Sampled` kernels, principal values, jumps, log factors, data and result forms,
-extra families of a data form or of the kernel, points off the lattice, output shifts such as 1/1024 or 0.7071, exact
-numbers past int64, kinks that a range end carries, plans of order 0 and parity on every grid among them, else
-`planner: Python` and the reason the core left the plan, such as "a record the store lacks" where the store keeps no
-more solved weights. A first plan whose weights the store lacks stays in the core: the Python planner solves them for
-the outputs that need them: few for a kernel alone, every output with a data form or extra families. A `Sampled`
-kernel with a grid of its own plans by the product route instead and solves no weights: `planner: product route in
-the core`, or `planner: product route in Python` and the reason, such as "a Mapped grid".
+`summary()` counts the weights that the plan reads and where they came from, as in `weights: 4 shipped, 0 cached, 33
+computed` for the first run of the declared plan above. A later run reads them from the cache:
+`weights: 4 shipped, 33 cached, 0 computed`.
 
 ## Memory and threads
 

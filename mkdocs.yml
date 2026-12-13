@@ -71,11 +71,11 @@ nav:
   - Home: index.md
   - Getting started: getting-started.md
   - Guide:
-      - The kernel catalogue: kernels.md
       - Grids: grids.md
-      - Declaring kernels: declaring-kernels.md
+      - The kernel catalogue: kernels.md
       - Forms and chains: forms-and-chains.md
       - Backends and accuracy: backends-and-accuracy.md
+      - Declaring kernels: declaring-kernels.md
       - Benchmarks: benchmarks.md
       - The math: math.md
   - Examples:

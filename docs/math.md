@@ -158,9 +158,9 @@ $1.8 \times 10^{-16}$ on 41 nodes, where leaving it in $u$ would cost $4.9 \time
 
 ## Computing the moments
 
-The moments run in mpmath at 40 digits, the precision at which the rule gives the tables of openAbel to the bit up to
-order 19, with more digits where sums over many steps cancel. The weights are rounded to double at the end. Five routes
-compute $Z_m$.
+The moments run at 40 digits, the precision at which the rule gives the tables of openAbel to the bit up to order 19,
+with more digits where sums over many steps cancel. The compiled core computes them on FLINT's Arb, the Python planner
+in mpmath. The weights are rounded to double at the end. Five routes compute $Z_m$.
 
 **Closed forms.** The Hurwitz $\zeta$, $\zeta'$ and, for principal values, the digamma function give the moments of a
 single factor with unbounded sides: the universal weights.
@@ -276,9 +276,31 @@ $p = \max(4, \lfloor 1 - 0.55 \ln(2\varepsilon) \rfloor)$, 19 at the default `ep
   coefficients in each variable lie below the floor times its smallest row. The floor is the largest of $\varepsilon$,
   four times the unit roundoff and the rounding noise of the samples.
 - **Shared operators.** On a Toeplitz form one operator serves every far pair of a level with the same offset and rate.
-  Other kernels store an operator per pair.
+  Other kernels store an operator per pair, 15 to 30 times $n p$ bytes, plus 0.5 to 2 kB per node for the pairs
+  near the diagonal, which it sums directly. At the default `eps` a narrow Gaussian on a grid that does not share
+  operators takes the most, up to about 10 kB per node.
+- **Large `eps`.** For `eps` above $3.5 \times 10^{-4}$, $p = 4$, and the FMM can keep far more near the diagonal: a
+  Gaussian with $\sigma = 0.05$ on a Sinh grid of 20000 nodes keeps 56 kB per node, 14 times as much as at the
+  default `eps`, and other widths up to about 130 kB per node.
 - **Underflow.** A pair whose terms all lie below the smallest normal float drops out, which adds at most that float
   times $\sum_j \lvert f_j \rvert$ to an output.
+
+## The H² matrix
+
+The H² backend builds the far field of $T$ from samples of the kernel alone, on the tree of boxes of the FMM. Each
+box takes a basis from interpolative decompositions of sampled rows, nested from the leaves up, so that the block of
+a far pair becomes a product through the two bases. On a Toeplitz form the boxes share their bases.
+
+- **Checks.** As in adaptive quadrature, it checks every far pair against exact terms at rows that it draws, splits
+  the pairs that fail, and sums them exactly at the leaves.
+- **Rounding.** Below the default `eps`, and where its ranks pass 50, its checks stop at the rounding of the products
+  of its bases, $2 (m + 1)$ times the machine epsilon at rank $m$: on an oscillating kernel at rank 236 single
+  sources reach 120 times the machine epsilon. On a Toeplitz form whose kernel takes both signs, they also stop at
+  the rounding of the samples in rows of both signs, which grows with the spread of the values in a row.
+- **Measured.** At the default `eps` on 2048 nodes, `Sampled` values of $\cos(kx) / (1 + x^2 / 25)$ at $k = 10$
+  and 40 and a `Fitted` Airy function keep the outputs of random data, blocks, spikes and a cosine within 92 to 500
+  times the machine epsilon of the largest $\sum_j \lvert K_{ij} f_j \rvert$ of the result, about
+  $2 \times 10^{-14}$ to $1.1 \times 10^{-13}$.
 
 ## Singular data and results
 
@@ -324,8 +346,12 @@ $$
 g(y) = g_0(y) + \lvert y - y_* \rvert^{\gamma} \bigl( \log \lvert y - y_* \rvert \bigr)^{p} g_1(y), \qquad \gamma = 1 + \sum_i \alpha_i ,
 $$
 
-with the sum over the exponents of the factors that meet. A complex point counts $\alpha/2$, and for the samples $g/R$
-the order of $1/R$ at $y_*$ adds to $\gamma$. A log appears where $\gamma + m$ equals a power in the series of $g_0$.
+with the sum over the exponents of the factors that meet, smooth $g_0$ and $g_1$, and $p$ the number of logs of the
+factors that meet. A complex point counts $\alpha/2$, since its declaration stands for the conjugate pair. For the
+samples $g/R$ the order $s$ of $1/R$ at $y_*$ adds to $\gamma$, and where $s$ is not whole, $g_0/R$ adds the terms
+$\lvert y - y_* \rvert^{s + m}$. A log more appears where $\gamma + m$, for $m = 0, 1, \dots$, equals a power in the
+series of $g_0$. A complex meeting point $y_*$ stands for the conjugate pair, and its family is declared like a data
+factor there, with the exponent $2\gamma$.
 The rule gives the lowest exponent that can occur and a superset of the terms, and cancellations can remove some, as the
 zeros of the Beta function below show:
 

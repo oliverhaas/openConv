@@ -48,7 +48,7 @@ defaults.
 | `output_shift` | `float` | $\theta$, from 0 to below 1, default 0: the outputs lie $\theta$ steps past the nodes in $t$. A shift within $10^{-12}$ of a fraction with a denominator up to 1000 is that fraction. |
 | `eps` | `float` | The accuracy goal of each output, from the machine epsilon to $10^{-2}$, default ten times the machine epsilon. It sets the interpolation order of the FMM and how far the corrections at the grid ends look for points of the kernel. |
 | `parity` | `str` or `None` | `"even"` or `"odd"` declares the data even or odd about $r = 0$, and the integral runs over both halves of the line. Default `None`. |
-| `backend` | `str` | `"auto"`, the default, takes `"dense"` up to $n = 2000$ and `"fmm"` above, counting under parity the $2n - 1$ or $2n$ nodes of the full line. `"fft"` is a comparison only, for difference kernels on Uniform grids and homogeneous kernels on Log grids where the terms are the same at every output. It raises `ValueError` otherwise, and where the sums that it drops past the end of the grid exceed 10 times the largest output ([backends and accuracy](../backends-and-accuracy.md)). `"h2"` builds the far field from kernel values only and checks it against exact terms; `"auto"` never takes it. |
+| `backend` | `str` | `"auto"`, the default, takes `"dense"` up to $n = 400$. Above, it builds `"fmm"` and `"h2"` and keeps the H² where it holds at most 0.8 of the bytes of the FMM, else the FMM. Plans of the Python planner (`planner: Python` in `summary()`) take `"dense"` up to $n = 2000$ and `"fmm"` above. Under parity it counts the $2n - 1$ or $2n$ nodes of the full line. `"h2"` builds the far field from kernel values only and checks it against exact terms. `"fft"` is a comparison only, for difference kernels on Uniform grids and homogeneous kernels on Log grids where the terms are the same at every output. It raises `ValueError` otherwise, and on the sums that it cannot take: on a Log grid with $(n + 1) h$ above 709.78; at the limit rows of a result form, where the factor $y^{q + 1}$ of a homogeneous kernel of degree $q$ that it moves into the terms leaves the floats; where the kernel is finite at a pair but its value as a function of $t - s$ overflows, as for `erdelyi_kober(nu)` of high order; and where the sums that it drops past the end of the grid exceed 10 times the largest output, at plan time for some homogeneous kernels of positive degree on Log grids and at execute time for data that fall fast where the kernel grows. The message names the dense and FMM backends, which take these sums ([backends and accuracy](../backends-and-accuracy.md#the-backends)). |
 | `data` | `Form` or `None` | The singular form $S$ of the data: `execute` then takes the samples of $f / S$. |
 | `result` | `Form` or `None` | The form $R$ of the result: `execute` then returns the samples of $g / R$. |
 
@@ -135,6 +135,14 @@ of its slice (kernels on Uniform and mapped grids, complex points within reach o
 difference kernels, kernels of several terms, kernels with a value, principal values, jumps, log factors, data and
 result forms and extra families of a data form among them), else `Python` and why the core left the plan.
 
+The cache folder, `$OPENCONV_CACHE_DIR` or `platformdirs.user_cache_dir("openconv")`, holds the moments as `.npy`
+files, written atomically, and the solved weights in one file, `core-1.bin`, which processes append to under a lock.
+`core-1.bin` stops growing at 64 MiB, with one warning, and deleting it starts it again. Past it a process keeps the
+weights that it solves in memory, up to another 64 MiB. Past that, with a second warning, a plan that needs weights
+the store lacks leaves the core: `planner: Python (a record the store lacks)`. A `Sampled` kernel with a grid of its
+own plans by the product route and solves no weights: `planner: product route in the core`, or
+`planner: product route in Python` and the reason.
+
 ## Declarations
 
 ### `openconv.Kernel`
@@ -217,6 +225,19 @@ $$
 `Conv` takes a form as `data` or `result`, and `Sampled` takes one as `form`. A form holds no grid. [Forms and
 chains](../forms-and-chains.md) gives the rules.
 
+At an output where the factors of a result form are infinite, the plan takes the limit of $g/R$ as the output approaches
+the point, a limit row. A result form raises a `ValueError`:
+
+- where $R$ is zero at an output, with a hint to the output shift that moves the outputs off the point;
+- where the result grows faster than $R$ toward one of its points;
+- where the limits of $g/R$ from below and above an output differ;
+- where $R$ is zero or not finite at an output away from its points;
+- where the slope in $y$ of a point is not finite at a limit row;
+- where a limit row reads a coefficient of the kernel that is not finite.
+
+Log factors of $R$ at an output, and limit rows whose integrals are principal values or carry logs, raise
+`NotImplementedError`. So does a limit row that interpolates the data at nodes near an extra family of the data form.
+
 ## `openconv.grids`
 
 ```python
@@ -254,6 +275,12 @@ normal floats ($t_0$ below about $-6.5$) or a last node that overflows. A plan r
 overflows float64, or where two nodes are the same float since the step lies below the spacing of the floats there.
 `oc.grids.linear()`, `exponential(r0)`, `hyperbolic(r0)`, `shifted_exponential(r0)` and `double_exponential(r0)` return
 the maps of the built-in grids. [Grids](../grids.md) gives the uses of each grid and the conditions on a map of your own.
+
+A plan places a point of a kernel on a node of a `Mapped` grid where it lies within $10^{-12}$ steps of it, or within
+the rounding of $t$, $t_0$ and $r / \varphi'(t)$ where that is larger. More than a step from a point $\tau$, the plan
+takes the quotient $(\varphi(t) - \varphi(\tau)) / (t - \tau)$, which loses digits where $\varphi$ is large against
+its changes: $1000 + \sinh(t) / 10$ loses about 3, to $6 \times 10^{-13}$, and $e^{40 t}$ leaves
+$2.8 \times 10^{-10}$ at complex points with $40 \operatorname{Im} \tau$ near a multiple of $2 \pi$.
 
 ## `openconv.kernels`
 
@@ -331,6 +358,11 @@ this plan on every built-in grid. On a `Mapped` grid the Python planner makes it
 `planner: product route in Python (a Mapped grid)`. Pass the `eps` that the samples hold: at the default the check of
 the samples warns even for samples exact to rounding on most grids through $x = 0$
 ([samples on a grid of their own](../declaring-kernels.md#samples-on-a-grid-of-their-own)).
+
+A kernel grid that starts past $x = 0$ takes the kernel below its first node $x_1$ as 0 where its first 16 samples lie
+below `eps` times the largest. Elsewhere it takes, of fits on 16 or more nodes from its first nodes to those up to about
+$3 x_1$ under parity and $9 x_1$ without, the one whose error estimate from the fits two and four degrees lower is
+least, and the plan warns where that estimate passes `eps`.
 
 ## `openconv.interpolate`
 

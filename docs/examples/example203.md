@@ -7,13 +7,13 @@ convolution is a `Sampled` kernel on a grid of its own: the Abel transform on a 
 long, since the plan reads the kernel up to $y + r$. The data run to about 36, where $e^{-r}$ is below rounding.
 
 The script prints the largest error on each grid: $1.5 \times 10^{-10}$ on the Uniform grid with steps $1/16$,
-$2.2 \times 10^{-12}$ on the Sinh grid, $3.5 \times 10^{-12}$ on the Atomic grid, $2.3 \times 10^{-12}$ on the Log
-grid and $3.5 \times 10^{-14}$ on the DoubleExp grid. The projections carry the family $y^2 \log y$ at $y = 0$. The
-Uniform, Sinh and Atomic grids pass through $r = 0$ with a finite slope and declare it in the result form of the Abel
-plans, the form of the kernel and the data form of the convolution. The Log and DoubleExp grids crowd their nodes
-towards $r = 0$ and need no form ([what each grid needs at its ends](../grids.md#ends-on-the-product-route)). Each grid
-passes the `eps` that its samples hold on the steps of the kernel's grid, $10^{-10}$ on the Uniform grid and
-$10^{-12}$ on the others.
+$2.2 \times 10^{-12}$ on the Sinh grid, $3.5 \times 10^{-12}$ on the Atomic grid, $2.3 \times 10^{-12}$ on the Log grid
+and $3.5 \times 10^{-14}$ on the DoubleExp grid. The projections carry the family $y^2 \log y$ at $y = 0$. The Uniform,
+Sinh and Atomic grids pass through $r = 0$ with a finite slope and declare it in the result form of the Abel plans, the
+form of the kernel and the data form of the convolution. The Log and DoubleExp grids crowd their nodes towards $r = 0$
+and need no form ([what each grid needs at its ends](../declaring-kernels.md#ends-on-the-product-route)). Each grid
+passes the `eps` that its samples hold on the steps of the kernel's grid, $10^{-10}$ on the Uniform grid and $10^{-12}$
+on the others.
 
 ![The results against the reference, and the error on each grid.](example203_chains_on_every_grid.png)
 

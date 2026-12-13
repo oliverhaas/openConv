@@ -1,26 +1,43 @@
 # Forms and chains
 
-A plan corrects the singular points of its kernel. Data and results with singular points of their own declare them with
-a form, `oc.Form(*factors, extra=())`, which describes a function as
+A plan corrects the singular points of its kernel by itself. A singular point of the data or of the result it knows only
+from a form. A form names the singular factors, for example $\sqrt{r}$ at $r = 0$ in `oc.Form(oc.power(0.5, at=0))`:
+
+- With `data=form`, `execute` takes the samples of the smooth rest $f(r) / \sqrt{r}$, and the plan builds $\sqrt{r}$
+  into its weights.
+- With `result=form`, `execute` returns the samples of $g(y) / R(y)$, which stay smooth where $g$ is singular or varies
+  over many orders of magnitude.
+
+`oc.power(alpha, at=a)` is the factor $|r - a|^{\alpha}$ and `oc.log(at=a)` the factor $\log |r - a|$, at a constant
+real or complex point $a$. In general a form describes a function as
 
 $$
 f(r) = S(r) \Big[ f_0(r) + \sum_e R_e(r)\, f_e(r) \Big],
 $$
 
-with smooth $f_0$ and $f_e$. The factors $S$ are `power` and `log` factors at constant real or complex points, and the
-extra families $R_e$ are single factors, listed in `extra`. A form holds no grid.
+with smooth $f_0$ and $f_e$. $S$ is the product of the factors of the form, and the extra families $R_e$ are single
+factors, listed in `extra`: parts of the function that are singular in a way the factors do not cover. A form holds no
+grid, so one form serves any grid.
 
-The plans on this page compute the moments of their corrections on their first run, for about half a minute each, and
-keep them in [the cache](backends-and-accuracy.md#the-cache) for later runs. Where a point of the data meets a point of
-the kernel that moves with the output, such as $r = y$, each output has a moment problem of its own, about 0.5
-to 2.5 s each on the first run.
+| part of the form | use it for | as `data`, `execute` takes | as `result`, `execute` returns |
+|---|---|---|---|
+| factors, `oc.Form(oc.power(0.5, at=0))` | a singular factor of the whole function, as in $\sqrt{r}\, e^{-r}$ | $f / S$ | $g / R$ |
+| extra families, `oc.Form(extra=[oc.power(1.5, at=0)])` | a singular part added to a smooth one, as in $e^{-r} + r^{3/2} \cos r$ | $f$ | $g$ |
+
+An extra family multiplies a smooth function, so one family covers a whole ladder of exponents: `power(1.5, at=0)`
+covers $r^{3/2}, r^{5/2}, r^{7/2}, \dots$. Declare the lowest exponent only.
+
+The first plan for a form computes the weights that the package does not ship and keeps them in [the
+cache](backends-and-accuracy.md#the-cache), in under a second for each plan on this page. A data point that meets a
+kernel point that moves with the output, such as $r = y$, takes longer: a plan of `abel()` or `hilbert()` on 161 nodes
+with a data point at $r = 2$ takes 1.6 to 3.5 s.
 
 ## Data forms
 
 With `data=form`, `execute` takes the samples of $f / S$. The plan adds $S$ to every term of the kernel, so it corrects
-the points of $S$ where they meet the points of the kernel and the grid ends, as it corrects the kernel's own. The
-samples hold an extra family only as one part of a sum, so the plan corrects it with weights of their own, which hold
-the smooth part and the family at once, at sites near its point.
+the points of $S$ where they meet the points of the kernel and the grid ends, as it corrects the kernel's own. An extra
+family stays in the samples as one part of a sum. Near its point the plan uses weights that hold the smooth part and
+the family at once.
 
 The running integral of $\sqrt{r}\, e^{-r}$ from 0 to $y$ is $\gamma(3/2, y)$, the lower incomplete gamma function. The
 factor $r^{1/2}$ goes into the data form:
@@ -47,70 +64,65 @@ carries at $y = 0$, for the next plan in [a chain](#chains).
 
 ## Result forms
 
-With `result=form`, `execute` returns the samples of $g / R$, where $R$ is the product of the factors of the form. The
-coefficient of each term gains the factor $1 / R(y)$, so a result form returns a result that is infinite or zero at a
-point, or one that varies over many orders of magnitude, as smooth samples.
+With `result=form`, `execute` returns the samples of $g / R$, where $R$ is the product of the factors of the form. So
+a result that is infinite or zero at a point, or one that varies over many orders of magnitude, comes back as smooth
+samples. The extra families of a result form change no number: they declare terms that the result carries, for
+`summary()` and for a next plan in [a chain](#chains).
 
-openAbel's modified forward transform, its mode $-2$, is the kernel $2y / \sqrt{r^2 - y^2}$ on $r > y$, with the data
-form $r^{-2}$ and the result form $y^{-1}$. The factor $y$ of the kernel goes into the result form, so the plan takes
-the kernel $2 / \sqrt{r^2 - y^2}$ and the result form $y^{-2}$. The field of a hydrogen atom in its ground state is
-$h / r^2$, where $h = e^{-2r} (1 + 2r + 2r^2)$ is the charge within $r$: the nucleus and the part of the electron cloud
-inside $r$. The plan takes $h$ and returns $H$, $y$ times the field across a straight line at the distance $y$ from the
-nucleus, summed along it:
+The field of a hydrogen atom in its ground state is $h(r) / r^2$, where $h = e^{-2r} (1 + 2r + 2r^2)$ is the charge
+within $r$: the nucleus and the part of the electron cloud inside $r$. Across a straight line at the distance $y$ from
+the nucleus, the component of the field, summed along the line, is $y\, g(y)$ with
+
+$$
+g(y) = \int_y^\infty \frac{2}{\sqrt{r^2 - y^2}}\, \frac{h(r)}{r^2}\, \mathrm{d}r,
+$$
+
+which grows like $2 h(0) / y^2$ as $y \to 0$. With the data form $r^{-2}$, `execute` takes $h$. With the result form
+$y^{-2}$, it returns $H = y^2 g$, which is finite. The result carries the family $y^4 \log y$ at $y = 0$, and the
+result form declares it for a next plan:
 
 ```python
 from scipy.special import k0, k1
 
 grid = oc.grids.Uniform(h=1 / 16, n=321)  # from r = 0 to 20
-mode = oc.Conv(
+field = oc.Conv(
     oc.Kernel(oc.Term(2.0, oc.power(-0.5, at=lambda y: y), oc.power(-0.5, at=lambda y: -y)), support="r > y"),
     grid,
     order=10,
     data=oc.Form(oc.power(-2, at=0)),  # execute takes h, where the field is h / r^2
-    result=oc.Form(oc.power(-2, at=0), extra=[oc.power(4, at=0, logs=1)]),  # it returns H, finite at y = 0
+    result=oc.Form(oc.power(-2, at=0), extra=[oc.power(4, at=0, logs=1)]),  # it returns H = y^2 g
 )
-H = mode.execute(np.exp(-2 * grid.r) * (1 + 2 * grid.r + 2 * grid.r**2))
+H = field.execute(np.exp(-2 * grid.r) * (1 + 2 * grid.r + 2 * grid.r**2))
 
-x = 2 * mode.y[1:]
+x = 2 * field.y[1:]
 reference = np.concatenate([[2.0], 2 * x * k1(x) + x**2 * k0(x)])  # with x = 2y, and H(0) = 2 h(0) = 2
 print(f"largest error {np.abs(H - reference).max():.1e}, H(0) = {H[0]}")
 ```
 
-It prints a largest error of $2.5 \times 10^{-11}$ and $H(0) = 2.0$. At $y = 0$ the result form is infinite, and the row
-of that output is the limit of the rows as the output approaches 0, a limit row: it returns $H(0) = 2 h(0)$ exactly.
-[example202](examples/example202.md) plots this plan against openAbel's mode $-2$.
+It prints a largest error of $2.5 \times 10^{-11}$ and $H(0) = 2.0$. At $y = 0$, where $R = y^{-2}$ is infinite, the
+plan computes the limit of $g / R$ as $y \to 0$ instead of dividing, and returns $H(0) = 2 h(0)$ exactly. At the default
+order 6 the plan misses by $1.3 \times 10^{-7}$ on this grid, and `order=10` makes the error fall faster with the step
+([order and eps](backends-and-accuracy.md#order-and-eps)). This plan is openAbel's modified forward transform, its mode
+$-2$, and [example202](examples/example202.md) plots the two against each other.
 
-The plan raises a `ValueError` where a result form cannot hold:
+The plan raises a `ValueError` where a result form cannot hold, for example:
 
-- where $R$ is zero at an output, where the plan does not take the limit of $g / R$, with a hint to the output shift
-  that moves the outputs off the point;
+- where $R$ is zero at an output, with a hint to the output shift that moves the outputs off the point;
 - where the result grows faster than $R$ toward one of its points;
-- where the limits of $g / R$ from below and above an output differ;
-- where $R$ is zero or not finite at an output away from its points;
-- where the slope in $y$ of a point is not finite at a limit row;
-- where a limit row reads a coefficient of the kernel that is not finite.
+- where the limits of $g / R$ from below and above an output differ.
 
-Log factors of $R$ at an output, and limit rows whose integrals are principal values or carry logs, raise
-`NotImplementedError`. So does a limit row that interpolates the data at nodes near an extra family of the data form.
+[The API reference](reference/api.md#openconvform) lists the other cases.
 
 ## Meeting points
 
-Results turn singular where declared points meet as $y$ varies. Near such a point $y_*$,
-
-$$
-g(y) = g_0(y) + |y - y_*|^{\gamma} \left(\log |y - y_*|\right)^p g_1(y), \qquad \gamma = 1 + \sum_i \alpha_i,
-$$
-
-where the sum runs over the exponents of the factors that meet, $g_0$ and $g_1$ are smooth, and $p$ counts the logs of
-the factors that meet, with one more where $\gamma + m$, for $m = 0, 1, \dots$, equals a power in the series of $g_0$. A
-complex point counts $\alpha / 2$, since its declaration stands for the conjugate pair. For the samples $g / R$, the
-order $s$ of $1 / R$ at $y_*$ adds to $\gamma$, and where $s$ is not whole, $g_0 / R$ adds the terms
-$|y - y_*|^{s + m}$. Points meet in four ways: kernel points with data points, kernel points with each other, points
-with grid ends or the support boundary, and complex points with the real axis.
-
-`summary()` lists the meeting points within a step of the outputs, the points that meet at each, and the exponents $e$
-of the terms $|y - y_*|^e$ that the result can carry there, with the families that the result form declares. The
-summary of the first plan above
+Results turn singular where declared points meet as $y$ varies. The running integral of $\sqrt{r}$ from 0 to $y$ is
+$\frac{2}{3} y^{3/2}$: the moving end $r = y$ of the integral meets the point $r = 0$ of the data at $y = 0$, and the
+result carries $y^{3/2}$ there. Points meet in four ways: kernel points with data points, kernel points with each other,
+points with grid ends or the support boundary, and complex points with the real axis. The exponents of the result
+follow from those of the points that meet ([the math](math.md#singular-data-and-results)), and `summary()` lists them:
+the meeting points within a step of the outputs, the points that meet at each, the exponents $e$ of the terms
+$|y - y_*|^e$ that the result can carry there, and the families that the result form declares. The summary of the first
+plan above
 
 ```python
 print(first.summary())
@@ -123,10 +135,10 @@ meeting points, where the result can carry the terms |y - y*|^e:
   y* = 0: data point 0, grid end 0, support r < y; e = 3/2, 5/2, 7/2, 9/2, 11/2, 13/2; declared 3/2
 ```
 
-and the summary of the mode $-2$ plan
+It declares $3/2$ only, since that family covers the whole ladder. The summary of the hydrogen plan
 
 ```python
-print(mode.summary())
+print(field.summary())
 ```
 
 has the lines
@@ -140,9 +152,9 @@ meeting points, where the result can carry the terms |y - y*|^e:
 The list is a superset, since terms can cancel. In $H$ the terms $y^2 \log y$ cancel, and $y^4 \log y$ is the first
 singular term at 0, so its result form declares that family only. A meeting point where the result form declares no
 family is flagged with `warning: no family declared`, in the text of the summary and not as a `UserWarning`, since the
-result is right either way. Only a next plan that takes the result as its data needs the family. A complex meeting point
-$y_*$ stands for the conjugate pair, and its family is declared like a data factor there, with the exponent $2\gamma$:
-the Abel transform of $1 / (1 + r^2)$ is $\pi / \sqrt{y^2 + 1} = \pi\, |y - i|^{-1}$, declared as `power(-1, at=1j)`.
+result is right either way. Only a next plan that takes the result as its data needs the family. A family at a complex
+meeting point is a factor at a complex point: the Abel transform of $1 / (1 + r^2)$ is
+$\pi / \sqrt{y^2 + 1} = \pi\, |y - i|^{-1}$, declared as `power(-1, at=1j)`.
 
 ## Chains
 
@@ -162,9 +174,9 @@ print(f"largest error {np.abs(g2 - reference).max():.1e}")
 It prints a largest error of $1.1 \times 10^{-10}$. Without the family in the data form, the second plan misses by
 $7.6 \times 10^{-6}$.
 
-A plan returns samples and passes the families on as declarations. It does not split a result into its parts $g_0$ and
-$g_1$: the split holds only near $y_*$, and a polynomial for $g_1$ from $k$ nodes, extended over $L$ nodes, multiplies
-the rounding errors by about $(2L)^k$. [example201](examples/example201.md) chains four plans, with a Sampled kernel
-between them, for the self-convolution of $e^{-r}$ in the plane. [example203](examples/example203.md) chains two Abel
-transforms and a convolution on each of the five grids, with a kernel from samples on a grid of its own, and
-[example107](examples/example107.md) shows that kernel alone.
+A plan returns samples and passes the families on as declarations. It does not split a result into its smooth and
+singular parts, which would cost accuracy ([the math](math.md#singular-data-and-results)).
+[example201](examples/example201.md) chains four plans, with a Sampled kernel between them, for the self-convolution of
+$e^{-r}$ in the plane. [example203](examples/example203.md) chains two Abel transforms and a convolution on each of the
+five grids, with a kernel from samples on a grid of its own, and [example107](examples/example107.md) shows that kernel
+alone.
