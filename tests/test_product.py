@@ -37,8 +37,12 @@ def gaussian(y: np.ndarray) -> np.ndarray:
 @pytest.mark.parametrize(
     ("kwargs", "error", "words"),
     [
-        ({"homogeneous": 0.0}, NotImplementedError, "M8"),
-        ({"difference": True, "support": "r > y"}, NotImplementedError, "M8"),
+        (
+            {"homogeneous": 0.0},
+            NotImplementedError,
+            "^a grid of its own takes difference kernels only: pass a homogeneous Sampled kernel without grid",
+        ),
+        ({"difference": True, "support": "r > y"}, NotImplementedError, "takes support='all'"),
         ({"difference": True, "values": np.ones(5)}, ValueError, "samples"),
         (
             {"difference": True, "parity": "even", "grid": oc.grids.Uniform(h=0.1, n=21, start=-1.0)},
@@ -414,13 +418,13 @@ def test_result_factor_divides_each_output():
 
 def test_result_factor_zero_at_an_output_raises():
     kernel = Sampled(np.exp(-(SINH.r**2)), grid=SINH, parity="even")
-    with pytest.raises(NotImplementedError, match="M8"):
+    with pytest.raises(NotImplementedError, match="takes no limit rows"):
         oc.Conv(kernel, G, parity="even", result=oc.Form(oc.power(1, at=0)))
 
 
 def test_data_form_at_other_points_raises():
     kernel = Sampled(np.exp(-(SINH.r**2)), grid=SINH, parity="even")
-    with pytest.raises(NotImplementedError, match="M8"):
+    with pytest.raises(NotImplementedError, match="at r = 0 only"):
         oc.Conv(kernel, G, parity="even", data=oc.Form(oc.power(-0.5, at=1.0)))
 
 

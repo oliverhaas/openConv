@@ -450,8 +450,8 @@ def _own_grid(kernel: Sampled, grid: Grid) -> None:
     """The checks of a kernel on a grid of its own (spec M8, Sections 5 and 6.2)."""
     if kernel.homogeneous is not None:
         raise NotImplementedError(
-            "a homogeneous Sampled kernel keeps the Log route of spec 6.4: a grid of its own takes difference kernels"
-            " only",
+            "a grid of its own takes difference kernels only: pass a homogeneous Sampled kernel without grid, and it"
+            " plans on a Log grid",
         )
     if kernel.support != "all":
         raise NotImplementedError(

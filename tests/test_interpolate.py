@@ -153,7 +153,7 @@ def test_interpolate_takes_complex_samples_and_columns():
 
 def test_interpolate_rejects_forms_at_other_points():
     grid = GRIDS["uniform"]
-    with pytest.raises(NotImplementedError, match="M8"):
+    with pytest.raises(NotImplementedError, match="at r = 0 only"):
         oc.interpolate(gaussian(grid.r), grid, grid.r, oc.Form(oc.power(-0.5, at=1.0)))
 
 

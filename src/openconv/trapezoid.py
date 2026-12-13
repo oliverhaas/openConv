@@ -1739,8 +1739,8 @@ class Sites:
                 f"the terms add up to {total[m]:.6g} but value is {k[m]:.6g} at y = {y[m]:.6g}, r = {r[m]:.6g}:"
                 " the terms must add up to value where the rule takes them one by one: near their points, at data"
                 f" points, and at range ends, which leave them to value only past {self.real_reach:.4g} steps from"
-                " kernel and data points on the axis with exponents from -1 to 1/2 and at most two log powers (rule 3"
-                " and spec 9.1)",
+                " kernel and data points on the axis with exponents from -1 to 1/2 and at most two log powers"
+                " (rule 3)",
             )
         with np.errstate(all="ignore"):
             growth = top[0] / top[1]

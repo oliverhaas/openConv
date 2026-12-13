@@ -99,7 +99,7 @@ def test_sampled_matches_the_builtin(name, theta):
             (np.array([1.0, np.nan, np.inf]),),
             {},
             ValueError,
-            "values must be finite: .* stands in .* got 2 that are not",
+            "values must be finite: .* stands in, got 2 that are not",
         ),
         ((np.broadcast_to(0.0, (sampled.MAX_VALUES + 1,)),), {}, ValueError, "takes at most"),
         ((np.ones(3),), {"form": "x"}, TypeError, "form must be a Form or None, got 'x'"),

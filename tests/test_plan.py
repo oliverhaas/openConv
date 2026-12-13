@@ -383,7 +383,7 @@ def one_more_far_away(y, r):
                 r"the terms add up to 4\.47214 but value is 8\.94427 at y = 0, r = 0\.05: the terms must add up"
                 r" to value where the rule takes them one by one: near their points, at data points, and at range"
                 r" ends, which leave them to value only past 163\.4 steps from kernel and data points on the axis with"
-                r" exponents from -1 to 1/2 and at most two log powers \(rule 3 and spec 9\.1\)$"
+                r" exponents from -1 to 1/2 and at most two log powers \(rule 3\)$"
             ),
         ),
         (
