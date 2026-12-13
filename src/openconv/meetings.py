@@ -70,8 +70,8 @@ class Listing:
         found = [self.describe(y, meeting) for y, meeting in self.meetings(terms)]
         missed = [f"  a {kind} is not a y + b with real a, so its meetings are not predicted" for kind in missed]
         if not found and not missed:
-            return ["meeting points (spec 8): none"]
-        return ["meeting points (spec 8), where the result can carry the terms |y - y*|^e:", *found, *missed]
+            return ["meeting points: none"]
+        return ["meeting points, where the result can carry the terms |y - y*|^e:", *found, *missed]
 
     def points(self, term: Term, declared: list[Declared]) -> tuple[list[Point], list[str]]:
         """The points of a term, and the kinds of its declared points that are not a y + b with real a."""

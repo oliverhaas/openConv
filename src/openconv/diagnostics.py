@@ -51,7 +51,7 @@ def support(kernel: Kernel, grid: Grid, parity: str | None) -> list[str]:
         listed += f", and under parity {names(kernel.parity_grids)}"
     message = (
         f"the accuracy tests of {kernel.name} cover {listed}, not this {type(grid).__name__} grid from"
-        f" r = {grid.r[0]:.6g}, so its accuracy here is not known (spec 6.5)"
+        f" r = {grid.r[0]:.6g}, so its accuracy here is not known"
     )
     return [message]
 
@@ -85,13 +85,13 @@ def resolution(kernel: Kernel, grid: Grid) -> list[str]:
                 out.append(
                     f"{kernel.name} needs steps in log r of at most {scale.rule} = {scale.width:.3g}, which keep its"
                     f" errors near 1e-3 or below at order 6, but the grid steps by {step:.3g} in log r at"
-                    f" r = {grid.r[0]:.3g}: refine the grid (spec 13)",
+                    f" r = {grid.r[0]:.3g}: refine the grid",
                 )
         elif scale.axis == "t" and isinstance(grid, (Log, Atomic)) and grid.h > scale.width * (1 + SLACK):
             out.append(
                 f"{kernel.name} needs steps h of at most {scale.rule} = {scale.width:.3g} on {type(grid).__name__}"
                 f" grids, which keep its errors near 1e-3 or below at order 6, but the grid has h = {grid.h:.3g}:"
-                " refine the grid (spec 13)",
+                " refine the grid",
             )
         if scale.axis == "r":
             step, at = largest_step(grid)
@@ -99,7 +99,7 @@ def resolution(kernel: Kernel, grid: Grid) -> list[str]:
                 out.append(
                     f"{kernel.name} needs steps in r of at most {scale.rule} = {scale.width:.3g}, which keep its"
                     f" errors near 1e-3 or below at order 6, but the grid steps by {step:.3g} at r = {at:.6g}:"
-                    " refine the grid (spec 13)",
+                    " refine the grid",
                 )
         if scale.axis == "span":
             r = grid.map.phi(grid.t0 + grid.h * np.array([max(grid.n - 7, 0), grid.n - 1]))
@@ -113,7 +113,7 @@ def resolution(kernel: Kernel, grid: Grid) -> list[str]:
                 )
                 out.append(
                     f"{kernel.name} needs the last six steps to span at most {scale.rule} = {scale.width:.3g} in log r,"
-                    f" which keeps its errors near 1e-3 or below at order 6, but {where}: refine the grid (spec 13)",
+                    f" which keeps its errors near 1e-3 or below at order 6, but {where}: refine the grid",
                 )
     return out
 
@@ -136,14 +136,13 @@ def fitted(kernel: Fitted, fit: Kernel, grid: Grid) -> list[str]:
         out.append(
             f"s of the Fitted kernel changes faster than the grid resolves: interpolated from samples {step:.3g} apart"
             f" in {axis}, it misses its values halfway between them by up to {spread:.2g} of its largest value, past"
-            f" {SPREAD:g}, where the errors near the grid ends reach about {SPREAD:g} at order 6: refine the grid"
-            " (spec 13)",
+            f" {SPREAD:g}, where the errors near the grid ends reach about {SPREAD:g} at order 6: refine the grid",
         )
     if kernel.tail is not None and kernel.tail * step > 0.5 * (1 + SLACK):
         out.append(
             f"the tail {kernel.tail:.6g} of the Fitted kernel needs steps in {axis} of at most 1 / (2 tail) ="
             f" {0.5 / kernel.tail:.3g}, which keep its errors near 1e-3 or below at order 6, but the grid steps by"
-            f" {step:.3g}: refine the grid (spec 13)",
+            f" {step:.3g}: refine the grid",
         )
     return out
 
@@ -166,7 +165,7 @@ def sampled(kernel: Bound, reach: int) -> list[str]:
             f" miss eps at {np.count_nonzero(bad)} of its {n} samples, from {axis} = {z.min():.6g} to {z.max():.6g}:"
             " it sums the pairs there directly, which takes more time and memory. Where the kernel is smooth, samples on a"
             " finer grid avoid that; noise in the samples, float32 rounding or a kink keep the polynomials from holding"
-            " them, and a larger eps lets them hold more (spec 6.4)"
+            " them, and a larger eps lets them hold more"
         ),
     ]
 
@@ -233,7 +232,7 @@ def summary(
     elif isinstance(backend, FFT):
         largest = "the largest output" if backend.flat else "the largest output times R, divided by R at the output"
         t = f"T: FFT of length {backend.length:,}, {size(held(backend))}; its error scales with {largest}: a comparison"
-        t += " only (spec 11)"
+        t += " only"
     elif isinstance(backend, H2 | CoreH2):
         r = backend.report
         t = f"T: H² with {r.levels} levels and {'shared' if backend.shared else 'per-box'} bases, ranks {r.ranks[0]}"
@@ -252,7 +251,7 @@ def summary(
     if report.lines:
         lines += report.lines
     else:
-        lines.append("sites by weight class (spec 9.3):")
+        lines.append("sites by weight class:")
         lines += [f"  {name:<28}{report.classes.get(name, 0):>12,}" for name in CLASSES]
         found = ", ".join(f"{report.origins.get(o, 0):,} {o}" for o in ("shipped", "cached", "computed"))
         lines.append(f"weights: {found}")

@@ -119,7 +119,7 @@ print(first.summary())
 has the lines
 
 ```text
-meeting points (spec 8), where the result can carry the terms |y - y*|^e:
+meeting points, where the result can carry the terms |y - y*|^e:
   y* = 0: data point 0, grid end 0, support r < y; e = 3/2, 5/2, 7/2, 9/2, 11/2, 13/2; declared 3/2
 ```
 
@@ -132,7 +132,7 @@ print(mode.summary())
 has the lines
 
 ```text
-meeting points (spec 8), where the result can carry the terms |y - y*|^e:
+meeting points, where the result can carry the terms |y - y*|^e:
   y* = 0: kernel points y and -y, data point 0, support r > y; e = 0, 1, 2 log, 3 log, 4 log, 5 log, 6 log, 7 log, 8 log, 9 log; declared 4 log
   y* = 20: kernel point y, grid end 20, support r > y; e = 1/2, 3/2, 5/2, 7/2, 9/2, 11/2, 13/2, 15/2, 17/2, 19/2; warning: no family declared
 ```

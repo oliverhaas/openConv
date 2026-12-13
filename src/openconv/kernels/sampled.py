@@ -110,7 +110,7 @@ class Sampled(Kernel):
             raise TypeError(f"form must be a Form or None, got {form!r}")
         super().__init__(Term(0.0, *_factors(form)), support=support, difference=difference, homogeneous=homogeneous)
         if self.difference == (self.homogeneous is not None):
-            raise ValueError("a Sampled kernel needs difference=True or homogeneous=q, and not both (spec 6.4)")
+            raise ValueError("a Sampled kernel needs difference=True or homogeneous=q, and not both")
         if parity is not None and (not isinstance(parity, str) or parity not in PARITIES):
             raise ValueError(f"parity must be None, 'even' or 'odd', got {parity!r}")
         if parity is not None and not self.difference:
@@ -153,17 +153,17 @@ class Sampled(Kernel):
         if self.difference and not isinstance(grid, Uniform):
             raise ValueError(
                 f"a difference Sampled kernel needs a Uniform grid, got {type(grid).__name__}: the samples hold the"
-                " kernel at the offsets y - r of a uniform lattice (spec 6.4)",
+                " kernel at the offsets y - r of a uniform lattice",
             )
         if not self.difference and not isinstance(grid, Log):
             raise ValueError(
                 f"a homogeneous Sampled kernel needs a Log grid, got {type(grid).__name__}: the samples hold the"
-                " kernel at the ratios r / y of a log lattice (spec 6.4)",
+                " kernel at the ratios r / y of a log lattice",
             )
         if folded:
             raise ValueError(
                 "parity folds K(y, -r) into the kernel, but a homogeneous Sampled kernel holds K(1, rho) at rho > 0"
-                " only (spec 7)",
+                " only",
             )
         n, lo = grid.n, first - (grid.n - 1)  # the offsets i - j in steps run from lo to n - 1
         m = n - 1 - lo + 1
@@ -199,7 +199,7 @@ class Sampled(Kernel):
 
     def _check(self, got: int, need: int, what: str) -> None:
         if got != need:
-            raise ValueError(f"the Sampled kernel has {got} values, but the plan needs {what} (spec 6.4)")
+            raise ValueError(f"the Sampled kernel has {got} values, but the plan needs {what}")
 
 
 @dataclass(frozen=True, init=False)
@@ -263,7 +263,7 @@ def _split(  # noqa: PLR0913
             f" only {span} from x = 0, where the fits with {2 * SPLIT} and {2 * SPLIT + 2} Legendre polynomials"
             f" agree, but order {order} needs {order + 2}: a lower order, a form without the family, or a finer grid"
             " where the samples are exact, since noise or float32 rounding in the samples shortens the reach, and more"
-            " so on finer grids (spec 6.4)",
+            " so on finer grids",
         )
     g0, coefficients = fits[0]
     at = steps * h
@@ -451,11 +451,11 @@ def _own_grid(kernel: Sampled, grid: Grid) -> None:
     if kernel.homogeneous is not None:
         raise NotImplementedError(
             "a homogeneous Sampled kernel keeps the Log route of spec 6.4: a grid of its own takes difference kernels"
-            " only (spec M8, Section 5)",
+            " only",
         )
     if kernel.support != "all":
         raise NotImplementedError(
-            f"a Sampled kernel on a grid of its own takes support='all' in M8a, got {kernel.support!r} (spec M8)",
+            f"a Sampled kernel on a grid of its own takes support='all', got {kernel.support!r}",
         )
     if len(kernel.values) != grid.n:
         raise ValueError(f"the Sampled kernel has {len(kernel.values)} samples, but its grid has n = {grid.n} nodes")
@@ -483,7 +483,7 @@ def _values(values: np.ndarray) -> np.ndarray:
         raise ValueError(
             "values must be finite: they are kappa / S, which the form's factors S keep finite, and where an extra"
             " family is infinite at the kernel's point, the plan reads no sample there, so any finite value stands in"
-            f" (spec 6.4), got {np.count_nonzero(~np.isfinite(out))} that are not",
+            f", got {np.count_nonzero(~np.isfinite(out))} that are not",
         )
     out.flags.writeable = False
     return out

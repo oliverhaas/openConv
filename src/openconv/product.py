@@ -446,7 +446,7 @@ def _report(
     """The lines of summary and the warnings of a plan of the product route."""
     p, worst, count = kappa.degree, kappa.worst(), [len(w) for w in spans]
     lines = (
-        "route: product (spec M8)",
+        "route: product",
         (
             f"windows per output: {min(count)} to {max(count)}, half-width {p + 1}, Euler-Maclaurin to B_{2 * s},"
             f" tanh-sinh {nodes} nodes per piece"
@@ -492,7 +492,7 @@ def _diverges(alpha: Fraction, y: float, at: str, *, odd: bool, hint: str = "") 
         return
     if alpha == -1 and odd:
         raise NotImplementedError(
-            f"the integral at y = {y:.6g} is a principal value at {at}: the product route takes none (spec M8)",
+            f"the integral at y = {y:.6g} is a principal value at {at}: the product route takes none",
         )
     raise ValueError(f"the integral diverges at y = {y:.6g}: the exponents at {at} add up to {float(alpha):g}{hint}")
 
@@ -541,7 +541,7 @@ def _scale(result: Form | None, y: np.ndarray) -> np.ndarray | None:
     if bad.any():
         raise NotImplementedError(
             f"the result form is zero or not finite at y = {y[bad][0]:.6g}, an output: the product route takes no"
-            " limit rows (spec M8), and an output_shift such as output_shift=0.5 moves the outputs off it",
+            " limit rows, and an output_shift such as output_shift=0.5 moves the outputs off it",
         )
     return out
 

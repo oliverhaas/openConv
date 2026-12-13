@@ -135,7 +135,7 @@ class Conv:
     ) -> list[str]:
         """T and C of a Sampled kernel on a grid of its own, by the product route (spec M8, Section 6.1)."""
         if options["backend"] == "fft":
-            raise ValueError("the product route has no FFT path: take backend 'auto', 'dense', 'fmm' or 'h2' (spec M8)")
+            raise ValueError("the product route has no FFT path: take backend 'auto', 'dense', 'fmm' or 'h2'")
         found = product.plan(
             options["kernel"],
             grid,
@@ -200,7 +200,7 @@ class Conv:
             raise ValueError(
                 f"the sample at r = {self._grid.r[bad[0]]:.6g} is {value}: it lies on an extra family"
                 f" of the data that is 0 there and mixes no rows at order {self._options['order']}, so the plan reads"
-                " the smooth part there, which numpy's 0 log 0 = nan is not (spec 9.4)",
+                " the smooth part there, which numpy's 0 log 0 = nan is not",
             )
         f[self._void] = 0  # a copy of the caller's samples: the plan reads none on the void nodes of extra families
         bad = np.argwhere(~np.isfinite(f))
@@ -320,7 +320,7 @@ def _fit(kernel: Fitted, grid: Grid, theta: float, order: int, eps: float, *, fo
     if kernel.homogeneous is not None and not isinstance(grid, Log):
         raise ValueError(
             f"a homogeneous Fitted kernel needs a Log grid, got {type(grid).__name__}: s(log(r / y)) hides the point"
-            " r = 0 from the corrections, and other grids can come near it (spec 6.3). Declare the kernel with Kernel"
+            " r = 0 from the corrections, and other grids can come near it. Declare the kernel with Kernel"
             " and Term instead",
         )
     if kernel.homogeneous is not None and folded:
@@ -374,7 +374,7 @@ def _sites(  # noqa: PLR0913
         sites = Sites(kernel, line.grid, **arguments)
         sites.planner = f"Python ({why})"
     if fft and isinstance(lost := sites.toeplitz(sites.node_weights()[0]), str):
-        raise ValueError(f"{SAME}, but {lost}: the dense and FMM backends take these sums (spec 11)")
+        raise ValueError(f"{SAME}, but {lost}: the dense and FMM backends take these sums")
     return sites
 
 

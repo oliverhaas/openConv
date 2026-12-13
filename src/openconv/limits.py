@@ -161,9 +161,9 @@ def masses(sites: Sites, i: int, side: int) -> dict[Fraction, float]:
             if not math.isfinite(coefficient):
                 why = (
                     "a Sampled kernel is nan between samples that its polynomials of degree 16 do not hold, and with"
-                    " fewer than 17 samples it holds none (spec 6.4)"
+                    " fewer than 17 samples it holds none"
                     if isinstance(term.coefficient, (Lattice, LogPart))
-                    else "the coefficients must be finite where the rule takes them (spec 13)"
+                    else "the coefficients must be finite where the rule takes them"
                 )
                 raise ValueError(
                     f"the limit row at y = {limit.c:.6g} takes the kernel's coefficient at r = {r:.6g}, which is"

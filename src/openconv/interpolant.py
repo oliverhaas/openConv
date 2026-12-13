@@ -47,7 +47,7 @@ class Interpolant:
         for f in (*form.factors, *form.extra):
             if f.at != 0:
                 raise NotImplementedError(
-                    f"the product route takes factors and families at r = 0 only (spec M8), but one lies at {f.at}",
+                    f"the product route takes factors and families at r = 0 only, but one lies at {f.at}",
                 )
         self.grid, self.degree, self.families, self.parity = grid, degree, form.extra, parity
         self.weights = np.array([(-1.0) ** k * math.comb(degree, k) for k in range(degree + 1)])

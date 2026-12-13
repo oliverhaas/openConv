@@ -15,7 +15,7 @@ if TYPE_CHECKING:
 
 TOEPLITZ = (
     "backend 'fft' takes Toeplitz sums only: difference kernels on Uniform grids and homogeneous kernels on Log"
-    " grids of span (n + 1) h below 709.78 (spec 11)"
+    " grids of span (n + 1) h below 709.78"
 )
 SAME = "backend 'fft' needs the same terms at every output"
 SPREAD = 10.0  # the sums off the grid, which the FFT drops, may reach SPREAD times the largest output on it
@@ -28,7 +28,7 @@ class FFT:
     def __init__(self, points: Points) -> None:
         z, lay = points.toeplitz, points.layout
         if z is None or lay is None:
-            raise ValueError(f"{SAME}, and these points have no Toeplitz form on a layout (spec 11)")
+            raise ValueError(f"{SAME}, and these points have no Toeplitz form on a layout")
         m, n = len(points.targets), len(points.sources)
         lag = np.arange(-(n - 1), m)  # i - j
         u = (-lag - lay.first - lay.theta) * lay.h  # t - s at each lag
@@ -56,7 +56,7 @@ class FFT:
             if not (np.isfinite(left).all() and np.isfinite(right).all() and np.isfinite(core).all()):
                 raise ValueError(
                     f"backend 'fft' moves the factor y^{z.power:g} of the targets into the terms, and on this grid of"
-                    f" {n} nodes with steps of {lay.h:.3g} they leave the floats: the dense and FMM backends take it (spec 11)",
+                    f" {n} nodes with steps of {lay.h:.3g} they leave the floats: the dense and FMM backends take it",
                 )
         self.length = fft.next_fast_len(m + n - 1, real=True)
         wrapped = np.zeros(self.length)
@@ -93,7 +93,7 @@ def spread(sums: np.ndarray, m: int, data: str) -> None:
         raise ValueError(
             f"backend 'fft' also sums outputs off the grid, which it drops: {data} they reach {ratio:.1e} times the"
             " largest output on the grid, and their error spreads to every output: the dense and FMM backends take"
-            " it (spec 11)",
+            " it",
         )
 
 

@@ -112,7 +112,7 @@ For the plan above it prints
 abel() on Log(r0=0.001, h=0.03125, n=289): order 6, output_shift 0, eps 2.22e-15, parity None, backend 'auto'
 T: dense, a 289 x 289 matrix, 668 kB
 C: 3,423 entries, 57.6 kB
-sites by weight class (spec 9.3):
+sites by weight class:
   universal                            125
   table in n                            24
   per site                               0
@@ -121,7 +121,7 @@ sites by weight class (spec 9.3):
   mixed                                  0
 weights: 2 shipped, 0 cached, 144 computed
 planner: core
-meeting points (spec 8), where the result can carry the terms |y - y*|^e:
+meeting points, where the result can carry the terms |y - y*|^e:
   y* = 8.10308: kernel point y, grid end 8.10308, support r > y; e = 1/2, 3/2, 5/2, 7/2, 9/2, 11/2; warning: no family declared
 plan time 0.206 s: sites 0.204 s, weights and C 0.000801 s, T 0.000749 s
 estimate_error: plans on every second and every fourth node, 254 kB

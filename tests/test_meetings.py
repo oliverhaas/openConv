@@ -16,7 +16,7 @@ MODE_2 = oc.Kernel(  # mode -2 of openAbel, as in spec Section 8
 SQUARE = oc.Form(oc.power(-2, at=0))
 PAIR = oc.Form(oc.power(-2, at=1j))  # the data 1 / (1 + r^2)
 CURVED = oc.Kernel(oc.Term(1.0, oc.power(-0.5, at=lambda y: y**2)))
-HEADER = "meeting points (spec 8), where the result can carry the terms |y - y*|^e:"
+HEADER = "meeting points, where the result can carry the terms |y - y*|^e:"
 SQRT = "e = 1/2, 3/2, 5/2, 7/2, 9/2, 11/2; warning: no family declared"
 LOGS = "e = 0 log, 1 log, 2 log, 3 log, 4 log, 5 log; warning: no family declared"
 EVEN = "e = 0 log, 2 log, 4 log, 6 log, 8 log, 10 log for the pair; warning: no family declared"
@@ -124,7 +124,7 @@ def test_summary_lists_the_meeting_points(name, expected):
 
 
 def test_summary_lists_no_meeting_points_where_none_are_declared():
-    assert listing(oc.Conv(oc.kernels.gaussian(0.5), GRID)) == ["meeting points (spec 8): none"]
+    assert listing(oc.Conv(oc.kernels.gaussian(0.5), GRID)) == ["meeting points: none"]
 
 
 def test_a_log_at_a_grid_end_takes_no_second_log():

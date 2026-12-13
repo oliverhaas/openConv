@@ -276,7 +276,7 @@ print(conv.summary())
 Among the lines of its summary:
 
 ```text
-route: product (spec M8)
+route: product
 windows per output: 2 to 3, half-width 10, Euler-Maclaurin to B_12, tanh-sinh 129 nodes per piece
 interpolation: degree 9, check passed
 planner: product route in the core

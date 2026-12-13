@@ -127,7 +127,7 @@ class Fitted(Kernel):
             raise TypeError(f"smooth must be a vectorized callable of x, got {smooth!r}")
         super().__init__(Term(0.0, *factors), support=support, difference=difference, homogeneous=homogeneous)
         if self.difference == (self.homogeneous is not None):
-            raise ValueError("a Fitted kernel needs difference=True or homogeneous=q, and not both (spec 6.3)")
+            raise ValueError("a Fitted kernel needs difference=True or homogeneous=q, and not both")
         kappa = None if tail is None else positive("tail", tail)
         if not (real(tol) and MACHINE <= as_float("tol", tol) <= MAX_TOL):
             raise ValueError(
@@ -253,7 +253,7 @@ def _samples(smooth: Smooth, x: np.ndarray, exponent: np.ndarray) -> np.ndarray:
         g = np.where(s == 0, 0.0, s * half * half)
     bad = ~np.isfinite(g)
     if bad.any():
-        raise ValueError(f"smooth is not finite at x = {x[bad][0]:.6g}, where the plan fits it (spec 6.3)")
+        raise ValueError(f"smooth is not finite at x = {x[bad][0]:.6g}, where the plan fits it")
     return g
 
 
@@ -309,7 +309,7 @@ def _check_across(  # noqa: PLR0913, PLR0917
     weight = {(True, True): " e^(tail |x|)", (True, False): " e^(tail x)", (False, True): " e^(-tail x)"}
     raise ValueError(
         f"s{weight.get((rates[0] > 0, rates[1] > 0), '')} is not smooth across x = 0 on the scale of the grid steps,"
-        f" where the stencils at r = y take each side's fit past 0 (spec 6.2, rule 4): {hint}, declare its singular"
+        f" where the stencils at r = y take each side's fit past 0: {hint}, declare its singular"
         f" factor at r = y with power or log, or refine the grid for features narrower than a step; {NOISE}",
     )
 
@@ -346,8 +346,8 @@ def _fit_side(  # noqa: PLR0913, PLR0917
             if hi[j] - lo[j] <= max(low, 128 * MACHINE * hi[j]):
                 raise ValueError(
                     f"s is not smooth near x = {side * mid:.6g} on the scale of the grid steps, where the plan fits it"
-                    " (spec 6.3): pass its singular points as factors, declare a kink with Kernel and Term (spec 6.2,"
-                    f" rules 1 and 5), or refine the grid for features narrower than a step; {NOISE}",
+                    ": pass its singular points as factors, declare a kink with Kernel and Term, or refine the grid for"
+                    f" features narrower than a step; {NOISE}",
                 )
             todo += [(lo[j], mid), (mid, hi[j])]
     done.sort(key=lambda p: p[0])

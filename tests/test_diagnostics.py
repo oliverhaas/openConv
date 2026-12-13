@@ -285,10 +285,18 @@ def test_fitted_kernels_warn_where_the_steps_do_not_resolve_the_tail():
         oc.Conv(kernel, oc.grids.Uniform(h=0.26, n=41))
 
 
+def test_warnings_and_summary_name_no_section_of_the_design_spec():
+    with pytest.warns(UserWarning, match="refine the grid|not known") as caught:
+        conv = oc.Conv(oc.kernels.gaussian(0.2), oc.grids.Log(r0=1e-3, h=1 / 16, n=129))
+    assert len(caught) == 2
+    assert [str(w.message) for w in caught if "spec" in str(w.message)] == []
+    assert "spec" not in conv.summary()
+
+
 def classes(text: str) -> dict[str, str]:
     """The counts of sites by weight class in a summary."""
     lines = text.splitlines()
-    start = lines.index("sites by weight class (spec 9.3):") + 1
+    start = lines.index("sites by weight class:") + 1
     return {k.strip(): v for k, v in (line.rsplit(maxsplit=1) for line in lines[start : start + 6])}
 
 
