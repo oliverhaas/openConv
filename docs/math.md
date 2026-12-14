@@ -272,9 +272,12 @@ $p = \max(4, \lfloor 1 - 0.55 \ln(2\varepsilon) \rfloor)$, 19 at the default `ep
   fitted to the samples of the kernel at plan time, and moves the factor $e^{-\lambda (t - s)}$ into the expansions. So
   kernels that decay or grow exponentially keep their accuracy relative to each output far out.
 - **Far pairs.** A pair is far only where no declared point of the kernel, real or complex, comes near the source box,
-  and where the shifted kernel at the $p \times p$ nodes is resolved relative to each target: its last two Chebyshev
-  coefficients in each variable lie below the floor times its smallest row. The floor is the largest of $\varepsilon$,
-  four times the unit roundoff and the rounding noise of the samples.
+  and where the shifted kernel at the $p \times p$ nodes is resolved: its last two Chebyshev coefficients in each
+  variable lie below the floor times its least sample. Where the samples change sign, the coefficients lie below the
+  floor times the largest sample, and below the floor times the smallest row or the error that the accuracy goal
+  allows at every node, the floor times the sample plus
+  $u (\lvert s\, \partial_s K \rvert + \lvert t\, \partial_t K \rvert)$. The floor is the largest of $\varepsilon$,
+  four times the unit roundoff $u$ and the rounding noise of the samples.
 - **Shared operators.** On a Toeplitz form one operator serves every far pair of a level with the same offset and rate.
   Other kernels store an operator per pair, 15 to 30 times $n p$ bytes, plus 0.5 to 2 kB per node for the pairs
   near the diagonal, which it sums directly. At the default `eps` a narrow Gaussian on a grid that does not share

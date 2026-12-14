@@ -49,6 +49,12 @@ class Chebyshev:
         c = 2 / p * np.cos(np.outer(k, angles))
         c[0] /= 2
         self.coefficients = c  # values at the nodes to the coefficients of T_0 to T_(p-1)
+        d = self.nodes[:, None] - self.nodes
+        np.fill_diagonal(d, 1.0)
+        derivative = self.bary / self.bary[:, None] / d
+        np.fill_diagonal(derivative, 0.0)
+        np.fill_diagonal(derivative, -derivative.sum(1))
+        self.derivative = derivative  # values at the nodes to the derivative at the nodes
         # children[c][l, k]: polynomial l of the parent at node k of child c, the left child first
         self.children = (self.basis((self.nodes - 1) / 2).T, self.basis((self.nodes + 1) / 2).T)
 
@@ -129,6 +135,11 @@ class General:
         t = self.tree.centre(level, b)[:, None, None] + y
         return np.broadcast_to(np.asarray(self.kernel(s, t), dtype), (len(a), len(x), len(y)))
 
+    def coordinates(self, level: int, pairs: Pairs, x: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """s and t at the nodes x: criterion 4 weighs dK/ds by |s| and dK/dt by |t|."""
+        a, b = pairs
+        return self.tree.centre(level, a)[:, None, None] + x[:, None], self.tree.centre(level, b)[:, None, None] + x
+
     def line(self, side: int, u: np.ndarray) -> np.ndarray:
         """The kernel at t = s + u, from the outermost target on the other side."""
         s = self.targets.max() if side < 0 else self.targets.min()
@@ -171,6 +182,11 @@ class Shared:
         a, b = pairs
         u = (b - a)[:, None, None] * self.tree.w(level) + (y - x[:, None])
         return np.broadcast_to(np.asarray(self.core(u), dtype), u.shape)
+
+    def coordinates(self, level: int, pairs: Pairs, x: np.ndarray) -> tuple[None, np.ndarray]:
+        """No s, and t - s at the nodes x: criterion 4 weighs the derivative of the core by |t - s|."""
+        a, b = pairs
+        return None, (b - a)[:, None, None] * self.tree.w(level) + (x - x[:, None])
 
     def line(self, _side: int, u: np.ndarray) -> np.ndarray:
         return np.broadcast_to(np.asarray(self.core(u), float), u.shape)
@@ -270,14 +286,18 @@ def slopes(k: np.ndarray, x: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         return log.mean(2) @ z / (z @ z) / unit, -(log.mean(1) @ z) / (z @ z) / unit
 
 
-def resolved(chebyshev: Chebyshev, m: np.ndarray, floor: np.ndarray) -> np.ndarray:
-    """Whether the last Chebyshev coefficients of m fall below floor times its smallest row, rows of one sign by their least entry."""
+def resolved(chebyshev: Chebyshev, m: np.ndarray, floor: np.ndarray, rounding: np.ndarray) -> np.ndarray:
+    """Whether m's last Chebyshev coefficients lie below floor times its least entry if it has one sign. Else below
+    floor times its largest entry, and below floor times its smallest row or floor |m| + rounding at every node."""
     c = chebyshev.coefficients @ m @ chebyshev.coefficients.T
     tail = np.maximum(np.abs(c[:, -2:]).max(axis=(1, 2)), np.abs(c[:, :, -2:]).max(axis=(1, 2)))
     a = np.abs(m)
-    one = np.all(m > 0, axis=2) | np.all(m < 0, axis=2)
-    size = np.where(one, a.min(2), a.max(2)).min(1)
-    return (tail <= floor * size) & (size > 0)
+    rows = np.all(m > 0, axis=2) | np.all(m < 0, axis=2)
+    least = np.where(rows, a.min(2), a.max(2)).min(1)
+    one = np.all(m > 0, axis=(1, 2)) | np.all(m < 0, axis=(1, 2))
+    nodes = (a + rounding / floor[:, None, None]).min(axis=(1, 2))  # NaN where the derivative overflows: least
+    size = np.where(one, least, np.minimum(a.max(axis=(1, 2)), np.fmax(least, nodes)))
+    return np.isfinite(tail) & (tail <= floor * size) & (size > 0)
 
 
 @dataclass(frozen=True)
@@ -484,8 +504,9 @@ class FMM:
         good = finite & ~zero & usable
         k, lam = k[good], lam[good]
         m = k * np.exp(lam[:, None, None] * (x[None, :] - x[:, None]))
-        floor = np.maximum(max(self.eps, 4 * MACHINE), noise(k, self.kernel.condition(level, a[good], b[good])))
-        far = resolved(self.chebyshev, m, floor)
+        a, b = a[good], b[good]
+        floor = np.maximum(max(self.eps, 4 * MACHINE), noise(k, self.kernel.condition(level, a, b)))
+        far = resolved(self.chebyshev, m, floor, self.rounding(level, (a, b), m, (lam, lam)))
         code[clear[good][far]] = FAR
         # shared operators make splits cheap, and a near pair of leaves costs less to apply than rates of its own
         rest = np.flatnonzero(~far & (not self.shared) & (level < self.tree.depth))
@@ -494,9 +515,23 @@ class FMM:
         fits = apart & (np.abs(lam_a) * half <= LIMIT) & (np.abs(lam_b) * half <= LIMIT)
         rest, lam_a, lam_b = rest[fits], lam_a[fits], lam_b[fits]
         tilted = k[rest] * np.exp(lam_b[:, None, None] * x - lam_a[:, None, None] * x[:, None])
-        own = resolved(self.chebyshev, tilted, floor[rest])
+        rounding = self.rounding(level, (a[rest], b[rest]), tilted, (lam_a, lam_b))
+        own = resolved(self.chebyshev, tilted, floor[rest], rounding)
         code[clear[good][rest[own]]] = OWN
         return code, m[far], (lam_a[own], lam_b[own], tilted[own])
+
+    def rounding(self, level: int, pairs: Pairs, m: np.ndarray, rates: tuple[np.ndarray, np.ndarray]) -> np.ndarray:
+        """The rounding term of criterion 4 at the nodes in the units of m = K exp(lam_b y - lam_a x): u (|s dK/ds| +
+        |t dK/dt|), or u |(t - s) dK/dt| on a Toeplitz form."""
+        half = self.tree.w(level) / 2
+        d = self.chebyshev.derivative / half
+        s, t = self.kernel.coordinates(level, pairs, half * self.chebyshev.nodes)
+        lam_a, lam_b = rates
+        with np.errstate(over="ignore", invalid="ignore"):
+            g = np.abs(t * (m @ d.T - lam_b[:, None, None] * m))
+            if s is not None:
+                g += np.abs(s * (d @ m + lam_a[:, None, None] * m))
+            return MACHINE * g
 
 
 def largest(x: np.ndarray) -> float:

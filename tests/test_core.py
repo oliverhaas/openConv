@@ -2681,6 +2681,22 @@ def test_the_core_fmm_takes_the_pairs_of_the_python_fmm(name, n, start):
     assert core_fmm_pairs(backend) == (far, near)
 
 
+WAVES = {
+    "toeplitz": (U(h=1 / 512, n=2000, start=0.5 / 512), 0.25, 1e-11),
+    "general": (oc.grids.Sinh(r0=0.05, h=1 / 200, n=1500, t0=1 / 400), 0.25, 1e-12),
+}
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+@pytest.mark.parametrize(("grid", "period", "eps"), WAVES.values(), ids=WAVES.keys())
+def test_the_core_fmm_takes_the_pairs_of_the_python_fmm_on_a_kernel_that_changes_sign(grid, period, eps):
+    """A wave of period 0.25 on a Toeplitz form and off one: blocks of both signs."""
+    sites = core.CoreSites(K.Fitted(lambda x: np.cos(2 * np.pi * x / period), difference=True), grid, order=6)
+    rule = sites.rule()
+    _, far, near = python_fmm_pairs(rule.points, eps)
+    assert core_fmm_pairs(core.CoreFMM(describe(sites), rule.points, eps)) == (far, near)
+
+
 @pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
 @pytest.mark.parametrize("name", DIFFERENCE)
 def test_the_core_fmm_shares_the_operators_of_the_python_fmm(name):

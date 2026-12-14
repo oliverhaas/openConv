@@ -634,6 +634,25 @@ def test_a_kernel_that_changes_sign_splits_where_no_rates_flatten_it():
     assert_close(points, FMM(points, EPS), data(3000))
 
 
+def test_a_wave_keeps_the_far_pairs_whose_tails_lie_within_the_rounding_of_criterion_4():
+    """A wave of 16 periods on [0, 1]: rows of one sign near its zeros, blocks of both signs."""
+    points = random_points(lambda s, t: np.cos((t - s) / 0.01))
+    fmm = FMM(points, EPS)
+    assert nbytes(fmm.close, set()) < 0.05 * 8 * len(points.targets) * len(points.sources)
+    assert_close(points, fmm, data(3000))
+
+
+def zeros_in_s(s, t):
+    return np.sin(s / 0.005) * np.exp(-(((t - s) / 0.05) ** 2) / 2)
+
+
+@pytest.mark.parametrize("eps", [1e-10, 1e-8])
+def test_a_kernel_with_zeros_in_a_factor_of_the_target_meets_criterion_4(eps):
+    """Rows near a zero of sin(s / 0.005) are small next to the largest entry of their block."""
+    points = random_points(zeros_in_s, seed=1)
+    assert_close(points, FMM(points, eps), data(3000), eps)
+
+
 OWN = {
     "layout": lambda: rule(builtin.gaussian(0.05), SINH, 0.25),
     "points": lambda: random_points(gauss(0.02)),
