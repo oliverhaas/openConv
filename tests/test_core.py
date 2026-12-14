@@ -11,9 +11,10 @@ import pytest
 import test_sampled as ts
 from scipy import sparse
 from scipy.special import airy
-from test_fmm import FIRST, MACHINE, TINY, Reference, data
+from test_fmm import FIRST, MACHINE, TINY, Reference, data, kept
 from test_fmm import LOG as FMM_LOG
 from test_fmm import RESULT as RESULT_FORM
+from test_fmm import SAMPLED as FMM_SAMPLED
 from test_fmm import UNIFORM as FMM_UNIFORM
 from test_fmm import N as FMM_N
 from test_fmm import offsets as fmm_offsets
@@ -2695,6 +2696,18 @@ def test_the_core_fmm_takes_the_pairs_of_the_python_fmm_on_a_kernel_that_changes
     rule = sites.rule()
     _, far, near = python_fmm_pairs(rule.points, eps)
     assert core_fmm_pairs(core.CoreFMM(describe(sites), rule.points, eps)) == (far, near)
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+def test_every_term_of_the_core_fmm_meets_criterion_4_on_an_oscillating_spline_at_twice_the_unit_roundoff():
+    values, _, grid, theta = FMM_SAMPLED["oscillating"]
+    eps = 2 * MACHINE
+    kernel = K.Sampled(values(fmm_offsets(grid, theta) * grid.h)).bind(grid, theta, order=0, eps=eps)
+    sites = core.CoreSites(kernel, grid, order=0, theta=theta, result=RESULT_FORM)
+    points = sites.rule().points
+    k, kappa = kept(points, np.arange(len(points.targets)))
+    got = core.CoreFMM(describe(sites), points, eps).apply(np.eye(len(points.sources)))
+    assert np.all(np.abs(got - k) <= np.maximum(10 * eps * np.abs(k) + 10 * MACHINE * kappa + TINY, TINY))
 
 
 @pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")

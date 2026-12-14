@@ -55,6 +55,8 @@ class Chebyshev:
         np.fill_diagonal(derivative, 0.0)
         np.fill_diagonal(derivative, -derivative.sum(1))
         self.derivative = derivative  # values at the nodes to the derivative at the nodes
+        self.extrema = np.cos(np.pi * np.arange(p + 1) / p)  # between the nodes, and the ends
+        self.at_extrema = self.basis(self.extrema)
         # children[c][l, k]: polynomial l of the parent at node k of child c, the left child first
         self.children = (self.basis((self.nodes - 1) / 2).T, self.basis((self.nodes + 1) / 2).T)
 
@@ -286,9 +288,15 @@ def slopes(k: np.ndarray, x: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         return log.mean(2) @ z / (z @ z) / unit, -(log.mean(1) @ z) / (z @ z) / unit
 
 
-def resolved(chebyshev: Chebyshev, m: np.ndarray, floor: np.ndarray, rounding: np.ndarray) -> np.ndarray:
+def resolved(
+    chebyshev: Chebyshev,
+    m: np.ndarray,
+    floor: np.ndarray,
+    rounding: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray]:
     """Whether m's last Chebyshev coefficients lie below floor times its least entry if it has one sign. Else below
-    floor times its largest entry, and below floor times its smallest row or floor |m| + rounding at every node."""
+    floor times its largest entry, and below floor times its smallest row or floor |m| + rounding at every node; and
+    whether they pass only through the nodes."""
     c = chebyshev.coefficients @ m @ chebyshev.coefficients.T
     tail = np.maximum(np.abs(c[:, -2:]).max(axis=(1, 2)), np.abs(c[:, :, -2:]).max(axis=(1, 2)))
     a = np.abs(m)
@@ -297,7 +305,8 @@ def resolved(chebyshev: Chebyshev, m: np.ndarray, floor: np.ndarray, rounding: n
     one = np.all(m > 0, axis=(1, 2)) | np.all(m < 0, axis=(1, 2))
     nodes = (a + rounding / floor[:, None, None]).min(axis=(1, 2))  # NaN where the derivative overflows: least
     size = np.where(one, least, np.minimum(a.max(axis=(1, 2)), np.fmax(least, nodes)))
-    return np.isfinite(tail) & (tail <= floor * size) & (size > 0)
+    ok = np.isfinite(tail) & (tail <= floor * size) & (size > 0)
+    return ok, ok & ~one & ~((tail <= floor * least) & (least > 0))
 
 
 @dataclass(frozen=True)
@@ -506,19 +515,42 @@ class FMM:
         m = k * np.exp(lam[:, None, None] * (x[None, :] - x[:, None]))
         a, b = a[good], b[good]
         floor = np.maximum(max(self.eps, 4 * MACHINE), noise(k, self.kernel.condition(level, a, b)))
-        far = resolved(self.chebyshev, m, floor, self.rounding(level, (a, b), m, (lam, lam)))
-        code[clear[good][far]] = FAR
+        far, lifted = resolved(self.chebyshev, m, floor, self.rounding(level, (a, b), m, (lam, lam)))
         # shared operators make splits cheap, and a near pair of leaves costs less to apply than rates of its own
         rest = np.flatnonzero(~far & (not self.shared) & (level < self.tree.depth))
+        far[lifted] = self.between(level, (a[lifted], b[lifted]), (lam[lifted], lam[lifted]), m[lifted])
+        code[clear[good][far]] = FAR
         lam_a, lam_b = slopes(k[rest], x)
         apart = np.maximum(np.abs(lam_a - lam[rest]), np.abs(lam_b - lam[rest])) * half > APART
         fits = apart & (np.abs(lam_a) * half <= LIMIT) & (np.abs(lam_b) * half <= LIMIT)
         rest, lam_a, lam_b = rest[fits], lam_a[fits], lam_b[fits]
         tilted = k[rest] * np.exp(lam_b[:, None, None] * x - lam_a[:, None, None] * x[:, None])
         rounding = self.rounding(level, (a[rest], b[rest]), tilted, (lam_a, lam_b))
-        own = resolved(self.chebyshev, tilted, floor[rest], rounding)
+        own, lifted = resolved(self.chebyshev, tilted, floor[rest], rounding)
+        mine = rest[lifted]
+        own[lifted] = self.between(level, (a[mine], b[mine]), (lam_a[lifted], lam_b[lifted]), tilted[lifted])
         code[clear[good][rest[own]]] = OWN
         return code, m[far], (lam_a[own], lam_b[own], tilted[own])
+
+    def between(self, level: int, pairs: Pairs, rates: tuple[np.ndarray, np.ndarray], m: np.ndarray) -> np.ndarray:
+        """Whether the interpolant of m errs by at most half the bound of criterion 4 at the Chebyshev extrema in both
+        variables: samples can hold structure there that the last coefficients do not show."""
+        if not len(m):
+            return np.ones(0, bool)
+        half = self.tree.w(level) / 2
+        y = half * self.chebyshev.extrema
+        b = self.chebyshev.at_extrema
+        d = b @ (self.chebyshev.derivative / half)
+        lam_a, lam_b = (r[:, None, None] for r in rates)
+        s, t = self.kernel.coordinates(level, pairs, y)
+        with np.errstate(all="ignore"):
+            k = self.kernel.at(level, pairs, y, y) * np.exp(lam_b * y - lam_a * y[:, None])
+            v = b @ m @ b.T
+            g = np.abs(t * (b @ m @ d.T - lam_b * v))
+            if s is not None:
+                g += np.abs(s * (d @ m @ b.T + lam_a * v))
+            bound = (10 * self.eps * np.abs(k) + 10 * MACHINE * (np.abs(k) + g)) / 2
+            return np.all(np.abs(v - k) <= bound, axis=(1, 2))
 
     def rounding(self, level: int, pairs: Pairs, m: np.ndarray, rates: tuple[np.ndarray, np.ndarray]) -> np.ndarray:
         """The rounding term of criterion 4 at the nodes in the units of m = K exp(lam_b y - lam_a x): u (|s dK/ds| +

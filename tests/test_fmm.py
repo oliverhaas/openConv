@@ -822,6 +822,16 @@ def test_every_output_meets_criterion_4_on_sampled_kernels(values, kwargs, grid,
         Reference(points, f).check(FMM(points, eps).apply(f), eps)
 
 
+def test_every_term_of_an_oscillating_spline_meets_criterion_4_at_twice_the_unit_roundoff():
+    """The spline holds structure below u that its last Chebyshev coefficients do not show."""
+    values, _, grid, theta = SAMPLED["oscillating"]
+    eps = 2 * MACHINE
+    points = rule(Sampled(values(offsets(grid, theta) * grid.h)).bind(grid, theta, order=0, eps=eps), grid, theta)
+    k, kappa = kept(points, np.arange(len(points.targets)))
+    got = FMM(points, eps).apply(np.eye(len(points.sources)))
+    assert np.all(np.abs(got - k) <= np.maximum(10 * eps * np.abs(k) + 10 * MACHINE * kappa + TINY, TINY))
+
+
 @pytest.mark.slow
 def test_the_near_field_of_every_pair_of_leaves_sets_up_in_seconds():
     """Where the polynomials hold no sample, every pair of leaves is near: 16.8 million at n = 2^17. One sort by offset

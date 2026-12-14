@@ -252,10 +252,11 @@
   own, zero at those pairs, in Python and in the compiled core. Other outputs change by rounding, and such plans hold
   up to 160 bytes more per node, as `logarithmic()` does on a Uniform grid of 20000 nodes. No action is needed.
 - On the FMM backend at small `eps`, kernels that change sign within a box, such as $\cos(100 (y - r))$, kept nearly
-  every pair near and summed it term by term: 76 MB at the default `eps` for 3000 random points on $[0, 1]$. A pair
-  whose kernel changes sign at its interpolation nodes is now far where its interpolation error stays within the
-  rounding that the accuracy goal allows at every node, and that plan takes 2 MB. The gain shrinks as `eps` grows.
-  Kernels of one sign plan as before. No action is needed.
+  every pair near and summed it term by term: a plan of 90 MB at the default `eps`, 76 MB of it near the diagonal, for
+  3000 random sources on $[0, 1]$ and outputs on $[-0.2, 1.1]$. A pair whose kernel changes sign at its interpolation
+  nodes is now far where its interpolation error stays within the rounding that the accuracy goal allows, at the nodes
+  and between them, and that plan takes 13.5 MB. The gain shrinks as `eps` grows. Kernels of one sign plan as before.
+  No action is needed.
 - Warnings, errors and `summary()` state the cause and the remedy without citing sections of the design spec.
 
 ### Kernels

@@ -197,6 +197,9 @@ def admit(Kern kern, tree, chebyshev, rates, sides, size, eps, int level, a, b, 
             x=x,
             coefficients=chebyshev.coefficients,
             derivative=chebyshev.derivative / (w / 2),
+            y=w / 2 * chebyshev.extrema,
+            basis=chebyshev.at_extrema,
+            slope=chebyshev.at_extrema @ (chebyshev.derivative / (w / 2)),
             shifts=shifts,
             rates=np.asarray(rates, float),
             a=np.ascontiguousarray(a[j]),
@@ -243,6 +246,9 @@ def admit_shared(form, chebyshev, size, eps, int level, double w, x, shifts, rat
             x=x,
             coefficients=chebyshev.coefficients,
             derivative=chebyshev.derivative / (w / 2),
+            y=w / 2 * chebyshev.extrema,
+            basis=chebyshev.at_extrema,
+            slope=chebyshev.at_extrema @ (chebyshev.derivative / (w / 2)),
             shifts=shifts,
             rates=np.asarray(rates, float),
             offsets=offsets,
@@ -290,7 +296,7 @@ cdef bint clear(const curves_t *C, double ca, double cb, double w) noexcept nogi
     return True
 
 
-cdef bint resolved(
+cdef int resolved(
     int p,
     const double *C,
     const double *D,
@@ -304,8 +310,8 @@ cdef bint resolved(
     double lb,
     double *work,
 ) noexcept nogil:
-    """fmm.resolved of one operator, from the last two rows and the last two columns of C m C^T, with the rounding of
-    FMM.rounding at s = ca + x_i and t = cb + x_j, or at t - s = cb + x_j - x_i where lag; D is FMM.rounding's d."""
+    """fmm.resolved of one operator as 0, 1, or 2 where it resolves only through the nodes, from the last two rows and
+    columns of C m C^T, with FMM.rounding at s = ca + x_i and t = cb + x_j, or at t - s = cb + x_j - x_i where lag."""
     cdef int r, i, j, k
     cdef double v, tail = 0.0, lo = INFINITY, hi = 0.0, least = INFINITY, nodes = INFINITY, row_lo, row_hi, ds, dt, g
     cdef bint pos = True, neg = True, row_pos, row_neg, bad = False
@@ -348,9 +354,9 @@ cdef bint resolved(
     if pos or neg:
         return tail <= floor * lo
     if least > 0 and tail <= floor * least:
-        return True
+        return 1
     if not tail <= floor * hi:
-        return False
+        return 0
     for i in range(p):
         for j in range(p):
             ds, dt = 0.0, 0.0
@@ -368,7 +374,55 @@ cdef bint resolved(
     if bad:  # a derivative that overflows: the smallest row alone, as np.fmax
         nodes = 0.0
     v = min(hi, max(least, nodes))
-    return tail <= floor * v and v > 0
+    return 2 if tail <= floor * v and v > 0 else 0
+
+
+cdef bint between(
+    int p,
+    const double *B,
+    const double *E,
+    const double *m,
+    Py_ssize_t si,
+    Py_ssize_t sj,
+    const double *k,
+    const double *y,
+    double ca,
+    double cb,
+    bint lag,
+    double la,
+    double lb,
+    double eps,
+    double *work,
+) noexcept nogil:
+    """FMM.between of one operator, m[i si + j sj], from the kernel k at the p + 1 places y in both variables, B the
+    Lagrange polynomials there and E their derivatives, with s, t and lag as in resolved."""
+    cdef int q = p + 1, a, b, i, j
+    cdef double v, z, ds, dt, g, mc
+    cdef double *T = work  # B m
+    cdef double *U = work + q * p  # E m
+    for a in range(q):
+        for j in range(p):
+            v, z = 0.0, 0.0
+            for i in range(p):
+                v = v + B[a * p + i] * m[i * si + j * sj]
+                z = z + E[a * p + i] * m[i * si + j * sj]
+            T[a * p + j], U[a * p + j] = v, z
+    for a in range(q):
+        for b in range(q):
+            v, ds, dt = 0.0, 0.0, 0.0
+            for j in range(p):
+                v = v + T[a * p + j] * B[b * p + j]
+                dt = dt + T[a * p + j] * E[b * p + j]
+                ds = ds + U[a * p + j] * B[b * p + j]
+            mc = k[a * q + b] * exp(lb * y[b] - la * y[a])
+            ds, dt = ds + la * v, dt - lb * v
+            if lag:
+                g = fabs((cb + (y[b] - y[a])) * dt)
+            else:
+                g = fabs((ca + y[a]) * ds) + fabs((cb + y[b]) * dt)
+            if not fabs(v - mc) <= (10 * eps * fabs(mc) + 10 * MACHINE * (fabs(mc) + g)) / 2:
+                return False
+    return True
 
 
 cdef double noise(int p, const double *k, double condition) noexcept nogil:
@@ -384,7 +438,7 @@ cdef double noise(int p, const double *k, double condition) noexcept nogil:
     return (condition * (log(hi) - log(lo)) + 1) * MACHINE
 
 
-cdef bint own(
+cdef int own(
     int p,
     const double *k,
     const double *x,
@@ -400,8 +454,8 @@ cdef bint own(
     double *rate_a,
     double *rate_b,
 ) noexcept nogil:
-    """Whether a pair its side's rate leaves unresolved resolves at the rates that flatten its samples (fmm.slopes),
-    with those rates in rate_a and rate_b and the tilted kernel in tilted, row by row."""
+    """resolved of a pair its side's rate leaves unresolved, at the rates that flatten its samples (fmm.slopes), with
+    those rates in rate_a and rate_b and the tilted kernel in tilted, row by row."""
     cdef int i, j
     cdef double unit = 0.0, zz = 0.0, za = 0.0, zb = 0.0, row, col, lam_a, lam_b, d1, d2
     for i in range(p):
@@ -419,9 +473,9 @@ cdef bint own(
     rate_a[0], rate_b[0] = lam_a, lam_b
     d1, d2 = fabs(lam_a - lam), fabs(lam_b - lam)
     if not (d1 == d1 and d2 == d2 and max(d1, d2) * half > APART):
-        return False
+        return 0
     if not (fabs(lam_a) * half <= LIMIT and fabs(lam_b) * half <= LIMIT):
-        return False
+        return 0
     for i in range(p):
         for j in range(p):
             tilted[i * p + j] = k[i * p + j] * exp(lam_b * x[j] - lam_a * x[i])
@@ -453,6 +507,9 @@ def shared_batch(
     const double[::1] x,
     const double[:, ::1] coefficients,
     const double[:, ::1] derivative,
+    const double[::1] y,
+    const double[:, ::1] basis,
+    const double[:, ::1] slope,
     const double[:, :, ::1] shifts,
     const double[::1] rates,
     const double[::1] offsets,
@@ -463,8 +520,8 @@ def shared_batch(
 ):
     """The codes of a batch of pairs at b - a = d as FMM.batch on the Shared kernel, and the operators of the far ones
     in order, each stored by columns: the kernel at the nodes is the core at d w + x_j - x_i. cleared, where not
-    empty, holds Shared.clear of each pair, which complex offsets take from NumPy."""
-    cdef Py_ssize_t count = d.shape[0], nc = 0, nf = 0, q, e, i, j
+    empty, holds Shared.clear of each pair, which complex offsets take from NumPy. y, basis and slope: FMM.between."""
+    cdef Py_ssize_t count = d.shape[0], nc = 0, ng = 0, q, e, i, j, c
     cdef int p = x.shape[0]
     cdef double half = w / 2, floor, lam, span, least = max(eps, 4 * MACHINE)
     cdef bint finite, zero, ok, given = cleared.shape[0] > 0
@@ -507,9 +564,12 @@ def shared_batch(
             u = lag[zeros, None, None] * w + (edges - edges[:, None])
             flat = (np.abs(np.broadcast_to(np.asarray(core(u), float), u.shape)) * size < TINY).all(axis=(1, 2))
         code[picked[zeros[flat]]] = DROP
-    ops = np.empty((np.count_nonzero(state == 2), p, p))
+    good = np.count_nonzero(state == 2)
+    ops, kept, where = np.empty((good, p, p)), np.zeros(good, np.int8), np.empty(good, np.int64)
     cdef double[:, :, ::1] O = ops
-    m, work = np.empty((p, p)), np.empty(4 * p)
+    cdef signed char[::1] kp = kept  # resolved of each good pair
+    cdef int64_t[::1] wh = where
+    m, work = np.empty((p, p)), np.empty(2 * (p + 1) * p)
     cdef double[:, ::1] M = m
     cdef double[::1] W = work
     cdef const double[:, ::1] C = coefficients, D = derivative
@@ -522,13 +582,32 @@ def shared_batch(
                     M[i, j] = Kv[q, i, j] * shifts[rate[cl[q]], i, j]
             floor = max(least, noise(p, &Kv[q, 0, 0], (fabs(<double> d[cl[q]]) + 1) / 2))
             lam, span = rates[rate[cl[q]]], <double> d[cl[q]] * w
-            if resolved(p, &C[0, 0], &D[0, 0], &M[0, 0], floor, &x[0], 0.0, span, True, lam, lam, &W[0]):
+            kp[ng] = resolved(p, &C[0, 0], &D[0, 0], &M[0, 0], floor, &x[0], 0.0, span, True, lam, lam, &W[0])
+            if kp[ng] == 1:
                 codes[cl[q]] = FAR
+            if kp[ng]:
                 for i in range(p):
                     for j in range(p):
-                        O[nf, j, i] = M[i, j]
-                nf += 1
-    return code, ops[:nf]
+                        O[ng, j, i] = M[i, j]
+            wh[ng] = q
+            ng += 1
+    check = np.flatnonzero(kept == 2)
+    cdef const int64_t[::1] ck = check
+    cdef const double[:, :, ::1] Kc
+    cdef const double[:, ::1] B = basis, E = slope
+    if len(check):
+        with np.errstate(all="ignore"):
+            u = lag[where[check], None, None] * w + (np.asarray(y) - np.asarray(y)[:, None])
+            Kc = np.ascontiguousarray(np.broadcast_to(np.asarray(core(u), float), u.shape))
+        with nogil:
+            for c in range(ck.shape[0]):
+                q = wh[ck[c]]
+                lam, span = rates[rate[cl[q]]], <double> d[cl[q]] * w
+                if between(p, &B[0, 0], &E[0, 0], &O[ck[c], 0, 0], 1, p, &Kc[c, 0, 0], &y[0], 0.0, span, True, lam,
+                           lam, eps, &W[0]):
+                    kp[ck[c]] = 1
+                    codes[cl[q]] = FAR
+    return code, ops[kept == 1]
 
 
 def batch(
@@ -543,6 +622,9 @@ def batch(
     const double[::1] x,
     const double[:, ::1] coefficients,
     const double[:, ::1] derivative,
+    const double[::1] y,
+    const double[:, ::1] basis,
+    const double[:, ::1] slope,
     const double[:, :, ::1] shifts,
     const double[::1] rates,
     const int64_t[::1] a,
@@ -552,8 +634,9 @@ def batch(
     const uint8_t[::1] general,
 ):
     """The codes of a batch of pairs as FMM.batch, the operators of the far ones in order, each stored by columns, and
-    the places, rates and tilted operators of those at rates of their own, row by row."""
-    cdef Py_ssize_t count = a.shape[0], nc = 0, nf = 0, no = 0, q, e, i, j
+    the places, rates and tilted operators of those at rates of their own, row by row. y, basis and slope:
+    FMM.between."""
+    cdef Py_ssize_t count = a.shape[0], nc = 0, ng = 0, no = 0, q, e, i, j, c, o, nk
     cdef int p = x.shape[0]
     cdef double half = w / 2, ca, cb, floor, lam, least = max(eps, 4 * MACHINE)
     cdef bint finite, zero
@@ -594,10 +677,13 @@ def batch(
     good = np.count_nonzero(state == 2)
     ops, owned = np.empty((good, p, p)), np.empty((good, p, p))
     index, rate_a, rate_b = np.empty(good, np.int64), np.empty(good), np.empty(good)
+    kept, held = np.zeros(good, np.int8), np.zeros(good, np.int8)  # resolved of each good pair and own pair
+    where, owner = np.empty(good, np.int64), np.empty(good, np.int64)
     cdef double[:, :, ::1] O = ops, Ow = owned
-    cdef int64_t[::1] Ix = index
+    cdef int64_t[::1] Ix = index, wh = where, ow = owner
+    cdef signed char[::1] kp = kept, hd = held
     cdef double[::1] La = rate_a, Lb = rate_b
-    m, work = np.empty((p, p)), np.empty(4 * p)
+    m, work = np.empty((p, p)), np.empty(2 * (p + 1) * p)
     cdef double[:, ::1] M = m
     cdef double[::1] W = work
     cdef const double[:, ::1] C = coefficients, D = derivative
@@ -611,20 +697,53 @@ def batch(
                     M[i, j] = Kv[q, i, j] * shifts[rate[cl[q]], i, j]
             floor = max(least, noise(p, &Kv[q, 0, 0], (max(fabs(ca), fabs(cb)) + w) / w))
             lam = rates[rate[cl[q]]]
-            if resolved(p, &C[0, 0], &D[0, 0], &M[0, 0], floor, &x[0], ca, cb, False, lam, lam, &W[0]):
+            kp[ng] = resolved(p, &C[0, 0], &D[0, 0], &M[0, 0], floor, &x[0], ca, cb, False, lam, lam, &W[0])
+            if kp[ng] == 1:
                 codes[cl[q]] = FAR
+            if kp[ng]:
                 for i in range(p):
                     for j in range(p):
-                        O[nf, j, i] = M[i, j]
-                nf += 1
-            elif level < depth and own(
-                p, &Kv[q, 0, 0], &x[0], lam, half, floor, &C[0, 0], &D[0, 0], ca, cb, &Ow[no, 0, 0], &W[0], &La[no],
-                &Lb[no],
-            ):
-                codes[cl[q]] = OWN
-                Ix[no] = cl[q]
-                no += 1
-    return code, ops[:nf], (index[:no], rate_a[:no], rate_b[:no], owned[:no])
+                        O[ng, j, i] = M[i, j]
+            elif level < depth:
+                hd[no] = own(
+                    p, &Kv[q, 0, 0], &x[0], lam, half, floor, &C[0, 0], &D[0, 0], ca, cb, &Ow[no, 0, 0], &W[0],
+                    &La[no], &Lb[no],
+                )
+                if hd[no] == 1:
+                    codes[cl[q]] = OWN
+                if hd[no]:
+                    Ix[no], ow[no] = cl[q], q
+                    no += 1
+            wh[ng] = q
+            ng += 1
+    check, mine = np.flatnonzero(kept == 2), np.flatnonzero(held[:no] == 2)
+    cdef const int64_t[::1] ck = check, mn = mine
+    cdef const double[:, :, ::1] Kc
+    cdef const double[:, ::1] B = basis, E = slope
+    if len(check) or len(mine):
+        q2 = np.concatenate((where[check], owner[mine]))
+        with np.errstate(all="ignore"):
+            Kc = np.ascontiguousarray(kern.outer(centre_a[q2, None] + np.asarray(y), centre_b[q2, None] + np.asarray(y)))
+        nk = len(check)
+        with nogil:
+            for c in range(nk):
+                q = wh[ck[c]]
+                ca, cb = start + (<double> a[cl[q]] + 0.5) * w, start + (<double> b[cl[q]] + 0.5) * w
+                lam = rates[rate[cl[q]]]
+                if between(p, &B[0, 0], &E[0, 0], &O[ck[c], 0, 0], 1, p, &Kc[c, 0, 0], &y[0], ca, cb, False, lam,
+                           lam, eps, &W[0]):
+                    kp[ck[c]] = 1
+                    codes[cl[q]] = FAR
+            for c in range(mn.shape[0]):
+                o = mn[c]
+                q = ow[o]
+                ca, cb = start + (<double> a[cl[q]] + 0.5) * w, start + (<double> b[cl[q]] + 0.5) * w
+                if between(p, &B[0, 0], &E[0, 0], &Ow[o, 0, 0], p, 1, &Kc[nk + c, 0, 0], &y[0], ca, cb, False, La[o],
+                           Lb[o], eps, &W[0]):
+                    hd[o] = 1
+                    codes[cl[q]] = OWN
+    done = held[:no] == 1
+    return code, ops[kept == 1], (index[:no][done], rate_a[:no][done], rate_b[:no][done], owned[:no][done])
 
 
 def blocks(Kern kern, points, tree, near):

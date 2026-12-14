@@ -274,10 +274,12 @@ $p = \max(4, \lfloor 1 - 0.55 \ln(2\varepsilon) \rfloor)$, 19 at the default `ep
 - **Far pairs.** A pair is far only where no declared point of the kernel, real or complex, comes near the source box,
   and where the shifted kernel at the $p \times p$ nodes is resolved: its last two Chebyshev coefficients in each
   variable lie below the floor times its least sample. Where the samples change sign, the coefficients lie below the
-  floor times the largest sample, and below the floor times the smallest row or the error that the accuracy goal
-  allows at every node, the floor times the sample plus
-  $u (\lvert s\, \partial_s K \rvert + \lvert t\, \partial_t K \rvert)$. The floor is the largest of $\varepsilon$,
-  four times the unit roundoff $u$ and the rounding noise of the samples.
+  floor times the largest sample, and below the floor times the smallest row or, at every node, about a tenth of the
+  error that the accuracy goal allows: the floor times the sample plus
+  $u (\lvert s\, \partial_s K \rvert + \lvert t\, \partial_t K \rvert)$, or $u \lvert (t - s)\, \partial_t K \rvert$ on
+  a Toeplitz form; a pair under that last bar also needs its interpolant within half the allowed error at the $p + 1$
+  Chebyshev extrema in each variable. The floor is the largest of $\varepsilon$, four times the unit roundoff $u$ and
+  the rounding noise of the samples.
 - **Shared operators.** On a Toeplitz form one operator serves every far pair of a level with the same offset and rate.
   Other kernels store an operator per pair, 15 to 30 times $n p$ bytes, plus 0.5 to 2 kB per node for the pairs
   near the diagonal, which it sums directly. At the default `eps` a narrow Gaussian on a grid that does not share
