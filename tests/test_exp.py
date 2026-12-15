@@ -21,7 +21,7 @@ from openconv.kernels import Sampled, builtin, power
 from openconv.weights import stored
 
 TOEPLITZ = [name for name, case in BUILT_INS.items() if rule(*case).toeplitz is not None]
-ALWAYS = {name for name in TOEPLITZ if name not in ("gaussian", "logarithmic")}  # fits at 1e-12 at every size
+ALWAYS = {name for name in TOEPLITZ if name not in ("gaussian", "logarithmic")}
 
 
 def built_in(name, n):
@@ -59,7 +59,8 @@ def within(points, f, *found):
     f = f.reshape(n, -1)
     for rows in np.array_split(np.arange(len(points.targets)), -(-len(points.targets) // 1024)):
         reference = Reference(points, f, rows)
-        plain = np.abs(z.left[rows, None]) * (bar[rows[:, None] - np.arange(n) + n - 1] @ np.abs(z.right[:, None] * f))
+        terms = np.abs(z.left[rows, None]) * bar[rows[:, None] - np.arange(n) + n - 1]
+        plain = terms @ np.abs(z.right[:, None] * f)
         floor = 10 * MACHINE * reference.conditioned + TINY * reference.data
         for got, eps in found:
             error = np.abs(got.reshape(len(got), -1)[rows] - reference.exact)
@@ -74,6 +75,7 @@ def meets(points, eps):
 @pytest.mark.parametrize("n", [150, 2048, pytest.param(8192, marks=pytest.mark.slow)])
 @pytest.mark.parametrize("name", TOEPLITZ)
 def test_a_sum_meets_eps_or_raises(name, n):
+    """The kernels in ALWAYS fit down to 1e-12 at every size."""
     points, f, found = built_in(name, n), data(n), []
     for eps in (1e-6, 1e-10, 1e-12, EPS):
         try:
@@ -96,17 +98,36 @@ def test_roundings_do_not_add_up_over_thousands_of_boxes():
 
 
 @pytest.mark.parametrize(
-    "core",
+    ("core", "n", "theta"),
     [
-        lambda u: np.exp(-(u**2)),
-        lambda u: np.where(np.abs(u) < 150, 1.0, 0.5),
-        lambda u: np.cos(160 * u) / np.sqrt(np.abs(u)),
+        (lambda u: np.exp(-(u**2)), 20_000, 0.25),
+        (lambda u: np.where(np.abs(u) < 150, 1.0, 0.5), 20_000, 0.25),
+        (lambda u: np.cos(160 * u) / np.sqrt(np.abs(u)), 20_000, 0.25),
+        (lambda u: np.where(np.abs(u) < 5.5 / 64, 1.0, 0.0), 300, 0.25),
+        (lambda u: np.where(np.abs(np.abs(u) - 5000.25 / 64) < 0.4 / 64, 1.0, 0.0), 20_000, 0.25),
+        (lambda u: np.cos(64 * np.pi * u), 300, 0.0),
+        (lambda u: np.abs(u) ** 74, 150, 0.25),
+        (lambda u: np.exp(700 * (u / 5) ** 2 - 700), 300, 0.25),
     ],
-    ids=["gaussian", "step", "fast wave"],
+    ids=["gaussian", "step", "fast wave", "a few lags", "spike", "a flip per lag", "power", "growing gaussian"],
 )
-def test_a_kernel_that_no_sum_fits_raises(core):
+def test_a_kernel_that_no_sum_fits_raises(core, n, theta):
     with pytest.raises(ValueError, match=r"no sum of exponentials fits this kernel on this grid: .* another backend"):
-        Exp(even(core, 20_000), 1e-6)
+        Exp(even(core, n, theta=theta), 1e-6)
+
+
+@pytest.mark.filterwarnings("error")
+@pytest.mark.parametrize("rate", [-700, -50, 50, 300, 700])
+def test_a_kernel_that_grows_or_falls_fast_gives_the_exact_sum(rate):
+    """Its terms grow by up to e^690 over the grid and more in the padding of the last boxes."""
+    meets(even(lambda u: np.exp(rate * np.abs(u) / 5 - max(rate, 0)), 300), 1e-11)
+
+
+def test_a_core_near_the_largest_float_gives_the_exact_sum():
+    """300 of its terms sum to more than the floats hold, before the factor of the targets brings them back."""
+    points = even(lambda u: 1e307 * np.exp(-np.abs(u)), 300, weights=np.ones(300))
+    assert points.toeplitz is not None
+    meets(replace(points, toeplitz=replace(points.toeplitz, left=np.full(300, 1e-307))), 1e-12)
 
 
 def test_a_slow_wave_fits():
@@ -124,14 +145,46 @@ def test_the_eps_that_the_error_names_passes(core):
     meets(points, float(found[1]))
 
 
-def test_noise_raises():
+def noisy(size):
     noise = np.random.default_rng(0).standard_normal(2**16)
+    return lambda u: (1 + size * noise[np.rint(u * 64 + 0.25).astype(int)]) / (1 + np.abs(u))
 
-    def core(u):
-        return (1 + 1e-9 * noise[np.rint(u * 64 + 0.25).astype(int)]) / (1 + np.abs(u))
 
+def test_noise_raises():
     with pytest.raises(ValueError, match=r"takes more than 400 rates .* a larger eps, or another backend"):
-        Exp(even(core, 20_000), 1e-12)
+        Exp(even(noisy(1e-9), 20_000), 1e-12)
+
+
+def test_the_better_of_two_fits_counts():
+    """The second fit, at 1e-13, follows the noise and is off by 2e-7 between the lags that it takes."""
+    with pytest.raises(ValueError, match=r"reaches 3\.\de-12 .* pass eps=4e-12"):
+        Exp(even(noisy(1e-12), 1000), 1e-12)
+
+
+def test_a_second_fit_that_fails_leaves_the_error_of_the_first(monkeypatch):
+    first = exp.fit
+
+    def fit(v, env, start, goal):
+        if goal == exp.LEAST:
+            raise ValueError(exp.UNFIT)
+        return first(v, env, start, goal)
+
+    monkeypatch.setattr(exp, "fit", fit)
+    with pytest.raises(ValueError, match=r"reaches 3\.\de-12 .* above eps = 1e-12"):
+        Exp(even(noisy(1e-12), 1000), 1e-12)
+
+
+@pytest.mark.parametrize(
+    ("error", "message"),
+    [(3.2e-9, "pass eps=4e-09"), (9.7e-3, "pass eps=1e-02"), (1e-2, "no sum"), (np.nan, "no sum")],
+)
+def test_the_message_names_an_eps_that_a_plan_takes(error, message):
+    assert message in exp.missed(error, 1e-12)
+
+
+@pytest.mark.parametrize(("n", "m", "first"), [(300, 200, 310), (300, 200, 800), (200, 300, -310), (400, 300, -100)])
+def test_targets_off_the_sources_give_the_exact_sum(n, m, first):
+    meets(even(singular, n, m=m, first=first), 1e-11)
 
 
 @pytest.mark.parametrize("support", ["all", "r > y", "r < y"])
@@ -227,6 +280,26 @@ def test_a_plan_matches_its_dense_plan(name, planner, monkeypatch):
     mirror = vars(dense)["_mirror"]
     plain = np.abs(vars(dense)["_backend"].matrix) @ np.abs(f if mirror is None else mirror @ f)
     assert np.all(np.abs(conv.execute(f) - dense.execute(f)) <= 2e-11 * plain + TINY)
+
+
+WIDE = grids.Log(r0=1e-10, h=0.2, n=500)
+
+
+@pytest.mark.parametrize(
+    ("grid", "degree", "f"),
+    [
+        (WIDE, 8, np.ones(500)),
+        (WIDE, -8, np.minimum(WIDE.r**-5, 1e100)),
+        (grids.Log(r0=1e-100, h=0.5, n=500), 0, np.full(500, 1e210)),
+    ],
+    ids=["growing data", "falling data", "large data"],
+)
+def test_outputs_over_hundreds_of_decades_match_the_dense_plan(grid, degree, f):
+    """The factor y of the Abel kernel ranges over up to 108 decades: applied last, it left inf and lost digits."""
+    options: dict[str, Any] = {"data": Form(power(degree, at=0))} if degree else {}
+    found, dense = (Conv(builtin.abel(), grid, backend=name, eps=1e-11, **options) for name in ("exp", "dense"))
+    plain = np.abs(vars(dense)["_backend"].matrix) @ np.abs(f)
+    assert np.all(np.abs(found.execute(f) - dense.execute(f)) <= 2e-11 * plain + 1e-290)
 
 
 def test_a_plan_survives_deepcopy_and_pickle():

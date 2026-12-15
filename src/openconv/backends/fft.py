@@ -31,18 +31,8 @@ class FFT:
             raise ValueError(f"{SAME.format('fft')}, and these points have no Toeplitz form on a layout")
         core, rows, cols = on_lags(points, z, lay)
         m, n = len(points.targets), len(points.sources)
+        left, core, right = balanced(z, lay, core, "fft")
         lag = np.arange(-(n - 1), m)  # i - j
-        left, right = np.asarray(z.left, float), np.asarray(z.right, float)
-        if z.power:  # y^power leaves left for core and right: a core that grows with the lag spoils every output
-            middle = (n - 1) / 2
-            left = tilted(left, -z.power * lay.h * (np.arange(m) - middle))
-            right = tilted(right, z.power * lay.h * (np.arange(n) - middle))
-            core = tilted(core, z.power * lay.h * lag)
-            if not (np.isfinite(left).all() and np.isfinite(right).all() and np.isfinite(core).all()):
-                raise ValueError(
-                    f"backend 'fft' moves the factor y^{z.power:g} of the targets into the terms, and on this grid of"
-                    f" {n} nodes with steps of {lay.h:.3g} they leave the floats: the dense and FMM backends take it",
-                )
         self.length = fft.next_fast_len(m + n - 1, real=True)
         wrapped = np.zeros(self.length)
         wrapped[lag % self.length] = core
@@ -89,6 +79,25 @@ def on_lags(points: Points, z: Toeplitz, lay: Layout) -> tuple[np.ndarray, np.nd
         raise NotFiniteError(*min(found))
     core[~np.isfinite(core)] = 0.0
     return core, left_out // n, left_out % n
+
+
+def balanced(z: Toeplitz, lay: Layout, core: np.ndarray, name: str) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """left, the core at every lag and right, with y^power out of left and in the other two: the core of a homogeneous
+    kernel then grows no more with the lag, and left spans no more than the result form."""
+    left, right = np.asarray(z.left, float), np.asarray(z.right, float)
+    if not z.power:
+        return left, core, right
+    m, n = len(left), len(right)
+    middle = (n - 1) / 2
+    left = tilted(left, -z.power * lay.h * (np.arange(m) - middle))
+    right = tilted(right, z.power * lay.h * (np.arange(n) - middle))
+    core = tilted(core, z.power * lay.h * np.arange(-(n - 1), m))
+    if not (np.isfinite(left).all() and np.isfinite(right).all() and np.isfinite(core).all()):
+        raise ValueError(
+            f"backend {name!r} moves the factor y^{z.power:g} of the targets into the terms, and on this grid of {n}"
+            f" nodes with steps of {lay.h:.3g} they leave the floats: the dense and FMM backends take it",
+        )
+    return left, core, right
 
 
 def spread(sums: np.ndarray, m: int, data: str) -> None:
