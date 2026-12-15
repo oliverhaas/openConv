@@ -524,10 +524,6 @@ def test_the_core_finds_the_sites_of_the_python_planner(name, order, start, thet
     sites = python_sites(name, order, start, theta, n)
     if sites is None:
         pytest.skip("the Python planner rejects this plan")
-    if f"{name}-k{order}-s{start}-t{theta}-n{n}" in EXPECTED_FALLBACKS:
-        with pytest.raises(Fallback, match=EXPECTED_FALLBACKS[f"{name}-k{order}-s{start}-t{theta}-n{n}"]):
-            analyse(sites)
-        return
     same_sites(sites)
 
 
@@ -1098,20 +1094,6 @@ SLOW_INNER = [
     if (name, order, 0.5, theta, n) not in INNER_PLANS
 ] + [pytest.param("12+pair", 6, 0.5, theta, 60, marks=pytest.mark.slow) for theta in (0.0, 0.5)]
 SIGNS = ((0, 0.0, "even"), (0, 0.5, "odd"), (0.5, 0.0, "odd"), (0.5, 0.5, "even"))
-EXPECTED_FALLBACKS: dict[str, str] = {
-    **{f"6+log-k6-s{start}-t{theta}-n24": "mixed weights past the guard" for start, theta in ((0, 0.0), (0.5, 0.5))},
-    **{
-        f"{name}-k{order}-s{start}-t{theta}-{sign}-n24": "mixed weights past the guard"
-        for name, order, starts in (
-            ("6+log", 6, (0, 0.5)),
-            ("6+two", 6, (0,)),
-            ("4+fam", 6, (0.5,)),
-            ("6+inf", 10, (0, 0.5)),
-            ("6+void", 10, (0,)),
-        )
-        for start, theta, sign in ((s, t, g) for s, t, g in SIGNS if s in starts)
-    },
-}
 
 
 MAPPED_GRIDS = {
@@ -1125,7 +1107,6 @@ LIN = {"lin": lambda: oc.Kernel(oc.Term(1.0, oc.power(1, at=lambda y: y)))}
 MAPPED_NAMES = (*PLANS, *MULTI, *LATER, *SINGULAR, *LOGS, *LIN, *DATA, *MULTI_DATA, *RESULT, *FAMILIES)
 MAPPED_NAMES += tuple(MULTI_FAMILIES)
 MAPPED_NAMES += (*INNER_PAIRS, "12+pair", *MAPPED_PAIRS)
-BY_DESIGN = ("mixed weights past the guard",)
 
 
 def mapped_case(name):
@@ -1159,11 +1140,6 @@ def test_the_core_finds_the_sites_on_mapped_grids(grid, name, order, theta):
     sites = mapped_sites(grid, name, order, theta)
     if sites is None:
         pytest.skip("the Python planner rejects this plan")
-    try:
-        analyse(sites)
-    except Fallback as err:
-        assert str(err) in BY_DESIGN  # noqa: PT017
-        return
     same_sites(sites)
     same_taus(sites)
 
@@ -1288,7 +1264,7 @@ def test_the_core_plans_agree_with_the_python_plans_on_mapped_grids(grid, name, 
     try:
         found = core.CoreSites(*args, **options)
     except Fallback as err:
-        assert str(err) in BY_DESIGN  # noqa: PT017
+        handed_over(err, *args, **options)
         return
     agree(found.rule(), python)
 
@@ -1502,6 +1478,14 @@ SLOW_PARITY = [
 ]
 
 
+def handed_over(err, *args, **options):
+    """The core hands a plan over only where the Python planner, too, finds mixed weights past the guard and warns."""
+    assert str(err) == "mixed weights past the guard"
+    sites = Sites(*args, **options)
+    sites.rule()
+    assert sites.loud
+
+
 def python_rule(*args, **options):
     try:
         return Sites(*args, **options).rule()
@@ -1574,7 +1558,7 @@ def test_the_core_plans_agree_with_the_python_plans(name, order, start, theta, n
     try:
         found = core.CoreSites(*args, **options)
     except Fallback as err:
-        assert EXPECTED_FALLBACKS.get(f"{name}-k{order}-s{start}-t{theta}-n{n}") == str(err)  # noqa: PT017
+        handed_over(err, *args, **options)
         return
     agree(found.rule(), python)
 
@@ -1596,7 +1580,7 @@ def test_the_core_plans_parity_as_the_python_planner(name, order, start, theta, 
     try:
         found = core.CoreSites(*args, **options)
     except Fallback as err:
-        assert EXPECTED_FALLBACKS.get(f"{name}-k{order}-s{start}-t{theta}-{sign}-n{n}") == str(err)  # noqa: PT017
+        handed_over(err, *args, **options)
         return
     agree(found.rule(), python)
 
