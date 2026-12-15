@@ -19,6 +19,7 @@ build fast.
 | `"fmm"` | large grids, with a fast build | $n p$ | a few hundred bytes to 10 kB per node, up to 130 kB for `eps` above $3.5 \times 10^{-4}$ |
 | `"h2"` | large grids, with the least memory on kernels that oscillate or grow and on sampled kernels | $n k$, $k$ the rank of the far field | 30 to 950 bytes per node; the build peaks at 2 to 26 kB per node |
 | `"separable"` | kernels that are one product $u(y)\, v(r)$ on each side of $r = y$ | $n$ | about 70 bytes per node |
+| `"exp"`, experimental | difference kernels on Uniform grids and homogeneous kernels on Log grids, with the least memory | $n m$, $m$ the number of exponentials | about 25 bytes per node |
 | `"fft"` | comparisons only | $n \log n$ | $n$ |
 
 The compiled core makes nearly every plan, and `summary()` shows `planner: core`. Where it does not, the Python planner
@@ -61,6 +62,13 @@ On data that are even or odd, the limits of 400, 2000 and 2500 nodes count the $
   with the better of the FMM and the H². It finds the products from kernel values, so a kernel of your own needs no
   declaration. It checks them against other kernel values, at rows that it draws, and raises `ValueError` where the
   kernel is no such product. Like the H², it can miss a feature that no drawn row reaches.
+- **exp** is experimental, and `"auto"` never takes it. It fits a sum of 1 to about 80 exponentials to the kernel on each
+  side of the diagonal, as a function of the distance in $t$, and carries one running total per exponential through the
+  grid. So it takes the same grids as the FFT: difference kernels on Uniform grids and homogeneous kernels on Log grids.
+  On grids of $10^5$ nodes $T$ needs a tenth of the memory of the FMM on `riesz()` and `abel()`, about the same on
+  `stieltjes()` and `thin_disc()`, and `execute` runs 1 to 2.2 times as fast. The plan checks the sum at every distance
+  on the grid and raises `ValueError` where it misses `eps`, with the `eps` that it can meet. No sum fits a Gaussian,
+  noise, features of a few steps or hundreds of waves. Pass `eps=1e-12`, as many sums miss the default.
 - **fft** is for comparisons only, and `"auto"` never takes it. It applies to difference kernels on Uniform grids and
   homogeneous kernels on Log grids, where the terms are the same at every output, and raises on the plans that it
   cannot sum ([the API reference](reference/api.md#openconvconv)). Its error scales with the largest output, not with
@@ -123,6 +131,11 @@ its samples hold ([the API reference](reference/api.md#sampled)).
   the floor: up to $1.1 \times 10^{-13}$ of the largest sum of terms in the tests ([the math](math.md#the-h2-matrix)).
 - The running sums meet the goal down to $10^{-13}$, and a smaller `eps` gains nothing there. A plan on a kernel that
   misses a product by more raises `ValueError`.
+- The exponential sums meet the goal down to $10^{-13}$ as well, or the plan raises. Most built-ins that they take
+  reach $10^{-12}$ on grids of up to $10^6$ nodes. `riemann_liouville(nu)` and `erdelyi_kober(nu)` with $\nu$ of 2 and
+  more, which grow away from the diagonal, can end at $10^{-11}$ to $10^{-6}$: the rounding of the large terms at the
+  far end shows next to the diagonal. Where a kernel passes through zero, the error counts against the size of the
+  kernel around that distance, not against its value there.
 - An output whose terms are all zero, such as $y = 0$ on an Atomic grid for `multipole(l)` and
   `screened_multipole(l)` with $l \ge 1$, gets the rounding of the interpolation, up to $1.4 \times 10^{-17}$ for data
   near 1.
@@ -135,7 +148,8 @@ order and `eps`, and 55 at order 10 ([the math](math.md#sites-with-several-point
 `estimate_error(f)` estimates the error at every fourth output without a reference result. An estimated order well
 below the order of the plan points to a singular point that the plan does not know of.
 
-It runs the transform again on every second and every fourth node, with the same kernel and options, and returns
+It runs the transform again on every second and every fourth node, with the same kernel and options (`backend="exp"`
+takes `"auto"` there), and returns
 `Estimate(y, error, order)` at every fourth output, where the three grids share their outputs. With $g_1$, $g_2$ and
 $g_4$ the results on the three grids, the order is $q = \log_2 \left(|g_2 - g_4| / |g_1 - g_2|\right)$, and the error
 is $|g_1 - g_2| / (2^q - 1)$, with $q$ clipped to $[1, \mathrm{order} + 2]$. The order is NaN where the differences

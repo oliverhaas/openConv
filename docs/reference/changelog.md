@@ -270,6 +270,10 @@
   other one. Where both stop, it takes the dense matrix up to 2500 nodes and raises `ValueError` above. If a plan raises
   that error now, refine the grid, pass a larger `eps`, or name the backend: `backend="fmm"`, `"h2"` and `"dense"` have
   no such limit.
+- The new `backend="exp"`, experimental, sums difference kernels on Uniform grids and homogeneous kernels on Log grids by
+  a fit of exponentials: at 100000 nodes and `eps=1e-12` the $T$ of `abel()` takes 2.5 MB instead of the 23 MB of the
+  FMM, and `execute` 2.4 ms instead of 4.1 ms. The plan checks the fit at every distance on the grid and raises
+  `ValueError` where it misses `eps`, as for the Gaussian. `"auto"` never takes it.
 - Warnings, errors and `summary()` state the cause and the remedy without citing sections of the design spec.
 
 ### Kernels

@@ -1,7 +1,7 @@
 # example105_backends
 
-How-to example 5, the backends. A plan takes `backend="auto"`, `"dense"`, `"fmm"`, `"fft"`, or `"h2"` and `"separable"`,
-which this example leaves out. On this kernel `"auto"` takes the dense backend up to $n = 400$ and the lighter of the
+How-to example 5, the backends. A plan takes `backend="auto"`, `"dense"`, `"fmm"`, `"fft"`, or `"h2"`, `"separable"` and
+`"exp"`, which this example leaves out. On this kernel `"auto"` takes the dense backend up to $n = 400$ and the lighter of the
 FMM and the H² above. The script plans the Gaussian of example 1 on Uniform grids from 0 to 8 with 257 to 4097 points on
 each backend, times the plan and the execute, and plots the error of each backend at every output of the largest grid,
 divided by the result there.

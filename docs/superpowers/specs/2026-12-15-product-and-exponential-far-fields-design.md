@@ -144,38 +144,40 @@ The error names the size and the way out, for example:
 
 It takes a Toeplitz form (core spec 11), $\ell_i\, c((j - \text{first} - i - \theta) h)\, \rho_j$, and raises on any other plan, as the FFT does.
 
-**Fit**, one per side, on the lags from 5 steps to the length of the grid:
+**Fit**, one per side, on the lags from 5 steps to the length of the grid. A side with fewer than 128 such lags is summed directly.
 
-1. Split the range into windows $[W/16, W]$ with $W$ growing by 4. Sample each evenly, and double the samples while the fit misses between them.
-2. Get the rates of each window from a singular value decomposition of its samples. Each rate is one exponential, real or a complex pair.
-3. Fit the coefficients for all rates at once by weighted least squares.
-4. Cut the rates down by balanced truncation, in real arithmetic, and fit the coefficients again.
+1. Split the range into windows $[W/16, W]$ with $W$ growing by 2. Sample each evenly at about 600 lags, and double the samples, up to 2400, while the fit misses between them. Lags are whole numbers: the fit never reads the kernel off the grid.
+2. Get the rates of each window from a singular value decomposition of its samples (the shift between the rows of their Hankel matrix). Each rate is one exponential, real or a complex pair. Two kinds of rates are rounding and drop out: those that grow by more than $e^{300}$ over the window, and those that flip their sign at every sample, whose sine is 0 at the samples and arbitrary between them.
+3. Pick the rates that the kernel needs by a QR decomposition with column pivoting, from the rates of all windows at once.
+4. Fit their coefficients by least squares, weighted by the envelope of the check.
 
-**Check.** On a Toeplitz form every entry of $T$ is $c$ at one of at most $2n$ lags, so the plan checks every lag, not a sample. The error counts against the kernel's envelope: the smaller of the largest $\lvert c \rvert$ at closer lags and at farther lags. If the largest error is above `eps`, the plan raises `ValueError` and names the error it reached:
+The plan fits at `eps` first. Where that fit misses `eps`, it fits once more at $10^{-13}$, and an error names what that last fit reached. So a plan at the `eps` that the error names passes.
+
+**Check.** On a Toeplitz form every entry of $T$ is $c$ at one of at most $2n$ lags, so the plan checks every lag, not a sample. The error counts against the kernel's envelope: the smaller of the largest $\lvert c \rvert$ at closer lags and at farther lags. If the largest error is above $\max(\varepsilon, 10^{-13})$, the plan raises `ValueError` and names the error it reached:
 
 > `the sum of exponentials reaches 3.4e-10 on this kernel, above eps = 1e-12: pass eps=4e-10 or larger, or another backend`
 
-At the default `eps` nearly every fit will raise, so the docs tell users to pass `eps`.
+At the default `eps` many fits raise, so the docs tell users to pass `eps`.
 
 **Apply**, per side, with the sources as a matrix of $B$ rows and one column per box:
 
 1. One matrix product takes the sources of every box to its coefficients.
-2. One diagonal step per box carries the coefficients on. The step is stored as $e^{\rho B h} - 1$, and the sum carries its rounding error (Kahan). Without that, errors drift to $5 \times 10^{-12}$ over 15,000 steps of the per-node version.
+2. One diagonal step per box carries the coefficients on, in two levels: through groups of about $\sqrt{n / B}$ boxes, and then from group to group. No coefficient takes more than about $2 \sqrt{n / B}$ steps, so roundings do not add up: at $n = 10^6$ the errors of `apply` stay at those of the check. One step per box in a single chain drifted to $5 \times 10^{-12}$ over 15,000 steps of the per-node version.
 3. One matrix product takes the coefficients to the outputs, and one adds the near lags. Pairs that differ from the shared blocks, such as left-out pairs and the ends, are a small sparse matrix.
 
-Chunks of 64 boxes per product are within 6 % of one product over the whole grid. $B = 48$ was the best box size on most kernels. The gap of the first far source comes from the node indices, not from rounded positions: positions cost a factor of 2 to 5 in error.
+A near lag that every output leaves out, such as the diagonal of a singular kernel, is set to 0 in the shared block: adding and subtracting it would leave its rounding in small outputs. $B = 48$ was the best box size on most kernels. The gap of the first far source comes from the node indices, not from rounded positions: positions cost a factor of 2 to 5 in error.
 
 ### 5.5 Python and C
 
-Both far fields have a Python version, the reference, and a C version for core plans. The running sums have one builder, in Python: core plans pass it their kernel for values in C, and it takes 0.42 to 0.55 s at $n = 10^5$. Only their apply is written twice. The fit runs in Python with SciPy for both.
+The running sums have a Python version, the reference, and a C version for core plans. They have one builder, in Python: core plans pass it their kernel for values in C, and it takes 0.42 to 0.55 s at $n = 10^5$. Only their apply is written twice. The exponential sums have one version, in NumPy and SciPy, for both planners.
 
 - `backends/separable.py` and `_core/separable.pyx`
-- `backends/exp.py` with the fit, and `_core/exp.pyx` for the apply
+- `backends/exp.py`
 
 ### 5.6 Diagnostics and limits
 
 - **`summary`:** `T: running sums, one product on each side of r = y, 49,998 blocks, 1,249,950 rows checked, largest check error 6.5e-15, 6.8 MB`, and `T: 41 and 41 exponentials, largest error 7.3e-13 over all lags, 2084 boxes, memory`. Under `"auto"` the line also says why, as now.
-- **New limits:** `AUTO_MAX_BYTES` = 20,000 per node; `MAX_RATES` = 400 per window; `MAX_SAMPLES` = 8000 per window. The fit's limits raise `ValueError` with the kernel's window in the message.
+- **New limits:** `AUTO_MAX_BYTES` = 20,000 per node; `MAX_RATES` = 400 over the windows of a side; `MAX_SAMPLES` = 2400 per window. The fit's limits raise `ValueError` with the cause, after at most 4.3 s at $n = 10^6$.
 
 ## 6. Tests
 
@@ -186,7 +188,7 @@ Both far fields have a Python version, the reference, and a C version for core p
 - **Kernels close to a product** raise or meet goal 2: the wave written as a sum at $k = 1$ to $150$, and noise of $10^{-14}$ to $10^{-11}$.
 - **Kernels that must pass it:** the product built-ins, the standing wave at $k = 10$ and 100, and products with zeros on grid nodes.
 - **`"auto"`:** which backend it keeps on each built-in; the standing wave at $k = 100$ and $n = 10^5$ under a memory limit of 2 GB; a kernel that passes the cap on both far fields raises; the same kernel at $n = 2000$ takes the dense matrix.
-- **`exp`:** on the Uniform and Log cases of Section 2, every fit that does not raise meets `eps` against the dense backend. The Gaussian and the sinc at $10^{-12}$ raise. Plans without a Toeplitz form raise.
+- **`exp`:** on the Uniform and Log cases of Section 2, every fit that does not raise meets `eps` against the dense backend. The Gaussian, a step, noise and a wave of 2.5 radians per step raise. The `eps` that an error names passes. Plans without a Toeplitz form raise.
 - **Determinism:** two plans give the same outputs bit for bit.
 
 ## 7. Milestones
@@ -219,6 +221,16 @@ M11a and M11b bring the gain for atomic work. M11c stands alone and can wait.
     5. Where every far field passes the cap and the kernel is NaN or infinite at a pair, the error names that pair and not the cap (5.3).
     6. Under parity the 20 kB are per node of the grid, while the limits of 400, 2000 and 2500 nodes count the full line (5.3).
 
+- 2026-12-15, the builder changed while building M11c, for the author to review:
+    1. Windows grow by 2 and not by 4, and pivoted QR picks the rates in place of balanced truncation, which lost digits (5.4).
+    2. Two attempts, so that a plan at the `eps` that an error names passes (5.4).
+    3. No C version and no Kahan sum: two levels of steps in NumPy keep the roundings down, and `execute` runs 1 to 2.2 times as fast as with the FMM at $10^5$ nodes (5.4, 5.5). A C version would gain at most what the author called not worth it.
+    4. The fit reads the kernel at the lags of the grid only, and a side with fewer than 128 far lags has no fit (5.4).
+    5. 2400 samples per window and 400 rates over the windows of a side, both with an early stop (5.6). Kernels with more than about a thousand waves over the grid raise. So do kernels that grow away from the diagonal, `riemann_liouville(nu)` and `erdelyi_kober(nu)` with $\nu$ of about 2 and more, at $10^{-12}$ on large grids: their terms are as large as the kernel at the far end, and the rounding of these shows next to the diagonal.
+    6. Lags that every output leaves out are 0 in the shared block (5.4).
+    7. `estimate_error` plans its two coarse grids with `"auto"`, since a fit can miss `eps` there alone.
+    8. The accuracy goal is never below $10^{-13}$, as for the running sums (goal 2).
+
 ## 9. Left to the builder
 
-- The limits of the fit, once its tests run on every built-in.
+Nothing is left. The limits of the fit are set (Section 5.6), from tests on every built-in and on the kernels that must raise.
