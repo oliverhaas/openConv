@@ -13,6 +13,7 @@ from openconv._core.kernel import describe
 from openconv._core.sites import analyse
 from openconv.backends import PRODUCT, cap, last, within
 from openconv.backends.dense import Dense, NotFiniteError
+from openconv.backends.exp import Exp
 from openconv.backends.separable import NotProductError, Separable
 from openconv.memory import held, size
 from openconv.trapezoid import Sites
@@ -268,9 +269,11 @@ class CoreSeparable(Separable):
         return separable.run(self, f, corrections)
 
 
-def choose(name: str, kern: Kern, points: Points, eps: float) -> CoreDense | CoreFMM | CoreH2 | CoreSeparable:
+def choose(name: str, kern: Kern, points: Points, eps: float) -> CoreDense | CoreFMM | CoreH2 | CoreSeparable | Exp:
     """T on the kernel in the core: the FMM for "fmm", the H² for "h2", running sums for "separable", for "auto" past
-    CORE_DENSE_LIMIT sources what automatic takes, else dense."""
+    CORE_DENSE_LIMIT sources what automatic takes, else dense. Exponential sums read a Toeplitz form alone, in Python."""
+    if name == "exp":
+        return Exp(points, eps)
     if name == "separable":
         return CoreSeparable(kern, points, eps)
     if name == "h2":
@@ -328,6 +331,6 @@ def lighter(kern: Kern, points: Points, eps: float) -> CoreFMM | CoreH2 | None:
     return by_fmm
 
 
-def backend(name: str, sites: Sites, points: Points, eps: float) -> CoreDense | CoreFMM | CoreH2 | CoreSeparable:
+def backend(name: str, sites: Sites, points: Points, eps: float) -> CoreDense | CoreFMM | CoreH2 | CoreSeparable | Exp:
     """T of a core plan in the core, on the kernel of its sites."""
     return choose(name, describe(sites), points, eps)

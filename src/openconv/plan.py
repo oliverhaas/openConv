@@ -30,6 +30,7 @@ MAX_ORDER = 19
 MACHINE = float(np.finfo(float).eps)
 MAX_EPS = 1e-2
 BIG = float(np.finfo(float).max)
+EVEN = ("fft", "exp")  # the backends that take Toeplitz sums alone
 CORE = core.CoreDense | core.CoreFMM | core.CoreH2 | core.CoreSeparable  # T f + C f in one call
 SAMPLES = (9, 11)  # the outputs and grid points on which the flags are checked (spec Section 13)
 
@@ -136,9 +137,10 @@ class Conv:
         clock: diagnostics.Clock,
     ) -> list[str]:
         """T and C of a Sampled kernel on a grid of its own, by the product route (spec M8, Section 6.1)."""
-        if options["backend"] == "fft":
+        if options["backend"] in EVEN:
             raise ValueError(
-                "the product route has no FFT path: take backend 'auto', 'dense', 'fmm', 'h2' or 'separable'",
+                f"the product route has no Toeplitz sums, which backend {options['backend']!r} needs: take backend 'auto',"
+                " 'dense', 'fmm', 'h2' or 'separable'",
             )
         found = product.plan(
             options["kernel"],
@@ -295,6 +297,9 @@ class Conv:
                 "estimate_error under parity needs a grid that starts at r = 0, or a Log or DoubleExp grid: on every"
                 " second node a grid that starts half a step from r = 0 starts a quarter step from it",
             )
+        options = self._options
+        if options["backend"] == "exp":  # whose fit can miss eps on a coarse grid alone
+            options = {**options, "backend": "auto"}
         plans, messages = [], []
         for step, nodes in ((1, f"the first {m} nodes"), (2, "every second node"), (4, "every fourth node")):
             if step == 1 and m == grid.n:
@@ -306,7 +311,7 @@ class Conv:
             where = f"estimate_error could not plan on {nodes} (h = {coarse.h:.3g})"
             try:
                 messages = diagnostics.resolution(self._options["kernel"], coarse)
-                messages += plan._plan(coarse, theta / step, self._options)  # noqa: SLF001
+                messages += plan._plan(coarse, theta / step, options)  # noqa: SLF001
             except ValueError as err:  # the class itself: a subclass, such as the user's own, can take other arguments
                 raise ValueError(f"{where}: {err}") from err
             except NotImplementedError as err:
@@ -354,11 +359,11 @@ def _sites(  # noqa: PLR0913
     images: int | None,
     why: str | None = None,
 ) -> Sites:
-    """The sites of the plan (spec 10), in Python where why says why the core leaves it. Backend "fft" refuses sums
+    """The sites of the plan (spec 10), in Python where why says why the core leaves it. The backends of EVEN refuse sums
     without a Toeplitz form here, before the weights of the sites, which take most of the time of a plan (spec 11)."""
-    fft = options["backend"] == "fft"
-    if fft and toeplitz_power(kernel, line.grid) is None:
-        raise ValueError(TOEPLITZ)
+    name = options["backend"]
+    if name in EVEN and toeplitz_power(kernel, line.grid) is None:
+        raise ValueError(TOEPLITZ.format(name))
     arguments = {
         "order": options["order"],
         "theta": theta,
@@ -381,8 +386,8 @@ def _sites(  # noqa: PLR0913
     if sites is None:
         sites = Sites(kernel, line.grid, **arguments)
         sites.planner = f"Python ({why})"
-    if fft and isinstance(lost := sites.toeplitz(sites.node_weights()[0]), str):
-        raise ValueError(f"{SAME}, but {lost}: the dense and FMM backends take these sums")
+    if name in EVEN and isinstance(lost := sites.toeplitz(sites.left_out()[0]), str):
+        raise ValueError(f"{SAME.format(name)}, but {lost}: the dense and FMM backends take these sums")
     return sites
 
 

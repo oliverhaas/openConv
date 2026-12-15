@@ -11,6 +11,7 @@ import numpy as np
 from openconv import meetings
 from openconv import parity as mirrors
 from openconv.backends.dense import Dense
+from openconv.backends.exp import Exp
 from openconv.backends.fft import FFT
 from openconv.backends.h2 import H2
 from openconv.backends.separable import Separable
@@ -221,7 +222,7 @@ def report(sites: Sites, timings: dict[str, float]) -> Report:
 
 def summary(
     head: str,
-    backend: Dense | FMM | CoreFMM | FFT | H2 | CoreH2 | Separable,
+    backend: Dense | FMM | CoreFMM | FFT | H2 | CoreH2 | Separable | Exp,
     corrections: sparse.csr_array,
     mirror: sparse.csr_array | None,
     report: Report,
@@ -238,6 +239,10 @@ def summary(
         r = backend.report
         t = f"T: running sums, one product on each side of r = y, {r.blocks:,} blocks, {r.checked:,} rows checked,"
         t += f" largest check error {r.largest:.1e}, {size(held(backend))}"
+    elif isinstance(backend, Exp):
+        lower, upper = (0 if side is None else side.terms for side in (backend.lower, backend.upper))
+        t = f"T: {lower} and {upper} exponentials, largest error {backend.error:.1e} over all lags, {backend.boxes:,}"
+        t += f" boxes, {size(held(backend))}"
     elif isinstance(backend, H2 | CoreH2):
         r = backend.report
         t = f"T: H² with {r.levels} levels and {'shared' if backend.shared else 'per-box'} bases, ranks {r.ranks[0]}"

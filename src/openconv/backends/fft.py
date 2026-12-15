@@ -11,13 +11,13 @@ from openconv.backends.fmm import outer
 from openconv.kernels.terms import inside
 
 if TYPE_CHECKING:
-    from openconv.backends import Points
+    from openconv.backends import Layout, Points, Toeplitz
 
 TOEPLITZ = (
-    "backend 'fft' takes Toeplitz sums only: difference kernels on Uniform grids and homogeneous kernels on Log"
+    "backend {!r} takes Toeplitz sums only: difference kernels on Uniform grids and homogeneous kernels on Log"
     " grids of span (n + 1) h below 709.78"
 )
-SAME = "backend 'fft' needs the same terms at every output"
+SAME = "backend {!r} needs the same terms at every output"
 SPREAD = 10.0  # the sums off the grid, which the FFT drops, may reach SPREAD times the largest output on it
 
 
@@ -28,25 +28,10 @@ class FFT:
     def __init__(self, points: Points) -> None:
         z, lay = points.toeplitz, points.layout
         if z is None or lay is None:
-            raise ValueError(f"{SAME}, and these points have no Toeplitz form on a layout")
+            raise ValueError(f"{SAME.format('fft')}, and these points have no Toeplitz form on a layout")
+        core, rows, cols = on_lags(points, z, lay)
         m, n = len(points.targets), len(points.sources)
         lag = np.arange(-(n - 1), m)  # i - j
-        u = (-lag - lay.first - lay.theta) * lay.h  # t - s at each lag
-        with np.errstate(all="ignore"):
-            core = np.asarray(z.core(u), float)
-        core[~inside(points.support, np.zeros_like(u), u)] = 0.0
-        w = np.asarray(points.weights, float)
-        pairs = np.asarray(points.left_out[0], np.int64) * n + points.left_out[1]
-        left_out = np.unique(pairs)  # a pair listed twice once
-        rows, cols = left_out // n, left_out % n
-        found = [] if (pair := outer(z.left, z.right, points)) is None else [pair]
-        for e in lag[~np.isfinite(core)]:
-            i = np.arange(max(e, 0), min(m, n + e))
-            kept = (w[i - e] != 0) & ~np.isin(i * n + i - e, left_out)
-            found += [(int(i[kept][0]), int(i[kept][0] - e))] if kept.any() else []
-        if found:
-            raise NotFiniteError(*min(found))
-        core[~np.isfinite(core)] = 0.0
         left, right = np.asarray(z.left, float), np.asarray(z.right, float)
         if z.power:  # y^power leaves left for core and right: a core that grows with the lag spoils every output
             middle = (n - 1) / 2
@@ -82,6 +67,28 @@ class FFT:
         if np.iscomplexobj(f):
             out = out[:, : x.shape[1] // 2] + 1j * out[:, x.shape[1] // 2 :]
         return out.reshape((len(out), *f.shape[1:]))
+
+
+def on_lags(points: Points, z: Toeplitz, lay: Layout) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """The core at the lags i - j from 1 - n to m - 1, 0 outside the support, and the rows and columns of the pairs left
+    out, each once. NotFiniteError at a term that the sum keeps."""
+    m, n = len(points.targets), len(points.sources)
+    lag = np.arange(-(n - 1), m)
+    u = (-lag - lay.first - lay.theta) * lay.h  # t - s at each lag
+    with np.errstate(all="ignore"):
+        core = np.asarray(z.core(u), float)
+    core[~inside(points.support, np.zeros_like(u), u)] = 0.0
+    w = np.asarray(points.weights, float)
+    left_out = np.unique(np.asarray(points.left_out[0], np.int64) * n + points.left_out[1])
+    found = [] if (pair := outer(z.left, z.right, points)) is None else [pair]
+    for e in lag[~np.isfinite(core)]:
+        i = np.arange(max(e, 0), min(m, n + e))
+        kept = (w[i - e] != 0) & ~np.isin(i * n + i - e, left_out)
+        found += [(int(i[kept][0]), int(i[kept][0] - e))] if kept.any() else []
+    if found:
+        raise NotFiniteError(*min(found))
+    core[~np.isfinite(core)] = 0.0
+    return core, left_out // n, left_out % n
 
 
 def spread(sums: np.ndarray, m: int, data: str) -> None:

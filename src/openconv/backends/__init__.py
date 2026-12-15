@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING
 
 from openconv._core import OverBudgetError
 from openconv.backends.dense import Dense, NotFiniteError
+from openconv.backends.exp import Exp
 from openconv.backends.fft import FFT
 from openconv.backends.fmm import FMM
 from openconv.backends.h2 import H2
@@ -16,7 +17,7 @@ if TYPE_CHECKING:
 
     import numpy as np
 
-NAMES = ("auto", "dense", "fmm", "fft", "h2", "separable")
+NAMES = ("auto", "dense", "fmm", "fft", "h2", "separable", "exp")
 DENSE_LIMIT = 2000  # "auto" takes the dense backend up to n = 2000 in the Python planner
 AUTO_MAX_BYTES = 20_000  # the bytes per target that T holds at most under "auto"
 PRODUCT = "auto took them because the kernel passed the check"  # what summary says of running sums under "auto"
@@ -99,7 +100,7 @@ def last[D: Dense](points: Points, dense: Callable[[], D], tried: str) -> D:
     return backend
 
 
-def choose(name: str, points: Points, eps: float) -> Dense | FMM | FFT | H2 | Separable:
+def choose(name: str, points: Points, eps: float) -> Dense | FMM | FFT | H2 | Separable | Exp:  # noqa: PLR0911
     """The backend of that name on the points; "auto" takes the dense one up to DENSE_LIMIT sources, then automatic."""
     check(name)
     if name == "fft":
@@ -108,6 +109,8 @@ def choose(name: str, points: Points, eps: float) -> Dense | FMM | FFT | H2 | Se
         return H2(points, eps)
     if name == "separable":
         return Separable(points, eps)
+    if name == "exp":
+        return Exp(points, eps)
     if name == "fmm":
         return FMM(points, eps)
     if name == "auto" and len(points.sources) > DENSE_LIMIT:

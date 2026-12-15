@@ -246,10 +246,11 @@ def test_short_kernel_grid_raises():
         oc.Conv(Sampled(np.exp(-own.r / 4), grid=own, parity="even"), G, parity="even")
 
 
-def test_fft_backend_raises():
+@pytest.mark.parametrize("backend", ["fft", "exp"])
+def test_backends_for_toeplitz_sums_raise(backend):
     kernel = Sampled(np.exp(-(SINH.r**2)), grid=SINH, parity="even")
-    with pytest.raises(ValueError, match=r"no FFT path: take backend .*'h2' or 'separable'"):
-        oc.Conv(kernel, G, parity="even", backend="fft")
+    with pytest.raises(ValueError, match=rf"no Toeplitz sums, which backend '{backend}' needs: .*'h2' or 'separable'"):
+        oc.Conv(kernel, G, parity="even", backend=backend)
 
 
 def test_a_product_route_plan_on_h2_matches_its_dense_plan(monkeypatch):
