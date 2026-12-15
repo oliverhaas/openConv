@@ -3,11 +3,13 @@
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from openconv.backends.dense import Dense
+from openconv._core import OverBudgetError
+from openconv.backends.dense import Dense, NotFiniteError
 from openconv.backends.fft import FFT
 from openconv.backends.fmm import FMM
 from openconv.backends.h2 import H2
-from openconv.backends.separable import Separable
+from openconv.backends.separable import NotProductError, Separable
+from openconv.memory import held, size
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -15,7 +17,9 @@ if TYPE_CHECKING:
     import numpy as np
 
 NAMES = ("auto", "dense", "fmm", "fft", "h2", "separable")
-DENSE_LIMIT = 2000  # "auto" takes the dense backend up to n = 2000, and the FMM above
+DENSE_LIMIT = 2000  # "auto" takes the dense backend up to n = 2000 in the Python planner
+AUTO_MAX_BYTES = 20_000  # the bytes per target that T holds at most under "auto"
+PRODUCT = "auto took them because the kernel passed the check"  # what summary says of running sums under "auto"
 
 
 type Curve = Callable[[np.ndarray], np.ndarray]
@@ -67,8 +71,36 @@ def check(name: str) -> None:
         raise ValueError(f"backend must be one of {', '.join(map(repr, NAMES))}, got {name!r}")
 
 
+def cap(points: Points) -> int:
+    """The bytes T holds at most under "auto": AUTO_MAX_BYTES per target, and no more than the dense matrix."""
+    return min(AUTO_MAX_BYTES, 8 * len(points.sources)) * len(points.targets)
+
+
+def within[T](limit: int, make: Callable[[int], T]) -> T | None:
+    """The far field that make builds on a budget of limit bytes, or None where it would hold more."""
+    try:
+        found = make(limit)
+    except OverBudgetError:
+        return None
+    return found if held(found) <= limit else None
+
+
+def last[D: Dense](points: Points, dense: Callable[[], D], tried: str) -> D:
+    """What "auto" does where the far fields tried pass the cap: the dense matrix if it fits, else ValueError."""
+    if 8 * len(points.sources) > AUTO_MAX_BYTES:
+        n, limit = len(points.targets), size(AUTO_MAX_BYTES)
+        raise ValueError(
+            f'T needs more than {limit} per node at n = {n} ({size(cap(points))}) with {tried}, so backend="auto"'
+            ' stopped. A larger eps can help, or a grid that resolves the kernel. backend="fmm", "h2" or'
+            ' "dense" builds the plan without this limit.',
+        )
+    backend = dense()
+    backend.against = f"auto took it because {tried} would hold more"
+    return backend
+
+
 def choose(name: str, points: Points, eps: float) -> Dense | FMM | FFT | H2 | Separable:
-    """The backend of that name on the points; "auto" takes the dense one up to DENSE_LIMIT sources, else the FMM."""
+    """The backend of that name on the points; "auto" takes the dense one up to DENSE_LIMIT sources, then automatic."""
     check(name)
     if name == "fft":
         return FFT(points)
@@ -76,6 +108,22 @@ def choose(name: str, points: Points, eps: float) -> Dense | FMM | FFT | H2 | Se
         return H2(points, eps)
     if name == "separable":
         return Separable(points, eps)
-    if name == "fmm" or (name == "auto" and len(points.sources) > DENSE_LIMIT):
+    if name == "fmm":
         return FMM(points, eps)
+    if name == "auto" and len(points.sources) > DENSE_LIMIT:
+        return automatic(points, eps)
     return Dense(points)
+
+
+def automatic(points: Points, eps: float) -> Dense | FMM | Separable:
+    """T under "auto" past DENSE_LIMIT sources: running sums where the kernel passes their check, else the FMM within
+    the cap, else what last gives."""
+    try:
+        sums = Separable(points, eps)
+    except NotProductError, NotFiniteError:  # the FMM names the first term that is not finite
+        pass
+    else:
+        sums.against = PRODUCT
+        return sums
+    fmm = within(cap(points), lambda budget: FMM(points, eps, budget))
+    return fmm or last(points, lambda: Dense(points), "the FMM")

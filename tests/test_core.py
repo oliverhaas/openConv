@@ -3219,11 +3219,7 @@ def test_a_budget_it_meets_leaves_the_core_h2_as_without(form, name):
 
 
 AUTO: dict[str, tuple[Callable[[], oc.Kernel], oc.grids.Grid, dict[str, Any]]] = {
-    "screened-30": (
-        lambda: K.screened_multipole(0, 30.0),
-        oc.grids.Atomic(r0=0.01, h=0.0034 * 2.048, n=1000),
-        {"output_shift": 0.5, "data": Form(K.power(2.0, at=0.0))},
-    ),
+    "riesz": (lambda: K.riesz(0.5), U(h=0.008, n=1000), {"output_shift": 0.5}),
     "gaussian": (lambda: K.gaussian(1.0), U(h=0.02048, n=1000, start=-10), {"output_shift": 0.25}),
     "abel": (K.abel, U(h=8 / 599, n=600), {}),
 }
@@ -3231,18 +3227,16 @@ AUTO: dict[str, tuple[Callable[[], oc.Kernel], oc.grids.Grid, dict[str, Any]]] =
 
 def auto(name, backend="auto"):
     kernel, grid, options = AUTO[name]
-    with warnings.catch_warnings():
-        warnings.filterwarnings("ignore", "screened_multipole", UserWarning)
-        return oc.Conv(kernel(), grid, order=0, backend=backend, eps=1e-10, **options)
+    return oc.Conv(kernel(), grid, order=0, backend=backend, eps=1e-10, **options)
 
 
 @pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
 def test_auto_keeps_the_h2_where_it_holds_fewer_bytes():
-    conv, dense = auto("screened-30"), auto("screened-30", "dense")
+    conv, dense = auto("riesz"), auto("riesz", "dense")
     assert "T: H²" in conv.summary()
     assert "auto kept it against the FMM of" in conv.summary()
-    kernel, grid, options = AUTO["screened-30"]
-    points = core.CoreSites(kernel(), grid, order=0, theta=0.5, data=options["data"]).rule().points
+    kernel, grid, _ = AUTO["riesz"]
+    points = core.CoreSites(kernel(), grid, order=0, theta=0.5).rule().points
     f = data(1000)
     reference = Reference(points, f)
     bound = 1e-10 * reference.plain + 10 * MACHINE * reference.conditioned + TINY * reference.data
@@ -3298,7 +3292,7 @@ def test_auto_keeps_the_fmm_where_the_core_builds_no_h2(monkeypatch):
         raise Fallback("a probe")
 
     monkeypatch.setattr(core_h2, "setup", refuse)
-    text = auto("screened-30").summary()
+    text = auto("riesz").summary()
     assert "planner: core" in text
     assert "T: FMM" in text
     assert "(a probe)" in text

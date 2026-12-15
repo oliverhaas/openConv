@@ -247,7 +247,7 @@ def summary(
         own = sum(len(o.a) for o in backend.own)
         t = f"T: FMM with p = {backend.p}, {backend.tree.depth} levels and {'shared' if backend.shared else 'per-pair'}"
         t += " operators" + (f", {own:,} far pairs at rates of their own" if own else "") + f", {size(held(backend))}"
-    if isinstance(backend, CoreFMM | CoreH2) and backend.against:
+    if isinstance(backend, Dense | Separable | CoreFMM | CoreH2) and backend.against:
         t += f"; {backend.against}"
     c = f"C: {corrections.nnz:,} entries, {size(held(corrections))}"
     if mirror is not None:

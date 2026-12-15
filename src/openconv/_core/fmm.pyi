@@ -5,6 +5,7 @@ from openconv._core.kernel import Kern
 from openconv.backends import Curve, Layout, Points, Toeplitz
 from openconv.backends.fmm import Chebyshev, Own, Tree
 from openconv.core import CoreFMM
+from openconv.memory import Budget
 
 CHUNK: int
 MAX_BLAS: int
@@ -15,7 +16,7 @@ class Line:
     def __init__(self, kern: Kern, targets: np.ndarray) -> None: ...
     def line(self, side: int, u: np.ndarray) -> np.ndarray: ...
 
-def setup(kern: Kern, points: Points, eps: float) -> dict[str, object]: ...
+def setup(kern: Kern, points: Points, eps: float, budget: int | None = None) -> dict[str, object]: ...
 def bases(chebyshev: Chebyshev, tree: Tree, lay: Layout, level: int) -> tuple[np.ndarray, np.ndarray]: ...
 def steps(chebyshev: Chebyshev, tree: Tree, lam: float, top: int) -> np.ndarray: ...
 def traverse(
@@ -27,6 +28,7 @@ def traverse(
     sides: tuple[int, int],
     size: float,
     eps: float,
+    budget: Budget,
 ) -> tuple[list[list[dict[str, np.ndarray]]], list[Own], tuple[np.ndarray, np.ndarray]]: ...
 def admit(
     kern: Kern,
@@ -40,6 +42,7 @@ def admit(
     a: np.ndarray,
     b: np.ndarray,
     held: np.ndarray,
+    budget: Budget,
     form: Toeplitz | None = None,
 ) -> tuple[np.ndarray, list[dict[str, np.ndarray]], Own]: ...
 def admit_shared(
@@ -51,12 +54,13 @@ def admit_shared(
     w: float,
     x: np.ndarray,
     shifts: np.ndarray,
+    rates: tuple[float, ...],
     a: np.ndarray,
     b: np.ndarray,
     rate: np.ndarray,
     usable: np.ndarray,
     todo: np.ndarray,
-    count: int,
+    budget: Budget,
 ) -> tuple[np.ndarray, list[dict[str, np.ndarray]]]: ...
 def shared_batch(
     core: Curve,

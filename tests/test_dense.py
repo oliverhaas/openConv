@@ -117,7 +117,7 @@ def test_auto_takes_dense_up_to_the_limit():
 
 def test_auto_takes_the_fmm_above_the_limit():
     n = DENSE_LIMIT + 1
-    big = points(sources=(np.arange(n) + 0.5) / n, weights=np.full(n, 1 / n))
+    big = points((np.arange(n) + 0.25) / n, (np.arange(n) + 0.5) / n, np.full(n, 1 / n))
     assert isinstance(choose("auto", big, EPS), FMM)
     assert isinstance(choose("dense", big, EPS), Dense)
 

@@ -17,6 +17,7 @@ import numpy as np
 from openconv._core import Fallback
 from openconv._core.dense import join, split
 from openconv.backends import fmm as python
+from openconv.memory import Budget
 
 from openconv._core.apply cimport csr_add
 from openconv._core.kernel cimport Kern, curves_t
@@ -52,8 +53,9 @@ class Line:
         return self.kern.outer(np.full((1, 1), s), (s + u).reshape(1, -1)).reshape(u.shape)
 
 
-def setup(Kern kern, points, double eps):
-    """The tree, rates, far pairs with their operators and near blocks of a core plan, as the attributes of CoreFMM."""
+def setup(Kern kern, points, double eps, budget=None):
+    """The tree, rates, far pairs with their operators and near blocks of a core plan, as the attributes of CoreFMM;
+    OverBudgetError where they would hold more bytes than budget."""
     p = python.order(eps)
     chebyshev = python.Chebyshev(p)
     tree = python.tree(points, p)
@@ -78,7 +80,7 @@ def setup(Kern kern, points, double eps):
     if python.outer(left, right, points) is not None:
         raise Fallback("a term that is not finite")
     size = python.largest(left) * python.largest(right)
-    far, own, near = traverse(kern, points, tree, chebyshev, rates, sides, size, eps)
+    far, own, near = traverse(kern, points, tree, chebyshev, rates, sides, size, eps, Budget(budget))
     field, held = diagonals(points, tree, near) if shared else (blocks(kern, points, tree, near), None)
     slots = python.Slots(lay, tree, chebyshev, rates)
     used = [[level for level, groups in enumerate(far) if len(groups[r]["ops"])] for r in range(len(rates))]
@@ -131,7 +133,7 @@ def steps(chebyshev, tree, double lam, int top):
     return out
 
 
-def traverse(Kern kern, points, tree, chebyshev, rates, sides, double size, double eps):
+def traverse(Kern kern, points, tree, chebyshev, rates, sides, double size, double eps, budget):
     """The far pairs of each level as groups per rate, those at rates of their own, and the near pairs of leaves, as
     FMM.traverse."""
     depth = tree.depth
@@ -148,24 +150,28 @@ def traverse(Kern kern, points, tree, chebyshev, rates, sides, double size, doub
     far, own = [], []
     for level in range(depth + 1):
         shift = depth - level
-        targets = np.bincount(tb >> shift, minlength=2**level) > 0
-        sources = np.bincount(sb >> shift, minlength=2**level) > 0
-        keep = targets[a] & sources[b]
+        targets = np.bincount(tb >> shift, minlength=2**level)
+        sources = np.bincount(sb >> shift, minlength=2**level)
+        keep = (targets[a] > 0) & (sources[b] > 0)
         if sign is not None:
             keep &= most.reshape(2**level, -1).max(1)[b] > least.reshape(2**level, -1).min(1)[a]
         a, b = a[keep], b[keep]
         held = np.isin((a << level) + b, np.unique(((la >> shift) << level) + (lb >> shift)))
-        code, groups, pairs = admit(kern, tree, chebyshev, rates, sides, size, eps, level, a, b, held, points.toeplitz)
+        form = points.toeplitz
+        code, groups, pairs = admit(kern, tree, chebyshev, rates, sides, size, eps, level, a, b, held, budget, form)
         far.append(groups)
         own.append(pairs)
         a, b = a[code == SPLIT], b[code == SPLIT]
+        terms = targets[a] * sources[b]
+        terms = terms if level == depth else np.minimum(terms, chebyshev.p**2)
+        budget.reserve(python.least(terms, shared=form is not None))
         if level < depth:
             a = ((a[:, None] << 1) + np.array([0, 0, 1, 1])).ravel()
             b = ((b[:, None] << 1) + np.array([0, 1, 0, 1])).ravel()
     return far, own, (a, b)
 
 
-def admit(Kern kern, tree, chebyshev, rates, sides, size, eps, int level, a, b, held, form=None):
+def admit(Kern kern, tree, chebyshev, rates, sides, size, eps, int level, a, b, held, budget, form=None):
     """The code of each pair, its far pairs per rate as FMM.admit and _group (boxes, starts, b and the operators), and
     those at rates of their own as an Own. On a Toeplitz form the groups are diagonals: d, starts, a and ops."""
     p = chebyshev.p
@@ -179,7 +185,9 @@ def admit(Kern kern, tree, chebyshev, rates, sides, size, eps, int level, a, b, 
     with np.errstate(over="ignore"):  # rates past LIMIT overflow here; usable leaves their pairs out
         shifts = np.array([np.exp(r * (x[None, :] - x[:, None])) for r in rates])  # [i, j]: exp(lam (x_j - x_i))
     if form is not None:
-        code, groups = admit_shared(form, chebyshev, size, eps, level, w, x, shifts, rates, a, b, rate, usable, todo)
+        code, groups = admit_shared(
+            form, chebyshev, size, eps, level, w, x, shifts, rates, a, b, rate, usable, todo, budget,
+        )
         return code, groups, python.Own(a[:0], b[:0], np.zeros(0), np.zeros(0), np.zeros((0, p, p)))
     ops = [np.zeros((0, p, p))]
     owned = [(np.zeros(0, np.int64), np.zeros(0), np.zeros(0), np.zeros((0, p, p)))]
@@ -211,6 +219,7 @@ def admit(Kern kern, tree, chebyshev, rates, sides, size, eps, int level, a, b, 
         code[j] = found
         ops.append(m)
         owned.append((j[index], lam_a, lam_b, tilted))
+        budget.take(m.nbytes + tilted.nbytes)
     ops = np.concatenate(ops)
     f = np.flatnonzero(code == FAR)
     order = np.lexsort((b[f], a[f], rate[f]))
@@ -226,7 +235,7 @@ def admit(Kern kern, tree, chebyshev, rates, sides, size, eps, int level, a, b, 
     return code, groups, python.Own(a[g], b[g], lam_a, lam_b, np.ascontiguousarray(tilted))
 
 
-def admit_shared(form, chebyshev, size, eps, int level, double w, x, shifts, rates, a, b, rate, usable, todo):
+def admit_shared(form, chebyshev, size, eps, int level, double w, x, shifts, rates, a, b, rate, usable, todo, budget):
     """admit on a Toeplitz form: one pair per key (b - a) 2 + rate goes to shared_batch, and its code to all of them."""
     p = chebyshev.p
     d = b - a
@@ -259,6 +268,7 @@ def admit_shared(form, chebyshev, size, eps, int level, double w, x, shifts, rat
         )
         found.append(c)
         ops.append(m)
+        budget.take(m.nbytes)
     found, ops = np.concatenate(found), np.concatenate(ops)
     code, op = np.full(len(a), SPLIT, np.int8), np.zeros(len(a), np.int64)
     code[todo], op[todo] = found[inverse], (np.cumsum(found == FAR) - 1)[inverse]

@@ -202,7 +202,7 @@ def compiled(arguments: dict, eps: float, f: np.ndarray, name: str, reference: D
     if "planner: core" not in text:
         return None
     build = float(matched(r"\bT (\S+) s", text)[1])
-    kept, number, unit = matched(r"^T: (FMM|H²)[^;\n]*, (\S+) (bytes|kB|MB|GB)(?:;.*)?$", text).groups()
+    kept, number, unit = matched(r"^T: (FMM|H²|running sums)[^;\n]*, (\S+) (bytes|kB|MB|GB)(?:;.*)?$", text).groups()
     held = float(number) * {"bytes": 1, "kB": 1e3, "MB": 1e6, "GB": 1e9}[unit]
     apply, _ = applied(conv.execute, f)
     got = vars(conv)["_backend"].apply(f)

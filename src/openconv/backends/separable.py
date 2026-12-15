@@ -93,6 +93,9 @@ class Terms:
         """The kernel at targets i[q] and sources j[q], of shape (q, rows, columns): zero at zero weights, outside the
         support, where drop holds and below tiny."""
         s, t, points = self.s[i], self.t[j], self.points
+        keep = self.live[j][:, None, :] & inside(points.support, s[:, :, None], t[:, None, :])
+        if not keep.any():
+            return np.zeros(keep.shape)
         with np.errstate(all="ignore"):
             if points.toeplitz is not None and points.layout is not None:
                 lay = points.layout
@@ -103,7 +106,6 @@ class Terms:
             else:
                 v = points.kernel(s[:, :, None], t[:, None, :])
         v = np.broadcast_to(np.asarray(v, float), (*i.shape, j.shape[1]))
-        keep = self.live[j][:, None, :] & inside(points.support, s[:, :, None], t[:, None, :])
         v = np.where(keep if drop is None else keep & ~drop, v, 0.0)
         if not np.isfinite(v).all():
             q, a, b = np.argwhere(~np.isfinite(v))[0]
@@ -145,13 +147,12 @@ class Sweep:
         first = since[self.group] + ROWS * (np.arange(n) - np.repeat(np.cumsum(count) - count, count))
         self.first = first
         self.sources = np.minimum(first[:, None] + np.arange(ROWS), before[self.group][:, None] - 1)
-        start, last = edges[self.group], int(edges[-1]) - 1
+        self.start, self.last, self.side = edges[self.group], int(edges[-1]) - 1, side
         off = [0]
-        while ROWS * max(1, 2 * off[-1]) < last:
+        while ROWS * max(1, 2 * off[-1]) < self.last:
             off.append(max(1, 2 * off[-1]))
-        drawn = np.maximum(draw(key(side, np.arange(n)), last + 1 - start, DRAWS), 0)
-        near = np.minimum(start[:, None] + ROWS * np.array([*off, last]), last)
-        self.rows = np.concatenate([near, start[:, None] + drawn], axis=1)
+        self.off = ROWS * np.array([*off, self.last])
+        self.rows = np.zeros((n, len(self.off) + DRAWS), int)  # filled call by call: most kernels fail the first one
         self.anchor = np.zeros(n, int)
         self.top = np.zeros(n)
         self.column, self.share = np.zeros(self.rows.shape), np.zeros((n, ROWS))
@@ -173,7 +174,11 @@ class Sweep:
         self.largest = max(self.largest, float(np.where(np.isfinite(share), share, 0.0).max(initial=0.0)))
 
     def take(self, b: np.ndarray) -> None:
-        """The anchors of blocks b, the sources of the largest values, and each block's own check."""
+        """The rows of blocks b, their anchors, the sources of the largest values, and each block's own check."""
+        start = self.start[b]
+        drawn = np.maximum(draw(key(self.side, b), self.last + 1 - start, DRAWS), 0)
+        near = np.minimum(start[:, None] + self.off, self.last)
+        self.rows[b] = np.concatenate([near, start[:, None] + drawn], axis=1)
         v = self.terms.at(self.rows[b], self.sources[b])
         q, size = np.arange(len(b)), np.abs(v)
         a = size[q, size.max(2).argmax(1)].argmax(1)
@@ -272,6 +277,8 @@ def cumulative(x: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
 
 class Separable:
     """T by running sums, one product on each side of the diagonal, and direct sums in blocks on it."""
+
+    against: str | None = None  # why "auto" took them, for summary
 
     def __init__(self, points: Points, eps: float, kern: Kern | None = None) -> None:
         terms = Terms(points, kern)

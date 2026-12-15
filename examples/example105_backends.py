@@ -13,7 +13,7 @@ import openconv as oc
 
 sigma = 0.5
 sizes = [257, 513, 1025, 2049, 4097]
-backends = ["dense", "fmm", "fft"]  # "auto" takes the dense backend up to n = 2000 and the FMM above
+backends = ["dense", "fmm", "fft"]  # "auto" takes the dense backend up to n = 400, then a fast one
 planned = {backend: [] for backend in backends}
 executed = {backend: [] for backend in backends}
 results = {}

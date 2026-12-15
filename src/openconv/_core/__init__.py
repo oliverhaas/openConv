@@ -6,9 +6,9 @@ class Fallback(Exception):  # noqa: N818
 
 
 class OverBudgetError(Exception):
-    """The core H² stops as it builds where it would hold more bytes than its budget; bound is a lower bound on those
+    """A far field stops as it builds where it would hold more bytes than its budget; bound is a lower bound on those
     bytes."""
 
     def __init__(self, bound: int) -> None:
-        super().__init__(f"an H² of at least {bound} bytes")
+        super().__init__(f"a far field of at least {bound} bytes")
         self.bound = bound

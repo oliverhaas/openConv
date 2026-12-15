@@ -22,6 +22,8 @@ class NotFiniteError(ValueError):
 class Dense:
     """T as a dense matrix, built once; apply changes no state."""
 
+    against: str | None = None  # why "auto" took it, for summary
+
     def __init__(self, points: Points) -> None:
         s, t = np.asarray(points.targets, float), np.asarray(points.sources, float)
         w = np.asarray(points.weights, float)

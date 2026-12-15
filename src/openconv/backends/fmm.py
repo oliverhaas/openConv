@@ -9,6 +9,7 @@ from scipy import sparse
 
 from openconv.backends.dense import NotFiniteError
 from openconv.kernels.terms import inside
+from openconv.memory import Budget
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
@@ -334,7 +335,7 @@ class Own:
 class FMM:
     """T by the FMM, set up once; apply changes no state, so that one plan can run in several threads."""
 
-    def __init__(self, points: Points, eps: float) -> None:
+    def __init__(self, points: Points, eps: float, budget: int | None = None) -> None:
         self.p = order(eps)
         self.eps = eps
         self.chebyshev = Chebyshev(self.p)
@@ -354,7 +355,7 @@ class FMM:
         else:
             self.left, self.right = np.asarray(form.left, float), np.asarray(form.right, float)
         self.size = largest(self.left) * largest(self.right)  # the largest factors of the terms around the kernel
-        self.far, self.own, self.near = self.traverse(points)
+        self.far, self.own, self.near = self.traverse(points, Budget(budget))
         del self.kernel  # it serves the setup only, and a method of the planner would keep the planner alive
         self.close: Blocks | Sparse | Diagonals
         self.leaves: Slots | Scattered
@@ -419,10 +420,11 @@ class FMM:
                 group.add(loc, mu[level])
         return self.leaves.values(r, loc)
 
-    def traverse(self, points: Points) -> tuple[list[Far], list[Own], Pairs]:
+    def traverse(self, points: Points, budget: Budget) -> tuple[list[Far], list[Own], Pairs]:
         """The far pairs of each level, those with own rates, and the near pairs; pairs holding a left-out pair split.
 
         Pairs outside the support drop: those where sign t <= sign s at all their points, sign 1 for r > y and -1 for r < y.
+        OverBudgetError where the operators so far and the least that the split pairs take pass the budget.
         """
         tree = self.tree
         rows, cols = (np.asarray(x, int) for x in points.left_out)
@@ -431,22 +433,31 @@ class FMM:
         far, own = [], []
         for level in range(tree.depth + 1):
             shift = tree.depth - level
-            targets = np.bincount(tree.target_boxes >> shift, minlength=2**level) > 0
-            sources = np.bincount(tree.source_boxes >> shift, minlength=2**level) > 0
-            keep = targets[a] & sources[b]
+            targets = np.bincount(tree.target_boxes >> shift, minlength=2**level)
+            sources = np.bincount(tree.source_boxes >> shift, minlength=2**level)
+            keep = (targets[a] > 0) & (sources[b] > 0)
             keep[keep] = inside_support(level, a[keep], b[keep])
             a, b = a[keep], b[keep]
             held = pair_key(level, tree.target_boxes[rows] >> shift, tree.source_boxes[cols] >> shift)
-            code, level_far, level_own = self.admit(level, a, b, np.isin(pair_key(level, a, b), held))
+            code, level_far, level_own = self.admit(level, a, b, np.isin(pair_key(level, a, b), held), budget)
             far.append(level_far)
             own.append(level_own)
             a, b = a[code == SPLIT], b[code == SPLIT]
+            terms = targets[a] * sources[b]
+            budget.reserve(least(terms if level == tree.depth else np.minimum(terms, self.p**2), shared=self.shared))
             if level < tree.depth:
                 a = (2 * a[:, None] + np.array([0, 0, 1, 1])).ravel()
                 b = (2 * b[:, None] + np.array([0, 1, 0, 1])).ravel()
         return far, own, (a, b)
 
-    def admit(self, level: int, a: np.ndarray, b: np.ndarray, held: np.ndarray) -> tuple[np.ndarray, Far, Own]:
+    def admit(
+        self,
+        level: int,
+        a: np.ndarray,
+        b: np.ndarray,
+        held: np.ndarray,
+        budget: Budget,
+    ) -> tuple[np.ndarray, Far, Own]:
         """SPLIT, FAR, OWN or DROP for each pair, and the operators of the pairs that are far or take own rates."""
         rate = np.where(b >= a, self.sides[1], self.sides[0])
         lam = np.asarray(self.rates)[rate]
@@ -456,10 +467,11 @@ class FMM:
         if self.shared:  # one operator per b - a and rate
             _, first, inverse = np.unique((b - a)[todo] * 2 + rate[todo], return_index=True, return_inverse=True)
             j = todo[first]
-            found, ops, (lam_a, lam_b, own) = self.batches(level, (a[j], b[j]), lam[j], usable[j])
+            found, ops, (lam_a, lam_b, own) = self.batches(level, (a[j], b[j]), lam[j], usable[j], budget)
             code[todo], op[todo] = found[inverse], (np.cumsum(found == FAR) - 1)[inverse]
         else:
-            code[todo], ops, (lam_a, lam_b, own) = self.batches(level, (a[todo], b[todo]), lam[todo], usable[todo])
+            pairs = a[todo], b[todo]
+            code[todo], ops, (lam_a, lam_b, own) = self.batches(level, pairs, lam[todo], usable[todo], budget)
             op[code == FAR] = np.arange(len(ops))
             op[code == OWN] = np.arange(len(own))
         f = np.flatnonzero(code == FAR)
@@ -476,9 +488,10 @@ class FMM:
         pairs: Pairs,
         lam: np.ndarray,
         usable: np.ndarray,
+        budget: Budget,
     ) -> tuple[np.ndarray, np.ndarray, tuple[np.ndarray, np.ndarray, np.ndarray]]:
         """Codes of the pairs, the operators of the far ones in order, and the rates and operators of those that take
-        their own, CHUNK pairs at a time."""
+        their own, CHUNK pairs at a time. The operators count against the budget."""
         none = np.zeros((0, self.p, self.p))
         code, ops, own = np.full(len(lam), SPLIT), [none], [(np.zeros(0), np.zeros(0), none)]
         for lo in range(0, len(lam), CHUNK):
@@ -486,6 +499,7 @@ class FMM:
             code[j], m, o = self.batch(level, (pairs[0][j], pairs[1][j]), lam[j], usable[j])
             ops.append(m)
             own.append(o)
+            budget.take(m.nbytes + o[2].nbytes)
         lam_a, lam_b, m = (np.concatenate(x) for x in zip(*own, strict=True))
         return code, np.concatenate(ops), (lam_a, lam_b, m)
 
@@ -564,6 +578,11 @@ class FMM:
             if s is not None:
                 g += np.abs(s * (d @ m + lam_a[:, None, None] * m))
             return MACHINE * g
+
+
+def least(terms: np.ndarray, *, shared: bool) -> int:
+    """The least bytes of pairs that split: terms values each, or on shared operators an index of a box."""
+    return 8 * (len(terms) if shared else int(terms.sum()))
 
 
 def largest(x: np.ndarray) -> float:

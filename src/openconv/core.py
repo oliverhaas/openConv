@@ -11,8 +11,9 @@ from openconv._core import Fallback, OverBudgetError, dense, fmm, h2, separable
 from openconv._core.assemble import assemble, wanting
 from openconv._core.kernel import describe
 from openconv._core.sites import analyse
+from openconv.backends import PRODUCT, cap, last, within
 from openconv.backends.dense import Dense, NotFiniteError
-from openconv.backends.separable import Separable
+from openconv.backends.separable import NotProductError, Separable
 from openconv.memory import held, size
 from openconv.trapezoid import Sites
 from openconv.weights import stored, tables
@@ -201,8 +202,8 @@ class CoreFMM:
     h: float
     theta: float
 
-    def __init__(self, kern: Kern, points: Points, eps: float) -> None:
-        vars(self).update(fmm.setup(kern, points, eps))
+    def __init__(self, kern: Kern, points: Points, eps: float, budget: int | None = None) -> None:
+        vars(self).update(fmm.setup(kern, points, eps, budget))
         self.tree = CoreTree(self.depth, self.size)
 
     def apply(self, f: np.ndarray) -> np.ndarray:
@@ -269,7 +270,7 @@ class CoreSeparable(Separable):
 
 def choose(name: str, kern: Kern, points: Points, eps: float) -> CoreDense | CoreFMM | CoreH2 | CoreSeparable:
     """T on the kernel in the core: the FMM for "fmm", the H² for "h2", running sums for "separable", for "auto" past
-    CORE_DENSE_LIMIT sources the one that lighter keeps, else dense."""
+    CORE_DENSE_LIMIT sources what automatic takes, else dense."""
     if name == "separable":
         return CoreSeparable(kern, points, eps)
     if name == "h2":
@@ -277,13 +278,34 @@ def choose(name: str, kern: Kern, points: Points, eps: float) -> CoreDense | Cor
     if name == "fmm":
         return CoreFMM(kern, points, eps)
     if name == "auto" and len(points.sources) > CORE_DENSE_LIMIT:
-        return lighter(kern, points, eps)
+        return automatic(kern, points, eps)
     return CoreDense(kern, points)
 
 
-def lighter(kern: Kern, points: Points, eps: float) -> CoreFMM | CoreH2:
-    """The H² where it holds at most AUTO_H2_SHARE of the bytes of the FMM, else the FMM; its against names the other."""
-    by_fmm = CoreFMM(kern, points, eps)
+def automatic(kern: Kern, points: Points, eps: float) -> CoreDense | CoreFMM | CoreH2 | CoreSeparable:
+    """T under "auto" past CORE_DENSE_LIMIT sources (Section 5.3 of 2026-12-15): running sums where the kernel passes
+    their check, else the lighter far field within the cap, else what backends.last gives."""
+    try:
+        sums = CoreSeparable(kern, points, eps)
+    except NotProductError, Fallback:
+        pass
+    else:
+        sums.against = PRODUCT
+        return sums
+    kept = lighter(kern, points, eps)
+    return kept or last(points, lambda: CoreDense(kern, points), "both the FMM and the H²")
+
+
+def lighter(kern: Kern, points: Points, eps: float) -> CoreFMM | CoreH2 | None:
+    """The H² where it holds at most AUTO_H2_SHARE of the bytes of the FMM, else the FMM, and None where both pass the
+    cap; its against names the other."""
+    limit = cap(points)
+    by_fmm = within(limit, lambda budget: CoreFMM(kern, points, eps, budget))
+    if by_fmm is None:
+        by_h2 = within(limit, lambda budget: CoreH2(kern, points, eps, budget))
+        if by_h2 is not None:
+            by_h2.against = f"auto kept it against the FMM, stopped past {size(limit)}"
+        return by_h2
     budget = int(AUTO_H2_SHARE * held(by_fmm))
     try:
         by_h2 = CoreH2(kern, points, eps, budget)

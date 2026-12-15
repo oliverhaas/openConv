@@ -3,6 +3,25 @@
 import numpy as np
 from scipy import sparse
 
+from openconv._core import OverBudgetError
+
+
+class Budget:
+    """The limit on the bytes of an FMM, checked as it builds; None for no limit."""
+
+    def __init__(self, limit: int | None) -> None:
+        self.limit, self.used = limit, 0
+
+    def take(self, n: int) -> None:
+        """Counts n more bytes; OverBudgetError past the limit."""
+        self.used += n
+        self.reserve(0)
+
+    def reserve(self, n: int) -> None:
+        """OverBudgetError where n more bytes, still to come, would pass the limit."""
+        if self.limit is not None and self.used + n > self.limit:
+            raise OverBudgetError(self.used + n)
+
 
 def held(x: object, seen: set[int] | None = None) -> int:
     """The bytes of the arrays that x holds, each buffer once, however many views share it."""
