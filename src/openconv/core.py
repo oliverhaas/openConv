@@ -284,15 +284,21 @@ def choose(name: str, kern: Kern, points: Points, eps: float) -> CoreDense | Cor
 
 def automatic(kern: Kern, points: Points, eps: float) -> CoreDense | CoreFMM | CoreH2 | CoreSeparable:
     """T under "auto" past CORE_DENSE_LIMIT sources (Section 5.3 of 2026-12-15): running sums where the kernel passes
-    their check, else the lighter far field within the cap, else what backends.last gives."""
+    their check, else the lighter far field within the cap, else what backends.last gives. Past the cap the Python
+    planner names a term that is not finite."""
+    refused = None
     try:
         sums = CoreSeparable(kern, points, eps)
-    except NotProductError, Fallback:
+    except NotProductError:
         pass
+    except Fallback as err:
+        refused = err
     else:
         sums.against = PRODUCT
         return sums
     kept = lighter(kern, points, eps)
+    if kept is None and refused is not None:
+        raise refused
     return kept or last(points, lambda: CoreDense(kern, points), "both the FMM and the H²")
 
 

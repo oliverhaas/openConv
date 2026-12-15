@@ -39,6 +39,24 @@ The failed check against the build of both far fields in the core, best of 5 (of
 
 The check takes 0.5 to 0.9 ms at 500 nodes and 1.2 to 1.7 ms at $10^4$. It was up to 5.3 ms at $10^4$ before task 4.
 
+## Review
+
+Neon (Gemini 4) reviewed the diff read-only. One critical finding, one important one in part and the rest held, and are fixed with tests:
+
+- A one-sided kernel that reaches 2 to 5 steps passed the check on Log and Atomic grids, with results up to 9.5 % off: next to $r_0$ a block has nonzero values at its first 4 targets only, and the check read one of them. It reads all 4 now. M11a has the same fault under `backend="separable"`.
+- `"auto"` reported the cap on a kernel that is NaN or infinite on part of the grid. It names the pair now.
+- The docs said that `"auto"` counts the nodes of the full line under parity. That holds for the limits on $n$, not for the 20 kB, which are per node of the grid.
+- The budget of the FMM on scattered points counted sources of zero weight. It leaves them out now. The bound above the leaves stays about the least and not exactly the least: pairs of boxes near a curve can split and all their children drop. That needs some 140 split boxes per box to refuse an FMM that fits, and then the H² or the named backend takes over.
+- The core had no test that the FMM stops above its leaves, and a test docstring was wrong.
+
+## Slow tests
+
+The slow tests are not part of the merge gate. A run of them on master showed 24 failing rows, none of them a wrong result:
+
+- 16 rows of `test_core.py` on plans that the core hands to the Python planner, as its guard on the size of the weights asks, and that were missing from a list in the test. The test now asks the Python planner whether the guard applies.
+- 7 order rows that compared steps on both sides of $h = 0.0365$, where the shapes near the axis (M9e) set in. They compare steps on one side now.
+- One row that passes alone and in a run of 861 rows. Its failure did not come back.
+
 ## Spec changes
 
 Section 8 of the spec lists them, for the author to review.

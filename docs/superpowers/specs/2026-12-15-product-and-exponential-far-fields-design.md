@@ -112,7 +112,7 @@ $T$ holds 68 bytes per node: 32 for the direct sums, 32 for the factors of both 
 
 A kernel counts as a product only where its values agree with the sums:
 
-- For each block of at most 4 sources, all its sources against rows past it at distances of $0, 1, 2, 4, \dots$ groups, the last row, and 8 random rows. The generator is that of the H² (H² spec 6.4), so a plan is the same on every run.
+- For each block of at most 4 sources, all its sources against the 4 rows of its group, rows past it at distances of $1, 2, 4, \dots$ groups, the last row, and 8 random rows. The generator is that of the H² (H² spec 6.4), so a plan is the same on every run.
 - For each block, its anchor against the sums at the same rows, read through every carry between them.
 - An entry can miss by $\lvert K \rvert$ times half of $\max(\varepsilon / 10,\ 10^{-13})$ plus 4 roundings of its arguments: $1 + \lvert \log(\lvert K \rvert / \text{the largest of the block}) \rvert$. Values whose terms lie below the smallest normal float count as zero.
 - The first 16 blocks of each side are spread over the grid, and the check stops at the first miss.
@@ -215,6 +215,9 @@ M11a and M11b bring the gain for atomic work. M11c stands alone and can wait.
     1. The cap is never more than the dense matrix (5.3), so a kernel that does not compress takes the dense matrix up to 2500 nodes, which is smaller and faster there than a far field that holds every pair. The built-ins stay below it: at most 0.87 of it, for `screened_multipole()` at 600 nodes.
     2. The error also names a grid that resolves the kernel as a way out (5.3).
     3. Goal 5 holds from $n = 2000$ on within the noise of the timing (at most 5.4 %). At $n = 500$ the four kernels `abel()`, `abel_inverse_kernel()`, `cormack()` and `erdelyi_kober()` on Log grids take 7 to 8 %, 0.9 ms against 11 ms. The rest of the time is calls into NumPy that do not depend on $n$, so the builder left it.
+    4. Every block checks the 4 rows of its own group (5.2). With the first of them alone, a one-sided kernel that reaches 2 to 5 steps passed on Log and Atomic grids, with results up to 9.5 % off. This concerns `backend="separable"` of M11a as well.
+    5. Where every far field passes the cap and the kernel is NaN or infinite at a pair, the error names that pair and not the cap (5.3).
+    6. Under parity the 20 kB are per node of the grid, while the limits of 400, 2000 and 2500 nodes count the full line (5.3).
 
 ## 9. Left to the builder
 

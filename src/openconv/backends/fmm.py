@@ -424,9 +424,11 @@ class FMM:
         """The far pairs of each level, those with own rates, and the near pairs; pairs holding a left-out pair split.
 
         Pairs outside the support drop: those where sign t <= sign s at all their points, sign 1 for r > y and -1 for r < y.
-        OverBudgetError where the operators so far and the least that the split pairs take pass the budget.
+        OverBudgetError where the operators so far and about the least that the split pairs take pass the budget:
+        scattered near terms hold no zero weights.
         """
         tree = self.tree
+        counted = tree.source_boxes if points.layout is not None else tree.source_boxes[points.weights != 0]
         rows, cols = (np.asarray(x, int) for x in points.left_out)
         inside_support = supported(points, tree)
         a, b = np.zeros(1, int), np.zeros(1, int)
@@ -443,7 +445,7 @@ class FMM:
             far.append(level_far)
             own.append(level_own)
             a, b = a[code == SPLIT], b[code == SPLIT]
-            terms = targets[a] * sources[b]
+            terms = targets[a] * np.bincount(counted >> shift, minlength=2**level)[b]
             budget.reserve(least(terms if level == tree.depth else np.minimum(terms, self.p**2), shared=self.shared))
             if level < tree.depth:
                 a = (2 * a[:, None] + np.array([0, 0, 1, 1])).ravel()
@@ -581,7 +583,7 @@ class FMM:
 
 
 def least(terms: np.ndarray, *, shared: bool) -> int:
-    """The least bytes of pairs that split: terms values each, or on shared operators an index of a box."""
+    """About the least bytes of pairs that split: terms values each, or on shared operators an index of a box."""
     return 8 * (len(terms) if shared else int(terms.sum()))
 
 

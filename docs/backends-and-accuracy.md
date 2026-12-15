@@ -37,8 +37,8 @@ same result, up to rounding.
    few nodes per wavelength of the kernel causes that, and so can a small `eps`. `backend="fmm"`, `"h2"` and `"dense"`
    build without this limit.
 
-On data that are even or odd, `"auto"` counts the $2n - 1$ or $2n$ nodes of the full line
-([grids](grids.md#data-that-is-even-or-odd)). The line of $T$ in `summary()` says what `"auto"` took and why, as in
+On data that are even or odd, the limits of 400, 2000 and 2500 nodes count the $2n - 1$ or $2n$ nodes of the full line
+([grids](grids.md#data-that-is-even-or-odd)), and the 20 kB are per node of the grid. The line of $T$ in `summary()` says what `"auto"` took and why, as in
 `T: H² with 5 levels and per-box bases, ..., 2.39 MB; auto kept it against the FMM of 7.28 MB`.
 
 - **dense** stores $T$ as a matrix and sums it with NumPy, so its error is the rounding of the sums. The tests take it

@@ -144,6 +144,20 @@ def test_kernels_that_are_no_product_fail_the_check(name):
         Separable(NOT_PRODUCTS[name](), 1e-12)
 
 
+@pytest.mark.parametrize("support", ["r < y", "r > y"])
+@pytest.mark.parametrize("steps", [2.2, 3.5, 5.0])
+def test_a_kernel_that_reaches_a_few_steps_to_one_side_fails_the_check(steps, support):
+    """It is zero past the first targets of a block, and on a graded grid past those of every block but a few."""
+    r = grids.Log(r0=0.01, h=0.01, n=2100).r
+    reach = steps * (r[1] - r[0])
+
+    def kernel(s, t):
+        return np.maximum(1 - np.abs(s - t) / reach, 0.0) ** 2
+
+    with pytest.raises(NotProductError):
+        Separable(Points(r, r, np.ones(2100), kernel, NONE, support=support), EPS)
+
+
 @pytest.mark.parametrize("name", ["wave-sum-100", "ridge", "noise"])
 def test_kernels_within_eps_of_a_product_meet_goal_2(name):
     points = NOT_PRODUCTS[name]()

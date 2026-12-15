@@ -2,6 +2,7 @@
 
 import copy
 import tracemalloc
+from functools import partial
 
 import numpy as np
 import pytest
@@ -69,7 +70,7 @@ def test_auto_in_the_python_planner_keeps_running_sums_on_products_and_else_the_
 
 
 def test_auto_sums_a_fast_wave_at_100000_nodes_within_2_gb():
-    """The H² and the FMM need more memory than that on this wave."""
+    """The FMM needs more memory than that on this wave."""
     points = standing(100.0, 100_000)
     tracemalloc.start()
     try:
@@ -106,6 +107,16 @@ def test_auto_takes_dense_up_to_2500_nodes_where_every_far_field_holds_more(plan
 
 
 @pytest.mark.parametrize("planner", PLANNERS)
+def test_auto_names_a_term_that_is_not_finite_before_the_cap(planner, monkeypatch):
+    def holed(y, r):
+        return np.where((np.abs(y - r) > 1) & (np.minimum(y, r) > 2) & (np.maximum(y, r) < 60), np.nan, 1.0)
+
+    monkeypatch.setattr(stored, "PURE", planner == "Python")
+    with pytest.raises(ValueError, match="kernel is NaN at"):
+        oc.Conv(oc.Kernel(oc.Term(holed)), oc.grids.Uniform(h=1 / 64, n=4000), order=0)
+
+
+@pytest.mark.parametrize("planner", PLANNERS)
 def test_a_named_backend_has_no_cap(planner, monkeypatch):
     monkeypatch.setattr(stored, "PURE", planner == "Python")
     assert held(vars(plan(2600, "fmm"))["_backend"]) > 2600 * AUTO_MAX_BYTES
@@ -130,6 +141,14 @@ def test_a_budget_it_meets_leaves_the_fmm_as_without(name, planner):
     assert np.array_equal(make(held(plain)).apply(f), plain.apply(f))
 
 
+def test_the_fmm_of_scattered_points_counts_no_zero_weights():
+    r, weights = np.arange(1024) / 64, np.ones(1024)
+    weights[::2] = 0
+    points = Points(r, r, weights, rough, NONE)
+    size = held(FMM(points, EPS))
+    assert held(FMM(points, EPS, size)) == size
+
+
 @pytest.mark.parametrize("planner", PLANNERS)
 @pytest.mark.parametrize("name", ["abel", "gaussian-sinh"])
 def test_the_fmm_stops_before_its_near_blocks_where_its_operators_pass_the_budget(name, planner, monkeypatch):
@@ -144,20 +163,23 @@ def test_the_fmm_stops_before_its_near_blocks_where_its_operators_pass_the_budge
         make(10_000)
 
 
-def test_the_fmm_of_a_kernel_with_no_pattern_stops_above_its_leaves(monkeypatch):
+@pytest.mark.parametrize("planner", PLANNERS)
+def test_the_fmm_of_a_kernel_with_no_pattern_stops_above_its_leaves(planner, monkeypatch):
     """Split pairs hold at least a block each, so the levels below need no test."""
-    r = np.arange(4096) / 64
-    points, seen, admit = Points(r, r, np.ones(4096), rough, NONE), [], FMM.admit
+    grid = oc.grids.Uniform(h=1 / 64, n=4096, start=0.5 / 64)
+    sites = core.CoreSites(oc.Kernel(oc.Term(rough)), grid, order=0, theta=0.0)
+    points, seen, place = sites.rule().points, [], FMM if planner == "Python" else core_fmm
+    admit = place.admit
 
-    def record(fmm, level, *rest):
-        seen.append((level, fmm.tree.depth))
-        return admit(fmm, level, *rest)
+    def record(*args):  # once a level, from 0 to the depth
+        seen.append((args[0].tree if planner == "Python" else args[1]).depth)
+        return admit(*args)
 
-    monkeypatch.setattr(FMM, "admit", record)
+    monkeypatch.setattr(place, "admit", record)
+    make = FMM if planner == "Python" else partial(core.CoreFMM, describe(sites))
     with pytest.raises(OverBudgetError):
-        FMM(points, EPS, 4096 * 2000)
-    level, depth = seen[-1]
-    assert level < depth
+        make(points, EPS, 4096 * 2000)
+    assert len(seen) <= seen[0]
 
 
 @compiled

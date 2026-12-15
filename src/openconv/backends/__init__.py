@@ -117,13 +117,18 @@ def choose(name: str, points: Points, eps: float) -> Dense | FMM | FFT | H2 | Se
 
 def automatic(points: Points, eps: float) -> Dense | FMM | Separable:
     """T under "auto" past DENSE_LIMIT sources: running sums where the kernel passes their check, else the FMM within
-    the cap, else what last gives."""
+    the cap, else what last gives. A term that is not finite splits boxes, so past the cap it is named first."""
+    bad = None
     try:
         sums = Separable(points, eps)
-    except NotProductError, NotFiniteError:  # the FMM names the first term that is not finite
+    except NotProductError:
         pass
+    except NotFiniteError as err:
+        bad = err
     else:
         sums.against = PRODUCT
         return sums
     fmm = within(cap(points), lambda budget: FMM(points, eps, budget))
+    if fmm is None and bad is not None:
+        raise bad
     return fmm or last(points, lambda: Dense(points), "the FMM")

@@ -148,10 +148,11 @@ class Sweep:
         self.first = first
         self.sources = np.minimum(first[:, None] + np.arange(ROWS), before[self.group][:, None] - 1)
         self.start, self.last, self.side = edges[self.group], int(edges[-1]) - 1, side
-        off = [0]
-        while ROWS * max(1, 2 * off[-1]) < self.last:
-            off.append(max(1, 2 * off[-1]))
-        self.off = ROWS * np.array([*off, self.last])
+        off, far = [*range(ROWS)], ROWS  # all of the first group: a kernel that reaches a few steps is zero past it
+        while far < self.last:
+            off.append(far)
+            far *= 2
+        self.off = np.array([*off, self.last])
         self.rows = np.zeros((n, len(self.off) + DRAWS), int)  # filled call by call: most kernels fail the first one
         self.anchor = np.zeros(n, int)
         self.top = np.zeros(n)
