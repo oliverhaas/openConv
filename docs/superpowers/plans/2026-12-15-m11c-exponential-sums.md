@@ -40,6 +40,22 @@ At $\varepsilon = 10^{-12}$, one column, median of 15 executes on one core:
 
 The results agree with the FMM to $8 \times 10^{-15}$ of the largest output. At $n = 10^6$ the errors of `apply` stay at or below those of the check.
 
+## Review
+
+Neon (high effort) reviewed `e51edb3..bda05b1`. It confirmed the pairs of every layout, the check, the plans of both planners and the numbers in the docs, and found faults at extreme inputs. Each fix has a test that fails without it, where a test can reach it.
+
+| finding | fix |
+|---|---|
+| `IndexError` where no rate is left: a kernel of a few lags, a far spike, a sign flip per lag, `riemann_liouville(75)` | the plan raises that no sum fits |
+| `inf` or lost digits on Log grids over many decades, since $y^{\,q+1}$ came last, and on kernels with values near $10^{308}$ or $10^{-307}$ | the tilt of the FFT, and powers of 2 from $\ell$ and $c$ into $\rho$ |
+| errors from SciPy and overflow warnings on kernels that grow by hundreds of e-folds | rates that would overflow drop out, and the padding after the last box overflows in silence |
+| `nan` would pass the check | the check asks for an error at or below the bar |
+| the `eps` that an error names: above the largest `eps` allowed, or from a second fit that failed or was worse | the better fit counts, and an error of $10^{-2}$ or more says that no sum fits |
+| empty slices for targets off the sources (`Points` built by hand only) | the far lags are clamped to the grid |
+| docs: `Sampled` kernels, the limits shared with `"fft"`, bytes per node | corrected |
+
+Kept as it is: values of the kernel below $10^{-292}$ of the largest count as that share.
+
 ## Spec changes
 
 Section 8 of the spec lists them, for the author to review.

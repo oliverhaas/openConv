@@ -79,7 +79,7 @@ Non-goals:
 - The fit in `"auto"`.
 - `backend="exp"` on uneven grids. The probes found no gain worth the code. The scripts stay in the notes.
 - Kernels that are a sum of a few products, such as $e^{-ax} \cos(bx)$ with two. They go to the FMM and the H². A way to declare them can come later.
-- `backend="exp"` for `Sampled` kernels: the fit reads the kernel between its samples.
+- `backend="exp"` between the samples of a `Sampled` kernel. The fit reads the kernel at whole lags, so it takes a `Sampled` difference or homogeneous kernel on its own grid. Plans that interpolate raise, as they have no Toeplitz form.
 - A cap on plans that name their backend. `"dense"`, `"fmm"`, `"h2"`, `"separable"` and `"exp"` keep their own limits.
 
 Anti-goals:
@@ -148,16 +148,18 @@ It takes a Toeplitz form (core spec 11), $\ell_i\, c((j - \text{first} - i - \th
 
 1. Split the range into windows $[W/16, W]$ with $W$ growing by 2. Sample each evenly at about 600 lags, and double the samples, up to 2400, while the fit misses between them. Lags are whole numbers: the fit never reads the kernel off the grid.
 2. Get the rates of each window from a singular value decomposition of its samples (the shift between the rows of their Hankel matrix). Each rate is one exponential, real or a complex pair. Two kinds of rates are rounding and drop out: those that grow by more than $e^{300}$ over the window, and those that flip their sign at every sample, whose sine is 0 at the samples and arbitrary between them.
-3. Pick the rates that the kernel needs by a QR decomposition with column pivoting, from the rates of all windows at once.
+3. Pick the rates that the kernel needs by a QR decomposition with column pivoting, from the rates of all windows at once. Rates that grow faster than the kernel, or by more than $e^{700}$ against its envelope, drop out first. Where no rate is left, the plan raises.
 4. Fit their coefficients by least squares, weighted by the envelope of the check.
 
-The plan fits at `eps` first. Where that fit misses `eps`, it fits once more at $10^{-13}$, and an error names what that last fit reached. So a plan at the `eps` that the error names passes.
+The plan fits at `eps` first. Where that fit misses `eps`, it fits once more at $10^{-13}$ and keeps the better of the two. An error names what that one reached, so a plan at the `eps` that it names passes. Where the second fit fails, the first one counts.
 
 **Check.** On a Toeplitz form every entry of $T$ is $c$ at one of at most $2n$ lags, so the plan checks every lag, not a sample. The error counts against the kernel's envelope: the smaller of the largest $\lvert c \rvert$ at closer lags and at farther lags. If the largest error is above $\max(\varepsilon, 10^{-13})$, the plan raises `ValueError` and names the error it reached:
 
 > `the sum of exponentials reaches 3.4e-10 on this kernel, above eps = 1e-12: pass eps=4e-10 or larger, or another backend`
 
-At the default `eps` many fits raise, so the docs tell users to pass `eps`.
+At the default `eps` many fits raise, so the docs tell users to pass `eps`. Values of $c$ below $10^{-292}$ of the largest on their side count as that share.
+
+**Scales.** The plan moves $y^{\,q+1}$ of a homogeneous kernel from $\ell$ into $c$ and $\rho$, as the FFT does (core spec 11), and raises where these leave the floats. It also takes the powers of 2 next to the largest $\lvert \ell \rvert$ and $\lvert c \rvert$ into $\rho$, so that $\rho f$ has the size of the terms. Without that, a Log grid over 40 decades with the data factor $r^8$ gave `inf` where the dense sum is finite.
 
 **Apply**, per side, with the sources as a matrix of $B$ rows and one column per box:
 
@@ -226,10 +228,12 @@ M11a and M11b bring the gain for atomic work. M11c stands alone and can wait.
     2. Two attempts, so that a plan at the `eps` that an error names passes (5.4).
     3. No C version and no Kahan sum: two levels of steps in NumPy keep the roundings down, and `execute` runs 1 to 2.2 times as fast as with the FMM at $10^5$ nodes (5.4, 5.5). A C version would gain at most what the author called not worth it.
     4. The fit reads the kernel at the lags of the grid only, and a side with fewer than 128 far lags has no fit (5.4).
-    5. 2400 samples per window and 400 rates over the windows of a side, both with an early stop (5.6). Kernels with more than about a thousand waves over the grid raise. So do kernels that grow away from the diagonal, `riemann_liouville(nu)` and `erdelyi_kober(nu)` with $\nu$ of about 2 and more, at $10^{-12}$ on large grids: their terms are as large as the kernel at the far end, and the rounding of these shows next to the diagonal.
+    5. 2400 samples per window and 400 rates over the windows of a side, both with an early stop (5.6). Kernels with more than about a thousand waves over the grid raise. So do kernels that grow away from the diagonal, `riemann_liouville(nu)` and `erdelyi_kober(nu)` with $\nu$ of about 2 and more and `cormack(l)` with $l$ of about 6 and more, at $10^{-12}$ on many grids: their terms are as large as the kernel at the far end, and the rounding of these shows next to the diagonal.
     6. Lags that every output leaves out are 0 in the shared block (5.4).
     7. `estimate_error` plans its two coarse grids with `"auto"`, since a fit can miss `eps` there alone.
     8. The accuracy goal is never below $10^{-13}$, as for the running sums (goal 2).
+    9. The factor $y^{\,q+1}$ moves into the terms, as in the FFT, and powers of 2 balance the scales (5.4, from the review).
+    10. `Sampled` kernels on their own grid are no longer a non-goal (4).
 
 ## 9. Left to the builder
 

@@ -19,7 +19,7 @@ build fast.
 | `"fmm"` | large grids, with a fast build | $n p$ | a few hundred bytes to 10 kB per node, up to 130 kB for `eps` above $3.5 \times 10^{-4}$ |
 | `"h2"` | large grids, with the least memory on kernels that oscillate or grow and on sampled kernels | $n k$, $k$ the rank of the far field | 30 to 950 bytes per node; the build peaks at 2 to 26 kB per node |
 | `"separable"` | kernels that are one product $u(y)\, v(r)$ on each side of $r = y$ | $n$ | about 70 bytes per node |
-| `"exp"`, experimental | difference kernels on Uniform grids and homogeneous kernels on Log grids, with the least memory | $n m$, $m$ the number of exponentials | about 25 bytes per node |
+| `"exp"`, experimental | difference kernels on Uniform grids and homogeneous kernels on Log grids, with the least memory | $n m$, $m$ the number of exponentials | about 25 bytes per node at $n = 10^5$, up to 100 at 2000 |
 | `"fft"` | comparisons only | $n \log n$ | $n$ |
 
 The compiled core makes nearly every plan, and `summary()` shows `planner: core`. Where it does not, the Python planner
@@ -133,8 +133,8 @@ its samples hold ([the API reference](reference/api.md#sampled)).
   misses a product by more raises `ValueError`.
 - The exponential sums meet the goal down to $10^{-13}$ as well, or the plan raises. Most built-ins that they take
   reach $10^{-12}$ on grids of up to $10^6$ nodes. `riemann_liouville(nu)` and `erdelyi_kober(nu)` with $\nu$ of 2 and
-  more, which grow away from the diagonal, can end at $10^{-11}$ to $10^{-6}$: the rounding of the large terms at the
-  far end shows next to the diagonal. Where a kernel passes through zero, the error counts against the size of the
+  more and `cormack(l)` with $l$ of 6 and more, which grow away from the diagonal, can end at $10^{-12}$ to $10^{-6}$:
+  the rounding of the large terms at the far end shows next to the diagonal. Where a kernel passes through zero, the error counts against the size of the
   kernel around that distance, not against its value there.
 - An output whose terms are all zero, such as $y = 0$ on an Atomic grid for `multipole(l)` and
   `screened_multipole(l)` with $l \ge 1$, gets the rounding of the interpolation, up to $1.4 \times 10^{-17}$ for data
