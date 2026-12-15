@@ -7,11 +7,12 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 
 from openconv import limits
-from openconv._core import Fallback, OverBudgetError, dense, fmm, h2
+from openconv._core import Fallback, OverBudgetError, dense, fmm, h2, separable
 from openconv._core.assemble import assemble, wanting
 from openconv._core.kernel import describe
 from openconv._core.sites import analyse
-from openconv.backends.dense import Dense
+from openconv.backends.dense import Dense, NotFiniteError
+from openconv.backends.separable import Separable
 from openconv.memory import held, size
 from openconv.trapezoid import Sites
 from openconv.weights import stored, tables
@@ -246,9 +247,31 @@ class CoreH2:
         return h2.run(self, f, corrections)
 
 
-def choose(name: str, kern: Kern, points: Points, eps: float) -> CoreDense | CoreFMM | CoreH2:
-    """T on the kernel in the core: the FMM for "fmm", the H² for "h2", for "auto" past CORE_DENSE_LIMIT sources the one
-    that lighter keeps, else dense."""
+class CoreSeparable(Separable):
+    """The running sums on a core plan: the builder of the Python version on kernel values from C, applied in C."""
+
+    def __init__(self, kern: Kern, points: Points, eps: float) -> None:
+        try:
+            super().__init__(points, eps, kern)
+        except NotFiniteError as err:
+            raise Fallback("a term that is not finite") from err
+        if self.rows is not None or self.cols is not None:
+            raise Fallback("points out of order")
+
+    def apply(self, f: np.ndarray) -> np.ndarray:
+        """T f for f of shape (n,) or (n, m), real or complex."""
+        return separable.run(self, f, None)
+
+    def execute(self, f: np.ndarray, corrections: sparse.csr_array) -> np.ndarray:
+        """T f + C f, for f of shape (n,) or (n, m), real or complex."""
+        return separable.run(self, f, corrections)
+
+
+def choose(name: str, kern: Kern, points: Points, eps: float) -> CoreDense | CoreFMM | CoreH2 | CoreSeparable:
+    """T on the kernel in the core: the FMM for "fmm", the H² for "h2", running sums for "separable", for "auto" past
+    CORE_DENSE_LIMIT sources the one that lighter keeps, else dense."""
+    if name == "separable":
+        return CoreSeparable(kern, points, eps)
     if name == "h2":
         return CoreH2(kern, points, eps)
     if name == "fmm":
@@ -277,6 +300,6 @@ def lighter(kern: Kern, points: Points, eps: float) -> CoreFMM | CoreH2:
     return by_fmm
 
 
-def backend(name: str, sites: Sites, points: Points, eps: float) -> CoreDense | CoreFMM | CoreH2:
+def backend(name: str, sites: Sites, points: Points, eps: float) -> CoreDense | CoreFMM | CoreH2 | CoreSeparable:
     """T of a core plan in the core, on the kernel of its sites."""
     return choose(name, describe(sites), points, eps)

@@ -7,13 +7,14 @@ from openconv.backends.dense import Dense
 from openconv.backends.fft import FFT
 from openconv.backends.fmm import FMM
 from openconv.backends.h2 import H2
+from openconv.backends.separable import Separable
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
     import numpy as np
 
-NAMES = ("auto", "dense", "fmm", "fft", "h2")
+NAMES = ("auto", "dense", "fmm", "fft", "h2", "separable")
 DENSE_LIMIT = 2000  # "auto" takes the dense backend up to n = 2000, and the FMM above
 
 
@@ -66,13 +67,15 @@ def check(name: str) -> None:
         raise ValueError(f"backend must be one of {', '.join(map(repr, NAMES))}, got {name!r}")
 
 
-def choose(name: str, points: Points, eps: float) -> Dense | FMM | FFT | H2:
+def choose(name: str, points: Points, eps: float) -> Dense | FMM | FFT | H2 | Separable:
     """The backend of that name on the points; "auto" takes the dense one up to DENSE_LIMIT sources, else the FMM."""
     check(name)
     if name == "fft":
         return FFT(points)
     if name == "h2":
         return H2(points, eps)
+    if name == "separable":
+        return Separable(points, eps)
     if name == "fmm" or (name == "auto" and len(points.sources) > DENSE_LIMIT):
         return FMM(points, eps)
     return Dense(points)

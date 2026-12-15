@@ -16,6 +16,7 @@ from openconv.backends import Layout, check, choose, fmm
 from openconv.backends.dense import NotFiniteError
 from openconv.backends.fft import SAME, TOEPLITZ
 from openconv.backends.h2 import H2
+from openconv.backends.separable import NotProductError
 from openconv.checks import as_float, count, kind, real
 from openconv.diagnostics import Estimate
 from openconv.forms import Form
@@ -29,6 +30,7 @@ MAX_ORDER = 19
 MACHINE = float(np.finfo(float).eps)
 MAX_EPS = 1e-2
 BIG = float(np.finfo(float).max)
+CORE = core.CoreDense | core.CoreFMM | core.CoreH2 | core.CoreSeparable  # T f + C f in one call
 SAMPLES = (9, 11)  # the outputs and grid points on which the flags are checked (spec Section 13)
 
 
@@ -135,7 +137,9 @@ class Conv:
     ) -> list[str]:
         """T and C of a Sampled kernel on a grid of its own, by the product route (spec M8, Section 6.1)."""
         if options["backend"] == "fft":
-            raise ValueError("the product route has no FFT path: take backend 'auto', 'dense', 'fmm' or 'h2'")
+            raise ValueError(
+                "the product route has no FFT path: take backend 'auto', 'dense', 'fmm', 'h2' or 'separable'",
+            )
         found = product.plan(
             options["kernel"],
             grid,
@@ -149,12 +153,15 @@ class Conv:
         )
         clock.lap("kernel and C")
         planner, backend = found.planner, None
-        if found.kern is not None:
-            try:
-                backend = core.choose(options["backend"], found.kern, found.points, options["eps"])
-            except Fallback as err:  # T in Python, which raises its own error at a kept term that is not finite
-                planner = f"product route in Python ({err})"
-        self._backend = backend if backend is not None else choose(options["backend"], found.points, options["eps"])
+        try:
+            if found.kern is not None:
+                try:
+                    backend = core.choose(options["backend"], found.kern, found.points, options["eps"])
+                except Fallback as err:  # T in Python, which raises its own error at a kept term that is not finite
+                    planner = f"product route in Python ({err})"
+            self._backend = backend if backend is not None else choose(options["backend"], found.points, options["eps"])
+        except NotProductError as err:
+            raise _not_product(err, found.y, grid.r) from err
         clock.lap("T")
         self._n, self.y = grid.n, found.y
         self._corrections, self._mirror, self._gap = found.corrections, None, found.gap
@@ -173,11 +180,13 @@ class Conv:
         self._zeros = zeros if line.mirror is None else np.unique(line.mirror[zeros].indices)
         self._corrections = rule.corrections if line.mirror is None else (rule.corrections @ line.mirror).tocsr()
         clock.lap("weights and C")
-        if isinstance(sites, core.CoreSites):
-            self._backend = core.backend(backend, sites, rule.points, eps)
-            return
         try:
-            self._backend = choose(backend, rule.points, eps)
+            if isinstance(sites, core.CoreSites):
+                self._backend = core.backend(backend, sites, rule.points, eps)
+            else:
+                self._backend = choose(backend, rule.points, eps)
+        except NotProductError as err:
+            raise _not_product(err, sites.y, sites.grid.r) from err
         except NotFiniteError as err:
             raise sites.not_finite(err.target, err.source) from err
 
@@ -212,8 +221,7 @@ class Conv:
                 f"the sample at r = {self._grid.r[j]:.6g}{where} is {f[tuple(bad[0])]}: the plan reads it, so it must"
                 f" be finite{hint if self._options['data'] is not None else ''}",
             )
-        # T f + C f in one call
-        if self._mirror is None and isinstance(self._backend, core.CoreDense | core.CoreFMM | core.CoreH2):
+        if self._mirror is None and isinstance(self._backend, CORE):
             return self._backend.execute(f, self._corrections)
         return self._backend.apply(f if self._mirror is None else self._mirror @ f) + self._corrections @ f
 
@@ -383,6 +391,14 @@ def _order(order: int, n: int) -> int:
     if n < k + 2:
         raise ValueError(f"order {k} needs n >= {k + 2} nodes, but the grid has n = {n}: lower the order or add nodes")
     return k
+
+
+def _not_product(err: NotProductError, y: np.ndarray, r: np.ndarray) -> ValueError:
+    """The error of backend "separable" on a kernel that is no product, with the pair named by its y and r."""
+    if err.pair is None:
+        return ValueError(str(err))
+    i, j = err.pair
+    return ValueError(err.at(f"y = {y[i]:.6g}", f"r = {r[j]:.6g}"))
 
 
 def _nodes(grid: Grid) -> None:

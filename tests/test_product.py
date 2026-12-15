@@ -248,7 +248,7 @@ def test_short_kernel_grid_raises():
 
 def test_fft_backend_raises():
     kernel = Sampled(np.exp(-(SINH.r**2)), grid=SINH, parity="even")
-    with pytest.raises(ValueError, match=r"no FFT path: take backend .*'fmm' or 'h2'"):
+    with pytest.raises(ValueError, match=r"no FFT path: take backend .*'h2' or 'separable'"):
         oc.Conv(kernel, G, parity="even", backend="fft")
 
 

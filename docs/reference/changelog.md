@@ -257,6 +257,11 @@
   nodes is now far where its interpolation error stays within the rounding that the accuracy goal allows, at the nodes
   and between them, and that plan takes 13.5 MB. The gain shrinks as `eps` grows. Kernels of one sign plan as before.
   No action is needed.
+- Kernels that are one product $u(y)\, v(r)$ on each side of $r = y$, such as `exponential()`, `multipole()` and
+  `screened_multipole()`, went through the FMM or the H², although two running totals give the same sums. The new
+  `backend="separable"` takes them: at 100000 nodes `execute` applies $T$ in 0.41 to 0.50 ms per column, where the
+  faster of the two takes 2.3 to 27 ms, and $T$ holds 68 bytes per node. It finds the products from kernel values,
+  checks them, and raises `ValueError` on other kernels. `"auto"` does not take it yet, so no plan changes.
 - Warnings, errors and `summary()` state the cause and the remedy without citing sections of the design spec.
 
 ### Kernels

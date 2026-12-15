@@ -133,7 +133,7 @@ def test_fmm_on_a_few_points_gives_the_dense_sum():
     ("name", "n", "error", "message"),
     [
         ("fft", 5, ValueError, "backend 'fft' needs the same terms at every output"),
-        ("direct", 5, ValueError, "backend must be one of 'auto', 'dense', 'fmm', 'fft', 'h2'"),
+        ("direct", 5, ValueError, "backend must be one of 'auto', 'dense', 'fmm', 'fft', 'h2', 'separable'"),
     ],
 )
 def test_choose_rejects(name, n, error, message):

@@ -18,6 +18,7 @@ build fast.
 | `"dense"` | small grids, and as the reference in tests | $n^2$ | $8 n^2$ bytes, 32 MB at $n = 2000$ |
 | `"fmm"` | large grids, with a fast build | $n p$ | a few hundred bytes to 10 kB per node, up to 130 kB for `eps` above $3.5 \times 10^{-4}$ |
 | `"h2"` | large grids, with the least memory on kernels that oscillate or grow and on sampled kernels | $n k$, $k$ the rank of the far field | 30 to 950 bytes per node; the build peaks at 2 to 26 kB per node |
+| `"separable"` | kernels that are one product $u(y)\, v(r)$ on each side of $r = y$ | $n$ | about 70 bytes per node |
 | `"fft"` | comparisons only | $n \log n$ | $n$ |
 
 The compiled core makes nearly every plan, and `summary()` shows `planner: core`. Where it does not, the Python planner
@@ -46,6 +47,13 @@ field that `"auto"` kept and the one it dropped, as in
   kernel. It takes complex terms. Where it sums more than a quarter of the terms exactly, a plan that keeps it warns.
   Noise in the samples beyond rounding, float32 samples, a feature that the steps do not resolve or a kernel that falls
   by many orders of magnitude across a box causes that ([the math](math.md#the-h2-matrix)).
+- **separable** takes kernels that are one product $u(y)\, v(r)$ for $r < y$ and one for $r > y$, such as
+  `exponential()`, `causal_exponential()`, `running_integral()`, `multipole()` and `screened_multipole()`. A running
+  total of $v f$ on each side then replaces the far field: on grids of $10^5$ nodes $T$ applies 5 to 50 times faster than
+  with the better of the FMM and the H². It finds the products from kernel values, so a kernel of your own needs no
+  declaration. It checks them against other kernel values, at rows that it draws, and raises `ValueError` where the
+  kernel is no such product. Like the H², it can miss a feature that no drawn row reaches. `"auto"` does not take it
+  yet.
 - **fft** is for comparisons only, and `"auto"` never takes it. It applies to difference kernels on Uniform grids and
   homogeneous kernels on Log grids, where the terms are the same at every output, and raises on the plans that it
   cannot sum ([the API reference](reference/api.md#openconvconv)). Its error scales with the largest output, not with
@@ -106,6 +114,8 @@ its samples hold ([the API reference](reference/api.md#sampled)).
   about ten times the goal, also in the tails of kernels that decay exponentially.
 - The H² meets the goal down to the default `eps`. Below it, and on kernels that need a high rank, its own rounding sets
   the floor: up to $1.1 \times 10^{-13}$ of the largest sum of terms in the tests ([the math](math.md#the-h2-matrix)).
+- The running sums meet the goal down to $10^{-13}$, and a smaller `eps` gains nothing there. A plan on a kernel that
+  misses a product by more raises `ValueError`.
 - An output whose terms are all zero, such as $y = 0$ on an Atomic grid for `multipole(l)` and
   `screened_multipole(l)` with $l \ge 1$, gets the rounding of the interpolation, up to $1.4 \times 10^{-17}$ for data
   near 1.
