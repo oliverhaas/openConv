@@ -31,7 +31,8 @@ STEPS = dict.fromkeys(GRIDS, 1 / 32) | {"log": 1 / 16}  # h; the tests also take
 # On DoubleExp grids the image point of the even Hilbert case lies close to r = y in t next to the start: its error at
 # order 10 is 8.5e-9 at h = 1/64 and 1.6e-13 at 1/256, while the odd case meets rounding below h = 1/32
 CASE_STEPS = {("doubleexp", "hilbert", 1): 1 / 128}
-ORDER_STEPS = {("log", "hilbert", 6): 1 / 8}
+# The odd Hilbert case on DoubleExp nears order 2 slowly: 1.70 from h = 1/32 to 1/64, 1.88 and 1.95 at the next halvings
+ORDER_STEPS = {("log", "hilbert", 6): 1 / 8, ("doubleexp", "hilbert", 2): 1 / 64}
 
 
 def step(grid, name, sign):
