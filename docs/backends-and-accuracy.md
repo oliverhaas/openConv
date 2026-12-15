@@ -25,12 +25,20 @@ The compiled core makes nearly every plan, and `summary()` shows `planner: core`
 makes the plan, and `summary()` shows `planner: Python` and the reason, such as `backend="fft"`. Both planners give the
 same result, up to rounding.
 
-`"auto"` takes the dense matrix up to $n = 400$, and up to 2000 in the Python planner, which takes the FMM above that.
-Above 400 nodes the compiled core builds both the FMM and the H², and keeps the H² where it needs at most 0.8 of the
-memory of the FMM, else the FMM. A build of both takes 1.2 to 31 times as long as the FMM alone
-([benchmarks](benchmarks.md#both-far-fields)). On data that are even or odd, `"auto"` counts the $2n - 1$ or $2n$
-nodes of the full line ([grids](grids.md#data-that-is-even-or-odd)). The line of $T$ in `summary()` names the far
-field that `"auto"` kept and the one it dropped, as in
+`"auto"` takes the dense matrix up to $n = 400$, and up to 2000 in the Python planner. Above that:
+
+1. It tests whether the kernel is one product on each side of $r = y$, and takes the running sums of `"separable"` if
+   so. On other kernels the test ends after 1 to 2 ms on $10^4$ nodes.
+2. Else it builds both the FMM and the H², and keeps the H² where it needs at most 0.8 of the memory of the FMM, else
+   the FMM. A build of both takes 1.2 to 31 times as long as the FMM alone
+   ([benchmarks](benchmarks.md#both-far-fields)). The Python planner builds the FMM alone.
+3. It stops either one at 20 kB per node, or at the size of the dense matrix if that is less, and takes the other.
+   Where both stop, it takes the dense matrix up to 2500 nodes and raises `ValueError` on larger grids. A grid with too
+   few nodes per wavelength of the kernel causes that, and so can a small `eps`. `backend="fmm"`, `"h2"` and `"dense"`
+   build without this limit.
+
+On data that are even or odd, `"auto"` counts the $2n - 1$ or $2n$ nodes of the full line
+([grids](grids.md#data-that-is-even-or-odd)). The line of $T$ in `summary()` says what `"auto"` took and why, as in
 `T: H² with 5 levels and per-box bases, ..., 2.39 MB; auto kept it against the FMM of 7.28 MB`.
 
 - **dense** stores $T$ as a matrix and sums it with NumPy, so its error is the rounding of the sums. The tests take it
@@ -52,8 +60,7 @@ field that `"auto"` kept and the one it dropped, as in
   total of $v f$ on each side then replaces the far field: on grids of $10^5$ nodes $T$ applies 5 to 50 times faster than
   with the better of the FMM and the H². It finds the products from kernel values, so a kernel of your own needs no
   declaration. It checks them against other kernel values, at rows that it draws, and raises `ValueError` where the
-  kernel is no such product. Like the H², it can miss a feature that no drawn row reaches. `"auto"` does not take it
-  yet.
+  kernel is no such product. Like the H², it can miss a feature that no drawn row reaches.
 - **fft** is for comparisons only, and `"auto"` never takes it. It applies to difference kernels on Uniform grids and
   homogeneous kernels on Log grids, where the terms are the same at every output, and raises on the plans that it
   cannot sum ([the API reference](reference/api.md#openconvconv)). Its error scales with the largest output, not with

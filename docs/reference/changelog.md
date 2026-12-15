@@ -261,7 +261,15 @@
   `screened_multipole()`, went through the FMM or the H², although two running totals give the same sums. The new
   `backend="separable"` takes them: at 100000 nodes `execute` applies $T$ in 0.41 to 0.50 ms per column, where the
   faster of the two takes 2.3 to 27 ms, and $T$ holds 68 bytes per node. It finds the products from kernel values,
-  checks them, and raises `ValueError` on other kernels. `"auto"` does not take it yet, so no plan changes.
+  checks them, and raises `ValueError` on other kernels.
+- `backend="auto"` now takes the running sums of `backend="separable"` above 400 nodes (2000 in the Python planner)
+  where the kernel passes their check. Outputs of such plans change by rounding. On other kernels the check adds 0.5 to
+  2 ms to a plan of up to $10^4$ nodes. No action is needed.
+- Under `backend="auto"` a kernel that no fast method compresses, such as a wave with too few nodes per wavelength, could
+  take all memory: the FMM then held nearly every pair. `"auto"` now stops a far field at 20 kB per node and takes the
+  other one. Where both stop, it takes the dense matrix up to 2500 nodes and raises `ValueError` above. If a plan raises
+  that error now, refine the grid, pass a larger `eps`, or name the backend: `backend="fmm"`, `"h2"` and `"dense"` have
+  no such limit.
 - Warnings, errors and `summary()` state the cause and the remedy without citing sections of the design spec.
 
 ### Kernels

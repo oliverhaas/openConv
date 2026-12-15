@@ -128,7 +128,7 @@ As in the H², this is an error estimate and not a proof. A bump at one place th
 
 1. Up to `CORE_DENSE_LIMIT` = 400 nodes (`DENSE_LIMIT` = 2000 in the Python planner): the dense matrix, as now.
 2. Otherwise the check of Section 5.2. If it passes, running sums.
-3. Otherwise the FMM, stopped where a lower bound of its bytes passes the cap of `AUTO_MAX_BYTES` = 20,000 bytes per node. The bound is known from the pairs of boxes, before the blocks are filled.
+3. Otherwise the FMM, stopped where a lower bound of its bytes passes the cap of `AUTO_MAX_BYTES` = 20,000 bytes per node, or of the dense matrix where that is less. The bound counts the operators as they are made, and before each level of boxes what its pairs hold at least: a pair of boxes that is not far holds at least $\min(p^2, n_a n_b)$ numbers further down, for $n_a$ targets and $n_b$ sources, and at the leaves all $n_a n_b$.
 4. Then the H². Its budget is 0.8 of the bytes of the FMM as now, and never more than the cap. Where the FMM was stopped, the budget is the cap.
 5. If both were stopped: the dense matrix where it fits the cap, $8 n \le 20{,}000$, so up to 2500 nodes. Above that, `ValueError`.
 
@@ -136,7 +136,7 @@ The Python planner builds no H² under `"auto"` (H² spec 13). There the FMM sto
 
 The error names the size and the way out, for example:
 
-> `T needs more than 20 kB per node at n = 100000 (2.0 GB) with both the FMM and the H², so backend="auto" stopped. A larger eps can help. backend="fmm", "h2" or "dense" builds the plan without this limit.`
+> `T needs more than 20 kB per node at n = 100000 (2 GB) with both the FMM and the H², so backend="auto" stopped. A larger eps can help, or a grid that resolves the kernel. backend="fmm", "h2" or "dense" builds the plan without this limit.`
 
 **What changes for users.** Plans whose FMM holds more than 20 kB per node now take the H² if it fits. The docs give up to 130 kB per node for `eps` above $3.5 \times 10^{-4}$. Plans where both exceed the cap used to build slowly, some with a warning, and now raise. The changelog says both.
 
@@ -211,7 +211,11 @@ M11a and M11b bring the gain for atomic work. M11c stands alone and can wait.
     4. Carries measured against one anchor far back, and ratios fitted over several rows (5.1), after the review found a threshold that let products off by 10 % pass next to a zero of the kernel. The threshold has no term for the slope of the kernel any more (5.2).
     5. The wave written as a sum can pass the check where its error stays within goal 2 (6).
 
+- 2026-12-15, the builder changed while building M11b, for the author to review:
+    1. The cap is never more than the dense matrix (5.3), so a kernel that does not compress takes the dense matrix up to 2500 nodes, which is smaller and faster there than a far field that holds every pair. The built-ins stay below it: at most 0.87 of it, for `screened_multipole()` at 600 nodes.
+    2. The error also names a grid that resolves the kernel as a way out (5.3).
+    3. Goal 5 holds from $n = 2000$ on within the noise of the timing (at most 5.4 %). At $n = 500$ the four kernels `abel()`, `abel_inverse_kernel()`, `cormack()` and `erdelyi_kober()` on Log grids take 7 to 8 %, 0.9 ms against 11 ms. The rest of the time is calls into NumPy that do not depend on $n$, so the builder left it.
+
 ## 9. Left to the builder
 
-- The lower bound of the FMM's bytes, and where in its build it is checked.
 - The limits of the fit, once its tests run on every built-in.
