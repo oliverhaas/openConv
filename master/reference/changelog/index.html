@@ -370,34 +370,6 @@
   
   
     <li class="md-nav__item">
-      <a href="../../kernels/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    The kernel catalogue
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
       <a href="../../grids/" class="md-nav__link">
         
   
@@ -426,14 +398,14 @@
   
   
     <li class="md-nav__item">
-      <a href="../../declaring-kernels/" class="md-nav__link">
+      <a href="../../kernels/" class="md-nav__link">
         
   
   
   <span class="md-ellipsis">
     
   
-    Declaring kernels
+    The kernel catalogue
   
 
     
@@ -490,6 +462,34 @@
     
   
     Backends and accuracy
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../declaring-kernels/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Declaring kernels
   
 
     
@@ -2095,11 +2095,68 @@
   on a Log grid, now also build their H² with shared bases in the core: 3 to 7 times faster than the Python H² at
   10000 and 100000 nodes (28 to 48 times for an Airy kernel), and they apply 2 to 3 times faster. No action is
   needed.</li>
+<li>Plans of the compiled core above 400 nodes took the FMM under <code>backend="auto"</code>, also where its far field kept many
+  terms near: <code>screened_multipole()</code> on an Atomic grid of 100000 nodes executed in 20 to 103 ms. <code>"auto"</code> now builds
+  the FMM and the H² there and keeps the H² where it holds at most 0.8 of the bytes of the FMM. Those plans now
+  execute in 8.4 to 8.7 ms, 2.4 to 12 times faster, with 0.62 to 0.70 of the memory, and <code>Sampled</code>, Airy and Riesz
+  kernels on Uniform grids up to 12 times faster. As they build both far fields, these plans take longer to build
+  and hold both while they plan: <span class="arithmatex">\(T\)</span> takes 1.2 to 30 times as long. The H² of <code>abel()</code> on grids other than Log does
+  not share its bases and is dropped as soon as a lower bound of its bytes passes its budget: a plan on a Uniform
+  grid of 100000 nodes takes 3.15 s against 0.59 s and peaks at 593 MB against 317 MB. Below a few thousand nodes,
+  an H² that <code>"auto"</code> keeps can apply up to 13 % slower than the FMM. Pass <code>backend="fmm"</code> for the plans of before.
+  The line of <span class="arithmatex">\(T\)</span> in <code>summary()</code> names the far field that <code>"auto"</code> did not keep.</li>
+<li>Plans with <code>backend="h2"</code> on oscillating or sampled kernels at <code>eps=1e-12</code> or the default <code>eps</code>, such as a
+  <code>Sampled</code> table of <span class="arithmatex">\(\cos(10 x) / (1 + x^2 / 25)\)</span> or an Airy kernel on a Uniform grid, summed up to 99 % of their
+  terms exactly, warned, and held 8 to 35 MB at 2048 to 8192 nodes; <code>"auto"</code> kept the FMM there. The H² now takes
+  the rounding that such kernel values carry from their arguments into account. On <code>Sampled</code> kernels it sums no term
+  exactly, keeps ranks of 16 to 30, holds 0.26 to 0.66 MB and builds 3.2 to 19 times faster, and <code>"auto"</code> keeps it.
+  On the Airy kernel 3 to 19 % of the terms stay exact and the H² builds 1.4 to 3.2 times faster. The errors per
+  output stay below 5e-15 of <span class="arithmatex">\(\sum_j \lvert K_{ij} w_j f_j \rvert\)</span> for random data, against 1.5e-15 before, and
+  at the default <code>eps</code> within 1.1e-13 of the largest such sum of the result for data at single nodes or in narrow
+  blocks. Kernels of one sign, such as <code>screened_multipole()</code> or <code>gaussian()</code>, plan as before, up to 3 % slower, and
+  so do kernels other than difference kernels on Uniform grids and homogeneous kernels on Log grids. At <code>eps=1e-10</code>
+  the H² holds within 3 % of its bytes before, and on a <code>Sampled</code> kernel at <span class="arithmatex">\(10^5\)</span> nodes it builds up to 12 % slower.
+  No action is needed.</li>
 <li>On the FMM backend, plans with left-out pairs on shared operators, such as <code>exponential()</code> or <code>logarithmic()</code> on a
   Uniform grid, rounded a small kept sum away next to a large left-out term of the same near block: the near field
   added each left-out term and subtracted it again. The near blocks that hold left-out pairs now keep values of their
   own, zero at those pairs, in Python and in the compiled core. Other outputs change by rounding, and such plans hold
   up to 160 bytes more per node, as <code>logarithmic()</code> does on a Uniform grid of 20000 nodes. No action is needed.</li>
+<li>On the FMM backend at small <code>eps</code>, kernels that change sign within a box, such as <span class="arithmatex">\(\cos(100 (y - r))\)</span>, kept nearly
+  every pair near and summed it term by term: a plan of 90 MB at the default <code>eps</code>, 76 MB of it near the diagonal, for
+  3000 random sources on <span class="arithmatex">\([0, 1]\)</span> and outputs on <span class="arithmatex">\([-0.2, 1.1]\)</span>. A pair whose kernel changes sign at its interpolation
+  nodes is now far where its interpolation error stays within the rounding that the accuracy goal allows, at the nodes
+  and between them, and that plan takes 13.5 MB. The gain shrinks as <code>eps</code> grows. Kernels of one sign plan as before.
+  No action is needed.</li>
+<li>Kernels that are one product <span class="arithmatex">\(u(y)\, v(r)\)</span> on each side of <span class="arithmatex">\(r = y\)</span>, such as <code>exponential()</code>, <code>multipole()</code> and
+  <code>screened_multipole()</code>, went through the FMM or the H², although two running totals give the same sums. The new
+  <code>backend="separable"</code> takes them: at 100000 nodes <code>execute</code> applies <span class="arithmatex">\(T\)</span> in 0.41 to 0.50 ms per column, where the
+  faster of the two takes 2.3 to 27 ms, and <span class="arithmatex">\(T\)</span> holds 68 bytes per node. It finds the products from kernel values,
+  checks them, and raises <code>ValueError</code> on other kernels.</li>
+<li><code>backend="auto"</code> now takes the running sums of <code>backend="separable"</code> above 400 nodes (2000 in the Python planner)
+  where the kernel passes their check. Outputs of such plans change by rounding. On other kernels the check adds 0.5 to
+  2 ms to a plan of up to <span class="arithmatex">\(10^4\)</span> nodes. No action is needed.</li>
+<li>Under <code>backend="auto"</code> a kernel that no fast method compresses, such as a wave with too few nodes per wavelength, could
+  take all memory: the FMM then held nearly every pair. <code>"auto"</code> now stops a far field at 20 kB per node and takes the
+  other one. Where both stop, it takes the dense matrix up to 2500 nodes and raises <code>ValueError</code> above. If a plan raises
+  that error now, refine the grid, pass a larger <code>eps</code>, or name the backend: <code>backend="fmm"</code>, <code>"h2"</code> and <code>"dense"</code> have
+  no such limit.</li>
+<li>The new <code>backend="exp"</code>, experimental, sums difference kernels on Uniform grids and homogeneous kernels on Log grids by
+  a fit of exponentials: at 100000 nodes and <code>eps=1e-12</code> the <span class="arithmatex">\(T\)</span> of <code>abel()</code> takes 2.5 MB instead of the 23 MB of the
+  FMM, and <code>execute</code> 2.4 ms instead of 4.1 ms. The plan checks the fit at every distance on the grid and raises
+  <code>ValueError</code> where it misses <code>eps</code>, as for the Gaussian, and where its terms span past the floats, on Log grids
+  over many decades with large data or result factors. <code>"auto"</code> never takes it.</li>
+<li>On Log grids over many decades, <code>backend="fmm"</code> and <code>backend="h2"</code> could return <code>inf</code> or lose digits where the dense
+  sum is finite: they applied the factor <span class="arithmatex">\(y^{q+1}\)</span> of a homogeneous kernel after their sums, so outputs near
+  <span class="arithmatex">\(10^{300}\)</span> overflowed in between. Both now move it into the terms and scale their factors by powers of 2, as
+  <code>backend="exp"</code> does. Plans keep their size, and their outputs change by rounding. No action is needed.</li>
+<li><code>backend="h2"</code>, and <code>"auto"</code> where it keeps the H², could miss the accuracy goal by more than <span class="arithmatex">\(10^{22}\)</span> times at
+  outputs far below the largest of their column, on kernels that change sign under an envelope that falls by orders
+  across the grid, such as a Gaussian times a cosine. Those outputs now meet it. No action is needed. Such plans can sum
+  a few more terms exactly, and plans of other kernels of both signs take up to 30 % longer to build. The checks
+  of the H² held each error to the largest values of its row and column; they now hold it to the values next to it in
+  the row, or to the rounding that the positions of the points allow there.</li>
+<li>Warnings, errors and <code>summary()</code> state the cause and the remedy without citing sections of the design spec.</li>
 </ul>
 <h3 id="kernels">Kernels<a class="headerlink" href="#kernels" title="Permanent link">&para;</a></h3>
 <ul>
@@ -2186,8 +2243,7 @@
 </ul>
 <h3 id="packaging-and-tooling">Packaging and tooling<a class="headerlink" href="#packaging-and-tooling" title="Permanent link">&para;</a></h3>
 <ul>
-<li>New package <code>openconv</code> in a <code>src/</code> layout. It replaces the 2020 code, which stays in the git history at commit
-  0d44c57.</li>
+<li>New package <code>openconv</code> in a <code>src/</code> layout. It replaces the 2020 code.</li>
 <li>Python 3.14 on NumPy, SciPy, mpmath and platformdirs, with the local problems of the planner compiled with Cython,
   the exact numbers of the compiled core past int64 in GMP and MPFR, and the sums of Abel-Plana of the moments in
   FLINT's Arb. Wheels for Python 3.14 and the free-threaded 3.14t on Linux x86_64 and macOS 15 or later on arm64,

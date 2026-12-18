@@ -13,7 +13,7 @@
         <link rel="canonical" href="https://oliverhaas.github.io/openConv/master/forms-and-chains/">
       
       
-        <link rel="prev" href="../declaring-kernels/">
+        <link rel="prev" href="../kernels/">
       
       
         <link rel="next" href="../backends-and-accuracy/">
@@ -372,34 +372,6 @@
   
   
     <li class="md-nav__item">
-      <a href="../kernels/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    The kernel catalogue
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
       <a href="../grids/" class="md-nav__link">
         
   
@@ -428,14 +400,14 @@
   
   
     <li class="md-nav__item">
-      <a href="../declaring-kernels/" class="md-nav__link">
+      <a href="../kernels/" class="md-nav__link">
         
   
   
   <span class="md-ellipsis">
     
   
-    Declaring kernels
+    The kernel catalogue
   
 
     
@@ -583,6 +555,34 @@
     
   
     Backends and accuracy
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../declaring-kernels/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Declaring kernels
   
 
     
@@ -1796,22 +1796,57 @@
 
 
 <h1 id="forms-and-chains">Forms and chains<a class="headerlink" href="#forms-and-chains" title="Permanent link">&para;</a></h1>
-<p>A plan corrects the singular points of its kernel. Data and results with singular points of their own declare them with
-a form, <code>oc.Form(*factors, extra=())</code>, which describes a function as</p>
+<p>A plan corrects the singular points of its kernel by itself. A singular point of the data or of the result it knows only
+from a form. A form names the singular factors, for example <span class="arithmatex">\(\sqrt{r}\)</span> at <span class="arithmatex">\(r = 0\)</span> in <code>oc.Form(oc.power(0.5, at=0))</code>:</p>
+<ul>
+<li>With <code>data=form</code>, <code>execute</code> takes the samples of the smooth rest <span class="arithmatex">\(f(r) / \sqrt{r}\)</span>, and the plan builds <span class="arithmatex">\(\sqrt{r}\)</span>
+  into its weights.</li>
+<li>With <code>result=form</code>, <code>execute</code> returns the samples of <span class="arithmatex">\(g(y) / R(y)\)</span>, which stay smooth where <span class="arithmatex">\(g\)</span> is singular or varies
+  over many orders of magnitude.</li>
+</ul>
+<p><code>oc.power(alpha, at=a)</code> is the factor <span class="arithmatex">\(|r - a|^{\alpha}\)</span> and <code>oc.log(at=a)</code> the factor <span class="arithmatex">\(\log |r - a|\)</span>, at a constant
+real or complex point <span class="arithmatex">\(a\)</span>. In general a form describes a function as</p>
 <div class="arithmatex">\[
 f(r) = S(r) \Big[ f_0(r) + \sum_e R_e(r)\, f_e(r) \Big],
 \]</div>
-<p>with smooth <span class="arithmatex">\(f_0\)</span> and <span class="arithmatex">\(f_e\)</span>. The factors <span class="arithmatex">\(S\)</span> are <code>power</code> and <code>log</code> factors at constant real or complex points, and the
-extra families <span class="arithmatex">\(R_e\)</span> are single factors, listed in <code>extra</code>. A form holds no grid.</p>
-<p>The plans on this page compute the moments of their corrections on their first run, for about half a minute each, and
-keep them in <a href="../backends-and-accuracy/#the-cache">the cache</a> for later runs. Where a point of the data meets a point of
-the kernel that moves with the output, such as <span class="arithmatex">\(r = y\)</span>, each output has a moment problem of its own, about 0.5
-to 2.5 s each on the first run.</p>
+<p>with smooth <span class="arithmatex">\(f_0\)</span> and <span class="arithmatex">\(f_e\)</span>. <span class="arithmatex">\(S\)</span> is the product of the factors of the form, and the extra families <span class="arithmatex">\(R_e\)</span> are single
+factors, listed in <code>extra</code>: parts of the function that are singular in a way the factors do not cover. A form holds no
+grid, so one form serves any grid.</p>
+<table>
+<thead>
+<tr>
+<th>part of the form</th>
+<th>use it for</th>
+<th>as <code>data</code>, <code>execute</code> takes</th>
+<th>as <code>result</code>, <code>execute</code> returns</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>factors, <code>oc.Form(oc.power(0.5, at=0))</code></td>
+<td>a singular factor of the whole function, as in <span class="arithmatex">\(\sqrt{r}\, e^{-r}\)</span></td>
+<td><span class="arithmatex">\(f / S\)</span></td>
+<td><span class="arithmatex">\(g / R\)</span></td>
+</tr>
+<tr>
+<td>extra families, <code>oc.Form(extra=[oc.power(1.5, at=0)])</code></td>
+<td>a singular part added to a smooth one, as in <span class="arithmatex">\(e^{-r} + r^{3/2} \cos r\)</span></td>
+<td><span class="arithmatex">\(f\)</span></td>
+<td><span class="arithmatex">\(g\)</span></td>
+</tr>
+</tbody>
+</table>
+<p>An extra family multiplies a smooth function, so one family covers a whole ladder of exponents: <code>power(1.5, at=0)</code>
+covers <span class="arithmatex">\(r^{3/2}, r^{5/2}, r^{7/2}, \dots\)</span>. Declare the lowest exponent only.</p>
+<p>The first plan for a form computes the weights that the package does not ship and keeps them in <a href="../backends-and-accuracy/#the-cache">the
+cache</a>, in under a second for each plan on this page. A data point that meets a
+kernel point that moves with the output, such as <span class="arithmatex">\(r = y\)</span>, takes longer: a plan of <code>abel()</code> or <code>hilbert()</code> on 161 nodes
+with a data point at <span class="arithmatex">\(r = 2\)</span> takes 1.6 to 3.5 s.</p>
 <h2 id="data-forms">Data forms<a class="headerlink" href="#data-forms" title="Permanent link">&para;</a></h2>
 <p>With <code>data=form</code>, <code>execute</code> takes the samples of <span class="arithmatex">\(f / S\)</span>. The plan adds <span class="arithmatex">\(S\)</span> to every term of the kernel, so it corrects
-the points of <span class="arithmatex">\(S\)</span> where they meet the points of the kernel and the grid ends, as it corrects the kernel's own. The
-samples hold an extra family only as one part of a sum, so the plan corrects it with weights of their own, which hold
-the smooth part and the family at once, at sites near its point.</p>
+the points of <span class="arithmatex">\(S\)</span> where they meet the points of the kernel and the grid ends, as it corrects the kernel's own. An extra
+family stays in the samples as one part of a sum. Near its point the plan uses weights that hold the smooth part and
+the family at once.</p>
 <p>The running integral of <span class="arithmatex">\(\sqrt{r}\, e^{-r}\)</span> from 0 to <span class="arithmatex">\(y\)</span> is <span class="arithmatex">\(\gamma(3/2, y)\)</span>, the lower incomplete gamma function. The
 factor <span class="arithmatex">\(r^{1/2}\)</span> goes into the data form:</p>
 <div class="language-python highlight"><pre><span></span><code><span id="__span-0-1"><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
@@ -1832,80 +1867,76 @@ factor <span class="arithmatex">\(r^{1/2}\)</span> goes into the data form:</p>
 there from 7 to 1.5. The result form <code>family</code> changes no number here. It declares the family <span class="arithmatex">\(y^{3/2}\)</span> that the result
 carries at <span class="arithmatex">\(y = 0\)</span>, for the next plan in <a href="#chains">a chain</a>.</p>
 <h2 id="result-forms">Result forms<a class="headerlink" href="#result-forms" title="Permanent link">&para;</a></h2>
-<p>With <code>result=form</code>, <code>execute</code> returns the samples of <span class="arithmatex">\(g / R\)</span>, where <span class="arithmatex">\(R\)</span> is the product of the factors of the form. The
-coefficient of each term gains the factor <span class="arithmatex">\(1 / R(y)\)</span>, so a result form returns a result that is infinite or zero at a
-point, or one that varies over many orders of magnitude, as smooth samples.</p>
-<p>openAbel's modified forward transform, its mode <span class="arithmatex">\(-2\)</span>, is the kernel <span class="arithmatex">\(2y / \sqrt{r^2 - y^2}\)</span> on <span class="arithmatex">\(r &gt; y\)</span>, with the data
-form <span class="arithmatex">\(r^{-2}\)</span> and the result form <span class="arithmatex">\(y^{-1}\)</span>. The factor <span class="arithmatex">\(y\)</span> of the kernel goes into the result form, so the plan takes
-the kernel <span class="arithmatex">\(2 / \sqrt{r^2 - y^2}\)</span> and the result form <span class="arithmatex">\(y^{-2}\)</span>. The field of a hydrogen atom in its ground state is
-<span class="arithmatex">\(h / r^2\)</span>, where <span class="arithmatex">\(h = e^{-2r} (1 + 2r + 2r^2)\)</span> is the charge within <span class="arithmatex">\(r\)</span>: the nucleus and the part of the electron cloud
-inside <span class="arithmatex">\(r\)</span>. The plan takes <span class="arithmatex">\(h\)</span> and returns <span class="arithmatex">\(H\)</span>, <span class="arithmatex">\(y\)</span> times the field across a straight line at the distance <span class="arithmatex">\(y\)</span> from the
-nucleus, summed along it:</p>
+<p>With <code>result=form</code>, <code>execute</code> returns the samples of <span class="arithmatex">\(g / R\)</span>, where <span class="arithmatex">\(R\)</span> is the product of the factors of the form. So
+a result that is infinite or zero at a point, or one that varies over many orders of magnitude, comes back as smooth
+samples. The extra families of a result form change no number: they declare terms that the result carries, for
+<code>summary()</code> and for a next plan in <a href="#chains">a chain</a>.</p>
+<p>The field of a hydrogen atom in its ground state is <span class="arithmatex">\(h(r) / r^2\)</span>, where <span class="arithmatex">\(h = e^{-2r} (1 + 2r + 2r^2)\)</span> is the charge
+within <span class="arithmatex">\(r\)</span>: the nucleus and the part of the electron cloud inside <span class="arithmatex">\(r\)</span>. Across a straight line at the distance <span class="arithmatex">\(y\)</span> from
+the nucleus, the component of the field, summed along the line, is <span class="arithmatex">\(y\, g(y)\)</span> with</p>
+<div class="arithmatex">\[
+g(y) = \int_y^\infty \frac{2}{\sqrt{r^2 - y^2}}\, \frac{h(r)}{r^2}\, \mathrm{d}r,
+\]</div>
+<p>which grows like <span class="arithmatex">\(2 h(0) / y^2\)</span> as <span class="arithmatex">\(y \to 0\)</span>. With the data form <span class="arithmatex">\(r^{-2}\)</span>, <code>execute</code> takes <span class="arithmatex">\(h\)</span>. With the result form
+<span class="arithmatex">\(y^{-2}\)</span>, it returns <span class="arithmatex">\(H = y^2 g\)</span>, which is finite. The result carries the family <span class="arithmatex">\(y^4 \log y\)</span> at <span class="arithmatex">\(y = 0\)</span>, and the
+result form declares it for a next plan:</p>
 <div class="language-python highlight"><pre><span></span><code><span id="__span-1-1"><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">scipy.special</span><span class="w"> </span><span class="kn">import</span> <span class="n">k0</span><span class="p">,</span> <span class="n">k1</span>
 </span><span id="__span-1-2"><a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a>
 </span><span id="__span-1-3"><a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a><span class="n">grid</span> <span class="o">=</span> <span class="n">oc</span><span class="o">.</span><span class="n">grids</span><span class="o">.</span><span class="n">Uniform</span><span class="p">(</span><span class="n">h</span><span class="o">=</span><span class="mi">1</span> <span class="o">/</span> <span class="mi">16</span><span class="p">,</span> <span class="n">n</span><span class="o">=</span><span class="mi">321</span><span class="p">)</span>  <span class="c1"># from r = 0 to 20</span>
-</span><span id="__span-1-4"><a id="__codelineno-1-4" name="__codelineno-1-4" href="#__codelineno-1-4"></a><span class="n">mode</span> <span class="o">=</span> <span class="n">oc</span><span class="o">.</span><span class="n">Conv</span><span class="p">(</span>
+</span><span id="__span-1-4"><a id="__codelineno-1-4" name="__codelineno-1-4" href="#__codelineno-1-4"></a><span class="n">field</span> <span class="o">=</span> <span class="n">oc</span><span class="o">.</span><span class="n">Conv</span><span class="p">(</span>
 </span><span id="__span-1-5"><a id="__codelineno-1-5" name="__codelineno-1-5" href="#__codelineno-1-5"></a>    <span class="n">oc</span><span class="o">.</span><span class="n">Kernel</span><span class="p">(</span><span class="n">oc</span><span class="o">.</span><span class="n">Term</span><span class="p">(</span><span class="mf">2.0</span><span class="p">,</span> <span class="n">oc</span><span class="o">.</span><span class="n">power</span><span class="p">(</span><span class="o">-</span><span class="mf">0.5</span><span class="p">,</span> <span class="n">at</span><span class="o">=</span><span class="k">lambda</span> <span class="n">y</span><span class="p">:</span> <span class="n">y</span><span class="p">),</span> <span class="n">oc</span><span class="o">.</span><span class="n">power</span><span class="p">(</span><span class="o">-</span><span class="mf">0.5</span><span class="p">,</span> <span class="n">at</span><span class="o">=</span><span class="k">lambda</span> <span class="n">y</span><span class="p">:</span> <span class="o">-</span><span class="n">y</span><span class="p">)),</span> <span class="n">support</span><span class="o">=</span><span class="s2">"r &gt; y"</span><span class="p">),</span>
 </span><span id="__span-1-6"><a id="__codelineno-1-6" name="__codelineno-1-6" href="#__codelineno-1-6"></a>    <span class="n">grid</span><span class="p">,</span>
 </span><span id="__span-1-7"><a id="__codelineno-1-7" name="__codelineno-1-7" href="#__codelineno-1-7"></a>    <span class="n">order</span><span class="o">=</span><span class="mi">10</span><span class="p">,</span>
 </span><span id="__span-1-8"><a id="__codelineno-1-8" name="__codelineno-1-8" href="#__codelineno-1-8"></a>    <span class="n">data</span><span class="o">=</span><span class="n">oc</span><span class="o">.</span><span class="n">Form</span><span class="p">(</span><span class="n">oc</span><span class="o">.</span><span class="n">power</span><span class="p">(</span><span class="o">-</span><span class="mi">2</span><span class="p">,</span> <span class="n">at</span><span class="o">=</span><span class="mi">0</span><span class="p">)),</span>  <span class="c1"># execute takes h, where the field is h / r^2</span>
-</span><span id="__span-1-9"><a id="__codelineno-1-9" name="__codelineno-1-9" href="#__codelineno-1-9"></a>    <span class="n">result</span><span class="o">=</span><span class="n">oc</span><span class="o">.</span><span class="n">Form</span><span class="p">(</span><span class="n">oc</span><span class="o">.</span><span class="n">power</span><span class="p">(</span><span class="o">-</span><span class="mi">2</span><span class="p">,</span> <span class="n">at</span><span class="o">=</span><span class="mi">0</span><span class="p">),</span> <span class="n">extra</span><span class="o">=</span><span class="p">[</span><span class="n">oc</span><span class="o">.</span><span class="n">power</span><span class="p">(</span><span class="mi">4</span><span class="p">,</span> <span class="n">at</span><span class="o">=</span><span class="mi">0</span><span class="p">,</span> <span class="n">logs</span><span class="o">=</span><span class="mi">1</span><span class="p">)]),</span>  <span class="c1"># it returns H, finite at y = 0</span>
+</span><span id="__span-1-9"><a id="__codelineno-1-9" name="__codelineno-1-9" href="#__codelineno-1-9"></a>    <span class="n">result</span><span class="o">=</span><span class="n">oc</span><span class="o">.</span><span class="n">Form</span><span class="p">(</span><span class="n">oc</span><span class="o">.</span><span class="n">power</span><span class="p">(</span><span class="o">-</span><span class="mi">2</span><span class="p">,</span> <span class="n">at</span><span class="o">=</span><span class="mi">0</span><span class="p">),</span> <span class="n">extra</span><span class="o">=</span><span class="p">[</span><span class="n">oc</span><span class="o">.</span><span class="n">power</span><span class="p">(</span><span class="mi">4</span><span class="p">,</span> <span class="n">at</span><span class="o">=</span><span class="mi">0</span><span class="p">,</span> <span class="n">logs</span><span class="o">=</span><span class="mi">1</span><span class="p">)]),</span>  <span class="c1"># it returns H = y^2 g</span>
 </span><span id="__span-1-10"><a id="__codelineno-1-10" name="__codelineno-1-10" href="#__codelineno-1-10"></a><span class="p">)</span>
-</span><span id="__span-1-11"><a id="__codelineno-1-11" name="__codelineno-1-11" href="#__codelineno-1-11"></a><span class="n">H</span> <span class="o">=</span> <span class="n">mode</span><span class="o">.</span><span class="n">execute</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">exp</span><span class="p">(</span><span class="o">-</span><span class="mi">2</span> <span class="o">*</span> <span class="n">grid</span><span class="o">.</span><span class="n">r</span><span class="p">)</span> <span class="o">*</span> <span class="p">(</span><span class="mi">1</span> <span class="o">+</span> <span class="mi">2</span> <span class="o">*</span> <span class="n">grid</span><span class="o">.</span><span class="n">r</span> <span class="o">+</span> <span class="mi">2</span> <span class="o">*</span> <span class="n">grid</span><span class="o">.</span><span class="n">r</span><span class="o">**</span><span class="mi">2</span><span class="p">))</span>
+</span><span id="__span-1-11"><a id="__codelineno-1-11" name="__codelineno-1-11" href="#__codelineno-1-11"></a><span class="n">H</span> <span class="o">=</span> <span class="n">field</span><span class="o">.</span><span class="n">execute</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">exp</span><span class="p">(</span><span class="o">-</span><span class="mi">2</span> <span class="o">*</span> <span class="n">grid</span><span class="o">.</span><span class="n">r</span><span class="p">)</span> <span class="o">*</span> <span class="p">(</span><span class="mi">1</span> <span class="o">+</span> <span class="mi">2</span> <span class="o">*</span> <span class="n">grid</span><span class="o">.</span><span class="n">r</span> <span class="o">+</span> <span class="mi">2</span> <span class="o">*</span> <span class="n">grid</span><span class="o">.</span><span class="n">r</span><span class="o">**</span><span class="mi">2</span><span class="p">))</span>
 </span><span id="__span-1-12"><a id="__codelineno-1-12" name="__codelineno-1-12" href="#__codelineno-1-12"></a>
-</span><span id="__span-1-13"><a id="__codelineno-1-13" name="__codelineno-1-13" href="#__codelineno-1-13"></a><span class="n">x</span> <span class="o">=</span> <span class="mi">2</span> <span class="o">*</span> <span class="n">mode</span><span class="o">.</span><span class="n">y</span><span class="p">[</span><span class="mi">1</span><span class="p">:]</span>
+</span><span id="__span-1-13"><a id="__codelineno-1-13" name="__codelineno-1-13" href="#__codelineno-1-13"></a><span class="n">x</span> <span class="o">=</span> <span class="mi">2</span> <span class="o">*</span> <span class="n">field</span><span class="o">.</span><span class="n">y</span><span class="p">[</span><span class="mi">1</span><span class="p">:]</span>
 </span><span id="__span-1-14"><a id="__codelineno-1-14" name="__codelineno-1-14" href="#__codelineno-1-14"></a><span class="n">reference</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">concatenate</span><span class="p">([[</span><span class="mf">2.0</span><span class="p">],</span> <span class="mi">2</span> <span class="o">*</span> <span class="n">x</span> <span class="o">*</span> <span class="n">k1</span><span class="p">(</span><span class="n">x</span><span class="p">)</span> <span class="o">+</span> <span class="n">x</span><span class="o">**</span><span class="mi">2</span> <span class="o">*</span> <span class="n">k0</span><span class="p">(</span><span class="n">x</span><span class="p">)])</span>  <span class="c1"># with x = 2y, and H(0) = 2 h(0) = 2</span>
 </span><span id="__span-1-15"><a id="__codelineno-1-15" name="__codelineno-1-15" href="#__codelineno-1-15"></a><span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"largest error </span><span class="si">{</span><span class="n">np</span><span class="o">.</span><span class="n">abs</span><span class="p">(</span><span class="n">H</span><span class="w"> </span><span class="o">-</span><span class="w"> </span><span class="n">reference</span><span class="p">)</span><span class="o">.</span><span class="n">max</span><span class="p">()</span><span class="si">:</span><span class="s2">.1e</span><span class="si">}</span><span class="s2">, H(0) = </span><span class="si">{</span><span class="n">H</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
 </span></code></pre></div>
-<p>It prints a largest error of <span class="arithmatex">\(2.5 \times 10^{-11}\)</span> and <span class="arithmatex">\(H(0) = 2.0\)</span>. At <span class="arithmatex">\(y = 0\)</span> the result form is infinite, and the row
-of that output is the limit of the rows as the output approaches 0, a limit row: it returns <span class="arithmatex">\(H(0) = 2 h(0)\)</span> exactly.
-<a href="../examples/example202/">example202</a> plots this plan against openAbel's mode <span class="arithmatex">\(-2\)</span>.</p>
-<p>The plan raises a <code>ValueError</code> where a result form cannot hold:</p>
+<p>It prints a largest error of <span class="arithmatex">\(2.5 \times 10^{-11}\)</span> and <span class="arithmatex">\(H(0) = 2.0\)</span>. At <span class="arithmatex">\(y = 0\)</span>, where <span class="arithmatex">\(R = y^{-2}\)</span> is infinite, the
+plan computes the limit of <span class="arithmatex">\(g / R\)</span> as <span class="arithmatex">\(y \to 0\)</span> instead of dividing, and returns <span class="arithmatex">\(H(0) = 2 h(0)\)</span> exactly. At the default
+order 6 the plan misses by <span class="arithmatex">\(1.3 \times 10^{-7}\)</span> on this grid, and <code>order=10</code> makes the error fall faster with the step
+(<a href="../backends-and-accuracy/#order-and-eps">order and eps</a>). This plan is openAbel's modified forward transform, its mode
+<span class="arithmatex">\(-2\)</span>, and <a href="../examples/example202/">example202</a> plots the two against each other.</p>
+<p>The plan raises a <code>ValueError</code> where a result form cannot hold, for example:</p>
 <ul>
-<li>where <span class="arithmatex">\(R\)</span> is zero at an output, where the plan does not take the limit of <span class="arithmatex">\(g / R\)</span>, with a hint to the output shift
-  that moves the outputs off the point;</li>
+<li>where <span class="arithmatex">\(R\)</span> is zero at an output, with a hint to the output shift that moves the outputs off the point;</li>
 <li>where the result grows faster than <span class="arithmatex">\(R\)</span> toward one of its points;</li>
-<li>where the limits of <span class="arithmatex">\(g / R\)</span> from below and above an output differ;</li>
-<li>where <span class="arithmatex">\(R\)</span> is zero or not finite at an output away from its points;</li>
-<li>where the slope in <span class="arithmatex">\(y\)</span> of a point is not finite at a limit row;</li>
-<li>where a limit row reads a coefficient of the kernel that is not finite.</li>
+<li>where the limits of <span class="arithmatex">\(g / R\)</span> from below and above an output differ.</li>
 </ul>
-<p>Log factors of <span class="arithmatex">\(R\)</span> at an output, and limit rows whose integrals are principal values or carry logs, raise
-<code>NotImplementedError</code>. So does a limit row that interpolates the data at nodes near an extra family of the data form.</p>
+<p><a href="../reference/api/#openconvform">The API reference</a> lists the other cases.</p>
 <h2 id="meeting-points">Meeting points<a class="headerlink" href="#meeting-points" title="Permanent link">&para;</a></h2>
-<p>Results turn singular where declared points meet as <span class="arithmatex">\(y\)</span> varies. Near such a point <span class="arithmatex">\(y_*\)</span>,</p>
-<div class="arithmatex">\[
-g(y) = g_0(y) + |y - y_*|^{\gamma} \left(\log |y - y_*|\right)^p g_1(y), \qquad \gamma = 1 + \sum_i \alpha_i,
-\]</div>
-<p>where the sum runs over the exponents of the factors that meet, <span class="arithmatex">\(g_0\)</span> and <span class="arithmatex">\(g_1\)</span> are smooth, and <span class="arithmatex">\(p\)</span> counts the logs of
-the factors that meet, with one more where <span class="arithmatex">\(\gamma + m\)</span>, for <span class="arithmatex">\(m = 0, 1, \dots\)</span>, equals a power in the series of <span class="arithmatex">\(g_0\)</span>. A
-complex point counts <span class="arithmatex">\(\alpha / 2\)</span>, since its declaration stands for the conjugate pair. For the samples <span class="arithmatex">\(g / R\)</span>, the
-order <span class="arithmatex">\(s\)</span> of <span class="arithmatex">\(1 / R\)</span> at <span class="arithmatex">\(y_*\)</span> adds to <span class="arithmatex">\(\gamma\)</span>, and where <span class="arithmatex">\(s\)</span> is not whole, <span class="arithmatex">\(g_0 / R\)</span> adds the terms
-<span class="arithmatex">\(|y - y_*|^{s + m}\)</span>. Points meet in four ways: kernel points with data points, kernel points with each other, points
-with grid ends or the support boundary, and complex points with the real axis.</p>
-<p><code>summary()</code> lists the meeting points within a step of the outputs, the points that meet at each, and the exponents <span class="arithmatex">\(e\)</span>
-of the terms <span class="arithmatex">\(|y - y_*|^e\)</span> that the result can carry there, with the families that the result form declares. The
-summary of the first plan above</p>
+<p>Results turn singular where declared points meet as <span class="arithmatex">\(y\)</span> varies. The running integral of <span class="arithmatex">\(\sqrt{r}\)</span> from 0 to <span class="arithmatex">\(y\)</span> is
+<span class="arithmatex">\(\frac{2}{3} y^{3/2}\)</span>: the moving end <span class="arithmatex">\(r = y\)</span> of the integral meets the point <span class="arithmatex">\(r = 0\)</span> of the data at <span class="arithmatex">\(y = 0\)</span>, and the
+result carries <span class="arithmatex">\(y^{3/2}\)</span> there. Points meet in four ways: kernel points with data points, kernel points with each other,
+points with grid ends or the support boundary, and complex points with the real axis. The exponents of the result
+follow from those of the points that meet (<a href="../math/#singular-data-and-results">the math</a>), and <code>summary()</code> lists them:
+the meeting points within a step of the outputs, the points that meet at each, the exponents <span class="arithmatex">\(e\)</span> of the terms
+<span class="arithmatex">\(|y - y_*|^e\)</span> that the result can carry there, and the families that the result form declares. The summary of the first
+plan above</p>
 <div class="language-python highlight"><pre><span></span><code><span id="__span-2-1"><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="nb">print</span><span class="p">(</span><span class="n">first</span><span class="o">.</span><span class="n">summary</span><span class="p">())</span>
 </span></code></pre></div>
 <p>has the lines</p>
-<div class="language-text highlight"><pre><span></span><code><span id="__span-3-1"><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a>meeting points (spec 8), where the result can carry the terms |y - y*|^e:
+<div class="language-text highlight"><pre><span></span><code><span id="__span-3-1"><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a>meeting points, where the result can carry the terms |y - y*|^e:
 </span><span id="__span-3-2"><a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a>  y* = 0: data point 0, grid end 0, support r &lt; y; e = 3/2, 5/2, 7/2, 9/2, 11/2, 13/2; declared 3/2
 </span></code></pre></div>
-<p>and the summary of the mode <span class="arithmatex">\(-2\)</span> plan</p>
-<div class="language-python highlight"><pre><span></span><code><span id="__span-4-1"><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="nb">print</span><span class="p">(</span><span class="n">mode</span><span class="o">.</span><span class="n">summary</span><span class="p">())</span>
+<p>It declares <span class="arithmatex">\(3/2\)</span> only, since that family covers the whole ladder. The summary of the hydrogen plan</p>
+<div class="language-python highlight"><pre><span></span><code><span id="__span-4-1"><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="nb">print</span><span class="p">(</span><span class="n">field</span><span class="o">.</span><span class="n">summary</span><span class="p">())</span>
 </span></code></pre></div>
 <p>has the lines</p>
-<div class="language-text highlight"><pre><span></span><code><span id="__span-5-1"><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a>meeting points (spec 8), where the result can carry the terms |y - y*|^e:
+<div class="language-text highlight"><pre><span></span><code><span id="__span-5-1"><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a>meeting points, where the result can carry the terms |y - y*|^e:
 </span><span id="__span-5-2"><a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a>  y* = 0: kernel points y and -y, data point 0, support r &gt; y; e = 0, 1, 2 log, 3 log, 4 log, 5 log, 6 log, 7 log, 8 log, 9 log; declared 4 log
 </span><span id="__span-5-3"><a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a>  y* = 20: kernel point y, grid end 20, support r &gt; y; e = 1/2, 3/2, 5/2, 7/2, 9/2, 11/2, 13/2, 15/2, 17/2, 19/2; warning: no family declared
 </span></code></pre></div>
 <p>The list is a superset, since terms can cancel. In <span class="arithmatex">\(H\)</span> the terms <span class="arithmatex">\(y^2 \log y\)</span> cancel, and <span class="arithmatex">\(y^4 \log y\)</span> is the first
 singular term at 0, so its result form declares that family only. A meeting point where the result form declares no
 family is flagged with <code>warning: no family declared</code>, in the text of the summary and not as a <code>UserWarning</code>, since the
-result is right either way. Only a next plan that takes the result as its data needs the family. A complex meeting point
-<span class="arithmatex">\(y_*\)</span> stands for the conjugate pair, and its family is declared like a data factor there, with the exponent <span class="arithmatex">\(2\gamma\)</span>:
-the Abel transform of <span class="arithmatex">\(1 / (1 + r^2)\)</span> is <span class="arithmatex">\(\pi / \sqrt{y^2 + 1} = \pi\, |y - i|^{-1}\)</span>, declared as <code>power(-1, at=1j)</code>.</p>
+result is right either way. Only a next plan that takes the result as its data needs the family. A family at a complex
+meeting point is a factor at a complex point: the Abel transform of <span class="arithmatex">\(1 / (1 + r^2)\)</span> is
+<span class="arithmatex">\(\pi / \sqrt{y^2 + 1} = \pi\, |y - i|^{-1}\)</span>, declared as <code>power(-1, at=1j)</code>.</p>
 <h2 id="chains">Chains<a class="headerlink" href="#chains" title="Permanent link">&para;</a></h2>
 <p>The samples that a plan returns are the samples that the next plan takes when the next plan's data form is the previous
 plan's result form and its grid is the previous <code>output_grid</code>. The running integral of the first plan's result is
@@ -1919,12 +1950,12 @@ plan's result form and its grid is the previous <code>output_grid</code>. The ru
 </span></code></pre></div>
 <p>It prints a largest error of <span class="arithmatex">\(1.1 \times 10^{-10}\)</span>. Without the family in the data form, the second plan misses by
 <span class="arithmatex">\(7.6 \times 10^{-6}\)</span>.</p>
-<p>A plan returns samples and passes the families on as declarations. It does not split a result into its parts <span class="arithmatex">\(g_0\)</span> and
-<span class="arithmatex">\(g_1\)</span>: the split holds only near <span class="arithmatex">\(y_*\)</span>, and a polynomial for <span class="arithmatex">\(g_1\)</span> from <span class="arithmatex">\(k\)</span> nodes, extended over <span class="arithmatex">\(L\)</span> nodes, multiplies
-the rounding errors by about <span class="arithmatex">\((2L)^k\)</span>. <a href="../examples/example201/">example201</a> chains four plans, with a Sampled kernel
-between them, for the self-convolution of <span class="arithmatex">\(e^{-r}\)</span> in the plane. <a href="../examples/example203/">example203</a> chains two Abel
-transforms and a convolution on each of the five grids, with a kernel from samples on a grid of its own, and
-<a href="../examples/example107/">example107</a> shows that kernel alone.</p>
+<p>A plan returns samples and passes the families on as declarations. It does not split a result into its smooth and
+singular parts, which would cost accuracy (<a href="../math/#singular-data-and-results">the math</a>).
+<a href="../examples/example201/">example201</a> chains four plans, with a Sampled kernel between them, for the self-convolution of
+<span class="arithmatex">\(e^{-r}\)</span> in the plane. <a href="../examples/example203/">example203</a> chains two Abel transforms and a convolution on each of the
+five grids, with a kernel from samples on a grid of its own, and <a href="../examples/example107/">example107</a> shows that kernel
+alone.</p>
 
 
 

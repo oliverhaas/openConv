@@ -372,34 +372,6 @@
   
   
     <li class="md-nav__item">
-      <a href="../../kernels/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    The kernel catalogue
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
       <a href="../../grids/" class="md-nav__link">
         
   
@@ -428,14 +400,14 @@
   
   
     <li class="md-nav__item">
-      <a href="../../declaring-kernels/" class="md-nav__link">
+      <a href="../../kernels/" class="md-nav__link">
         
   
   
   <span class="md-ellipsis">
     
   
-    Declaring kernels
+    The kernel catalogue
   
 
     
@@ -492,6 +464,34 @@
     
   
     Backends and accuracy
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../declaring-kernels/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Declaring kernels
   
 
     
@@ -2169,7 +2169,7 @@ defaults.</p>
 <tr>
 <td><code>backend</code></td>
 <td><code>str</code></td>
-<td><code>"auto"</code>, the default, takes <code>"dense"</code> up to <span class="arithmatex">\(n = 2000\)</span> and <code>"fmm"</code> above, counting under parity the <span class="arithmatex">\(2n - 1\)</span> or <span class="arithmatex">\(2n\)</span> nodes of the full line. <code>"fft"</code> is a comparison only, for difference kernels on Uniform grids and homogeneous kernels on Log grids where the terms are the same at every output. It raises <code>ValueError</code> otherwise, and where the sums that it drops past the end of the grid exceed 10 times the largest output (<a href="../../backends-and-accuracy/">backends and accuracy</a>). <code>"h2"</code> builds the far field from kernel values only and checks it against exact terms; <code>"auto"</code> never takes it.</td>
+<td><code>"auto"</code>, the default, takes <code>"dense"</code> up to <span class="arithmatex">\(n = 400\)</span>. Above, it takes <code>"separable"</code> where the kernel passes its check. Else it builds <code>"fmm"</code> and <code>"h2"</code> and keeps the H² where it holds at most 0.8 of the bytes of the FMM, else the FMM. Plans of the Python planner (<code>planner: Python</code> in <code>summary()</code>) take <code>"dense"</code> up to <span class="arithmatex">\(n = 2000\)</span>, and above it <code>"separable"</code> or <code>"fmm"</code>. <code>"auto"</code> keeps no far field of more than 20 kB per node or more than the dense matrix holds: where none stays within that, it takes <code>"dense"</code> up to <span class="arithmatex">\(n = 2500\)</span> and raises <code>ValueError</code> above. Under parity the limits on <span class="arithmatex">\(n\)</span> count the <span class="arithmatex">\(2n - 1\)</span> or <span class="arithmatex">\(2n\)</span> nodes of the full line, and the 20 kB are per node of the grid. <code>"h2"</code> builds the far field from kernel values only and checks it against exact terms. <code>"separable"</code> sums kernels that are one product <span class="arithmatex">\(u(y)\, v(r)\)</span> on each side of <span class="arithmatex">\(r = y\)</span> by running totals, checks that from kernel values, and raises <code>ValueError</code> on other kernels. <code>"exp"</code>, experimental, fits a sum of exponentials to a difference kernel on a Uniform grid or a homogeneous kernel on a Log grid, and raises <code>ValueError</code> where the sum misses <code>eps</code>, or <span class="arithmatex">\(10^{-13}\)</span> for a smaller <code>eps</code>, at a distance on the grid, and where the terms are not the same at every output. The sums that <code>"fft"</code> cannot take raise there too, except those past the end of the grid. <code>"fft"</code> is a comparison only, for difference kernels on Uniform grids and homogeneous kernels on Log grids where the terms are the same at every output. It raises <code>ValueError</code> otherwise, and on the sums that it cannot take: on a Log grid with <span class="arithmatex">\((n + 1) h\)</span> above 709.78; at the limit rows of a result form, where the factor <span class="arithmatex">\(y^{q + 1}\)</span> of a homogeneous kernel of degree <span class="arithmatex">\(q\)</span> that it moves into the terms leaves the floats; where the kernel is finite at a pair but its value as a function of <span class="arithmatex">\(t - s\)</span> overflows, as for <code>erdelyi_kober(nu)</code> of high order; and where the sums that it drops past the end of the grid exceed 10 times the largest output, at plan time for some homogeneous kernels of positive degree on Log grids and at execute time for data that fall fast where the kernel grows. The message names the dense and FMM backends, which take these sums (<a href="../../backends-and-accuracy/#the-backends">backends and accuracy</a>).</td>
 </tr>
 <tr>
 <td><code>data</code></td>
@@ -2244,7 +2244,7 @@ estimate</a> gives the formulas and how far the estimate holds.</p>
 <div class="language-text highlight"><pre><span></span><code><span id="__span-5-1"><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a>abel() on Log(r0=0.001, h=0.03125, n=289): order 6, output_shift 0, eps 2.22e-15, parity None, backend 'auto'
 </span><span id="__span-5-2"><a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a>T: dense, a 289 x 289 matrix, 668 kB
 </span><span id="__span-5-3"><a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a>C: 3,423 entries, 57.6 kB
-</span><span id="__span-5-4"><a id="__codelineno-5-4" name="__codelineno-5-4" href="#__codelineno-5-4"></a>sites by weight class (spec 9.3):
+</span><span id="__span-5-4"><a id="__codelineno-5-4" name="__codelineno-5-4" href="#__codelineno-5-4"></a>sites by weight class:
 </span><span id="__span-5-5"><a id="__codelineno-5-5" name="__codelineno-5-5" href="#__codelineno-5-5"></a>  universal                            125
 </span><span id="__span-5-6"><a id="__codelineno-5-6" name="__codelineno-5-6" href="#__codelineno-5-6"></a>  table in n                            24
 </span><span id="__span-5-7"><a id="__codelineno-5-7" name="__codelineno-5-7" href="#__codelineno-5-7"></a>  per site                               0
@@ -2253,18 +2253,25 @@ estimate</a> gives the formulas and how far the estimate holds.</p>
 </span><span id="__span-5-10"><a id="__codelineno-5-10" name="__codelineno-5-10" href="#__codelineno-5-10"></a>  mixed                                  0
 </span><span id="__span-5-11"><a id="__codelineno-5-11" name="__codelineno-5-11" href="#__codelineno-5-11"></a>weights: 2 shipped, 0 cached, 144 computed
 </span><span id="__span-5-12"><a id="__codelineno-5-12" name="__codelineno-5-12" href="#__codelineno-5-12"></a>planner: core
-</span><span id="__span-5-13"><a id="__codelineno-5-13" name="__codelineno-5-13" href="#__codelineno-5-13"></a>meeting points (spec 8), where the result can carry the terms |y - y*|^e:
+</span><span id="__span-5-13"><a id="__codelineno-5-13" name="__codelineno-5-13" href="#__codelineno-5-13"></a>meeting points, where the result can carry the terms |y - y*|^e:
 </span><span id="__span-5-14"><a id="__codelineno-5-14" name="__codelineno-5-14" href="#__codelineno-5-14"></a>  y* = 8.10308: kernel point y, grid end 8.10308, support r &gt; y; e = 1/2, 3/2, 5/2, 7/2, 9/2, 11/2; warning: no family declared
 </span><span id="__span-5-15"><a id="__codelineno-5-15" name="__codelineno-5-15" href="#__codelineno-5-15"></a>plan time 0.206 s: sites 0.204 s, weights and C 0.000801 s, T 0.000749 s
 </span><span id="__span-5-16"><a id="__codelineno-5-16" name="__codelineno-5-16" href="#__codelineno-5-16"></a>estimate_error: plans on every second and every fourth node, 254 kB
 </span></code></pre></div>
 <p><code>summary()</code> returns a text report of the plan: the kernel, the grid and the options, the backend, the memory of <span class="arithmatex">\(T\)</span> and
-<span class="arithmatex">\(C\)</span>, the sites of the corrections and where their weights came from, the time of each part of the plan, the meeting
-points of the result, and the plans of <code>estimate_error</code> with their memory where they exist. The line <code>planner:</code> names
-what planned the sites and C: <code>core</code>, the compiled core, for a plan of its slice (kernels on Uniform and mapped grids,
-complex points within reach of the grid, real points beyond it, difference kernels, kernels of several terms, kernels
-with a value, principal values, jumps, log factors, data and result forms and extra families of a data form among
-them), else <code>Python</code> and why the core left the plan.</p>
+<span class="arithmatex">\(C\)</span>, why <code>"auto"</code> took that backend, the sites of the corrections and where their weights came
+from, the time of each part of the plan, the meeting points of the result, and the plans of <code>estimate_error</code> with their
+memory where they exist. The line <code>planner:</code> names what planned the sites and C: <code>core</code>, the compiled core, for a plan
+of its slice (kernels on Uniform and mapped grids, complex points within reach of the grid, real points beyond it,
+difference kernels, kernels of several terms, kernels with a value, principal values, jumps, log factors, data and
+result forms and extra families of a data form among them), else <code>Python</code> and why the core left the plan.</p>
+<p>The cache folder, <code>$OPENCONV_CACHE_DIR</code> or <code>platformdirs.user_cache_dir("openconv")</code>, holds the moments as <code>.npy</code>
+files, written atomically, and the solved weights in one file, <code>core-1.bin</code>, which processes append to under a lock.
+<code>core-1.bin</code> stops growing at 64 MiB, with one warning, and deleting it starts it again. Past it a process keeps the
+weights that it solves in memory, up to another 64 MiB. Past that, with a second warning, a plan that needs weights
+the store lacks leaves the core: <code>planner: Python (a record the store lacks)</code>. A <code>Sampled</code> kernel with a grid of its
+own plans by the product route and solves no weights: <code>planner: product route in the core</code>, or
+<code>planner: product route in Python</code> and the reason.</p>
 <h2 id="declarations">Declarations<a class="headerlink" href="#declarations" title="Permanent link">&para;</a></h2>
 <h3 id="openconvkernel"><code>openconv.Kernel</code><a class="headerlink" href="#openconvkernel" title="Permanent link">&para;</a></h3>
 <div class="language-python highlight"><pre><span></span><code><span id="__span-6-1"><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a><span class="n">abel</span> <span class="o">=</span> <span class="n">oc</span><span class="o">.</span><span class="n">Kernel</span><span class="p">(</span>
@@ -2415,6 +2422,18 @@ f(r) = S(r) \Big[ f_0(r) + \sum_e R_e(r)\, f_e(r) \Big].
 </table>
 <p><code>Conv</code> takes a form as <code>data</code> or <code>result</code>, and <code>Sampled</code> takes one as <code>form</code>. A form holds no grid. <a href="../../forms-and-chains/">Forms and
 chains</a> gives the rules.</p>
+<p>At an output where the factors of a result form are infinite, the plan takes the limit of <span class="arithmatex">\(g/R\)</span> as the output approaches
+the point, a limit row. A result form raises a <code>ValueError</code>:</p>
+<ul>
+<li>where <span class="arithmatex">\(R\)</span> is zero at an output, with a hint to the output shift that moves the outputs off the point;</li>
+<li>where the result grows faster than <span class="arithmatex">\(R\)</span> toward one of its points;</li>
+<li>where the limits of <span class="arithmatex">\(g/R\)</span> from below and above an output differ;</li>
+<li>where <span class="arithmatex">\(R\)</span> is zero or not finite at an output away from its points;</li>
+<li>where the slope in <span class="arithmatex">\(y\)</span> of a point is not finite at a limit row;</li>
+<li>where a limit row reads a coefficient of the kernel that is not finite.</li>
+</ul>
+<p>Log factors of <span class="arithmatex">\(R\)</span> at an output, and limit rows whose integrals are principal values or carry logs, raise
+<code>NotImplementedError</code>. So does a limit row that interpolates the data at nodes near an extra family of the data form.</p>
 <h2 id="openconvgrids"><code>openconv.grids</code><a class="headerlink" href="#openconvgrids" title="Permanent link">&para;</a></h2>
 <div class="language-python highlight"><pre><span></span><code><span id="__span-10-1"><a id="__codelineno-10-1" name="__codelineno-10-1" href="#__codelineno-10-1"></a><span class="n">uniform</span> <span class="o">=</span> <span class="n">oc</span><span class="o">.</span><span class="n">grids</span><span class="o">.</span><span class="n">Uniform</span><span class="p">(</span><span class="n">h</span><span class="o">=</span><span class="mf">0.01</span><span class="p">,</span> <span class="n">n</span><span class="o">=</span><span class="mi">1000</span><span class="p">,</span> <span class="n">start</span><span class="o">=</span><span class="mf">0.0</span><span class="p">)</span>
 </span><span id="__span-10-2"><a id="__codelineno-10-2" name="__codelineno-10-2" href="#__codelineno-10-2"></a><span class="n">log_grid</span> <span class="o">=</span> <span class="n">oc</span><span class="o">.</span><span class="n">grids</span><span class="o">.</span><span class="n">Log</span><span class="p">(</span><span class="n">r0</span><span class="o">=</span><span class="mf">1e-6</span><span class="p">,</span> <span class="n">h</span><span class="o">=</span><span class="mf">0.02</span><span class="p">,</span> <span class="n">n</span><span class="o">=</span><span class="mi">1500</span><span class="p">)</span>
@@ -2505,6 +2524,11 @@ normal floats (<span class="arithmatex">\(t_0\)</span> below about <span class="
 overflows float64, or where two nodes are the same float since the step lies below the spacing of the floats there.
 <code>oc.grids.linear()</code>, <code>exponential(r0)</code>, <code>hyperbolic(r0)</code>, <code>shifted_exponential(r0)</code> and <code>double_exponential(r0)</code> return
 the maps of the built-in grids. <a href="../../grids/">Grids</a> gives the uses of each grid and the conditions on a map of your own.</p>
+<p>A plan places a point of a kernel on a node of a <code>Mapped</code> grid where it lies within <span class="arithmatex">\(10^{-12}\)</span> steps of it, or within
+the rounding of <span class="arithmatex">\(t\)</span>, <span class="arithmatex">\(t_0\)</span> and <span class="arithmatex">\(r / \varphi'(t)\)</span> where that is larger. More than a step from a point <span class="arithmatex">\(\tau\)</span>, the plan
+takes the quotient <span class="arithmatex">\((\varphi(t) - \varphi(\tau)) / (t - \tau)\)</span>, which loses digits where <span class="arithmatex">\(\varphi\)</span> is large against
+its changes: <span class="arithmatex">\(1000 + \sinh(t) / 10\)</span> loses about 3, to <span class="arithmatex">\(6 \times 10^{-13}\)</span>, and <span class="arithmatex">\(e^{40 t}\)</span> leaves
+<span class="arithmatex">\(2.8 \times 10^{-10}\)</span> at complex points with <span class="arithmatex">\(40 \operatorname{Im} \tau\)</span> near a multiple of <span class="arithmatex">\(2 \pi\)</span>.</p>
 <h2 id="openconvkernels"><code>openconv.kernels</code><a class="headerlink" href="#openconvkernels" title="Permanent link">&para;</a></h2>
 <p>The 20 built-in kernels of <a href="../../kernels/">the catalogue</a>:</p>
 <table>
@@ -2663,6 +2687,10 @@ this plan on every built-in grid. On a <code>Mapped</code> grid the Python plann
 <code>planner: product route in Python (a Mapped grid)</code>. Pass the <code>eps</code> that the samples hold: at the default the check of
 the samples warns even for samples exact to rounding on most grids through <span class="arithmatex">\(x = 0\)</span>
 (<a href="../../declaring-kernels/#samples-on-a-grid-of-their-own">samples on a grid of their own</a>).</p>
+<p>A kernel grid that starts past <span class="arithmatex">\(x = 0\)</span> takes the kernel below its first node <span class="arithmatex">\(x_1\)</span> as 0 where its first 16 samples lie
+below <code>eps</code> times the largest. Elsewhere it takes, of fits on 16 or more nodes from its first nodes to those up to about
+<span class="arithmatex">\(3 x_1\)</span> under parity and <span class="arithmatex">\(9 x_1\)</span> without, the one whose error estimate from the fits two and four degrees lower is
+least, and the plan warns where that estimate passes <code>eps</code>.</p>
 <h2 id="openconvinterpolate"><code>openconv.interpolate</code><a class="headerlink" href="#openconvinterpolate" title="Permanent link">&para;</a></h2>
 <div class="language-python highlight"><pre><span></span><code><span id="__span-14-1"><a id="__codelineno-14-1" name="__codelineno-14-1" href="#__codelineno-14-1"></a><span class="n">samples</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">exp</span><span class="p">(</span><span class="o">-</span><span class="n">log_grid</span><span class="o">.</span><span class="n">r</span><span class="p">)</span>
 </span><span id="__span-14-2"><a id="__codelineno-14-2" name="__codelineno-14-2" href="#__codelineno-14-2"></a><span class="n">moved</span> <span class="o">=</span> <span class="n">oc</span><span class="o">.</span><span class="n">interpolate</span><span class="p">(</span><span class="n">samples</span><span class="p">,</span> <span class="n">log_grid</span><span class="p">,</span> <span class="n">uniform</span><span class="o">.</span><span class="n">r</span><span class="p">,</span> <span class="kc">None</span><span class="p">,</span> <span class="n">order</span><span class="o">=</span><span class="mi">6</span><span class="p">,</span> <span class="n">eps</span><span class="o">=</span><span class="mi">10</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">finfo</span><span class="p">(</span><span class="nb">float</span><span class="p">)</span><span class="o">.</span><span class="n">eps</span><span class="p">)</span>

@@ -322,10 +322,32 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
-  <a href="#quick-start" class="md-nav__link">
+  <a href="#install" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Quick start
+        Install
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#example" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Example
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#documentation" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Documentation
       
     </span>
   </a>
@@ -450,34 +472,6 @@
   
   
     <li class="md-nav__item">
-      <a href="kernels/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    The kernel catalogue
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
       <a href="grids/" class="md-nav__link">
         
   
@@ -506,14 +500,14 @@
   
   
     <li class="md-nav__item">
-      <a href="declaring-kernels/" class="md-nav__link">
+      <a href="kernels/" class="md-nav__link">
         
   
   
   <span class="md-ellipsis">
     
   
-    Declaring kernels
+    The kernel catalogue
   
 
     
@@ -570,6 +564,34 @@
     
   
     Backends and accuracy
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="declaring-kernels/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Declaring kernels
   
 
     
@@ -1719,10 +1741,32 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
-  <a href="#quick-start" class="md-nav__link">
+  <a href="#install" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Quick start
+        Install
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#example" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Example
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#documentation" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Documentation
       
     </span>
   </a>
@@ -1773,66 +1817,69 @@
 
 <h1 id="openconv">openConv<a class="headerlink" href="#openconv" title="Permanent link">&para;</a></h1>
 <p><a href="https://github.com/oliverhaas/openConv/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/oliverhaas/openConv/actions/workflows/ci.yml/badge.svg" /></a></p>
-<p>One-dimensional integral transforms of sampled data with singular kernels: trapezoidal sums with end corrections of
-arbitrary order.</p>
-<p>openConv computes</p>
+<p>openConv computes integral transforms</p>
 <div class="arithmatex">\[
 g(y) = \int_a^b K(y, r) f(r) \mathrm{d}r
 \]</div>
-<p>from the samples of <span class="arithmatex">\(f\)</span> on a grid, for kernels with singular points, kinks, jumps or principal values at known points. A
-plan corrects the trapezoidal sum near each singular point of the kernel and of the data and at the grid ends, at an
-order up to 19, and a fast multipole method applies the sum in <span class="arithmatex">\(O(n)\)</span> time.</p>
+<p>of a function <span class="arithmatex">\(f\)</span> that is known only at the nodes of a grid, for kernels <span class="arithmatex">\(K\)</span> that are singular, such as
+<span class="arithmatex">\(1/\sqrt{r^2 - y^2}\)</span> in the Abel transform or <span class="arithmatex">\(1/(y - r)\)</span> in the Hilbert transform. Near such a point a plain sum over
+the nodes converges slowly, often only as fast as the square root of the step. openConv adds correction weights near
+each singular point and at the grid ends, so that the error falls with the 6th power of the step by default, or a
+higher power up to the 19th. On large grids a fast multipole method or an H² matrix computes all outputs in a time that
+grows about linearly with the number of nodes.</p>
 <ul>
-<li><strong>20 built-in kernels</strong>: among them the Gaussian, the Lorentzian, the Hilbert, Abel and Stieltjes transforms, the
-  Riesz and Riemann-Liouville fractional integrals, the Kramers-Kronig relations, multipole kernels and the thin disc.
-  The moments of their corrections that depend on no parameter ship with the package for their natural grids.</li>
-<li><strong>Kernels of your own</strong>: declared by their singular points, fitted from a smooth function such as one from SciPy, or
-  taken from their samples.</li>
-<li><strong>Grids</strong>: Uniform, Log, Sinh and Atomic grids and maps of your own, outputs between the nodes, and data that are even
-  or odd about <span class="arithmatex">\(r = 0\)</span>.</li>
-<li><strong>Singular data and results</strong>: declared forms, so that the result of one plan is the data of the next.</li>
-<li><strong>Accuracy</strong>: a dense backend, a fast multipole method that keeps each output within about ten times its accuracy
-  goal, and an error estimate from the same transform on coarser grids.</li>
+<li><strong>20 built-in kernels</strong>, among them the Abel, Hilbert and Stieltjes transforms, the Kramers-Kronig relations,
+  fractional integrals, the Gaussian and the Lorentzian.</li>
+<li><strong>Kernels of your own</strong>, declared by their singular points, fitted from a smooth function, or taken from samples.</li>
+<li><strong>Grids</strong> with equal steps or with steps that grow with <span class="arithmatex">\(r\)</span>, and grids of your own; outputs on the nodes or between
+  them.</li>
+<li><strong>Singular data</strong>, such as <span class="arithmatex">\(\sqrt{r}\)</span> near <span class="arithmatex">\(r = 0\)</span>: a form names the singular factor, and the plan builds it into its
+  weights. The result of one transform can then be the data of the next.</li>
+<li><strong>An error estimate</strong> from the same transform on coarser grids.</li>
 </ul>
-<h2 id="quick-start">Quick start<a class="headerlink" href="#quick-start" title="Permanent link">&para;</a></h2>
-<p>openConv needs Python 3.14 on Linux or macOS; the free-threaded build 3.14t works too. pip installs a wheel on Linux
-x86_64 and on macOS 15 or later on arm64, and elsewhere builds the package from the sdist, which needs GCC or Clang and
-the headers of GMP, MPFR and FLINT 3.0 or later: <code>libgmp-dev libmpfr-dev libflint-dev</code> on Debian 13 and Ubuntu 24.04,
-<code>gmp-devel mpfr-devel flint-devel</code> on Fedora, and on macOS <code>brew install gmp mpfr flint</code> with
-<code>export CPATH=$(brew --prefix)/include LIBRARY_PATH=$(brew --prefix)/lib</code>, as the compiler does not search the folders
-of Homebrew on arm64. It installs NumPy, SciPy, mpmath and platformdirs with it.</p>
+<h2 id="install">Install<a class="headerlink" href="#install" title="Permanent link">&para;</a></h2>
 <div class="language-bash highlight"><pre><span></span><code><span id="__span-0-1"><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>pip<span class="w"> </span>install<span class="w"> </span>openconv
 </span></code></pre></div>
-<p>The Abel transform of <span class="arithmatex">\(e^{-r^2}\)</span> is <span class="arithmatex">\(\sqrt{\pi} e^{-y^2}\)</span>:</p>
+<p>openConv needs Python 3.14 on Linux or macOS. pip installs a ready-built wheel on Linux x86_64 and on macOS 15 or later
+on arm64. Other systems build the package from source, which needs a C compiler and three math libraries
+(<a href="https://oliverhaas.github.io/openConv/latest/getting-started/">getting started</a> lists them).</p>
+<h2 id="example">Example<a class="headerlink" href="#example" title="Permanent link">&para;</a></h2>
+<p>The Abel transform</p>
+<div class="arithmatex">\[
+g(y) = \int_y^\infty \frac{2r\, f(r)}{\sqrt{r^2 - y^2}}\, \mathrm{d}r
+\]</div>
+<p>of <span class="arithmatex">\(f(r) = e^{-r^2}\)</span> is <span class="arithmatex">\(\sqrt{\pi}\, e^{-y^2}\)</span>:</p>
 <div class="language-python highlight"><pre><span></span><code><span id="__span-1-1"><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
 </span><span id="__span-1-2"><a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a>
 </span><span id="__span-1-3"><a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a><span class="kn">import</span><span class="w"> </span><span class="nn">openconv</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">oc</span>
 </span><span id="__span-1-4"><a id="__codelineno-1-4" name="__codelineno-1-4" href="#__codelineno-1-4"></a>
-</span><span id="__span-1-5"><a id="__codelineno-1-5" name="__codelineno-1-5" href="#__codelineno-1-5"></a><span class="n">grid</span> <span class="o">=</span> <span class="n">oc</span><span class="o">.</span><span class="n">grids</span><span class="o">.</span><span class="n">Log</span><span class="p">(</span><span class="n">r0</span><span class="o">=</span><span class="mf">1e-3</span><span class="p">,</span> <span class="n">h</span><span class="o">=</span><span class="mi">1</span> <span class="o">/</span> <span class="mi">32</span><span class="p">,</span> <span class="n">n</span><span class="o">=</span><span class="mi">289</span><span class="p">)</span>  <span class="c1"># from r = 0.001 to 8.1</span>
-</span><span id="__span-1-6"><a id="__codelineno-1-6" name="__codelineno-1-6" href="#__codelineno-1-6"></a><span class="n">abel</span> <span class="o">=</span> <span class="n">oc</span><span class="o">.</span><span class="n">Conv</span><span class="p">(</span><span class="n">oc</span><span class="o">.</span><span class="n">kernels</span><span class="o">.</span><span class="n">abel</span><span class="p">(),</span> <span class="n">grid</span><span class="p">)</span>
-</span><span id="__span-1-7"><a id="__codelineno-1-7" name="__codelineno-1-7" href="#__codelineno-1-7"></a><span class="n">g</span> <span class="o">=</span> <span class="n">abel</span><span class="o">.</span><span class="n">execute</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">exp</span><span class="p">(</span><span class="o">-</span><span class="p">(</span><span class="n">grid</span><span class="o">.</span><span class="n">r</span><span class="o">**</span><span class="mi">2</span><span class="p">)))</span>
+</span><span id="__span-1-5"><a id="__codelineno-1-5" name="__codelineno-1-5" href="#__codelineno-1-5"></a><span class="n">grid</span> <span class="o">=</span> <span class="n">oc</span><span class="o">.</span><span class="n">grids</span><span class="o">.</span><span class="n">Log</span><span class="p">(</span><span class="n">r0</span><span class="o">=</span><span class="mf">1e-3</span><span class="p">,</span> <span class="n">h</span><span class="o">=</span><span class="mi">1</span> <span class="o">/</span> <span class="mi">32</span><span class="p">,</span> <span class="n">n</span><span class="o">=</span><span class="mi">289</span><span class="p">)</span>  <span class="c1"># nodes from r = 0.001 to 8.1</span>
+</span><span id="__span-1-6"><a id="__codelineno-1-6" name="__codelineno-1-6" href="#__codelineno-1-6"></a><span class="n">abel</span> <span class="o">=</span> <span class="n">oc</span><span class="o">.</span><span class="n">Conv</span><span class="p">(</span><span class="n">oc</span><span class="o">.</span><span class="n">kernels</span><span class="o">.</span><span class="n">abel</span><span class="p">(),</span> <span class="n">grid</span><span class="p">)</span>  <span class="c1"># the plan: kernel, grid and correction weights</span>
+</span><span id="__span-1-7"><a id="__codelineno-1-7" name="__codelineno-1-7" href="#__codelineno-1-7"></a><span class="n">g</span> <span class="o">=</span> <span class="n">abel</span><span class="o">.</span><span class="n">execute</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">exp</span><span class="p">(</span><span class="o">-</span><span class="p">(</span><span class="n">grid</span><span class="o">.</span><span class="n">r</span><span class="o">**</span><span class="mi">2</span><span class="p">)))</span>  <span class="c1"># f at the nodes grid.r in, g at the outputs abel.y out</span>
 </span><span id="__span-1-8"><a id="__codelineno-1-8" name="__codelineno-1-8" href="#__codelineno-1-8"></a>
 </span><span id="__span-1-9"><a id="__codelineno-1-9" name="__codelineno-1-9" href="#__codelineno-1-9"></a><span class="n">reference</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">sqrt</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">pi</span><span class="p">)</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">exp</span><span class="p">(</span><span class="o">-</span><span class="p">(</span><span class="n">abel</span><span class="o">.</span><span class="n">y</span><span class="o">**</span><span class="mi">2</span><span class="p">))</span>
 </span><span id="__span-1-10"><a id="__codelineno-1-10" name="__codelineno-1-10" href="#__codelineno-1-10"></a><span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"largest error </span><span class="si">{</span><span class="n">np</span><span class="o">.</span><span class="n">abs</span><span class="p">(</span><span class="n">g</span><span class="w"> </span><span class="o">-</span><span class="w"> </span><span class="n">reference</span><span class="p">)</span><span class="o">.</span><span class="n">max</span><span class="p">()</span><span class="si">:</span><span class="s2">.1e</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
 </span></code></pre></div>
-<p>It prints a largest error of about <span class="arithmatex">\(10^{-9}\)</span>. The <a href="https://oliverhaas.github.io/openConv/">documentation</a> starts with
-<a href="https://oliverhaas.github.io/openConv/latest/getting-started/">getting started</a> and has a script with its plot for each
-kernel and each task in the <a href="https://oliverhaas.github.io/openConv/latest/examples/">examples</a>.</p>
+<p>It prints a largest error of about <span class="arithmatex">\(10^{-9}\)</span>. One plan serves any number of data sets: <code>execute</code> reuses everything
+that the plan computed.</p>
+<h2 id="documentation">Documentation<a class="headerlink" href="#documentation" title="Permanent link">&para;</a></h2>
+<p>The <a href="https://oliverhaas.github.io/openConv/">documentation</a> starts with
+<a href="https://oliverhaas.github.io/openConv/latest/getting-started/">getting started</a>. The
+<a href="https://oliverhaas.github.io/openConv/latest/examples/">examples</a> have a script with its plot for each kernel and each
+task.</p>
 <h2 id="development">Development<a class="headerlink" href="#development" title="Permanent link">&para;</a></h2>
-<p>A checkout builds the compiled modules in <code>uv sync</code>, which needs the GMP, MPFR and FLINT headers of the quick start:</p>
+<p>A checkout builds the compiled modules, so it needs the same libraries as a build from source:</p>
 <div class="language-bash highlight"><pre><span></span><code><span id="__span-2-1"><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a>git<span class="w"> </span>clone<span class="w"> </span>https://github.com/oliverhaas/openConv
 </span><span id="__span-2-2"><a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a><span class="nb">cd</span><span class="w"> </span>openConv
 </span><span id="__span-2-3"><a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a>uv<span class="w"> </span>sync
-</span><span id="__span-2-4"><a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a>uv<span class="w"> </span>run<span class="w"> </span>pytest<span class="w">              </span><span class="c1"># the tests marked slow are skipped, uv run pytest -m "" runs them too</span>
+</span><span id="__span-2-4"><a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a>uv<span class="w"> </span>run<span class="w"> </span>pytest<span class="w"> </span>-n<span class="w"> </span><span class="m">4</span><span class="w">         </span><span class="c1"># on 4 cores, up to about 1 GB of memory each; -m "" adds the slow tests</span>
 </span><span id="__span-2-5"><a id="__codelineno-2-5" name="__codelineno-2-5" href="#__codelineno-2-5"></a>uv<span class="w"> </span>run<span class="w"> </span>pre-commit<span class="w"> </span>install<span class="w">  </span><span class="c1"># ruff and the other hooks on commit, ty on push</span>
 </span><span id="__span-2-6"><a id="__codelineno-2-6" name="__codelineno-2-6" href="#__codelineno-2-6"></a>uv<span class="w"> </span>run<span class="w"> </span>mkdocs<span class="w"> </span>serve<span class="w">        </span><span class="c1"># the documentation at http://127.0.0.1:8000</span>
 </span></code></pre></div>
-<p>The workers of a test run share one empty cache folder for the moments and weights that the package does not ship. With
-<code>OPENCONV_TEST_CACHE</code> set to a folder, a run keeps them there and later runs read them, which takes minutes off a run.
-After a change to the moments or the weights, start from an empty folder.</p>
-<p>The design is in the <a href="https://github.com/oliverhaas/openConv/blob/master/docs/superpowers/specs/2026-09-28-openconv-core-design.md">core design
-spec</a>. The
-2020 code is in the git history at <a href="https://github.com/oliverhaas/openConv/tree/0d44c57">commit 0d44c57</a>.</p>
+<p>With <code>OPENCONV_TEST_CACHE</code> set to a folder, test runs keep the weights that they compute there, and later runs read
+them, which takes minutes off a run. After a change to the weights, start from an empty folder. The design is in the
+<a href="https://github.com/oliverhaas/openConv/blob/master/docs/superpowers/specs/2026-09-28-openconv-core-design.md">core design
+spec</a>.</p>
 <h2 id="copyright-and-license">Copyright and license<a class="headerlink" href="#copyright-and-license" title="Permanent link">&para;</a></h2>
 <p>Copyright 2016-2026 Oliver Sebastian Haas.</p>
 <p>openConv is published under the GNU GPL version 3 or later

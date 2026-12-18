@@ -13,10 +13,10 @@
         <link rel="canonical" href="https://oliverhaas.github.io/openConv/master/declaring-kernels/">
       
       
-        <link rel="prev" href="../grids/">
+        <link rel="prev" href="../backends-and-accuracy/">
       
       
-        <link rel="next" href="../forms-and-chains/">
+        <link rel="next" href="../benchmarks/">
       
       
         
@@ -372,6 +372,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../grids/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Grids
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../kernels/" class="md-nav__link">
         
   
@@ -400,14 +428,42 @@
   
   
     <li class="md-nav__item">
-      <a href="../grids/" class="md-nav__link">
+      <a href="../forms-and-chains/" class="md-nav__link">
         
   
   
   <span class="md-ellipsis">
     
   
-    Grids
+    Forms and chains
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../backends-and-accuracy/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Backends and accuracy
   
 
     
@@ -554,6 +610,17 @@
   
 </li>
         
+          <li class="md-nav__item">
+  <a href="#ends-on-the-product-route" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Ends on the product route
+      
+    </span>
+  </a>
+  
+</li>
+        
       </ul>
     </nav>
   
@@ -563,62 +630,6 @@
   
 </nav>
       
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../forms-and-chains/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    Forms and chains
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../backends-and-accuracy/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    Backends and accuracy
-  
-
-    
-  </span>
-  
-  
-
-      </a>
     </li>
   
 
@@ -1826,6 +1837,17 @@
   
 </li>
         
+          <li class="md-nav__item">
+  <a href="#ends-on-the-product-route" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Ends on the product route
+      
+    </span>
+  </a>
+  
+</li>
+        
       </ul>
     </nav>
   
@@ -1852,13 +1874,15 @@
 
 
 <h1 id="declaring-kernels">Declaring kernels<a class="headerlink" href="#declaring-kernels" title="Permanent link">&para;</a></h1>
-<p>A kernel that is not in <a href="../kernels/">the catalogue</a> enters a plan in one of three ways:</p>
+<p>A kernel that is not in <a href="../kernels/">the catalogue</a> enters a plan in one of three ways. Pick the one that fits what you
+have:</p>
 <ul>
-<li><strong><code>oc.Kernel</code></strong> declares it by its singular points: a sum of terms, each a smooth coefficient times power and log
-  factors at points. The plan corrects every declared point to the order of the plan.</li>
-<li><strong><code>oc.kernels.Fitted</code></strong> takes a smooth function of one variable, such as a function from SciPy, times declared
-  factors, and fits it when the plan is made.</li>
-<li><strong><code>oc.kernels.Sampled</code></strong> takes the values of a kernel at the offsets of one grid, such as the result of another plan.</li>
+<li><strong>A formula with known singular points:</strong> <code>oc.Kernel</code> declares the kernel as a sum of terms, each a smooth
+  coefficient times power and log factors at points. The plan corrects every declared point to the order of the plan.</li>
+<li><strong>A smooth function that you can call</strong>, such as one from SciPy, of <span class="arithmatex">\(y - r\)</span> or of <span class="arithmatex">\(r / y\)</span>, times known singular
+  factors: <code>oc.kernels.Fitted</code> fits it when the plan is made.</li>
+<li><strong>Values only</strong>, such as the result of another plan: <code>oc.kernels.Sampled</code> takes them at the offsets of the grid of
+  the plan, or on a grid of their own.</li>
 </ul>
 <h2 id="terms-and-factors">Terms and factors<a class="headerlink" href="#terms-and-factors" title="Permanent link">&para;</a></h2>
 <p>A declared kernel is a sum of terms,</p>
@@ -1868,10 +1892,11 @@ K(y, r) = \sum_i c_i(y, r) \prod_j F_{ij}(y, r),
 <p>with smooth coefficients <span class="arithmatex">\(c_i\)</span> and factors <span class="arithmatex">\(F_{ij}\)</span> that are singular at one point each:</p>
 <ul>
 <li><code>oc.Term(coefficient, *factors, support=None)</code> is a term. The coefficient is a number or a vectorized callable
-  <code>c(y, r)</code> that broadcasts its arguments.</li>
+  <code>c(y, r)</code> that takes NumPy arrays <code>y</code> and <code>r</code> of shapes that broadcast together.</li>
 <li><code>oc.power(alpha, at, *, odd=False, logs=0)</code> is the factor <span class="arithmatex">\(|r - \sigma|^\alpha \log^\ell |r - \sigma|\)</span>, with <span class="arithmatex">\(\ell\)</span>
-  the number <code>logs</code>. With <code>odd=True</code> it takes the sign of <span class="arithmatex">\(r - \sigma\)</span> too: <span class="arithmatex">\(\alpha = -1\)</span> then gives a principal value,
-  and <span class="arithmatex">\(\alpha = 0\)</span> a jump.</li>
+  the number <code>logs</code>. With <code>odd=True</code> it is
+  <span class="arithmatex">\(\operatorname{sgn}(r - \sigma)\, |r - \sigma|^\alpha \log^\ell |r - \sigma|\)</span>: <span class="arithmatex">\(\alpha = -1\)</span> then gives the principal
+  value of <span class="arithmatex">\(1/(r - \sigma)\)</span>, and <span class="arithmatex">\(\alpha = 0\)</span> a jump from <span class="arithmatex">\(-1\)</span> to 1.</li>
 <li><code>oc.log(at)</code> is <code>oc.power(0, at, logs=1)</code>.</li>
 <li>The point <code>at</code> is a number, or a function <span class="arithmatex">\(\sigma(y)\)</span> of the output.</li>
 </ul>
@@ -1895,10 +1920,11 @@ three factors:</p>
 <p>It prints a largest difference of 0: <code>oc.kernels.abel()</code> is this declaration. The built-in kernels are all declarations
 of this kind, which also know the grids they support.</p>
 <p>A point can be complex. Then <span class="arithmatex">\(|r - \sigma|^\alpha\)</span> means <span class="arithmatex">\(\left((r - \sigma)(r - \bar\sigma)\right)^{\alpha/2}\)</span>, which
-is real on the real axis, so one factor declares the pair of points <span class="arithmatex">\(\sigma\)</span> and <span class="arithmatex">\(\bar\sigma\)</span>. The log factor means
-<span class="arithmatex">\(\frac{1}{2} \log\left((r - \sigma)(r - \bar\sigma)\right)\)</span>, and an odd factor needs a real point. The Lorentzian
-<span class="arithmatex">\(\frac{a}{\pi} \frac{1}{(y - r)^2 + a^2}\)</span> is the factor <span class="arithmatex">\(|r - (y + ia)|^{-2}\)</span>, and its transform of <span class="arithmatex">\(e^{-r^2}\)</span> over the
-line is the Voigt profile <span class="arithmatex">\(\operatorname{Re} w(y + ia)\)</span>, with the Faddeeva function <span class="arithmatex">\(w\)</span>:</p>
+is real on the real axis: one factor declares the pair of points <span class="arithmatex">\(\sigma\)</span> and <span class="arithmatex">\(\bar\sigma\)</span>, each with the exponent
+<span class="arithmatex">\(\alpha/2\)</span>. The log factor means <span class="arithmatex">\(\frac{1}{2} \log\left((r - \sigma)(r - \bar\sigma)\right)\)</span>, and an odd factor needs a
+real point. The Lorentzian <span class="arithmatex">\(\frac{a}{\pi} \frac{1}{(y - r)^2 + a^2}\)</span> has simple poles at <span class="arithmatex">\(y \pm ia\)</span>, so it is the
+factor <span class="arithmatex">\(|r - (y + ia)|^{-2}\)</span> with <span class="arithmatex">\(\alpha = -2\)</span>. Its transform of <span class="arithmatex">\(e^{-r^2}\)</span> over the line is the Voigt profile
+<span class="arithmatex">\(\operatorname{Re} w(y + ia)\)</span>, with the Faddeeva function <span class="arithmatex">\(w\)</span>:</p>
 <div class="language-python highlight"><pre><span></span><code><span id="__span-1-1"><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">scipy.special</span><span class="w"> </span><span class="kn">import</span> <span class="n">wofz</span>
 </span><span id="__span-1-2"><a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a>
 </span><span id="__span-1-3"><a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a><span class="n">a</span> <span class="o">=</span> <span class="mf">0.25</span>
@@ -1909,8 +1935,9 @@ line is the Voigt profile <span class="arithmatex">\(\operatorname{Re} w(y + ia)
 </span><span id="__span-1-8"><a id="__codelineno-1-8" name="__codelineno-1-8" href="#__codelineno-1-8"></a><span class="n">reference</span> <span class="o">=</span> <span class="n">wofz</span><span class="p">(</span><span class="n">conv</span><span class="o">.</span><span class="n">y</span> <span class="o">+</span> <span class="mi">1</span><span class="n">j</span> <span class="o">*</span> <span class="n">a</span><span class="p">)</span><span class="o">.</span><span class="n">real</span>
 </span><span id="__span-1-9"><a id="__codelineno-1-9" name="__codelineno-1-9" href="#__codelineno-1-9"></a><span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"largest error </span><span class="si">{</span><span class="n">np</span><span class="o">.</span><span class="n">abs</span><span class="p">(</span><span class="n">g</span><span class="w"> </span><span class="o">-</span><span class="w"> </span><span class="n">reference</span><span class="p">)</span><span class="o">.</span><span class="n">max</span><span class="p">()</span><span class="si">:</span><span class="s2">.1e</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
 </span></code></pre></div>
-<p>It prints a largest error of <span class="arithmatex">\(4.4 \times 10^{-16}\)</span>. The poles <span class="arithmatex">\(y \pm ia\)</span> lie 8 steps from the real axis. The plan takes
-a few seconds, most of it for the weights at the complex points, whose moments depend on <span class="arithmatex">\(a/h\)</span>.</p>
+<p>It prints a largest error of <span class="arithmatex">\(4.4 \times 10^{-16}\)</span>. The poles <span class="arithmatex">\(y \pm ia\)</span> lie 8 steps from the real axis. The first plan
+takes under a second, as it computes the weights at the complex points, which depend on <span class="arithmatex">\(a/h\)</span>; later plans read them
+from the cache.</p>
 <h2 id="support-value-and-flags">Support, value and flags<a class="headerlink" href="#support-value-and-flags" title="Permanent link">&para;</a></h2>
 <p><code>oc.Kernel(*terms, value=None, support="all", difference=False, homogeneous=None)</code> takes the terms and four options:</p>
 <ul>
@@ -1919,10 +1946,10 @@ a few seconds, most of it for the weights at the complex points, whose moments d
 <li><code>difference=True</code> declares <span class="arithmatex">\(K(y, r) = \kappa(y - r)\)</span>, and <code>homogeneous=q</code> declares
   <span class="arithmatex">\(K(\lambda y, \lambda r) = \lambda^q K(y, r)\)</span>. The plan checks both on sample points. A difference kernel has the same
   corrections at every output of a Uniform grid, and a homogeneous one on a Log grid, so the plan computes them once
-  there, and the FMM shares its operators the same way.</li>
+  there, and the fast methods for large grids share their work the same way.</li>
 <li><code>value</code> is the whole kernel, a vectorized callable <code>value(y, r)</code>. The trapezoidal sum then takes <code>value</code>, and the
-  corrections take the terms one by one at the sites that hold a point of the kernel, and <code>value</code> at the others. Pass it
-  when the terms add up to the kernel only near their points, or when they cancel.</li>
+  corrections take the terms one by one near the points of the kernel, and <code>value</code> elsewhere. Pass it when the terms add
+  up to the kernel only near their points, or when they cancel.</li>
 </ul>
 <p>A kernel holds no grid, so one kernel serves any number of plans.</p>
 <p>A kink, a jump in the first derivative, is a factor with <span class="arithmatex">\(\alpha = 1\)</span>. The kernel <span class="arithmatex">\(e^{-\kappa |y - r|}\)</span> splits into two
@@ -1967,9 +1994,9 @@ the kernel as <code>value</code> too:</p>
 <li><strong>Terms near the points.</strong> The terms add up to the kernel near every declared point. When they hold only near the
    points, pass <code>value</code>: the planner checks that the terms add up to it where it corrects them one by one, and grid ends
    past the reach of a point, 163 steps at the default order and <code>eps</code>, take the kernel from <code>value</code>.</li>
-<li><strong>Smooth coefficients.</strong> A coefficient is smooth over the stencils of the sites where its term is corrected. The
-   stencils reach a few nodes past the support boundary, so continue the coefficient smoothly past <span class="arithmatex">\(r = y\)</span>. A
-   coefficient with singular points of its own declares them as factors.</li>
+<li><strong>Smooth coefficients.</strong> The corrections evaluate a coefficient at nodes a few steps past the support boundary
+   <span class="arithmatex">\(r = y\)</span>. So continue the coefficient smoothly past <span class="arithmatex">\(r = y\)</span>, and let <code>support</code> cut the kernel off, not an <code>np.where</code>
+   in the coefficient. A coefficient with singular points of its own declares them as factors.</li>
 <li><strong>Kinks.</strong> Declare a kink as a factor with <span class="arithmatex">\(\alpha = 1\)</span>, as above. Where the split puts singular points into the
    parts, declare pieces with their own support instead: <span class="arithmatex">\(r_&lt;^l / r_&gt;^{l + 1}\)</span> is the term <span class="arithmatex">\(y^l r^{-l-1}\)</span> on <span class="arithmatex">\(r &gt; y\)</span>
    plus the term <span class="arithmatex">\(r^l y^{-l-1}\)</span> on <span class="arithmatex">\(r &lt; y\)</span>, since both parts of a split would have a pole at <span class="arithmatex">\(r = 0\)</span>. When the parts
@@ -1977,11 +2004,12 @@ the kernel as <code>value</code> too:</p>
 </ol>
 <p>The plan raises where it can tell that a declaration is wrong: a kernel that is not finite at a node away from its
 declared points, points that meet where their exponents add up to a divergence, or a coefficient that is not finite past
-the support. <a href="../examples/example101/">example101</a> plans a declaration with each of these errors. The FMM reads the
-kernel of the far pairs at its interpolation nodes only, so <code>backend="dense"</code> checks a declaration at every pair. A
-missed point that leaves the kernel finite shows in the error estimate instead: <span class="arithmatex">\(e^{-2 |y - r|}\)</span> declared as one smooth
-term, without its kink, gives the median order 2.0 in <code>estimate_error</code> on the grid above, where the declaration with the
-kink gives 8.0 (<a href="../backends-and-accuracy/">backends and accuracy</a>).</p>
+the support. <a href="../examples/example101/">example101</a> plans a declaration with each of these errors. The fast methods for
+large grids read the kernel at a few points of each far block only, so plan a new declaration on a small grid with
+<code>backend="dense"</code>, which checks it at every pair of nodes. A missed point that leaves the kernel finite shows in the
+error estimate instead: <span class="arithmatex">\(e^{-2 |y - r|}\)</span> declared as one smooth term, without its kink, gives the median order 2.0 in
+<code>estimate_error</code> on the grid above, where the declaration with the kink gives 8.0 (<a href="../backends-and-accuracy/">backends and
+accuracy</a>).</p>
 <h2 id="fitted-kernels">Fitted kernels<a class="headerlink" href="#fitted-kernels" title="Permanent link">&para;</a></h2>
 <p><code>oc.kernels.Fitted(smooth, *factors, difference=False, homogeneous=None, support="all", tail=None, tol=1e-14)</code> takes the
 kernel as a smooth function <span class="arithmatex">\(s\)</span> of one variable times declared factors <span class="arithmatex">\(F_c\)</span>. A difference kernel, <code>difference=True</code>, is</p>
@@ -1992,11 +2020,11 @@ K(y, r) = s(y - r) \prod_c F_c(y, r),
 <div class="arithmatex">\[
 K(y, r) = y^{q - \sum_c \alpha_c}\, s\left(\log \frac{r}{y}\right) \prod_c F_c(y, r).
 \]</div>
-<p>The plan fits <span class="arithmatex">\(s\)</span> when it is made, by piecewise Chebyshev polynomials over the offsets that the grid can reach, to the
-relative tolerance <code>tol</code>. <code>execute</code> never calls <code>smooth</code>; each new plan, the coarser plans of <code>estimate_error</code>
-included, fits it again. Any vectorized callable works, such as a function from SciPy
-or a NumPy Chebyshev series. The Airy function as a kernel, <span class="arithmatex">\(K(y, r) = \operatorname{Ai}(y - r)\)</span>, takes <span class="arithmatex">\(e^{-r^2}\)</span> to
-<span class="arithmatex">\(\sqrt{\pi}\, e^{y/4 + 1/96} \operatorname{Ai}(y + 1/16)\)</span>:</p>
+<p>Here <span class="arithmatex">\(s\)</span> takes <span class="arithmatex">\(\log(r / y)\)</span>, the variable in which a Log grid is uniform. The plan fits <span class="arithmatex">\(s\)</span> when it is made, by
+piecewise Chebyshev polynomials over the offsets that the grid can reach, to the relative tolerance <code>tol</code>. <code>execute</code>
+never calls <code>smooth</code>; each new plan, the coarser plans of <code>estimate_error</code> included, fits it again. Any vectorized
+callable works, such as a function from SciPy or a NumPy Chebyshev series. The Airy function as a kernel,
+<span class="arithmatex">\(K(y, r) = \operatorname{Ai}(y - r)\)</span>, takes <span class="arithmatex">\(e^{-r^2}\)</span> to <span class="arithmatex">\(\sqrt{\pi}\, e^{y/4 + 1/96} \operatorname{Ai}(y + 1/16)\)</span>:</p>
 <div class="language-python highlight"><pre><span></span><code><span id="__span-3-1"><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">scipy.special</span><span class="w"> </span><span class="kn">import</span> <span class="n">airy</span>
 </span><span id="__span-3-2"><a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a>
 </span><span id="__span-3-3"><a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a><span class="n">grid</span> <span class="o">=</span> <span class="n">oc</span><span class="o">.</span><span class="n">grids</span><span class="o">.</span><span class="n">Uniform</span><span class="p">(</span><span class="n">h</span><span class="o">=</span><span class="mi">1</span> <span class="o">/</span> <span class="mi">16</span><span class="p">,</span> <span class="n">n</span><span class="o">=</span><span class="mi">257</span><span class="p">,</span> <span class="n">start</span><span class="o">=-</span><span class="mf">8.0</span><span class="p">)</span>
@@ -2015,14 +2043,23 @@ plots this example.</p>
   for <span class="arithmatex">\(s(x) = G(x)\, e^{-\kappa |x|}\)</span> with <span class="arithmatex">\(G\)</span> smooth across 0.</li>
 <li>A homogeneous Fitted kernel plans on Log grids only, and with data that is even or odd only when its support is
   <code>"r &gt; y"</code>.</li>
-<li>The plan raises where the fit fails: a panel that does not converge at 1/1024 of the smallest step, values that are
-  complex or not finite, or more than <span class="arithmatex">\(10^6\)</span> panels. Noise past <code>tol</code> relative to the values of <span class="arithmatex">\(s\)</span> reads as roughness,
-  so a black box with an absolute error fails where <span class="arithmatex">\(s\)</span> decays (<a href="../examples/example102/">example102</a>).</li>
+<li>The plan raises where the fit fails: a Chebyshev piece that does not converge down to 1/1024 of the smallest step,
+  values that are complex or not finite, or more than <span class="arithmatex">\(10^6\)</span> pieces. Noise past <code>tol</code> relative to the values of <span class="arithmatex">\(s\)</span>
+  reads as roughness, so a black box with an absolute error fails where <span class="arithmatex">\(s\)</span> decays
+  (<a href="../examples/example102/">example102</a>). For a noisy function, raise <code>tol</code>, or sample it and use <code>Sampled</code>.</li>
 </ul>
 <h2 id="sampled-kernels">Sampled kernels<a class="headerlink" href="#sampled-kernels" title="Permanent link">&para;</a></h2>
 <p><code>oc.kernels.Sampled(values, *, difference=None, homogeneous=None, parity=None, support="all", form=None, grid=None)</code>
-takes the kernel from its values at the offsets of one grid. A difference kernel, the default, plans on a Uniform grid, and a
-homogeneous one, <code>homogeneous=q</code>, on a Log grid:</p>
+takes a kernel from its values, in one of two ways:</p>
+<ul>
+<li>Without <code>grid</code>, the values lie at the offsets <span class="arithmatex">\(y_i - r_j\)</span> of the grid of the plan, or at the ratios <span class="arithmatex">\(r_j / y_i\)</span> for a
+  homogeneous kernel. The plan solves weights as for a declared kernel, and the kernel serves the plans on that grid
+  only.</li>
+<li>With <code>grid=W</code>, the values lie at the nodes of a grid <span class="arithmatex">\(W\)</span> of their own, and the plan takes any data grid (<a href="#samples-on-a-grid-of-their-own">samples on
+  a grid of their own</a>).</li>
+</ul>
+<p>Without <code>grid</code>, a difference kernel, the default, plans on a Uniform grid, and a homogeneous one, <code>homogeneous=q</code>, on a
+Log grid. With <span class="arithmatex">\(\theta\)</span> the output shift, <code>output_shift</code>, the values are:</p>
 <table>
 <thead>
 <tr>
@@ -2053,11 +2090,11 @@ homogeneous one, <code>homogeneous=q</code>, on a Log grid:</p>
 </tr>
 </tbody>
 </table>
-<p>Here <span class="arithmatex">\(\theta\)</span> is the output shift, and the values cover every offset <span class="arithmatex">\(y_i - r_j\)</span>, or every ratio <span class="arithmatex">\(r_j / y_i\)</span>, of the
-plan. <code>parity</code> declares <span class="arithmatex">\(\kappa(-x) = \pm \kappa(x)\)</span>, which needs <span class="arithmatex">\(\theta = 0\)</span> or <span class="arithmatex">\(1/2\)</span>. With data that is even or odd,
-the nodes span the full line, and the values cover its offsets too. A wrong count raises a <code>ValueError</code> that names the
-count and the offsets that the plan needs. A one-sided support, <code>"r &gt; y"</code> or <code>"r &lt; y"</code>, takes values that continue the
-kernel smoothly past <span class="arithmatex">\(r = y\)</span>. Without <code>grid</code>, the values belong to one grid, so a Sampled kernel serves the plans on that grid only.</p>
+<p>The values cover every offset <span class="arithmatex">\(y_i - r_j\)</span>, or every ratio <span class="arithmatex">\(r_j / y_i\)</span>, of the plan. Here <code>parity</code> declares the kernel
+even or odd, <span class="arithmatex">\(\kappa(-x) = \pm \kappa(x)\)</span>, which needs <span class="arithmatex">\(\theta = 0\)</span> or <span class="arithmatex">\(1/2\)</span>. With data that is even or odd, the nodes
+span the full line, and the values cover its offsets too. A wrong count raises a <code>ValueError</code> that names the count and
+the offsets that the plan needs. A one-sided support, <code>"r &gt; y"</code> or <code>"r &lt; y"</code>, takes values that continue the kernel
+smoothly past <span class="arithmatex">\(r = y\)</span>.</p>
 <p>A singular kernel declares its singular structure with <code>form</code>, an <code>oc.Form</code> in the variable <span class="arithmatex">\(x = y - r\)</span> with its point
 at 0, or <span class="arithmatex">\(\rho = r / y\)</span> with its point at 1 for a homogeneous kernel. The values then hold the kernel divided by the
 factors of the form, which is smooth. The kernel <span class="arithmatex">\(e^{-(y - r)^2} \log |y - r|\)</span> from its samples:</p>
@@ -2070,31 +2107,32 @@ factors of the form, which is smooth. The kernel <span class="arithmatex">\(e^{-
 </span><span id="__span-4-7"><a id="__codelineno-4-7" name="__codelineno-4-7" href="#__codelineno-4-7"></a><span class="n">reference</span> <span class="o">=</span> <span class="n">oc</span><span class="o">.</span><span class="n">Conv</span><span class="p">(</span><span class="n">declared</span><span class="p">,</span> <span class="n">grid</span><span class="p">)</span><span class="o">.</span><span class="n">execute</span><span class="p">(</span><span class="n">f</span><span class="p">)</span>
 </span><span id="__span-4-8"><a id="__codelineno-4-8" name="__codelineno-4-8" href="#__codelineno-4-8"></a><span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"largest difference </span><span class="si">{</span><span class="n">np</span><span class="o">.</span><span class="n">abs</span><span class="p">(</span><span class="n">g</span><span class="w"> </span><span class="o">-</span><span class="w"> </span><span class="n">reference</span><span class="p">)</span><span class="o">.</span><span class="n">max</span><span class="p">()</span><span class="si">:</span><span class="s2">.1e</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
 </span></code></pre></div>
-<p>It prints a largest difference of 0 or about <span class="arithmatex">\(4 \times 10^{-16}\)</span>: the two plans hold the same <span class="arithmatex">\(T\)</span> and <span class="arithmatex">\(C\)</span>, and the
-compiled core, which plans the declaration, sums them in another order than NumPy. The Hilbert kernel <span class="arithmatex">\(1/(\pi x)\)</span> in
-the same way takes <code>parity="odd"</code>, the form <code>oc.Form(oc.power(-1, at=0, odd=True))</code> and the values <span class="arithmatex">\(1/\pi\)</span>.</p>
+<p>It prints a largest difference of 0 or about <span class="arithmatex">\(4 \times 10^{-16}\)</span>: the two plans hold the same weights and differ only in
+the order of their sums. The Hilbert kernel <span class="arithmatex">\(1/(\pi x)\)</span> in the same way takes <code>parity="odd"</code>, the form
+<code>oc.Form(oc.power(-1, at=0, odd=True))</code> and the values <span class="arithmatex">\(1/\pi\)</span>.</p>
 <ul>
-<li><strong>Extra families.</strong> The result of another plan can carry terms such as <span class="arithmatex">\(x^2 \log |x|\)</span> at <span class="arithmatex">\(x = 0\)</span>, which its samples
-  cannot show. The form declares them as extra families, <code>oc.Form(extra=[oc.power(2, at=0, logs=1)])</code>. For a difference
-  kernel with support <code>"all"</code> and no factors, the plan splits the values into <span class="arithmatex">\(g + \sum_i c_i F_i\)</span> and fits the
-  coefficients <span class="arithmatex">\(c_i\)</span> to up to 16 samples on each side of <span class="arithmatex">\(x = 0\)</span>. It raises when the fit holds over less than <span class="arithmatex">\(k + 2\)</span>
-  steps, with <span class="arithmatex">\(k\)</span> the order. Noise or float32 rounding in the samples shortens that reach, and more so on finer grids.
-  Where a family is infinite at <span class="arithmatex">\(x = 0\)</span>, the plan reads no sample there, and any finite value stands in. The plan
-  corrects the families at <span class="arithmatex">\(r = y\)</span> like the families of data instead where the data has factors, where the order is
-  above 14, where the families have more than two members in all, as <code>power(0.5, at=0, logs=2)</code> has three, where a side
-  has too few samples for the fit, and for other Sampled kernels. <a href="../examples/example201/">example201</a> convolves the
-  projection of <span class="arithmatex">\(e^{-r}\)</span>, the result of an Abel transform with the family <span class="arithmatex">\(y^2 \log y\)</span>, this way.</li>
-<li><strong>Between the samples.</strong> The FMM reads the kernel between the samples. It interpolates them with polynomials of degree
-  16, of the values or of their logarithm, and where the polynomials miss <code>eps</code> it warns and sums those pairs directly,
-  which takes more time and memory. Where the kernel is smooth, samples on a finer grid avoid that. Noise in the
-  samples, float32 rounding or a kink keep the polynomials from holding them.</li>
+<li><strong>Extra families.</strong> The result of another plan can carry terms such as <span class="arithmatex">\(x^2 \log |x|\)</span> at <span class="arithmatex">\(x = 0\)</span> that its samples
+  cannot show. The form declares them as extra families, <code>oc.Form(extra=[oc.power(2, at=0, logs=1)])</code> (<a href="../forms-and-chains/">forms and
+  chains</a>). For a difference kernel with support <code>"all"</code> and no factors, the plan splits the values
+  into <span class="arithmatex">\(g + \sum_i c_i F_i\)</span> and fits the coefficients <span class="arithmatex">\(c_i\)</span> to up to 16 samples on each side of <span class="arithmatex">\(x = 0\)</span>. It raises when
+  the fit holds over less than <span class="arithmatex">\(k + 2\)</span> steps, with <span class="arithmatex">\(k\)</span> the order. Noise or float32 rounding in the samples shortens that
+  reach, and more so on finer grids. Where a family is infinite at <span class="arithmatex">\(x = 0\)</span>, the plan reads no sample there, and any
+  finite value stands in. In the other cases, the plan corrects the families at <span class="arithmatex">\(r = y\)</span> the way it corrects families of
+  the data: data with factors, orders above 14, families with more than two members in all, as
+  <code>power(0.5, at=0, logs=2)</code> has three, too few samples on a side, and other Sampled kernels.
+  <a href="../examples/example201/">example201</a> convolves the projection of <span class="arithmatex">\(e^{-r}\)</span>, the result of an Abel transform with the
+  family <span class="arithmatex">\(y^2 \log y\)</span>, this way.</li>
+<li><strong>Between the samples.</strong> On large grids the fast methods read the kernel between the samples. They interpolate the
+  values, or their logarithm, with polynomials of degree 16. Where the polynomials miss <code>eps</code>, the plan warns and sums
+  those pairs directly, which takes more time and memory. Where the kernel is smooth, samples on a finer grid avoid
+  that. Noise, float32 rounding or a kink keep the polynomials from holding the samples.</li>
 </ul>
 <h3 id="samples-on-a-grid-of-their-own">Samples on a grid of their own<a class="headerlink" href="#samples-on-a-grid-of-their-own" title="Permanent link">&para;</a></h3>
 <p>With <code>grid=W</code>, the values are the kernel at the nodes <span class="arithmatex">\(x_k\)</span> of W, for a difference kernel (<code>difference=True</code>), at
-<span class="arithmatex">\(x \ge 0\)</span> only under parity. The plan then takes any data grid and solves no weights: it integrates the product of the
-interpolated kernel and the interpolated data on the data grid, the trapezoid in <span class="arithmatex">\(t\)</span> with windows of tanh-sinh pieces
-at <span class="arithmatex">\(r = y\)</span>, at <span class="arithmatex">\(r = 0\)</span> and at the grid ends. The projection <span class="arithmatex">\(2|x| K_1(|x|)\)</span> of <span class="arithmatex">\(e^{-r}\)</span>, sampled on an Atomic grid and
-convolved with itself on a Sinh grid:</p>
+<span class="arithmatex">\(x \ge 0\)</span> only under parity. The plan then takes any data grid and solves no weights. On this product route it
+integrates the product of the interpolated kernel and the interpolated data by the trapezoidal rule in <span class="arithmatex">\(t\)</span>. Near
+<span class="arithmatex">\(r = y\)</span>, near <span class="arithmatex">\(r = 0\)</span> and at the grid ends, windows of tanh-sinh quadrature take over from the trapezoid. The projection
+<span class="arithmatex">\(2|x| K_1(|x|)\)</span> of <span class="arithmatex">\(e^{-r}\)</span>, sampled on an Atomic grid and convolved with itself on a Sinh grid:</p>
 <div class="language-python highlight"><pre><span></span><code><span id="__span-5-1"><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">scipy.special</span><span class="w"> </span><span class="kn">import</span> <span class="n">k1</span>
 </span><span id="__span-5-2"><a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a>
 </span><span id="__span-5-3"><a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a>
@@ -2111,7 +2149,7 @@ convolved with itself on a Sinh grid:</p>
 </span><span id="__span-5-14"><a id="__codelineno-5-14" name="__codelineno-5-14" href="#__codelineno-5-14"></a><span class="nb">print</span><span class="p">(</span><span class="n">conv</span><span class="o">.</span><span class="n">summary</span><span class="p">())</span>
 </span></code></pre></div>
 <p>Among the lines of its summary:</p>
-<div class="language-text highlight"><pre><span></span><code><span id="__span-6-1"><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a>route: product (spec M8)
+<div class="language-text highlight"><pre><span></span><code><span id="__span-6-1"><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a>route: product
 </span><span id="__span-6-2"><a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a>windows per output: 2 to 3, half-width 10, Euler-Maclaurin to B_12, tanh-sinh 129 nodes per piece
 </span><span id="__span-6-3"><a id="__codelineno-6-3" name="__codelineno-6-3" href="#__codelineno-6-3"></a>interpolation: degree 9, check passed
 </span><span id="__span-6-4"><a id="__codelineno-6-4" name="__codelineno-6-4" href="#__codelineno-6-4"></a>planner: product route in the core
@@ -2126,18 +2164,17 @@ convolved with itself on a Sinh grid:</p>
 <li><strong>Reach.</strong> The plan reads the kernel at <span class="arithmatex">\(y - r\)</span>, and under parity at <span class="arithmatex">\(y + r\)</span>, up to twice the range of the data.
   Past the last node of W the kernel counts as 0 where the last 16 samples lie below <code>eps</code> times the largest, and
   elsewhere the plan raises a <code>ValueError</code> that names the offset. Without parity, W holds the offsets <span class="arithmatex">\(x &lt; 0\)</span> too.</li>
-<li><strong>Families.</strong> The form declares the families of the kernel at <span class="arithmatex">\(x = 0\)</span>, and the data form those of the data at
-  <span class="arithmatex">\(r = 0\)</span>. On the grids whose map is linear at <span class="arithmatex">\(r = 0\)</span> the data need them. On Log and DoubleExp grids they need none
-  where the data integrate to below <code>eps</code> below the first node, as <span class="arithmatex">\(r^2 \log r\)</span> does, and on every grid a power
-  <span class="arithmatex">\(r^\alpha\)</span> with <span class="arithmatex">\(\alpha &lt; 0\)</span> takes a factor (<a href="../grids/#ends-on-the-product-route">ends on the product route</a>).
-  The plan checks the samples: at the midpoints of W it compares their interpolant of degree 9 with one of degree 11
-  and warns, with the point, where the two differ by more than <code>eps</code> times the largest sample. Without the family in the kernel form, the plan above warns near
-  <span class="arithmatex">\(x = 0.007\)</span> and misses by <span class="arithmatex">\(2.4 \times 10^{-8}\)</span>. Without the family in the data form, nothing warns and it misses as
-  much; <code>estimate_error</code> shows it by its order 3 (<a href="../examples/example107/">example107</a>). A W that starts past
+<li><strong>Families.</strong> The form declares the families of the kernel at <span class="arithmatex">\(x = 0\)</span>, and the data form those of the data at <span class="arithmatex">\(r = 0\)</span>.
+  On the grids whose map is linear at <span class="arithmatex">\(r = 0\)</span> the data need them. On Log and DoubleExp grids they need none where the
+  data integrate to below <code>eps</code> below the first node, as <span class="arithmatex">\(r^2 \log r\)</span> does, and on every grid a power <span class="arithmatex">\(r^\alpha\)</span> with
+  <span class="arithmatex">\(\alpha &lt; 0\)</span> takes a factor (<a href="#ends-on-the-product-route">ends on the product route</a>). The plan checks the samples: at
+  the midpoints of W it compares their interpolant of degree 9 with one of degree 11 and warns, with the point, where
+  the two differ by more than <code>eps</code> times the largest sample. Without the family in the kernel form, the plan above
+  warns near <span class="arithmatex">\(x = 0.007\)</span> and misses by <span class="arithmatex">\(2.4 \times 10^{-8}\)</span>. Without the family in the data form, nothing warns and it
+  misses as much; <code>estimate_error</code> shows it by its order 3 (<a href="../examples/example107/">example107</a>). A W that starts past
   <span class="arithmatex">\(x = 0\)</span> takes the kernel below its first node as 0 where its first 16 samples lie below <code>eps</code> times the largest.
-  Elsewhere it takes, of fits on 16 or more nodes from W's first nodes to those up to about <span class="arithmatex">\(3 x_1\)</span> under parity and
-  <span class="arithmatex">\(9 x_1\)</span> without, the one whose error estimate from the fits two and four degrees lower is least, and the plan warns
-  where that estimate passes <code>eps</code>.</li>
+  Elsewhere it extrapolates the kernel there by a fit on the first nodes of W, and warns where the error estimate of the
+  fit passes <code>eps</code> (<a href="../reference/api/#sampled">the API reference</a>).</li>
 <li><strong>eps.</strong> Pass the <code>eps</code> that the samples hold on the steps of W. At the default, <span class="arithmatex">\(10 \epsilon_{\text{mach}}\)</span>, the
   check warns even for samples exact to rounding where the interpolant on the steps of W holds them to less: for the
   projection above it passes from <span class="arithmatex">\(10^{-12}\)</span> on the Sinh and Atomic grids of <a href="../examples/example203/">example203</a>,
@@ -2146,6 +2183,92 @@ convolved with itself on a Sinh grid:</p>
   <code>summary()</code> names which and why. The backends are those of other plans
   (<a href="../backends-and-accuracy/">backends and accuracy</a>).</li>
 </ul>
+<h3 id="ends-on-the-product-route">Ends on the product route<a class="headerlink" href="#ends-on-the-product-route" title="Permanent link">&para;</a></h3>
+<p>The product route solves no weights for the ends. What it needs at the ends of the data depends on the map near
+<span class="arithmatex">\(r = 0\)</span>, not on the name of the grid:</p>
+<table>
+<thead>
+<tr>
+<th>grid</th>
+<th>map near <span class="arithmatex">\(r = 0\)</span></th>
+<th>singular data at <span class="arithmatex">\(r = 0\)</span> (<span class="arithmatex">\(r^2 \log r\)</span>, <span class="arithmatex">\(r^\alpha\)</span>)</th>
+<th>top end, decaying data</th>
+<th>top end, data that stop at a finite value</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Uniform</td>
+<td>linear</td>
+<td>a factor or a family in the data form</td>
+<td>nothing</td>
+<td>a window, which the plan places</td>
+</tr>
+<tr>
+<td>Sinh, Atomic</td>
+<td>linear: <span class="arithmatex">\(r = r_0 \sinh t\)</span>, <span class="arithmatex">\(r_0 (e^t - 1)\)</span></td>
+<td>a factor or a family in the data form</td>
+<td>nothing</td>
+<td>a window, which the plan places</td>
+</tr>
+<tr>
+<td>Log</td>
+<td><span class="arithmatex">\(r = r_0 e^t\)</span>: <span class="arithmatex">\(r = 0\)</span> at <span class="arithmatex">\(t = -\infty\)</span></td>
+<td>nothing if they integrate to below <code>eps</code> below the first node, as <span class="arithmatex">\(r^2 \log r\)</span> does; else a factor in the data form</td>
+<td>nothing</td>
+<td>a window, which the plan places</td>
+</tr>
+<tr>
+<td>DoubleExp</td>
+<td><span class="arithmatex">\(r = r_0 \exp(t - e^{-t})\)</span></td>
+<td>as on Log grids</td>
+<td>nothing</td>
+<td>a window, which the plan places</td>
+</tr>
+</tbody>
+</table>
+<p>The Sinh grid passes through <span class="arithmatex">\(r = 0\)</span> with a finite slope, as a Uniform grid does, and grades its steps only far from 0.
+The steps of a DoubleExp grid shrink double exponentially towards <span class="arithmatex">\(r = 0\)</span>, faster than those of a Log grid. A grid that
+runs out where the data have decayed needs nothing at its top end. The point <span class="arithmatex">\(r = y\)</span> of the kernel moves with the
+output, so every grid takes a window there, which the plan places too. <a href="../examples/example203/">example203</a> runs one
+chain on each grid, with the family <span class="arithmatex">\(r^2 \log r\)</span> in the forms on the Uniform, Sinh and Atomic grids and with no forms on
+the Log and DoubleExp grids.</p>
+<p>On a grid that starts less than 10 steps past <span class="arithmatex">\(r = 0\)</span> at the default order, such as Uniform with <code>start=h / 2</code> or Sinh
+and Atomic with <code>t0=h / 2</code>, the families of a form work as on a grid through 0. The convolution of the projections
+<span class="arithmatex">\(2 r K_1(r)\)</span> of example203 from half a step, with exact samples and the family <span class="arithmatex">\(r^2 \log r\)</span> in the kernel's form and the
+data form, errs by <span class="arithmatex">\(1.7 \times 10^{-13}\)</span> on Sinh and Atomic grids with <span class="arithmatex">\(h = 1/64\)</span>.</p>
+<p>Below the first node <span class="arithmatex">\(r_{\mathrm{first}}\)</span> = <code>grid.r[0]</code> the plan has no samples. It takes the data there as smooth in
+<span class="arithmatex">\(r\)</span>, unless the data form declares their form at <span class="arithmatex">\(r = 0\)</span>. On Log and DoubleExp grids it so drops, with no warning, what
+a singular part integrates to over <span class="arithmatex">\([0, r_{\mathrm{first}}]\)</span>. For <span class="arithmatex">\(r^2 \log r\)</span> that lies below rounding. For <span class="arithmatex">\(r^\alpha\)</span>
+with <span class="arithmatex">\(\alpha &lt; 0\)</span> it is about <span class="arithmatex">\(r_{\mathrm{first}}^{\alpha + 1} / (\alpha + 1)\)</span>, so the data form takes the factor
+<code>oc.power(alpha, at=0)</code>, and the samples the smooth rest. A family cannot do this: on the product route a family holds
+only terms that are finite at <span class="arithmatex">\(r = 0\)</span>, so on Uniform, Sinh and Atomic grids such data take a factor too. A Gaussian
+kernel from samples on a Log grid with the data <span class="arithmatex">\(|r|^{-1/2} e^{-r^2}\)</span>, against
+<span class="arithmatex">\(\sqrt{\pi/2}\, e^{-3y^2/4} \left(D_{-1/2}(y) + D_{-1/2}(-y)\right)\)</span> with the parabolic cylinder function <span class="arithmatex">\(D_{-1/2}\)</span>:</p>
+<div class="language-python highlight"><pre><span></span><code><span id="__span-8-1"><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">scipy.special</span><span class="w"> </span><span class="kn">import</span> <span class="n">pbdv</span>
+</span><span id="__span-8-2"><a id="__codelineno-8-2" name="__codelineno-8-2" href="#__codelineno-8-2"></a>
+</span><span id="__span-8-3"><a id="__codelineno-8-3" name="__codelineno-8-3" href="#__codelineno-8-3"></a><span class="n">log_grid</span> <span class="o">=</span> <span class="n">oc</span><span class="o">.</span><span class="n">grids</span><span class="o">.</span><span class="n">Log</span><span class="p">(</span><span class="n">r0</span><span class="o">=</span><span class="mf">1e-6</span><span class="p">,</span> <span class="n">h</span><span class="o">=</span><span class="mi">1</span> <span class="o">/</span> <span class="mi">32</span><span class="p">,</span> <span class="n">n</span><span class="o">=</span><span class="mi">520</span><span class="p">)</span>  <span class="c1"># r from 1e-6 to 11</span>
+</span><span id="__span-8-4"><a id="__codelineno-8-4" name="__codelineno-8-4" href="#__codelineno-8-4"></a><span class="n">gauss</span> <span class="o">=</span> <span class="n">oc</span><span class="o">.</span><span class="n">kernels</span><span class="o">.</span><span class="n">Sampled</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">exp</span><span class="p">(</span><span class="o">-</span><span class="p">(</span><span class="n">log_grid</span><span class="o">.</span><span class="n">r</span><span class="o">**</span><span class="mi">2</span><span class="p">)),</span> <span class="n">grid</span><span class="o">=</span><span class="n">log_grid</span><span class="p">,</span> <span class="n">difference</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span> <span class="n">parity</span><span class="o">=</span><span class="s2">"even"</span><span class="p">)</span>
+</span><span id="__span-8-5"><a id="__codelineno-8-5" name="__codelineno-8-5" href="#__codelineno-8-5"></a><span class="n">root</span> <span class="o">=</span> <span class="n">oc</span><span class="o">.</span><span class="n">Form</span><span class="p">(</span><span class="n">oc</span><span class="o">.</span><span class="n">power</span><span class="p">(</span><span class="o">-</span><span class="mf">0.5</span><span class="p">,</span> <span class="n">at</span><span class="o">=</span><span class="mi">0</span><span class="p">))</span>
+</span><span id="__span-8-6"><a id="__codelineno-8-6" name="__codelineno-8-6" href="#__codelineno-8-6"></a><span class="k">for</span> <span class="n">data</span><span class="p">,</span> <span class="n">samples</span> <span class="ow">in</span> <span class="p">((</span><span class="kc">None</span><span class="p">,</span> <span class="n">log_grid</span><span class="o">.</span><span class="n">r</span><span class="o">**-</span><span class="mf">0.5</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">exp</span><span class="p">(</span><span class="o">-</span><span class="p">(</span><span class="n">log_grid</span><span class="o">.</span><span class="n">r</span><span class="o">**</span><span class="mi">2</span><span class="p">))),</span> <span class="p">(</span><span class="n">root</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">exp</span><span class="p">(</span><span class="o">-</span><span class="p">(</span><span class="n">log_grid</span><span class="o">.</span><span class="n">r</span><span class="o">**</span><span class="mi">2</span><span class="p">)))):</span>
+</span><span id="__span-8-7"><a id="__codelineno-8-7" name="__codelineno-8-7" href="#__codelineno-8-7"></a>    <span class="n">conv</span> <span class="o">=</span> <span class="n">oc</span><span class="o">.</span><span class="n">Conv</span><span class="p">(</span><span class="n">gauss</span><span class="p">,</span> <span class="n">log_grid</span><span class="p">,</span> <span class="n">parity</span><span class="o">=</span><span class="s2">"even"</span><span class="p">,</span> <span class="n">data</span><span class="o">=</span><span class="n">data</span><span class="p">,</span> <span class="n">eps</span><span class="o">=</span><span class="mf">1e-12</span><span class="p">)</span>
+</span><span id="__span-8-8"><a id="__codelineno-8-8" name="__codelineno-8-8" href="#__codelineno-8-8"></a>    <span class="n">y</span> <span class="o">=</span> <span class="n">conv</span><span class="o">.</span><span class="n">y</span>
+</span><span id="__span-8-9"><a id="__codelineno-8-9" name="__codelineno-8-9" href="#__codelineno-8-9"></a>    <span class="n">reference</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">sqrt</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">pi</span> <span class="o">/</span> <span class="mi">2</span><span class="p">)</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">exp</span><span class="p">(</span><span class="o">-</span><span class="mf">0.75</span> <span class="o">*</span> <span class="n">y</span><span class="o">**</span><span class="mi">2</span><span class="p">)</span> <span class="o">*</span> <span class="p">(</span><span class="n">pbdv</span><span class="p">(</span><span class="o">-</span><span class="mf">0.5</span><span class="p">,</span> <span class="n">y</span><span class="p">)[</span><span class="mi">0</span><span class="p">]</span> <span class="o">+</span> <span class="n">pbdv</span><span class="p">(</span><span class="o">-</span><span class="mf">0.5</span><span class="p">,</span> <span class="o">-</span><span class="n">y</span><span class="p">)[</span><span class="mi">0</span><span class="p">])</span>
+</span><span id="__span-8-10"><a id="__codelineno-8-10" name="__codelineno-8-10" href="#__codelineno-8-10"></a>    <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"largest error </span><span class="si">{</span><span class="n">np</span><span class="o">.</span><span class="n">abs</span><span class="p">(</span><span class="n">conv</span><span class="o">.</span><span class="n">execute</span><span class="p">(</span><span class="n">samples</span><span class="p">)</span><span class="w"> </span><span class="o">-</span><span class="w"> </span><span class="n">reference</span><span class="p">)</span><span class="o">.</span><span class="n">max</span><span class="p">()</span><span class="si">:</span><span class="s2">.1e</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
+</span></code></pre></div>
+<p>It prints a largest error of <span class="arithmatex">\(1.5 \times 10^{-3}\)</span> without the factor, near the
+<span class="arithmatex">\(2 \sqrt{r_{\mathrm{first}}} = 2 \times 10^{-3}\)</span> that <span class="arithmatex">\(r^{-1/2}\)</span> holds below <span class="arithmatex">\(r_{\mathrm{first}} = 10^{-6}\)</span>, and
+<span class="arithmatex">\(7.5 \times 10^{-14}\)</span> with it.</p>
+<p>Under parity, the data below the first node of a grid that starts past <span class="arithmatex">\(r = 0\)</span> come from a least-squares fit on 16 or
+more nodes up to about <span class="arithmatex">\(3 r_{\mathrm{first}}\)</span>, or on the first 16 where these reach farther: an even or odd polynomial
+in <span class="arithmatex">\(r\)</span>, plus each family of the data form times one. For <span class="arithmatex">\(e^{-r^2}\)</span> on a Uniform grid from <span class="arithmatex">\(r_{\mathrm{first}} = 0.3\)</span>
+the convolution with a Gaussian errs by <span class="arithmatex">\(5 \times 10^{-12}\)</span> at <span class="arithmatex">\(h = 1/32\)</span> and <span class="arithmatex">\(9.2 \times 10^{-13}\)</span> at <span class="arithmatex">\(h = 1/128\)</span>. A
+family gives the fit less to go on, as it must tell the family from the polynomial on samples away from <span class="arithmatex">\(r = 0\)</span>:
+<span class="arithmatex">\(\sqrt r\, e^{-r^2}\)</span> with <span class="arithmatex">\(h = 1/32\)</span> from <span class="arithmatex">\(r_{\mathrm{first}} = 0.3\)</span> errs by <span class="arithmatex">\(5.5 \times 10^{-8}\)</span>. The plan is linear in
+the data, so the fit cannot adapt to them: data that vary within its nodes lose accuracy there. A narrow peak
+<span class="arithmatex">\(e^{-(r - 1)^2 / 0.01}\)</span> from <span class="arithmatex">\(r_{\mathrm{first}} = 0.3\)</span> errs by <span class="arithmatex">\(5.7 \times 10^{-3}\)</span> at <span class="arithmatex">\(h = 1/128\)</span>. <code>estimate_error</code>
+adds the error of the fit, from the fits two and four degrees lower, and shows <span class="arithmatex">\(5.3 \times 10^{-3}\)</span> there; <code>summary</code>
+names the fit. A grid from 0 or from half a step needs no such fit.</p>
 
 
 

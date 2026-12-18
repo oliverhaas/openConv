@@ -16,7 +16,7 @@
         <link rel="prev" href="..">
       
       
-        <link rel="next" href="../kernels/">
+        <link rel="next" href="../grids/">
       
       
         
@@ -384,6 +384,28 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#how-accurate-the-result-is" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        How accurate the result is
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#singular-data" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Singular data
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#outputs-between-the-nodes" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -474,34 +496,6 @@
   
   
     <li class="md-nav__item">
-      <a href="../kernels/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    The kernel catalogue
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
       <a href="../grids/" class="md-nav__link">
         
   
@@ -530,14 +524,14 @@
   
   
     <li class="md-nav__item">
-      <a href="../declaring-kernels/" class="md-nav__link">
+      <a href="../kernels/" class="md-nav__link">
         
   
   
   <span class="md-ellipsis">
     
   
-    Declaring kernels
+    The kernel catalogue
   
 
     
@@ -594,6 +588,34 @@
     
   
     Backends and accuracy
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../declaring-kernels/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Declaring kernels
   
 
     
@@ -1776,6 +1798,28 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#how-accurate-the-result-is" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        How accurate the result is
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#singular-data" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Singular data
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#outputs-between-the-nodes" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1819,29 +1863,44 @@
 
 <h1 id="getting-started">Getting started<a class="headerlink" href="#getting-started" title="Permanent link">&para;</a></h1>
 <h2 id="install">Install<a class="headerlink" href="#install" title="Permanent link">&para;</a></h2>
-<p>openConv needs Python 3.14 on Linux or macOS; the free-threaded build 3.14t works too. pip installs a wheel on Linux
-x86_64 and on macOS 15 or later on arm64, and elsewhere builds the package from the sdist, which needs GCC or Clang and
-the headers of GMP, MPFR and FLINT 3.0 or later: <code>libgmp-dev libmpfr-dev libflint-dev</code> on Debian 13 and Ubuntu 24.04,
-<code>gmp-devel mpfr-devel flint-devel</code> on Fedora, and on macOS <code>brew install gmp mpfr flint</code> with
-<code>export CPATH=$(brew --prefix)/include LIBRARY_PATH=$(brew --prefix)/lib</code>, as the compiler does not search the folders
-of Homebrew on arm64. It installs NumPy, SciPy, mpmath and platformdirs with it.</p>
 <div class="language-bash highlight"><pre><span></span><code><span id="__span-0-1"><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>pip<span class="w"> </span>install<span class="w"> </span>openconv
 </span></code></pre></div>
-<p>A checkout of the repository installs the package with the tools for the tests, the examples and the docs. It
-builds the compiled modules, so it needs the GMP, MPFR and FLINT headers as well:</p>
-<div class="language-bash highlight"><pre><span></span><code><span id="__span-1-1"><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a>git<span class="w"> </span>clone<span class="w"> </span>https://github.com/oliverhaas/openConv
-</span><span id="__span-1-2"><a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a><span class="nb">cd</span><span class="w"> </span>openConv
-</span><span id="__span-1-3"><a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a>uv<span class="w"> </span>sync
-</span><span id="__span-1-4"><a id="__codelineno-1-4" name="__codelineno-1-4" href="#__codelineno-1-4"></a>uv<span class="w"> </span>run<span class="w"> </span>pytest<span class="w"> </span>-n<span class="w"> </span><span class="m">4</span>
+<p>openConv needs Python 3.14 on Linux or macOS; the free-threaded build 3.14t works too. pip installs a wheel on Linux
+x86_64 and on macOS 15 or later on arm64, together with NumPy, SciPy, mpmath and platformdirs. On other systems pip
+builds openConv from source. That build needs GCC or Clang and the headers of GMP, MPFR and FLINT 3.0 or later:</p>
+<table>
+<thead>
+<tr>
+<th>system</th>
+<th>install first</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Debian 13, Ubuntu 24.04</td>
+<td><code>apt install libgmp-dev libmpfr-dev libflint-dev</code></td>
+</tr>
+<tr>
+<td>Fedora</td>
+<td><code>dnf install gmp-devel mpfr-devel flint-devel</code></td>
+</tr>
+<tr>
+<td>macOS</td>
+<td><code>brew install gmp mpfr flint</code></td>
+</tr>
+</tbody>
+</table>
+<p>On macOS, also tell the compiler where Homebrew keeps the headers and libraries:</p>
+<div class="language-bash highlight"><pre><span></span><code><span id="__span-1-1"><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="nb">export</span><span class="w"> </span><span class="nv">CPATH</span><span class="o">=</span><span class="k">$(</span>brew<span class="w"> </span>--prefix<span class="k">)</span>/include<span class="w"> </span><span class="nv">LIBRARY_PATH</span><span class="o">=</span><span class="k">$(</span>brew<span class="w"> </span>--prefix<span class="k">)</span>/lib
 </span></code></pre></div>
-<p><code>-n 4</code> runs the tests on 4 cores; each worker takes up to about 1 GB of memory.</p>
 <h2 id="a-first-transform">A first transform<a class="headerlink" href="#a-first-transform" title="Permanent link">&para;</a></h2>
 <p>The Abel transform</p>
 <div class="arithmatex">\[
 g(y) = \int_y^\infty \frac{2r\, f(r)}{\sqrt{r^2 - y^2}}\, \mathrm{d}r
 \]</div>
-<p>of <span class="arithmatex">\(f(r) = e^{-r^2}\)</span> is <span class="arithmatex">\(\sqrt{\pi}\, e^{-y^2}\)</span>. Its kernel is a built-in, and a Log grid holds the data from near
-<span class="arithmatex">\(r = 0\)</span> to far out with few nodes:</p>
+<p>of <span class="arithmatex">\(f(r) = e^{-r^2}\)</span> is <span class="arithmatex">\(\sqrt{\pi}\, e^{-y^2}\)</span>. Its kernel is a built-in. A Log grid puts its nodes at
+<span class="arithmatex">\(r_j = r_0 e^{jh}\)</span> for <span class="arithmatex">\(j = 0, \dots, n - 1\)</span>, so it holds the data from near <span class="arithmatex">\(r = 0\)</span> to far out with few nodes. The grid
+below has 289 nodes from <span class="arithmatex">\(r = 0.001\)</span> to <span class="arithmatex">\(0.001\, e^{288/32} = 8.1\)</span>:</p>
 <div class="language-python highlight"><pre><span></span><code><span id="__span-2-1"><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
 </span><span id="__span-2-2"><a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a>
 </span><span id="__span-2-3"><a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a><span class="kn">import</span><span class="w"> </span><span class="nn">openconv</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">oc</span>
@@ -1854,58 +1913,102 @@ g(y) = \int_y^\infty \frac{2r\, f(r)}{\sqrt{r^2 - y^2}}\, \mathrm{d}r
 </span><span id="__span-2-10"><a id="__codelineno-2-10" name="__codelineno-2-10" href="#__codelineno-2-10"></a><span class="n">reference</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">sqrt</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">pi</span><span class="p">)</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">exp</span><span class="p">(</span><span class="o">-</span><span class="p">(</span><span class="n">abel</span><span class="o">.</span><span class="n">y</span><span class="o">**</span><span class="mi">2</span><span class="p">))</span>
 </span><span id="__span-2-11"><a id="__codelineno-2-11" name="__codelineno-2-11" href="#__codelineno-2-11"></a><span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"largest error </span><span class="si">{</span><span class="n">np</span><span class="o">.</span><span class="n">abs</span><span class="p">(</span><span class="n">g</span><span class="w"> </span><span class="o">-</span><span class="w"> </span><span class="n">reference</span><span class="p">)</span><span class="o">.</span><span class="n">max</span><span class="p">()</span><span class="si">:</span><span class="s2">.1e</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
 </span></code></pre></div>
-<p>It prints a largest error of about <span class="arithmatex">\(10^{-9}\)</span>, and each halving of the step <span class="arithmatex">\(h\)</span> divides it by about 90, as the order 6.5
-of the corrections at the point <span class="arithmatex">\(r = y\)</span> predicts. <code>oc.Conv</code> makes the plan: it takes the kernel and the grid, computes
-the weights that correct the trapezoidal sum near the singular points of the kernel and near the grid ends, and keeps
-them. <code>execute</code> applies the plan to the samples at the nodes <code>grid.r</code> and returns the result at the outputs <code>abel.y</code>,
-here the nodes themselves. One plan serves any number of data sets, each at the cost of a matrix product, and samples of
-shape <code>(n, m)</code> transform <code>m</code> data sets in one call.</p>
+<p>It prints a largest error of about <span class="arithmatex">\(10^{-9}\)</span>.</p>
+<p>The two calls do the work:</p>
+<ol>
+<li><code>oc.Conv(kernel, grid)</code> makes a plan. The plan holds the weights of the trapezoidal sum over the nodes, plus
+   correction weights near the points where the kernel is singular, here <span class="arithmatex">\(r = y\)</span>, and near the two grid ends.</li>
+<li><code>abel.execute(f)</code> takes the samples of <span class="arithmatex">\(f\)</span> at the nodes <code>grid.r</code> and returns <span class="arithmatex">\(g\)</span> at the outputs <code>abel.y</code>, here the
+   nodes themselves.</li>
+</ol>
+<p>Make the plan once and execute it on any number of data sets: <code>execute</code> reuses everything that the plan computed.
+Samples of shape <code>(n, m)</code> transform <code>m</code> data sets in one call.</p>
+<p>The <code>order</code> of the plan, 6 by default, sets how fast the error falls as the step <span class="arithmatex">\(h\)</span> shrinks. Here the error falls like
+<span class="arithmatex">\(h^{6.5}\)</span>, so each halving of <span class="arithmatex">\(h\)</span> divides it by about 90. A higher order, up to 19, makes the error fall faster
+(<a href="../backends-and-accuracy/#order-and-eps">order and eps</a>). The <a href="../kernels/">kernel catalogue</a> gives the grid that suits
+each built-in kernel.</p>
 <h2 id="what-the-plan-did">What the plan did<a class="headerlink" href="#what-the-plan-did" title="Permanent link">&para;</a></h2>
-<p><code>summary()</code> reports the backend, the memory, the sites of the corrections and where their moments came from, the points
-where the result can turn singular, and the time that each part of the plan took:</p>
+<p><code>summary()</code> reports how the plan computes the sum:</p>
 <div class="language-python highlight"><pre><span></span><code><span id="__span-3-1"><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="nb">print</span><span class="p">(</span><span class="n">abel</span><span class="o">.</span><span class="n">summary</span><span class="p">())</span>
 </span></code></pre></div>
-<p>The line of the meeting points says that the result can carry the terms <span class="arithmatex">\((8.1 - y)^{1/2}\)</span>, <span class="arithmatex">\((8.1 - y)^{3/2}\)</span> and so on
-near the grid end, where the point <span class="arithmatex">\(r = y\)</span> of the kernel meets it. A plan that takes this result as its data declares
-them (<a href="../forms-and-chains/">forms and chains</a>).</p>
-<p><code>estimate_error(f)</code> reruns the transform on every second and every fourth node and returns, for every fourth output, an
-estimate of the error and the order that the three grids show:</p>
-<div class="language-python highlight"><pre><span></span><code><span id="__span-4-1"><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="n">estimate</span> <span class="o">=</span> <span class="n">abel</span><span class="o">.</span><span class="n">estimate_error</span><span class="p">(</span><span class="n">f</span><span class="p">)</span>
-</span><span id="__span-4-2"><a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a><span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"largest estimate </span><span class="si">{</span><span class="n">estimate</span><span class="o">.</span><span class="n">error</span><span class="o">.</span><span class="n">max</span><span class="p">()</span><span class="si">:</span><span class="s2">.1e</span><span class="si">}</span><span class="s2">, median order </span><span class="si">{</span><span class="n">np</span><span class="o">.</span><span class="n">nanmedian</span><span class="p">(</span><span class="n">estimate</span><span class="o">.</span><span class="n">order</span><span class="p">)</span><span class="si">:</span><span class="s2">.1f</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
+<p>Among its lines are these:</p>
+<div class="language-text highlight"><pre><span></span><code><span id="__span-4-1"><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a>T: dense, a 289 x 289 matrix, 668 kB
+</span><span id="__span-4-2"><a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a>C: 3,423 entries, 57.6 kB
+</span><span id="__span-4-3"><a id="__codelineno-4-3" name="__codelineno-4-3" href="#__codelineno-4-3"></a>meeting points, where the result can carry the terms |y - y*|^e:
+</span><span id="__span-4-4"><a id="__codelineno-4-4" name="__codelineno-4-4" href="#__codelineno-4-4"></a>  y* = 8.10308: kernel point y, grid end 8.10308, support r &gt; y; e = 1/2, 3/2, 5/2, 7/2, 9/2, 11/2; warning: no family declared
 </span></code></pre></div>
-<p>It prints the largest estimate <span class="arithmatex">\(1.4 \times 10^{-9}\)</span> and the median order 6.8. An order well below the order of the plan,
-6 by default, points to a singular point of the kernel or of the data that the plan does not know of. <a href="../backends-and-accuracy/">Backends and
-accuracy</a> says how far the estimate holds.</p>
+<p>The plan computes <span class="arithmatex">\(g = T f + C f\)</span>. <span class="arithmatex">\(T\)</span> is the trapezoidal sum over all nodes, here a dense matrix, and <span class="arithmatex">\(C\)</span> holds the
+correction weights near the singular points and the grid ends. On large grids a fast method takes the place of the dense
+<span class="arithmatex">\(T\)</span> (<a href="../backends-and-accuracy/">backends and accuracy</a>). The other lines give the time of each part of the plan and
+where the weights came from.</p>
+<p>The meeting points tell where the result <span class="arithmatex">\(g\)</span> itself can turn singular. The grid stops at <span class="arithmatex">\(r = 8.1\)</span>, and the singular
+point <span class="arithmatex">\(r = y\)</span> of the kernel meets that end at <span class="arithmatex">\(y = 8.1\)</span>. So <span class="arithmatex">\(g\)</span> can carry the terms <span class="arithmatex">\((8.1 - y)^{1/2}\)</span>,
+<span class="arithmatex">\((8.1 - y)^{3/2}\)</span> and so on there. A plan that takes this <span class="arithmatex">\(g\)</span> as its data must know these terms
+(<a href="../forms-and-chains/">forms and chains</a>).</p>
+<h2 id="how-accurate-the-result-is">How accurate the result is<a class="headerlink" href="#how-accurate-the-result-is" title="Permanent link">&para;</a></h2>
+<p><code>estimate_error(f)</code> reruns the transform on every second and every fourth node and returns, for every fourth output, an
+estimate of the error and the order that the three grids show. It needs <span class="arithmatex">\(n - 1\)</span> divisible by 4, as 289 nodes have:</p>
+<div class="language-python highlight"><pre><span></span><code><span id="__span-5-1"><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a><span class="n">estimate</span> <span class="o">=</span> <span class="n">abel</span><span class="o">.</span><span class="n">estimate_error</span><span class="p">(</span><span class="n">f</span><span class="p">)</span>
+</span><span id="__span-5-2"><a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a><span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"largest estimate </span><span class="si">{</span><span class="n">estimate</span><span class="o">.</span><span class="n">error</span><span class="o">.</span><span class="n">max</span><span class="p">()</span><span class="si">:</span><span class="s2">.1e</span><span class="si">}</span><span class="s2">, median order </span><span class="si">{</span><span class="n">np</span><span class="o">.</span><span class="n">nanmedian</span><span class="p">(</span><span class="n">estimate</span><span class="o">.</span><span class="n">order</span><span class="p">)</span><span class="si">:</span><span class="s2">.1f</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
+</span></code></pre></div>
+<p>It prints the largest estimate <span class="arithmatex">\(1.4 \times 10^{-9}\)</span> and the median order 6.8, close to the 6.5 to 7 that a plan of order
+6 gives here. Where the estimate is too large:</p>
+<ul>
+<li>halve the step <span class="arithmatex">\(h\)</span>, with <span class="arithmatex">\(2n - 1\)</span> nodes over the same range;</li>
+<li>raise the <code>order</code>;</li>
+<li>where the order that the grids show lies well below that of the plan, look for a singular point of the data that the
+  plan does not know about, and name it in a form (next section).</li>
+</ul>
+<p><a href="../backends-and-accuracy/#the-error-estimate">Backends and accuracy</a> says how far the estimate holds.</p>
+<h2 id="singular-data">Singular data<a class="headerlink" href="#singular-data" title="Permanent link">&para;</a></h2>
+<p>The plan corrects the singular points of its kernel by itself, but it takes the data as smooth. Where the data carry a
+known singular factor, such as <span class="arithmatex">\(\sqrt{r}\)</span> at <span class="arithmatex">\(r = 0\)</span>, name that factor in a form. With
+<code>data=oc.Form(oc.power(0.5, at=0))</code>, the plan builds <span class="arithmatex">\(\sqrt{r}\)</span> into its weights, and <code>execute</code> takes the samples of
+the smooth rest <span class="arithmatex">\(f(r) / \sqrt{r}\)</span>. The running integral of <span class="arithmatex">\(\sqrt{r}\, e^{-r}\)</span>
+from 0 to <span class="arithmatex">\(y\)</span> is <span class="arithmatex">\(\gamma(3/2, y)\)</span>, the lower incomplete gamma function:</p>
+<div class="language-python highlight"><pre><span></span><code><span id="__span-6-1"><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">scipy.special</span><span class="w"> </span><span class="kn">import</span> <span class="n">gamma</span><span class="p">,</span> <span class="n">gammainc</span>
+</span><span id="__span-6-2"><a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a>
+</span><span id="__span-6-3"><a id="__codelineno-6-3" name="__codelineno-6-3" href="#__codelineno-6-3"></a><span class="n">grid</span> <span class="o">=</span> <span class="n">oc</span><span class="o">.</span><span class="n">grids</span><span class="o">.</span><span class="n">Uniform</span><span class="p">(</span><span class="n">h</span><span class="o">=</span><span class="mi">1</span> <span class="o">/</span> <span class="mi">16</span><span class="p">,</span> <span class="n">n</span><span class="o">=</span><span class="mi">257</span><span class="p">)</span>  <span class="c1"># from r = 0 to 16</span>
+</span><span id="__span-6-4"><a id="__codelineno-6-4" name="__codelineno-6-4" href="#__codelineno-6-4"></a><span class="n">running</span> <span class="o">=</span> <span class="n">oc</span><span class="o">.</span><span class="n">Conv</span><span class="p">(</span><span class="n">oc</span><span class="o">.</span><span class="n">kernels</span><span class="o">.</span><span class="n">running_integral</span><span class="p">(),</span> <span class="n">grid</span><span class="p">,</span> <span class="n">data</span><span class="o">=</span><span class="n">oc</span><span class="o">.</span><span class="n">Form</span><span class="p">(</span><span class="n">oc</span><span class="o">.</span><span class="n">power</span><span class="p">(</span><span class="mf">0.5</span><span class="p">,</span> <span class="n">at</span><span class="o">=</span><span class="mi">0</span><span class="p">)))</span>
+</span><span id="__span-6-5"><a id="__codelineno-6-5" name="__codelineno-6-5" href="#__codelineno-6-5"></a><span class="n">g</span> <span class="o">=</span> <span class="n">running</span><span class="o">.</span><span class="n">execute</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">exp</span><span class="p">(</span><span class="o">-</span><span class="n">grid</span><span class="o">.</span><span class="n">r</span><span class="p">))</span>  <span class="c1"># the samples of f / sqrt(r)</span>
+</span><span id="__span-6-6"><a id="__codelineno-6-6" name="__codelineno-6-6" href="#__codelineno-6-6"></a>
+</span><span id="__span-6-7"><a id="__codelineno-6-7" name="__codelineno-6-7" href="#__codelineno-6-7"></a><span class="n">reference</span> <span class="o">=</span> <span class="n">gamma</span><span class="p">(</span><span class="mf">1.5</span><span class="p">)</span> <span class="o">*</span> <span class="n">gammainc</span><span class="p">(</span><span class="mf">1.5</span><span class="p">,</span> <span class="n">running</span><span class="o">.</span><span class="n">y</span><span class="p">)</span>
+</span><span id="__span-6-8"><a id="__codelineno-6-8" name="__codelineno-6-8" href="#__codelineno-6-8"></a><span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"largest error </span><span class="si">{</span><span class="n">np</span><span class="o">.</span><span class="n">abs</span><span class="p">(</span><span class="n">g</span><span class="w"> </span><span class="o">-</span><span class="w"> </span><span class="n">reference</span><span class="p">)</span><span class="o">.</span><span class="n">max</span><span class="p">()</span><span class="si">:</span><span class="s2">.1e</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
+</span></code></pre></div>
+<p>It prints a largest error of <span class="arithmatex">\(7.3 \times 10^{-12}\)</span>. The same plan without the form, on the samples of
+<span class="arithmatex">\(\sqrt{r}\, e^{-r}\)</span>, misses by <span class="arithmatex">\(1.2 \times 10^{-3}\)</span>. A result form does the same for the result: it divides a known
+singular factor out of <span class="arithmatex">\(g\)</span>, so that <code>execute</code> returns smooth samples that the next plan can take as its data.
+<a href="../forms-and-chains/">Forms and chains</a> shows both.</p>
 <h2 id="outputs-between-the-nodes">Outputs between the nodes<a class="headerlink" href="#outputs-between-the-nodes" title="Permanent link">&para;</a></h2>
 <p>The Hilbert transform</p>
 <div class="arithmatex">\[
 g(y) = \frac{1}{\pi} \, \mathrm{p.v.} \int_0^3 \frac{f(r)}{y - r}\, \mathrm{d}r
 \]</div>
 <p>is a principal value, which needs nodes on both sides of <span class="arithmatex">\(y\)</span>. The outputs can sit a fixed fraction of a step past the
-nodes, here half a step:</p>
-<div class="language-python highlight"><pre><span></span><code><span id="__span-5-1"><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">scipy.special</span><span class="w"> </span><span class="kn">import</span> <span class="n">expi</span>
-</span><span id="__span-5-2"><a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a>
-</span><span id="__span-5-3"><a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a><span class="n">grid</span> <span class="o">=</span> <span class="n">oc</span><span class="o">.</span><span class="n">grids</span><span class="o">.</span><span class="n">Uniform</span><span class="p">(</span><span class="n">h</span><span class="o">=</span><span class="mi">1</span> <span class="o">/</span> <span class="mi">32</span><span class="p">,</span> <span class="n">n</span><span class="o">=</span><span class="mi">97</span><span class="p">)</span>  <span class="c1"># from r = 0 to 3</span>
-</span><span id="__span-5-4"><a id="__codelineno-5-4" name="__codelineno-5-4" href="#__codelineno-5-4"></a><span class="n">hilbert</span> <span class="o">=</span> <span class="n">oc</span><span class="o">.</span><span class="n">Conv</span><span class="p">(</span><span class="n">oc</span><span class="o">.</span><span class="n">kernels</span><span class="o">.</span><span class="n">hilbert</span><span class="p">(),</span> <span class="n">grid</span><span class="p">,</span> <span class="n">output_shift</span><span class="o">=</span><span class="mf">0.5</span><span class="p">)</span>
-</span><span id="__span-5-5"><a id="__codelineno-5-5" name="__codelineno-5-5" href="#__codelineno-5-5"></a><span class="n">g</span> <span class="o">=</span> <span class="n">hilbert</span><span class="o">.</span><span class="n">execute</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">exp</span><span class="p">(</span><span class="n">grid</span><span class="o">.</span><span class="n">r</span><span class="p">))</span>
-</span><span id="__span-5-6"><a id="__codelineno-5-6" name="__codelineno-5-6" href="#__codelineno-5-6"></a>
-</span><span id="__span-5-7"><a id="__codelineno-5-7" name="__codelineno-5-7" href="#__codelineno-5-7"></a><span class="n">y</span> <span class="o">=</span> <span class="n">hilbert</span><span class="o">.</span><span class="n">y</span>
-</span><span id="__span-5-8"><a id="__codelineno-5-8" name="__codelineno-5-8" href="#__codelineno-5-8"></a><span class="n">reference</span> <span class="o">=</span> <span class="o">-</span><span class="n">np</span><span class="o">.</span><span class="n">exp</span><span class="p">(</span><span class="n">y</span><span class="p">)</span> <span class="o">/</span> <span class="n">np</span><span class="o">.</span><span class="n">pi</span> <span class="o">*</span> <span class="p">(</span><span class="n">expi</span><span class="p">(</span><span class="mi">3</span> <span class="o">-</span> <span class="n">y</span><span class="p">)</span> <span class="o">-</span> <span class="n">expi</span><span class="p">(</span><span class="o">-</span><span class="n">y</span><span class="p">))</span>
-</span><span id="__span-5-9"><a id="__codelineno-5-9" name="__codelineno-5-9" href="#__codelineno-5-9"></a><span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"largest error </span><span class="si">{</span><span class="n">np</span><span class="o">.</span><span class="n">abs</span><span class="p">(</span><span class="n">g</span><span class="w"> </span><span class="o">-</span><span class="w"> </span><span class="n">reference</span><span class="p">)</span><span class="o">.</span><span class="n">max</span><span class="p">()</span><span class="si">:</span><span class="s2">.1e</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
+nodes, here half a step, at <span class="arithmatex">\(y = h/2, 3h/2, \dots\)</span>. The integral still runs over <span class="arithmatex">\([0, 3]\)</span>:</p>
+<div class="language-python highlight"><pre><span></span><code><span id="__span-7-1"><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">scipy.special</span><span class="w"> </span><span class="kn">import</span> <span class="n">expi</span>
+</span><span id="__span-7-2"><a id="__codelineno-7-2" name="__codelineno-7-2" href="#__codelineno-7-2"></a>
+</span><span id="__span-7-3"><a id="__codelineno-7-3" name="__codelineno-7-3" href="#__codelineno-7-3"></a><span class="n">grid</span> <span class="o">=</span> <span class="n">oc</span><span class="o">.</span><span class="n">grids</span><span class="o">.</span><span class="n">Uniform</span><span class="p">(</span><span class="n">h</span><span class="o">=</span><span class="mi">1</span> <span class="o">/</span> <span class="mi">32</span><span class="p">,</span> <span class="n">n</span><span class="o">=</span><span class="mi">97</span><span class="p">)</span>  <span class="c1"># from r = 0 to 3</span>
+</span><span id="__span-7-4"><a id="__codelineno-7-4" name="__codelineno-7-4" href="#__codelineno-7-4"></a><span class="n">hilbert</span> <span class="o">=</span> <span class="n">oc</span><span class="o">.</span><span class="n">Conv</span><span class="p">(</span><span class="n">oc</span><span class="o">.</span><span class="n">kernels</span><span class="o">.</span><span class="n">hilbert</span><span class="p">(),</span> <span class="n">grid</span><span class="p">,</span> <span class="n">output_shift</span><span class="o">=</span><span class="mf">0.5</span><span class="p">)</span>
+</span><span id="__span-7-5"><a id="__codelineno-7-5" name="__codelineno-7-5" href="#__codelineno-7-5"></a><span class="n">g</span> <span class="o">=</span> <span class="n">hilbert</span><span class="o">.</span><span class="n">execute</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">exp</span><span class="p">(</span><span class="n">grid</span><span class="o">.</span><span class="n">r</span><span class="p">))</span>
+</span><span id="__span-7-6"><a id="__codelineno-7-6" name="__codelineno-7-6" href="#__codelineno-7-6"></a>
+</span><span id="__span-7-7"><a id="__codelineno-7-7" name="__codelineno-7-7" href="#__codelineno-7-7"></a><span class="n">y</span> <span class="o">=</span> <span class="n">hilbert</span><span class="o">.</span><span class="n">y</span>
+</span><span id="__span-7-8"><a id="__codelineno-7-8" name="__codelineno-7-8" href="#__codelineno-7-8"></a><span class="n">reference</span> <span class="o">=</span> <span class="o">-</span><span class="n">np</span><span class="o">.</span><span class="n">exp</span><span class="p">(</span><span class="n">y</span><span class="p">)</span> <span class="o">/</span> <span class="n">np</span><span class="o">.</span><span class="n">pi</span> <span class="o">*</span> <span class="p">(</span><span class="n">expi</span><span class="p">(</span><span class="mi">3</span> <span class="o">-</span> <span class="n">y</span><span class="p">)</span> <span class="o">-</span> <span class="n">expi</span><span class="p">(</span><span class="o">-</span><span class="n">y</span><span class="p">))</span>
+</span><span id="__span-7-9"><a id="__codelineno-7-9" name="__codelineno-7-9" href="#__codelineno-7-9"></a><span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"largest error </span><span class="si">{</span><span class="n">np</span><span class="o">.</span><span class="n">abs</span><span class="p">(</span><span class="n">g</span><span class="w"> </span><span class="o">-</span><span class="w"> </span><span class="n">reference</span><span class="p">)</span><span class="o">.</span><span class="n">max</span><span class="p">()</span><span class="si">:</span><span class="s2">.1e</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
 </span></code></pre></div>
 <p>It prints a largest error of about <span class="arithmatex">\(10^{-10}\)</span>. The last output lies half a step past the grid end. With <code>output_shift=0</code>
 the first output sits on the grid end <span class="arithmatex">\(r = 0\)</span>, where the principal value has nodes on one side only, and the plan raises
 a <code>ValueError</code> that names the output and suggests <code>output_shift=0.5</code>.</p>
 <h2 id="next-steps">Next steps<a class="headerlink" href="#next-steps" title="Permanent link">&para;</a></h2>
 <ul>
+<li><a href="../grids/">Grids</a> shows the grids, how to size them, the outputs, and data that are even or odd about <span class="arithmatex">\(r = 0\)</span>.</li>
 <li><a href="../kernels/">The kernel catalogue</a> lists the 20 built-in kernels and the grids each one supports.</li>
-<li><a href="../grids/">Grids</a> shows the grids, the outputs and the data that are even or odd about <span class="arithmatex">\(r = 0\)</span>.</li>
-<li><a href="../declaring-kernels/">Declaring kernels</a> shows how to declare a kernel of your own by its singular points, fit one
-  from a function, or take one from its samples.</li>
 <li><a href="../forms-and-chains/">Forms and chains</a> shows how a plan takes data and returns results that are singular at known
   points, so that the result of one plan is the data of the next.</li>
-<li><a href="../backends-and-accuracy/">Backends and accuracy</a> compares the backends and shows how the order and the accuracy goal
-  set the error.</li>
+<li><a href="../backends-and-accuracy/">Backends and accuracy</a> shows how the order and the accuracy goal set the error, how to
+  estimate the error of a result, and when a fast method takes the place of the dense sum.</li>
+<li><a href="../declaring-kernels/">Declaring kernels</a> shows how to declare a kernel of your own by its singular points, fit one
+  from a function, or take one from its samples.</li>
 <li><a href="../math/">The math</a> derives the corrections and their weights.</li>
 <li><a href="../examples/">The examples</a> show each kernel and each of these tasks in a script with its plot.</li>
 <li><a href="../reference/api/">The API reference</a> lists the signatures, the defaults and the errors.</li>

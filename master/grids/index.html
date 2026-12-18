@@ -13,10 +13,10 @@
         <link rel="canonical" href="https://oliverhaas.github.io/openConv/master/grids/">
       
       
-        <link rel="prev" href="../kernels/">
+        <link rel="prev" href="../getting-started/">
       
       
-        <link rel="next" href="../declaring-kernels/">
+        <link rel="next" href="../kernels/">
       
       
         
@@ -369,34 +369,6 @@
                 
   
   
-  
-  
-    <li class="md-nav__item">
-      <a href="../kernels/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    The kernel catalogue
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
     
   
   
@@ -471,6 +443,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#choosing-a-grid-and-its-size" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Choosing a grid and its size
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#outputs" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -486,17 +469,6 @@
     <span class="md-ellipsis">
       
         Ends
-      
-    </span>
-  </a>
-  
-</li>
-      
-        <li class="md-nav__item">
-  <a href="#ends-on-the-product-route" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        Ends on the product route
       
     </span>
   </a>
@@ -541,14 +513,14 @@
   
   
     <li class="md-nav__item">
-      <a href="../declaring-kernels/" class="md-nav__link">
+      <a href="../kernels/" class="md-nav__link">
         
   
   
   <span class="md-ellipsis">
     
   
-    Declaring kernels
+    The kernel catalogue
   
 
     
@@ -605,6 +577,34 @@
     
   
     Backends and accuracy
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../declaring-kernels/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Declaring kernels
   
 
     
@@ -1765,6 +1765,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#choosing-a-grid-and-its-size" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Choosing a grid and its size
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#outputs" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1780,17 +1791,6 @@
     <span class="md-ellipsis">
       
         Ends
-      
-    </span>
-  </a>
-  
-</li>
-      
-        <li class="md-nav__item">
-  <a href="#ends-on-the-product-route" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        Ends on the product route
       
     </span>
   </a>
@@ -1840,9 +1840,10 @@
 
 
 <h1 id="grids">Grids<a class="headerlink" href="#grids" title="Permanent link">&para;</a></h1>
-<p>A grid holds <span class="arithmatex">\(n\)</span> nodes <span class="arithmatex">\(t_j = t_0 + j h\)</span>, uniform in a variable <span class="arithmatex">\(t\)</span>, and their points <span class="arithmatex">\(r_j = \varphi(t_j)\)</span> under a map
-<span class="arithmatex">\(\varphi\)</span>. The data are the samples at <code>grid.r</code>. The corrections work in <span class="arithmatex">\(t\)</span>, where the steps are uniform: the map moves
-the singular points of the kernel and of the data to <span class="arithmatex">\(t\)</span>, and keeps their type, so a power stays a power.</p>
+<p>A grid holds <span class="arithmatex">\(n\)</span> nodes. Each grid is uniform in a variable <span class="arithmatex">\(t\)</span>, with nodes <span class="arithmatex">\(t_j = t_0 + j h\)</span>, and puts them at the
+points <span class="arithmatex">\(r_j = \varphi(t_j)\)</span> of a map <span class="arithmatex">\(\varphi\)</span>. The data are the samples at <code>grid.r</code>. The corrections work in <span class="arithmatex">\(t\)</span>,
+where the steps are equal: the map moves the singular points of the kernel and of the data to <span class="arithmatex">\(t\)</span> and keeps their type,
+so a power stays a power.</p>
 <h2 id="the-grids">The grids<a class="headerlink" href="#the-grids" title="Permanent link">&para;</a></h2>
 <table>
 <thead>
@@ -1876,7 +1877,7 @@ the singular points of the kernel and of the data to <span class="arithmatex">\(
 <tr>
 <td><code>DoubleExp(r0=1.0, h=0.02, n=400, t0=-3.0)</code></td>
 <td><span class="arithmatex">\(r_j = r_0 \exp(t_j - e^{-t_j})\)</span></td>
-<td>data that decay like <span class="arithmatex">\(e^{-r}\)</span>: <span class="arithmatex">\(r = 0\)</span> lies at <span class="arithmatex">\(t = -\infty\)</span>, where <span class="arithmatex">\(r\)</span> falls double exponentially, so the start needs no corrections</td>
+<td>data from near <span class="arithmatex">\(r = 0\)</span> to far out: the steps shrink double exponentially towards <span class="arithmatex">\(r = 0\)</span>, so the start needs no corrections</td>
 </tr>
 <tr>
 <td><code>Mapped(phi, dphi, inverse, h=0.01, n=1000, t0=0.0)</code></td>
@@ -1890,28 +1891,62 @@ dataclasses, and <code>n</code> runs from 2 to <span class="arithmatex">\(10^{11
 <ul>
 <li><strong>Log grids</strong> have no <span class="arithmatex">\(r = 0\)</span>, so an integral that starts at 0 misses <span class="arithmatex">\([0, r_0]\)</span>. Choose <span class="arithmatex">\(r_0\)</span> where that part of the
   integral is below the accuracy you need. Each decade of <span class="arithmatex">\(r\)</span> costs about <span class="arithmatex">\(2.3/h\)</span> nodes.</li>
-<li><strong>DoubleExp grids</strong> have no <span class="arithmatex">\(r = 0\)</span> either, but their nodes fall double exponentially towards it: from <span class="arithmatex">\(t_0 = -3\)</span> the
-  first node lies at <span class="arithmatex">\(9.4 \times 10^{-11} r_0\)</span>, and the part <span class="arithmatex">\([0, r_0]\)</span> that a Log grid misses shrinks to
-  <span class="arithmatex">\([0, \varphi(t_0)]\)</span>. Far out they step like a Log grid. Kernels 12 to 17 have a point at <span class="arithmatex">\(r = -y\)</span>, which the map
-  sends off the axis, and near the first outputs it comes within reach of the nodes. Near the first node the map
-  also sends <span class="arithmatex">\(-y\)</span> to further points, about three times as far off the axis. Where the power at <span class="arithmatex">\(-y\)</span> lies from <span class="arithmatex">\(-1\)</span>
-  to <span class="arithmatex">\(0\)</span>, as for kernels 12, 13, 14, 16 and 17 and for <code>erdelyi_kober(nu)</code> with <span class="arithmatex">\(\nu &lt; 1\)</span>, the plan holds the whole
-  factor <span class="arithmatex">\(\lvert r + y \rvert^{\alpha}\)</span>, every such point at once. Other powers it holds at the nearest point alone:
-  from <span class="arithmatex">\(h = 0.077\)</span> at <span class="arithmatex">\(t_0 = -3\)</span> the second point comes within reach too, and the plan leaves it far and warns with
-  the step below which it lies beyond reach. A point off the axis within reach with log factors, an odd sign or an extra
-  family raises <code>NotImplementedError</code> with that step. The kernel point <span class="arithmatex">\(r = y\)</span> has further preimages off the axis too,
-  which near the first node come within reach. For powers from <span class="arithmatex">\(-1\)</span> to <span class="arithmatex">\(0\)</span> without logs, such as the principal value of
-  <code>kramers_kronig()</code> and the point of <code>abel()</code>, the plan holds the whole factor <span class="arithmatex">\(\lvert r - y \rvert^{\alpha}\)</span> there.
-  On Log and Atomic grids these preimages lie <span class="arithmatex">\(2\pi/h\)</span> steps off the axis, within end reach from <span class="arithmatex">\(h = 0.037\)</span> at the
-  default order and <code>eps</code>, and the plan holds the factor at every kernel point. The weights of such a plan depend on
-  <span class="arithmatex">\(h\)</span>, so the package does not ship them and a cold plan computes them.</li>
+<li><strong>DoubleExp grids</strong> have no <span class="arithmatex">\(r = 0\)</span> either, but their nodes crowd towards it double exponentially: from <span class="arithmatex">\(t_0 = -3\)</span> the
+  first node lies at <span class="arithmatex">\(9.4 \times 10^{-11} r_0\)</span>, so the part that a Log grid misses shrinks to <span class="arithmatex">\([0, \varphi(t_0)]\)</span>. Far
+  out they step like a Log grid.</li>
 <li><strong>Sinh and Atomic grids</strong> reach <span class="arithmatex">\(r = 0\)</span>: <code>t0=0</code> puts the first node at <span class="arithmatex">\(r = 0\)</span>, and <code>t0=h / 2</code> half a step past it in
   <span class="arithmatex">\(t\)</span>. A Sinh grid with a negative <code>t0</code> spans a line with <span class="arithmatex">\(r = 0\)</span> in its middle. For a Uniform grid <code>start</code> is <span class="arithmatex">\(t_0\)</span>, so
   <code>start=0</code> and <code>start=h / 2</code> do the same.</li>
-<li><strong>Natural grids.</strong> Each built-in kernel supports some of these grids and warns on the others, and the moments of its
-  corrections that depend on no parameter ship with the package for its natural grid (<a href="../kernels/">the kernel
+<li><strong>Natural grids.</strong> Each built-in kernel supports some of these grids and warns on the others. For its natural grid the
+  package ships the weights that depend on no parameter, so a first plan there is fast (<a href="../kernels/">the kernel
   catalogue</a>).</li>
 </ul>
+<p>On some grids a point of the kernel lies at a complex <span class="arithmatex">\(t\)</span>: on a Log grid, <span class="arithmatex">\(r = -y\)</span> lies at <span class="arithmatex">\(t = \ln y + i \pi\)</span>. With
+large steps such a point comes within reach of the corrections (<a href="../math/#grids">the math</a>), which matters in two cases:</p>
+<ul>
+<li>On DoubleExp grids from <span class="arithmatex">\(h = 0.077\)</span> at <span class="arithmatex">\(t_0 = -3\)</span>, a point at <span class="arithmatex">\(r = -y\)</span> with a power outside <span class="arithmatex">\([-1, 0]\)</span>, as in
+  <code>erdelyi_kober(nu)</code> with <span class="arithmatex">\(\nu &gt; 1\)</span>, makes the plan warn and name the step to take instead. With log factors, an
+  odd sign or an extra family, such a point raises <code>NotImplementedError</code> with that step.</li>
+<li>On Log and Atomic grids from <span class="arithmatex">\(h = 0.037\)</span>, the weights at a point <span class="arithmatex">\(r = y\)</span> with a power from <span class="arithmatex">\(-1\)</span> to 0 and no logs, as
+  in <code>abel()</code> and <code>kramers_kronig()</code>, depend on <span class="arithmatex">\(h\)</span>. The package does not ship them, so a first plan computes them.</li>
+</ul>
+<h2 id="choosing-a-grid-and-its-size">Choosing a grid and its size<a class="headerlink" href="#choosing-a-grid-and-its-size" title="Permanent link">&para;</a></h2>
+<p>Take the grid that the <a href="../kernels/">kernel catalogue</a> names for the kernel, and a step <span class="arithmatex">\(h\)</span> over which the data change
+little. Then choose <span class="arithmatex">\(n\)</span> so that the grid reaches the far end <span class="arithmatex">\(b\)</span> of the data:</p>
+<table>
+<thead>
+<tr>
+<th>grid</th>
+<th><span class="arithmatex">\(n - 1\)</span> for a last node at <span class="arithmatex">\(b\)</span></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>Uniform(h, n, start)</code></td>
+<td><span class="arithmatex">\((b - \mathrm{start}) / h\)</span></td>
+</tr>
+<tr>
+<td><code>Log(r0, h, n)</code></td>
+<td><span class="arithmatex">\(\ln(b / r_0) / h\)</span></td>
+</tr>
+<tr>
+<td><code>Sinh(r0, h, n, t0=0)</code></td>
+<td><span class="arithmatex">\(\operatorname{arsinh}(b / r_0) / h\)</span></td>
+</tr>
+<tr>
+<td><code>Atomic(r0, h, n, t0=0)</code></td>
+<td><span class="arithmatex">\(\ln(1 + b / r_0) / h\)</span></td>
+</tr>
+<tr>
+<td><code>DoubleExp(r0, h, n, t0)</code></td>
+<td><span class="arithmatex">\((t_b - t_0) / h\)</span>, with <span class="arithmatex">\(t_b - e^{-t_b} = \ln(b / r_0)\)</span></td>
+</tr>
+</tbody>
+</table>
+<p>Round <span class="arithmatex">\(n - 1\)</span> up to a multiple of 4: <code>estimate_error</code> reruns the plan on every second and every fourth node, which needs
+<span class="arithmatex">\(n - 1\)</span> divisible by 4. The Log grid of <a href="../getting-started/">getting started</a> has
+<span class="arithmatex">\(n - 1 = \ln(8.1 / 0.001) \cdot 32 = 288\)</span>. Halve <span class="arithmatex">\(h\)</span> and double <span class="arithmatex">\(n - 1\)</span> to check a result: the error then falls by about
+<span class="arithmatex">\(2^{k + 1}\)</span>, with <span class="arithmatex">\(k\)</span> the order of the plan, where the data and the kernel are smooth.</p>
 <h2 id="outputs">Outputs<a class="headerlink" href="#outputs" title="Permanent link">&para;</a></h2>
 <p><code>output_shift</code> <span class="arithmatex">\(\theta\)</span>, from 0 to below 1, puts the outputs at <span class="arithmatex">\(\varphi(t_0 + (i + \theta) h)\)</span> for
 <span class="arithmatex">\(i = 0, \dots, n - 1\)</span>, a fixed fraction of a step past the nodes in <span class="arithmatex">\(t\)</span>. On a Log grid that is a fixed ratio
@@ -1924,169 +1959,85 @@ in those cases, names the output, and suggests <code>output_shift=0.5</code>.</p
 <p>The integral runs over the range of the grid, from <span class="arithmatex">\(\varphi(t_0)\)</span> to <span class="arithmatex">\(\varphi(t_{n - 1})\)</span>, and the data outside it count
 as zero. Both ends get their corrections automatically, so data that do not vanish at an end cost no accuracy, as long
 as they are smooth there or their singular form there is declared (<a href="../forms-and-chains/">forms and chains</a>). An end near
-a point of the kernel, such as <span class="arithmatex">\(r = y\)</span> at the outputs next to it, gets corrections that hold the point.</p>
-<h2 id="ends-on-the-product-route">Ends on the product route<a class="headerlink" href="#ends-on-the-product-route" title="Permanent link">&para;</a></h2>
-<p>A <code>Sampled</code> kernel with a grid of its own (<a href="../declaring-kernels/#samples-on-a-grid-of-their-own">samples on a grid of their
-own</a>) plans by the product route: the trapezoid in <span class="arithmatex">\(t\)</span> on the data
-grid, corrected in windows of tanh-sinh pieces. It solves no weights for the ends, and what it needs at the ends
-of the data depends on the map near <span class="arithmatex">\(r = 0\)</span>, not on the name of the grid:</p>
-<table>
-<thead>
-<tr>
-<th>grid</th>
-<th>map near <span class="arithmatex">\(r = 0\)</span></th>
-<th>singular data at <span class="arithmatex">\(r = 0\)</span> (<span class="arithmatex">\(r^2 \log r\)</span>, <span class="arithmatex">\(r^\alpha\)</span>)</th>
-<th>top end, decaying data</th>
-<th>top end, data that stop at a finite value</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td>Uniform</td>
-<td>linear</td>
-<td>a factor or a family in the data form</td>
-<td>nothing</td>
-<td>a window, which the plan places</td>
-</tr>
-<tr>
-<td>Sinh, Atomic</td>
-<td>linear: <span class="arithmatex">\(r = r_0 \sinh t\)</span>, <span class="arithmatex">\(r_0 (e^t - 1)\)</span></td>
-<td>a factor or a family in the data form</td>
-<td>nothing</td>
-<td>a window, which the plan places</td>
-</tr>
-<tr>
-<td>Log</td>
-<td><span class="arithmatex">\(r = r_0 e^t\)</span>: <span class="arithmatex">\(r = 0\)</span> at <span class="arithmatex">\(t = -\infty\)</span></td>
-<td>nothing if they integrate to below eps over <span class="arithmatex">\([0, r_1]\)</span>, as <span class="arithmatex">\(r^2 \log r\)</span> does; else a factor in the data form</td>
-<td>nothing</td>
-<td>a window, which the plan places</td>
-</tr>
-<tr>
-<td>DoubleExp</td>
-<td><span class="arithmatex">\(r = r_0 \exp(t - e^{-t})\)</span></td>
-<td>nothing if they integrate to below eps over <span class="arithmatex">\([0, r_1]\)</span>, as <span class="arithmatex">\(r^2 \log r\)</span> does; else a factor in the data form</td>
-<td>nothing</td>
-<td>a window, which the plan places</td>
-</tr>
-</tbody>
-</table>
-<p>The Sinh grid is not a sinh-tanh grid: it passes through <span class="arithmatex">\(r = 0\)</span> with a finite slope, as a Uniform grid does, and grades
-its steps only far from 0. The DoubleExp grid is the sinh-tanh type. A grid that runs out where the data have decayed
-needs nothing at its top end. The point <span class="arithmatex">\(r = y\)</span> of the kernel moves with the output, and no map places it at
-<span class="arithmatex">\(t = \pm\infty\)</span>, so every grid takes a window there, which the plan places too. <a href="../examples/example203/">example203</a>
-runs one chain on each grid, with the family <span class="arithmatex">\(r^2 \log r\)</span> in the forms on the Uniform, Sinh and Atomic grids and with no
-forms on the Log and DoubleExp grids.</p>
-<p>On a grid that starts less than <span class="arithmatex">\(p + 1\)</span> steps past <span class="arithmatex">\(r = 0\)</span>, with <span class="arithmatex">\(p = 9\)</span> at the default order 6, the families of a form
-hold on the nodes up to <span class="arithmatex">\(p + 1\)</span> steps from <span class="arithmatex">\(r = 0\)</span> too, as on a grid through 0. Uniform grids with <code>start=h / 2</code> and
-Sinh and Atomic grids with <code>t0=h / 2</code> are such grids. The convolution of the projections <span class="arithmatex">\(2 r K_1(r)\)</span> of example203
-from half a step, with exact samples and the family <span class="arithmatex">\(r^2 \log r\)</span> in the kernel's form and the data form, errs by
-<span class="arithmatex">\(1.7 \times 10^{-13}\)</span> on Sinh and Atomic grids with <span class="arithmatex">\(h = 1/64\)</span>.</p>
-<p>Below the first node <span class="arithmatex">\(r_1\)</span> the plan has no samples, and it takes the data there as smooth in <span class="arithmatex">\(r\)</span> unless the data form
-declares their form at <span class="arithmatex">\(r = 0\)</span>. On Log and DoubleExp grids it so drops what a singular part integrates to over
-<span class="arithmatex">\([0, r_1]\)</span>, and nothing warns. For <span class="arithmatex">\(r^2 \log r\)</span> that lies below rounding. For <span class="arithmatex">\(r^\alpha\)</span> with <span class="arithmatex">\(\alpha &lt; 0\)</span> it is about
-<span class="arithmatex">\(r_1^{\alpha + 1} / (\alpha + 1)\)</span>, so the data form takes the factor <code>oc.power(alpha, at=0)</code> and the samples the
-smooth rest. A family cannot serve: it holds only terms that are finite at <span class="arithmatex">\(r = 0\)</span>, so on Uniform, Sinh and Atomic grids
-such data take a factor too. A Gaussian kernel from samples on a Log grid with the data <span class="arithmatex">\(|r|^{-1/2} e^{-r^2}\)</span>, against
-<span class="arithmatex">\(\sqrt{\pi/2}\, e^{-3y^2/4} \left(D_{-1/2}(y) + D_{-1/2}(-y)\right)\)</span> with the parabolic cylinder function <span class="arithmatex">\(D_{-1/2}\)</span>:</p>
-<div class="language-python highlight"><pre><span></span><code><span id="__span-0-1"><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
-</span><span id="__span-0-2"><a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a><span class="kn">from</span><span class="w"> </span><span class="nn">scipy.special</span><span class="w"> </span><span class="kn">import</span> <span class="n">pbdv</span>
-</span><span id="__span-0-3"><a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>
-</span><span id="__span-0-4"><a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a><span class="kn">import</span><span class="w"> </span><span class="nn">openconv</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">oc</span>
-</span><span id="__span-0-5"><a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>
-</span><span id="__span-0-6"><a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a><span class="n">log_grid</span> <span class="o">=</span> <span class="n">oc</span><span class="o">.</span><span class="n">grids</span><span class="o">.</span><span class="n">Log</span><span class="p">(</span><span class="n">r0</span><span class="o">=</span><span class="mf">1e-6</span><span class="p">,</span> <span class="n">h</span><span class="o">=</span><span class="mi">1</span> <span class="o">/</span> <span class="mi">32</span><span class="p">,</span> <span class="n">n</span><span class="o">=</span><span class="mi">520</span><span class="p">)</span>  <span class="c1"># r from 1e-6 to 11</span>
-</span><span id="__span-0-7"><a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a><span class="n">gauss</span> <span class="o">=</span> <span class="n">oc</span><span class="o">.</span><span class="n">kernels</span><span class="o">.</span><span class="n">Sampled</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">exp</span><span class="p">(</span><span class="o">-</span><span class="p">(</span><span class="n">log_grid</span><span class="o">.</span><span class="n">r</span><span class="o">**</span><span class="mi">2</span><span class="p">)),</span> <span class="n">grid</span><span class="o">=</span><span class="n">log_grid</span><span class="p">,</span> <span class="n">difference</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span> <span class="n">parity</span><span class="o">=</span><span class="s2">"even"</span><span class="p">)</span>
-</span><span id="__span-0-8"><a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a><span class="n">root</span> <span class="o">=</span> <span class="n">oc</span><span class="o">.</span><span class="n">Form</span><span class="p">(</span><span class="n">oc</span><span class="o">.</span><span class="n">power</span><span class="p">(</span><span class="o">-</span><span class="mf">0.5</span><span class="p">,</span> <span class="n">at</span><span class="o">=</span><span class="mi">0</span><span class="p">))</span>
-</span><span id="__span-0-9"><a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a><span class="k">for</span> <span class="n">data</span><span class="p">,</span> <span class="n">samples</span> <span class="ow">in</span> <span class="p">((</span><span class="kc">None</span><span class="p">,</span> <span class="n">log_grid</span><span class="o">.</span><span class="n">r</span><span class="o">**-</span><span class="mf">0.5</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">exp</span><span class="p">(</span><span class="o">-</span><span class="p">(</span><span class="n">log_grid</span><span class="o">.</span><span class="n">r</span><span class="o">**</span><span class="mi">2</span><span class="p">))),</span> <span class="p">(</span><span class="n">root</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">exp</span><span class="p">(</span><span class="o">-</span><span class="p">(</span><span class="n">log_grid</span><span class="o">.</span><span class="n">r</span><span class="o">**</span><span class="mi">2</span><span class="p">)))):</span>
-</span><span id="__span-0-10"><a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a>    <span class="n">conv</span> <span class="o">=</span> <span class="n">oc</span><span class="o">.</span><span class="n">Conv</span><span class="p">(</span><span class="n">gauss</span><span class="p">,</span> <span class="n">log_grid</span><span class="p">,</span> <span class="n">parity</span><span class="o">=</span><span class="s2">"even"</span><span class="p">,</span> <span class="n">data</span><span class="o">=</span><span class="n">data</span><span class="p">,</span> <span class="n">eps</span><span class="o">=</span><span class="mf">1e-12</span><span class="p">)</span>
-</span><span id="__span-0-11"><a id="__codelineno-0-11" name="__codelineno-0-11" href="#__codelineno-0-11"></a>    <span class="n">y</span> <span class="o">=</span> <span class="n">conv</span><span class="o">.</span><span class="n">y</span>
-</span><span id="__span-0-12"><a id="__codelineno-0-12" name="__codelineno-0-12" href="#__codelineno-0-12"></a>    <span class="n">reference</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">sqrt</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">pi</span> <span class="o">/</span> <span class="mi">2</span><span class="p">)</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">exp</span><span class="p">(</span><span class="o">-</span><span class="mf">0.75</span> <span class="o">*</span> <span class="n">y</span><span class="o">**</span><span class="mi">2</span><span class="p">)</span> <span class="o">*</span> <span class="p">(</span><span class="n">pbdv</span><span class="p">(</span><span class="o">-</span><span class="mf">0.5</span><span class="p">,</span> <span class="n">y</span><span class="p">)[</span><span class="mi">0</span><span class="p">]</span> <span class="o">+</span> <span class="n">pbdv</span><span class="p">(</span><span class="o">-</span><span class="mf">0.5</span><span class="p">,</span> <span class="o">-</span><span class="n">y</span><span class="p">)[</span><span class="mi">0</span><span class="p">])</span>
-</span><span id="__span-0-13"><a id="__codelineno-0-13" name="__codelineno-0-13" href="#__codelineno-0-13"></a>    <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"largest error </span><span class="si">{</span><span class="n">np</span><span class="o">.</span><span class="n">abs</span><span class="p">(</span><span class="n">conv</span><span class="o">.</span><span class="n">execute</span><span class="p">(</span><span class="n">samples</span><span class="p">)</span><span class="w"> </span><span class="o">-</span><span class="w"> </span><span class="n">reference</span><span class="p">)</span><span class="o">.</span><span class="n">max</span><span class="p">()</span><span class="si">:</span><span class="s2">.1e</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
-</span></code></pre></div>
-<p>It prints a largest error of <span class="arithmatex">\(1.5 \times 10^{-3}\)</span> without the factor, near the <span class="arithmatex">\(2 \sqrt{r_1} = 2 \times 10^{-3}\)</span> that
-<span class="arithmatex">\(r^{-1/2}\)</span> holds below <span class="arithmatex">\(r_1 = 10^{-6}\)</span>, and <span class="arithmatex">\(7.5 \times 10^{-14}\)</span> with it.</p>
-<p>Under parity the data on <span class="arithmatex">\([0, r_1]\)</span> of a grid that starts at <span class="arithmatex">\(r_1 &gt; 0\)</span> come from a least-squares fit on 16 or more
-nodes up to about <span class="arithmatex">\(3 r_1\)</span>, or on the first 16 where these reach farther: an even or odd polynomial in <span class="arithmatex">\(r\)</span>, plus each
-family of the data form times one. For <span class="arithmatex">\(e^{-r^2}\)</span> on a Uniform grid from <span class="arithmatex">\(r_1 = 0.3\)</span> the convolution with a Gaussian
-errs by <span class="arithmatex">\(5 \times 10^{-12}\)</span> at <span class="arithmatex">\(h = 1/32\)</span> and <span class="arithmatex">\(9.2 \times 10^{-13}\)</span> at <span class="arithmatex">\(h = 1/128\)</span>. A family gives the fit less to go
-on, as it must tell the family from the polynomial on samples away from <span class="arithmatex">\(r = 0\)</span>: <span class="arithmatex">\(\sqrt r\, e^{-r^2}\)</span> with <span class="arithmatex">\(h = 1/32\)</span>
-from <span class="arithmatex">\(r_1 = 0.3\)</span> errs by <span class="arithmatex">\(5.5 \times 10^{-8}\)</span>. The plan is linear in the data, so the fit cannot change with them: data
-that vary within its nodes lose accuracy there. A narrow peak <span class="arithmatex">\(e^{-(r - 1)^2 / 0.01}\)</span> from <span class="arithmatex">\(r_1 = 0.3\)</span> errs by
-<span class="arithmatex">\(5.7 \times 10^{-3}\)</span> at <span class="arithmatex">\(h = 1/128\)</span>. <code>estimate_error</code> adds the error of the fit, from the fits two and four degrees
-lower, and shows <span class="arithmatex">\(5.3 \times 10^{-3}\)</span> there; <code>summary</code> names the fit. A grid from 0 or from half a step has no such
-piece.</p>
+a point of the kernel, such as <span class="arithmatex">\(r = y\)</span> at the outputs next to it, gets corrections that hold the point. A <code>Sampled</code>
+kernel with a grid of its own needs other things at the ends (<a href="../declaring-kernels/#ends-on-the-product-route">ends on the product
+route</a>).</p>
 <h2 id="data-that-is-even-or-odd">Data that is even or odd<a class="headerlink" href="#data-that-is-even-or-odd" title="Permanent link">&para;</a></h2>
-<p><code>parity="even"</code> or <code>parity="odd"</code> declares the data even or odd about <span class="arithmatex">\(r = 0\)</span>, <span class="arithmatex">\(F(-r) = \pm F(r)\)</span>. The plan then
-computes</p>
+<p><code>parity="even"</code> or <code>parity="odd"</code> on <code>Conv</code> declares the data even or odd about <span class="arithmatex">\(r = 0\)</span>, <span class="arithmatex">\(f(-r) = \pm f(r)\)</span>. On a
+<code>Sampled</code> kernel the same keyword declares the kernel even or odd instead (<a href="../declaring-kernels/#sampled-kernels">sampled
+kernels</a>). The plan then computes</p>
 <div class="arithmatex">\[
-g(y) = \int_{-R}^{R} K(y, r)\, F(r)\, \mathrm{d}r
+g(y) = \int_{-R}^{R} K(y, r)\, f(r)\, \mathrm{d}r
 \]</div>
 <p>from the samples on <span class="arithmatex">\(r \ge 0\)</span>, with <span class="arithmatex">\(R\)</span> the far end of the grid. The Hilbert transform of the odd function <span class="arithmatex">\(r e^{-r^2}\)</span>
 on the whole line is <span class="arithmatex">\((2 y D(y) - 1)/\sqrt{\pi}\)</span>, with Dawson's function <span class="arithmatex">\(D\)</span>:</p>
-<div class="language-python highlight"><pre><span></span><code><span id="__span-1-1"><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
-</span><span id="__span-1-2"><a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a><span class="kn">from</span><span class="w"> </span><span class="nn">scipy.special</span><span class="w"> </span><span class="kn">import</span> <span class="n">dawsn</span>
-</span><span id="__span-1-3"><a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a>
-</span><span id="__span-1-4"><a id="__codelineno-1-4" name="__codelineno-1-4" href="#__codelineno-1-4"></a><span class="kn">import</span><span class="w"> </span><span class="nn">openconv</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">oc</span>
-</span><span id="__span-1-5"><a id="__codelineno-1-5" name="__codelineno-1-5" href="#__codelineno-1-5"></a>
-</span><span id="__span-1-6"><a id="__codelineno-1-6" name="__codelineno-1-6" href="#__codelineno-1-6"></a><span class="n">grid</span> <span class="o">=</span> <span class="n">oc</span><span class="o">.</span><span class="n">grids</span><span class="o">.</span><span class="n">Uniform</span><span class="p">(</span><span class="n">h</span><span class="o">=</span><span class="mi">1</span> <span class="o">/</span> <span class="mi">16</span><span class="p">,</span> <span class="n">n</span><span class="o">=</span><span class="mi">129</span><span class="p">)</span>  <span class="c1"># from r = 0 to 8</span>
-</span><span id="__span-1-7"><a id="__codelineno-1-7" name="__codelineno-1-7" href="#__codelineno-1-7"></a><span class="n">hilbert</span> <span class="o">=</span> <span class="n">oc</span><span class="o">.</span><span class="n">Conv</span><span class="p">(</span><span class="n">oc</span><span class="o">.</span><span class="n">kernels</span><span class="o">.</span><span class="n">hilbert</span><span class="p">(),</span> <span class="n">grid</span><span class="p">,</span> <span class="n">output_shift</span><span class="o">=</span><span class="mf">0.5</span><span class="p">,</span> <span class="n">parity</span><span class="o">=</span><span class="s2">"odd"</span><span class="p">)</span>
-</span><span id="__span-1-8"><a id="__codelineno-1-8" name="__codelineno-1-8" href="#__codelineno-1-8"></a><span class="n">g</span> <span class="o">=</span> <span class="n">hilbert</span><span class="o">.</span><span class="n">execute</span><span class="p">(</span><span class="n">grid</span><span class="o">.</span><span class="n">r</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">exp</span><span class="p">(</span><span class="o">-</span><span class="p">(</span><span class="n">grid</span><span class="o">.</span><span class="n">r</span><span class="o">**</span><span class="mi">2</span><span class="p">)))</span>
-</span><span id="__span-1-9"><a id="__codelineno-1-9" name="__codelineno-1-9" href="#__codelineno-1-9"></a>
-</span><span id="__span-1-10"><a id="__codelineno-1-10" name="__codelineno-1-10" href="#__codelineno-1-10"></a><span class="n">y</span> <span class="o">=</span> <span class="n">hilbert</span><span class="o">.</span><span class="n">y</span>
-</span><span id="__span-1-11"><a id="__codelineno-1-11" name="__codelineno-1-11" href="#__codelineno-1-11"></a><span class="n">reference</span> <span class="o">=</span> <span class="p">(</span><span class="mi">2</span> <span class="o">*</span> <span class="n">y</span> <span class="o">*</span> <span class="n">dawsn</span><span class="p">(</span><span class="n">y</span><span class="p">)</span> <span class="o">-</span> <span class="mi">1</span><span class="p">)</span> <span class="o">/</span> <span class="n">np</span><span class="o">.</span><span class="n">sqrt</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">pi</span><span class="p">)</span>
-</span><span id="__span-1-12"><a id="__codelineno-1-12" name="__codelineno-1-12" href="#__codelineno-1-12"></a><span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"largest error </span><span class="si">{</span><span class="n">np</span><span class="o">.</span><span class="n">abs</span><span class="p">(</span><span class="n">g</span><span class="w"> </span><span class="o">-</span><span class="w"> </span><span class="n">reference</span><span class="p">)</span><span class="o">.</span><span class="n">max</span><span class="p">()</span><span class="si">:</span><span class="s2">.1e</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
+<div class="language-python highlight"><pre><span></span><code><span id="__span-0-1"><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
+</span><span id="__span-0-2"><a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a><span class="kn">from</span><span class="w"> </span><span class="nn">scipy.special</span><span class="w"> </span><span class="kn">import</span> <span class="n">dawsn</span>
+</span><span id="__span-0-3"><a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>
+</span><span id="__span-0-4"><a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a><span class="kn">import</span><span class="w"> </span><span class="nn">openconv</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">oc</span>
+</span><span id="__span-0-5"><a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>
+</span><span id="__span-0-6"><a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a><span class="n">grid</span> <span class="o">=</span> <span class="n">oc</span><span class="o">.</span><span class="n">grids</span><span class="o">.</span><span class="n">Uniform</span><span class="p">(</span><span class="n">h</span><span class="o">=</span><span class="mi">1</span> <span class="o">/</span> <span class="mi">16</span><span class="p">,</span> <span class="n">n</span><span class="o">=</span><span class="mi">129</span><span class="p">)</span>  <span class="c1"># from r = 0 to 8</span>
+</span><span id="__span-0-7"><a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a><span class="n">hilbert</span> <span class="o">=</span> <span class="n">oc</span><span class="o">.</span><span class="n">Conv</span><span class="p">(</span><span class="n">oc</span><span class="o">.</span><span class="n">kernels</span><span class="o">.</span><span class="n">hilbert</span><span class="p">(),</span> <span class="n">grid</span><span class="p">,</span> <span class="n">output_shift</span><span class="o">=</span><span class="mf">0.5</span><span class="p">,</span> <span class="n">parity</span><span class="o">=</span><span class="s2">"odd"</span><span class="p">)</span>
+</span><span id="__span-0-8"><a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a><span class="n">g</span> <span class="o">=</span> <span class="n">hilbert</span><span class="o">.</span><span class="n">execute</span><span class="p">(</span><span class="n">grid</span><span class="o">.</span><span class="n">r</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">exp</span><span class="p">(</span><span class="o">-</span><span class="p">(</span><span class="n">grid</span><span class="o">.</span><span class="n">r</span><span class="o">**</span><span class="mi">2</span><span class="p">)))</span>
+</span><span id="__span-0-9"><a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a>
+</span><span id="__span-0-10"><a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a><span class="n">y</span> <span class="o">=</span> <span class="n">hilbert</span><span class="o">.</span><span class="n">y</span>
+</span><span id="__span-0-11"><a id="__codelineno-0-11" name="__codelineno-0-11" href="#__codelineno-0-11"></a><span class="n">reference</span> <span class="o">=</span> <span class="p">(</span><span class="mi">2</span> <span class="o">*</span> <span class="n">y</span> <span class="o">*</span> <span class="n">dawsn</span><span class="p">(</span><span class="n">y</span><span class="p">)</span> <span class="o">-</span> <span class="mi">1</span><span class="p">)</span> <span class="o">/</span> <span class="n">np</span><span class="o">.</span><span class="n">sqrt</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">pi</span><span class="p">)</span>
+</span><span id="__span-0-12"><a id="__codelineno-0-12" name="__codelineno-0-12" href="#__codelineno-0-12"></a><span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"largest error </span><span class="si">{</span><span class="n">np</span><span class="o">.</span><span class="n">abs</span><span class="p">(</span><span class="n">g</span><span class="w"> </span><span class="o">-</span><span class="w"> </span><span class="n">reference</span><span class="p">)</span><span class="o">.</span><span class="n">max</span><span class="p">()</span><span class="si">:</span><span class="s2">.1e</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
 </span></code></pre></div>
 <p>It prints a largest error of <span class="arithmatex">\(2.4 \times 10^{-16}\)</span>. The plan uses one of two methods:</p>
 <ul>
-<li><strong>The full line.</strong> On Uniform grids with <code>start</code> 0 or <span class="arithmatex">\(h/2\)</span> and Sinh grids with <code>t0</code> 0 or <span class="arithmatex">\(h/2\)</span>, the map is odd about
-  <span class="arithmatex">\(r = 0\)</span>, and the plan sums over the grid and its mirror image: <span class="arithmatex">\(2n - 1\)</span> nodes from <span class="arithmatex">\(r = 0\)</span>, and <span class="arithmatex">\(2n\)</span> from half a step.
-  The full line has no end at <span class="arithmatex">\(r = 0\)</span>, so where the data are smooth on it the errors fall to rounding. It doubles the
-  nodes, and <code>backend="auto"</code> counts them, so it takes the FMM from <span class="arithmatex">\(n &gt; 1000\)</span> on.</li>
-<li><strong>The fold.</strong> On Log, DoubleExp, Atomic and Mapped grids the plan folds the kernel into <span class="arithmatex">\(K(y, r) \pm K(y, -r)\)</span> on the grid, and
-  declares the mirror images of its points. So the Hilbert kernel with odd data becomes the Kramers-Kronig kernel, up to
-  its sign. The fold keeps the nodes of the grid and has its end at <span class="arithmatex">\(r = 0\)</span>, where it converges at the order of the
-  plan: at <span class="arithmatex">\(h = 1/64\)</span> and order 6 the fold misses by <span class="arithmatex">\(6.2 \times 10^{-11}\)</span> where the full line misses by
-  <span class="arithmatex">\(6.6 \times 10^{-14}\)</span>. A Log grid leaves out <span class="arithmatex">\([-r_0, r_0]\)</span>, a DoubleExp grid <span class="arithmatex">\([-r_1, r_1]\)</span> with <span class="arithmatex">\(r_1\)</span> its first node.</li>
+<li><strong>The full line.</strong> On Uniform grids with <code>start</code> 0 or <span class="arithmatex">\(h/2\)</span> and Sinh grids with <code>t0</code> 0 or <span class="arithmatex">\(h/2\)</span>, the plan sums over
+  the grid and its mirror image: <span class="arithmatex">\(2n - 1\)</span> nodes from <span class="arithmatex">\(r = 0\)</span>, and <span class="arithmatex">\(2n\)</span> from half a step. The full line has no end at
+  <span class="arithmatex">\(r = 0\)</span>, so where the data are smooth there the error falls to rounding. <code>backend="auto"</code> counts the doubled nodes
+  when it picks a fast method (<a href="../backends-and-accuracy/">backends and accuracy</a>).</li>
+<li><strong>The fold.</strong> On Log, DoubleExp, Atomic and Mapped grids the plan adds <span class="arithmatex">\(K(y, -r)\)</span> to the kernel,
+  <span class="arithmatex">\(K(y, r) \pm K(y, -r)\)</span> on <span class="arithmatex">\(r &gt; 0\)</span>, with the points of <span class="arithmatex">\(K(y, -r)\)</span> declared too. So the Hilbert kernel with odd data
+  becomes the Kramers-Kronig kernel, up to its sign. The fold keeps the <span class="arithmatex">\(n\)</span> nodes, but it has an end at <span class="arithmatex">\(r = 0\)</span>, where
+  it converges at the order of the plan only. A Log or DoubleExp grid leaves out
+  <span class="arithmatex">\([-r_{\mathrm{first}}, r_{\mathrm{first}}]\)</span>, with <span class="arithmatex">\(r_{\mathrm{first}}\)</span> = <code>grid.r[0]</code> its first node.</li>
 </ul>
 <p>Parity needs a grid that starts at <span class="arithmatex">\(r = 0\)</span> or half a step past it (<code>start</code> or <code>t0</code> <span class="arithmatex">\(= h/2\)</span>), or a Log or DoubleExp
-grid. A kernel
-that is zero for <span class="arithmatex">\(r &lt; y\)</span>, such as kernels 12 to 15, never reaches <span class="arithmatex">\(r &lt; 0\)</span> from the outputs, and parity leaves it as it
-is. Near <span class="arithmatex">\(r = 0\)</span> the image can cancel the kernel, as the odd fold of <code>exponential(1)</code> does at small <span class="arithmatex">\(y\)</span>, and then the
-plan raises and points to the full line. On the full line a data form must be even or odd too: a factor at
-<span class="arithmatex">\(\sigma \ne 0\)</span> needs an equal factor at <span class="arithmatex">\(-\sigma\)</span>. An odd factor at <span class="arithmatex">\(r = 0\)</span>, such as <code>power(1, at=0, odd=True)</code>, flips
-the parity of the samples. <a href="../examples/example104/">example104</a> compares the full line, the fold and the half line.</p>
+grid. A kernel that is zero for <span class="arithmatex">\(r &lt; y\)</span>, such as <code>abel()</code> or <code>cormack(n)</code>, never reaches <span class="arithmatex">\(r &lt; 0\)</span> from the outputs, and
+parity leaves it as it is. Near <span class="arithmatex">\(r = 0\)</span>, <span class="arithmatex">\(K(y, -r)\)</span> can cancel <span class="arithmatex">\(K(y, r)\)</span>, as in the odd fold of <code>exponential(1)</code> at
+small <span class="arithmatex">\(y\)</span>; the plan then raises and points to the full line. A data form (<a href="../forms-and-chains/">forms and chains</a>) on
+the full line must be even or odd too: a factor at <span class="arithmatex">\(\sigma \ne 0\)</span> needs an equal factor at <span class="arithmatex">\(-\sigma\)</span>. An odd factor at
+<span class="arithmatex">\(r = 0\)</span>, such as <code>power(1, at=0, odd=True)</code>, flips the parity of the samples. <a href="../examples/example104/">example104</a>
+compares the full line, the fold and the half line.</p>
 <h2 id="maps-of-your-own">Maps of your own<a class="headerlink" href="#maps-of-your-own" title="Permanent link">&para;</a></h2>
-<p><code>Mapped(phi, dphi, inverse, h, n, t0)</code> takes the map <span class="arithmatex">\(\varphi\)</span>, its derivative and its inverse. All three must be
-vectorized and analytic, and accept complex arguments, since the points of a kernel can be complex or map to complex
-<span class="arithmatex">\(t\)</span>. <span class="arithmatex">\(\varphi\)</span> must be increasing on the real axis, or the grid raises. The inverse must invert <span class="arithmatex">\(\varphi\)</span> to the
-rounding of float64: the plan places the points of a kernel in <span class="arithmatex">\(t\)</span> with it, and a point lies on a node where it meets
-the node within <span class="arithmatex">\(10^{-12}\)</span> steps, or within the rounding of <span class="arithmatex">\(t\)</span>, <span class="arithmatex">\(t_0\)</span> and <span class="arithmatex">\(r / \varphi'(t)\)</span> where that is larger.
-<code>oc.grids.linear()</code>, <code>exponential(r0)</code>, <code>hyperbolic(r0)</code> and <code>shifted_exponential(r0)</code> are the maps of the built-in
-grids. More than a step from a point, the plan takes the quotient <span class="arithmatex">\((\varphi(t) - \varphi(\tau)) / (t - \tau)\)</span>, which
-loses digits where <span class="arithmatex">\(\varphi\)</span> is large against its changes: <span class="arithmatex">\(1000 + \sinh(t) / 10\)</span> loses about 3, to <span class="arithmatex">\(6 \times 10^{-13}\)</span>,
-and <span class="arithmatex">\(e^{40 t}\)</span> leaves <span class="arithmatex">\(2.8 \times 10^{-10}\)</span> at complex points with <span class="arithmatex">\(40 \operatorname{Im} \tau\)</span> near a multiple of
-<span class="arithmatex">\(2 \pi\)</span>.</p>
+<p><code>Mapped(phi, dphi, inverse, h, n, t0)</code> takes the map <span class="arithmatex">\(\varphi\)</span>, its derivative and its inverse:</p>
+<ul>
+<li>All three must be vectorized and analytic, and accept complex arguments, since the points of a kernel can be complex
+  or map to complex <span class="arithmatex">\(t\)</span>.</li>
+<li><span class="arithmatex">\(\varphi\)</span> must be increasing on the real axis, or the grid raises.</li>
+<li>The inverse must invert <span class="arithmatex">\(\varphi\)</span> to the rounding of float64, since the plan places the points of a kernel in <span class="arithmatex">\(t\)</span>
+  with it.</li>
+</ul>
+<p><code>oc.grids.linear()</code>, <code>exponential(r0)</code>, <code>hyperbolic(r0)</code>, <code>shifted_exponential(r0)</code> and <code>double_exponential(r0)</code> are the
+maps of the built-in grids. A map that is large against its changes, such as <span class="arithmatex">\(1000 + \sinh(t) / 10\)</span>, loses digits: the
+plan takes differences <span class="arithmatex">\(\varphi(t) - \varphi(\tau)\)</span>, and loses about 3 digits for that map (<a href="../reference/api/#openconvgrids">the API
+reference</a> gives the limits).</p>
 <p>The map <span class="arithmatex">\(\varphi(t) = \tanh t\)</span> puts the nodes close together near both ends of <span class="arithmatex">\((-1, 1)\)</span>, where the data
 <span class="arithmatex">\(1/\sqrt{1 - r^2}\)</span> are steep, while <span class="arithmatex">\(f(\varphi(t))\, \varphi'(t) = 1/\cosh t\)</span> is smooth in <span class="arithmatex">\(t\)</span>. A kernel of your own
-gives the running integral, whose reference is <span class="arithmatex">\(\arcsin y - \arcsin r_0\)</span>:</p>
-<div class="language-python highlight"><pre><span></span><code><span id="__span-2-1"><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="n">running</span> <span class="o">=</span> <span class="n">oc</span><span class="o">.</span><span class="n">Kernel</span><span class="p">(</span><span class="n">oc</span><span class="o">.</span><span class="n">Term</span><span class="p">(</span><span class="mf">1.0</span><span class="p">),</span> <span class="n">support</span><span class="o">=</span><span class="s2">"r &lt; y"</span><span class="p">,</span> <span class="n">difference</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
-</span><span id="__span-2-2"><a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a>
-</span><span id="__span-2-3"><a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a>
-</span><span id="__span-2-4"><a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a><span class="k">def</span><span class="w"> </span><span class="nf">f</span><span class="p">(</span><span class="n">r</span><span class="p">):</span>
-</span><span id="__span-2-5"><a id="__codelineno-2-5" name="__codelineno-2-5" href="#__codelineno-2-5"></a>    <span class="k">return</span> <span class="mi">1</span> <span class="o">/</span> <span class="n">np</span><span class="o">.</span><span class="n">sqrt</span><span class="p">(</span><span class="mi">1</span> <span class="o">-</span> <span class="n">r</span><span class="o">**</span><span class="mi">2</span><span class="p">)</span>
-</span><span id="__span-2-6"><a id="__codelineno-2-6" name="__codelineno-2-6" href="#__codelineno-2-6"></a>
-</span><span id="__span-2-7"><a id="__codelineno-2-7" name="__codelineno-2-7" href="#__codelineno-2-7"></a>
-</span><span id="__span-2-8"><a id="__codelineno-2-8" name="__codelineno-2-8" href="#__codelineno-2-8"></a><span class="n">grid</span> <span class="o">=</span> <span class="n">oc</span><span class="o">.</span><span class="n">grids</span><span class="o">.</span><span class="n">Mapped</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">tanh</span><span class="p">,</span> <span class="k">lambda</span> <span class="n">t</span><span class="p">:</span> <span class="mi">1</span> <span class="o">/</span> <span class="n">np</span><span class="o">.</span><span class="n">cosh</span><span class="p">(</span><span class="n">t</span><span class="p">)</span> <span class="o">**</span> <span class="mi">2</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">arctanh</span><span class="p">,</span> <span class="n">h</span><span class="o">=</span><span class="mi">1</span> <span class="o">/</span> <span class="mi">16</span><span class="p">,</span> <span class="n">n</span><span class="o">=</span><span class="mi">97</span><span class="p">,</span> <span class="n">t0</span><span class="o">=-</span><span class="mi">3</span><span class="p">)</span>
-</span><span id="__span-2-9"><a id="__codelineno-2-9" name="__codelineno-2-9" href="#__codelineno-2-9"></a><span class="n">conv</span> <span class="o">=</span> <span class="n">oc</span><span class="o">.</span><span class="n">Conv</span><span class="p">(</span><span class="n">running</span><span class="p">,</span> <span class="n">grid</span><span class="p">)</span>
-</span><span id="__span-2-10"><a id="__codelineno-2-10" name="__codelineno-2-10" href="#__codelineno-2-10"></a><span class="n">g</span> <span class="o">=</span> <span class="n">conv</span><span class="o">.</span><span class="n">execute</span><span class="p">(</span><span class="n">f</span><span class="p">(</span><span class="n">grid</span><span class="o">.</span><span class="n">r</span><span class="p">))</span>
-</span><span id="__span-2-11"><a id="__codelineno-2-11" name="__codelineno-2-11" href="#__codelineno-2-11"></a><span class="n">reference</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">arcsin</span><span class="p">(</span><span class="n">conv</span><span class="o">.</span><span class="n">y</span><span class="p">)</span> <span class="o">-</span> <span class="n">np</span><span class="o">.</span><span class="n">arcsin</span><span class="p">(</span><span class="n">grid</span><span class="o">.</span><span class="n">r</span><span class="p">[</span><span class="mi">0</span><span class="p">])</span>
-</span><span id="__span-2-12"><a id="__codelineno-2-12" name="__codelineno-2-12" href="#__codelineno-2-12"></a><span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"largest error </span><span class="si">{</span><span class="n">np</span><span class="o">.</span><span class="n">abs</span><span class="p">(</span><span class="n">g</span><span class="w"> </span><span class="o">-</span><span class="w"> </span><span class="n">reference</span><span class="p">)</span><span class="o">.</span><span class="n">max</span><span class="p">()</span><span class="si">:</span><span class="s2">.1e</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
-</span><span id="__span-2-13"><a id="__codelineno-2-13" name="__codelineno-2-13" href="#__codelineno-2-13"></a>
-</span><span id="__span-2-14"><a id="__codelineno-2-14" name="__codelineno-2-14" href="#__codelineno-2-14"></a><span class="n">uniform</span> <span class="o">=</span> <span class="n">oc</span><span class="o">.</span><span class="n">grids</span><span class="o">.</span><span class="n">Uniform</span><span class="p">(</span><span class="n">h</span><span class="o">=</span><span class="mi">2</span> <span class="o">*</span> <span class="n">grid</span><span class="o">.</span><span class="n">r</span><span class="p">[</span><span class="o">-</span><span class="mi">1</span><span class="p">]</span> <span class="o">/</span> <span class="mi">96</span><span class="p">,</span> <span class="n">n</span><span class="o">=</span><span class="mi">97</span><span class="p">,</span> <span class="n">start</span><span class="o">=</span><span class="n">grid</span><span class="o">.</span><span class="n">r</span><span class="p">[</span><span class="mi">0</span><span class="p">])</span>
-</span><span id="__span-2-15"><a id="__codelineno-2-15" name="__codelineno-2-15" href="#__codelineno-2-15"></a><span class="n">plain</span> <span class="o">=</span> <span class="n">oc</span><span class="o">.</span><span class="n">Conv</span><span class="p">(</span><span class="n">running</span><span class="p">,</span> <span class="n">uniform</span><span class="p">)</span>
-</span><span id="__span-2-16"><a id="__codelineno-2-16" name="__codelineno-2-16" href="#__codelineno-2-16"></a><span class="n">g</span> <span class="o">=</span> <span class="n">plain</span><span class="o">.</span><span class="n">execute</span><span class="p">(</span><span class="n">f</span><span class="p">(</span><span class="n">uniform</span><span class="o">.</span><span class="n">r</span><span class="p">))</span>
-</span><span id="__span-2-17"><a id="__codelineno-2-17" name="__codelineno-2-17" href="#__codelineno-2-17"></a><span class="n">reference</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">arcsin</span><span class="p">(</span><span class="n">plain</span><span class="o">.</span><span class="n">y</span><span class="p">)</span> <span class="o">-</span> <span class="n">np</span><span class="o">.</span><span class="n">arcsin</span><span class="p">(</span><span class="n">uniform</span><span class="o">.</span><span class="n">r</span><span class="p">[</span><span class="mi">0</span><span class="p">])</span>
-</span><span id="__span-2-18"><a id="__codelineno-2-18" name="__codelineno-2-18" href="#__codelineno-2-18"></a><span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"largest error </span><span class="si">{</span><span class="n">np</span><span class="o">.</span><span class="n">abs</span><span class="p">(</span><span class="n">g</span><span class="w"> </span><span class="o">-</span><span class="w"> </span><span class="n">reference</span><span class="p">)</span><span class="o">.</span><span class="n">max</span><span class="p">()</span><span class="si">:</span><span class="s2">.1e</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
+(<a href="../declaring-kernels/">declaring kernels</a>) gives the running integral, whose reference is
+<span class="arithmatex">\(\arcsin y - \arcsin(\tanh(-3))\)</span>:</p>
+<div class="language-python highlight"><pre><span></span><code><span id="__span-1-1"><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="n">running</span> <span class="o">=</span> <span class="n">oc</span><span class="o">.</span><span class="n">Kernel</span><span class="p">(</span><span class="n">oc</span><span class="o">.</span><span class="n">Term</span><span class="p">(</span><span class="mf">1.0</span><span class="p">),</span> <span class="n">support</span><span class="o">=</span><span class="s2">"r &lt; y"</span><span class="p">,</span> <span class="n">difference</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+</span><span id="__span-1-2"><a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a>
+</span><span id="__span-1-3"><a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a>
+</span><span id="__span-1-4"><a id="__codelineno-1-4" name="__codelineno-1-4" href="#__codelineno-1-4"></a><span class="k">def</span><span class="w"> </span><span class="nf">f</span><span class="p">(</span><span class="n">r</span><span class="p">):</span>
+</span><span id="__span-1-5"><a id="__codelineno-1-5" name="__codelineno-1-5" href="#__codelineno-1-5"></a>    <span class="k">return</span> <span class="mi">1</span> <span class="o">/</span> <span class="n">np</span><span class="o">.</span><span class="n">sqrt</span><span class="p">(</span><span class="mi">1</span> <span class="o">-</span> <span class="n">r</span><span class="o">**</span><span class="mi">2</span><span class="p">)</span>
+</span><span id="__span-1-6"><a id="__codelineno-1-6" name="__codelineno-1-6" href="#__codelineno-1-6"></a>
+</span><span id="__span-1-7"><a id="__codelineno-1-7" name="__codelineno-1-7" href="#__codelineno-1-7"></a>
+</span><span id="__span-1-8"><a id="__codelineno-1-8" name="__codelineno-1-8" href="#__codelineno-1-8"></a><span class="n">grid</span> <span class="o">=</span> <span class="n">oc</span><span class="o">.</span><span class="n">grids</span><span class="o">.</span><span class="n">Mapped</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">tanh</span><span class="p">,</span> <span class="k">lambda</span> <span class="n">t</span><span class="p">:</span> <span class="mi">1</span> <span class="o">/</span> <span class="n">np</span><span class="o">.</span><span class="n">cosh</span><span class="p">(</span><span class="n">t</span><span class="p">)</span> <span class="o">**</span> <span class="mi">2</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">arctanh</span><span class="p">,</span> <span class="n">h</span><span class="o">=</span><span class="mi">1</span> <span class="o">/</span> <span class="mi">16</span><span class="p">,</span> <span class="n">n</span><span class="o">=</span><span class="mi">97</span><span class="p">,</span> <span class="n">t0</span><span class="o">=-</span><span class="mi">3</span><span class="p">)</span>
+</span><span id="__span-1-9"><a id="__codelineno-1-9" name="__codelineno-1-9" href="#__codelineno-1-9"></a><span class="n">conv</span> <span class="o">=</span> <span class="n">oc</span><span class="o">.</span><span class="n">Conv</span><span class="p">(</span><span class="n">running</span><span class="p">,</span> <span class="n">grid</span><span class="p">)</span>
+</span><span id="__span-1-10"><a id="__codelineno-1-10" name="__codelineno-1-10" href="#__codelineno-1-10"></a><span class="n">g</span> <span class="o">=</span> <span class="n">conv</span><span class="o">.</span><span class="n">execute</span><span class="p">(</span><span class="n">f</span><span class="p">(</span><span class="n">grid</span><span class="o">.</span><span class="n">r</span><span class="p">))</span>
+</span><span id="__span-1-11"><a id="__codelineno-1-11" name="__codelineno-1-11" href="#__codelineno-1-11"></a><span class="n">reference</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">arcsin</span><span class="p">(</span><span class="n">conv</span><span class="o">.</span><span class="n">y</span><span class="p">)</span> <span class="o">-</span> <span class="n">np</span><span class="o">.</span><span class="n">arcsin</span><span class="p">(</span><span class="n">grid</span><span class="o">.</span><span class="n">r</span><span class="p">[</span><span class="mi">0</span><span class="p">])</span>
+</span><span id="__span-1-12"><a id="__codelineno-1-12" name="__codelineno-1-12" href="#__codelineno-1-12"></a><span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"largest error </span><span class="si">{</span><span class="n">np</span><span class="o">.</span><span class="n">abs</span><span class="p">(</span><span class="n">g</span><span class="w"> </span><span class="o">-</span><span class="w"> </span><span class="n">reference</span><span class="p">)</span><span class="o">.</span><span class="n">max</span><span class="p">()</span><span class="si">:</span><span class="s2">.1e</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
+</span><span id="__span-1-13"><a id="__codelineno-1-13" name="__codelineno-1-13" href="#__codelineno-1-13"></a>
+</span><span id="__span-1-14"><a id="__codelineno-1-14" name="__codelineno-1-14" href="#__codelineno-1-14"></a><span class="n">uniform</span> <span class="o">=</span> <span class="n">oc</span><span class="o">.</span><span class="n">grids</span><span class="o">.</span><span class="n">Uniform</span><span class="p">(</span><span class="n">h</span><span class="o">=</span><span class="mi">2</span> <span class="o">*</span> <span class="n">grid</span><span class="o">.</span><span class="n">r</span><span class="p">[</span><span class="o">-</span><span class="mi">1</span><span class="p">]</span> <span class="o">/</span> <span class="mi">96</span><span class="p">,</span> <span class="n">n</span><span class="o">=</span><span class="mi">97</span><span class="p">,</span> <span class="n">start</span><span class="o">=</span><span class="n">grid</span><span class="o">.</span><span class="n">r</span><span class="p">[</span><span class="mi">0</span><span class="p">])</span>
+</span><span id="__span-1-15"><a id="__codelineno-1-15" name="__codelineno-1-15" href="#__codelineno-1-15"></a><span class="n">plain</span> <span class="o">=</span> <span class="n">oc</span><span class="o">.</span><span class="n">Conv</span><span class="p">(</span><span class="n">running</span><span class="p">,</span> <span class="n">uniform</span><span class="p">)</span>
+</span><span id="__span-1-16"><a id="__codelineno-1-16" name="__codelineno-1-16" href="#__codelineno-1-16"></a><span class="n">g</span> <span class="o">=</span> <span class="n">plain</span><span class="o">.</span><span class="n">execute</span><span class="p">(</span><span class="n">f</span><span class="p">(</span><span class="n">uniform</span><span class="o">.</span><span class="n">r</span><span class="p">))</span>
+</span><span id="__span-1-17"><a id="__codelineno-1-17" name="__codelineno-1-17" href="#__codelineno-1-17"></a><span class="n">reference</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">arcsin</span><span class="p">(</span><span class="n">plain</span><span class="o">.</span><span class="n">y</span><span class="p">)</span> <span class="o">-</span> <span class="n">np</span><span class="o">.</span><span class="n">arcsin</span><span class="p">(</span><span class="n">uniform</span><span class="o">.</span><span class="n">r</span><span class="p">[</span><span class="mi">0</span><span class="p">])</span>
+</span><span id="__span-1-18"><a id="__codelineno-1-18" name="__codelineno-1-18" href="#__codelineno-1-18"></a><span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"largest error </span><span class="si">{</span><span class="n">np</span><span class="o">.</span><span class="n">abs</span><span class="p">(</span><span class="n">g</span><span class="w"> </span><span class="o">-</span><span class="w"> </span><span class="n">reference</span><span class="p">)</span><span class="o">.</span><span class="n">max</span><span class="p">()</span><span class="si">:</span><span class="s2">.1e</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
 </span></code></pre></div>
 <p>Both grids span <span class="arithmatex">\(-0.995\)</span> to <span class="arithmatex">\(0.995\)</span> with 97 nodes. The mapped grid misses by <span class="arithmatex">\(3.5 \times 10^{-10}\)</span>, and the Uniform grid
 by <span class="arithmatex">\(1.5 \times 10^{-2}\)</span>. No built-in kernel supports Mapped grids, so a built-in on one plans and warns that its

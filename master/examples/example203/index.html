@@ -372,34 +372,6 @@
   
   
     <li class="md-nav__item">
-      <a href="../../kernels/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    The kernel catalogue
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
       <a href="../../grids/" class="md-nav__link">
         
   
@@ -428,14 +400,14 @@
   
   
     <li class="md-nav__item">
-      <a href="../../declaring-kernels/" class="md-nav__link">
+      <a href="../../kernels/" class="md-nav__link">
         
   
   
   <span class="md-ellipsis">
     
   
-    Declaring kernels
+    The kernel catalogue
   
 
     
@@ -492,6 +464,34 @@
     
   
     Backends and accuracy
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../declaring-kernels/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Declaring kernels
   
 
     
@@ -1669,13 +1669,13 @@ Uniform, Sinh, Atomic, Log and DoubleExp. With <span class="arithmatex">\(f = g 
 convolution is a <code>Sampled</code> kernel on a grid of its own: the Abel transform on a second grid of the same kind, twice as
 long, since the plan reads the kernel up to <span class="arithmatex">\(y + r\)</span>. The data run to about 36, where <span class="arithmatex">\(e^{-r}\)</span> is below rounding.</p>
 <p>The script prints the largest error on each grid: <span class="arithmatex">\(1.5 \times 10^{-10}\)</span> on the Uniform grid with steps <span class="arithmatex">\(1/16\)</span>,
-<span class="arithmatex">\(2.2 \times 10^{-12}\)</span> on the Sinh grid, <span class="arithmatex">\(3.5 \times 10^{-12}\)</span> on the Atomic grid, <span class="arithmatex">\(2.3 \times 10^{-12}\)</span> on the Log
-grid and <span class="arithmatex">\(3.5 \times 10^{-14}\)</span> on the DoubleExp grid. The projections carry the family <span class="arithmatex">\(y^2 \log y\)</span> at <span class="arithmatex">\(y = 0\)</span>. The
-Uniform, Sinh and Atomic grids pass through <span class="arithmatex">\(r = 0\)</span> with a finite slope and declare it in the result form of the Abel
-plans, the form of the kernel and the data form of the convolution. The Log and DoubleExp grids crowd their nodes
-towards <span class="arithmatex">\(r = 0\)</span> and need no form (<a href="../../grids/#ends-on-the-product-route">what each grid needs at its ends</a>). Each grid
-passes the <code>eps</code> that its samples hold on the steps of the kernel's grid, <span class="arithmatex">\(10^{-10}\)</span> on the Uniform grid and
-<span class="arithmatex">\(10^{-12}\)</span> on the others.</p>
+<span class="arithmatex">\(2.2 \times 10^{-12}\)</span> on the Sinh grid, <span class="arithmatex">\(3.5 \times 10^{-12}\)</span> on the Atomic grid, <span class="arithmatex">\(2.3 \times 10^{-12}\)</span> on the Log grid
+and <span class="arithmatex">\(3.5 \times 10^{-14}\)</span> on the DoubleExp grid. The projections carry the family <span class="arithmatex">\(y^2 \log y\)</span> at <span class="arithmatex">\(y = 0\)</span>. The Uniform,
+Sinh and Atomic grids pass through <span class="arithmatex">\(r = 0\)</span> with a finite slope and declare it in the result form of the Abel plans, the
+form of the kernel and the data form of the convolution. The Log and DoubleExp grids crowd their nodes towards <span class="arithmatex">\(r = 0\)</span>
+and need no form (<a href="../../declaring-kernels/#ends-on-the-product-route">what each grid needs at its ends</a>). Each grid
+passes the <code>eps</code> that its samples hold on the steps of the kernel's grid, <span class="arithmatex">\(10^{-10}\)</span> on the Uniform grid and <span class="arithmatex">\(10^{-12}\)</span>
+on the others.</p>
 <p><img alt="The results against the reference, and the error on each grid." src="../example203_chains_on_every_grid.png" /></p>
 <div class="language-python highlight"><pre><span></span><code><span id="__span-0-1"><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="sd">"""Chain example 3: the projections of e^-r, each the result of an Abel transform, convolved on the line, on each of the</span>
 </span><span id="__span-0-2"><a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a><span class="sd">five grids. The kernel is a Sampled kernel on a grid of its own."""</span>

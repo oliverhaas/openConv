@@ -372,34 +372,6 @@
   
   
     <li class="md-nav__item">
-      <a href="../../kernels/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    The kernel catalogue
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
       <a href="../../grids/" class="md-nav__link">
         
   
@@ -428,14 +400,14 @@
   
   
     <li class="md-nav__item">
-      <a href="../../declaring-kernels/" class="md-nav__link">
+      <a href="../../kernels/" class="md-nav__link">
         
   
   
   <span class="md-ellipsis">
     
   
-    Declaring kernels
+    The kernel catalogue
   
 
     
@@ -492,6 +464,34 @@
     
   
     Backends and accuracy
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../declaring-kernels/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Declaring kernels
   
 
     
@@ -1663,10 +1663,11 @@
 
 
 <h1 id="example105_backends">example105_backends<a class="headerlink" href="#example105_backends" title="Permanent link">&para;</a></h1>
-<p>How-to example 5, the backends. A plan takes <code>backend="auto"</code>, <code>"dense"</code>, <code>"fmm"</code>, <code>"fft"</code> or <code>"h2"</code>, which this example leaves out, and <code>"auto"</code> takes the
-dense backend up to <span class="arithmatex">\(n = 2000\)</span> and the FMM above. The script plans the Gaussian of example 1 on Uniform grids from 0 to
-8 with 257 to 4097 points on each backend, times the plan and the execute, and plots the error of each backend at
-every output of the largest grid, divided by the result there.</p>
+<p>How-to example 5, the backends. A plan takes <code>backend="auto"</code>, <code>"dense"</code>, <code>"fmm"</code>, <code>"fft"</code>, or <code>"h2"</code>, <code>"separable"</code> and
+<code>"exp"</code>, which this example leaves out. On this kernel <code>"auto"</code> takes the dense backend up to <span class="arithmatex">\(n = 400\)</span> and the lighter of the
+FMM and the H² above. The script plans the Gaussian of example 1 on Uniform grids from 0 to 8 with 257 to 4097 points on
+each backend, times the plan and the execute, and plots the error of each backend at every output of the largest grid,
+divided by the result there.</p>
 <p>The plan takes most of the time, and one plan serves any number of executes. The dense backend keeps the whole matrix,
 134 MB at <span class="arithmatex">\(n = 4097\)</span>, where the FMM keeps 1.5 MB. On the larger grids the FFT executes fastest, but its error scales
 with the largest output, and <code>summary()</code> says so. The dense and FMM backends miss each output by less than <span class="arithmatex">\(10^{-14}\)</span>
@@ -1689,7 +1690,7 @@ kernels on Uniform grids and homogeneous kernels on Log grids.</p>
 </span><span id="__span-0-13"><a id="__codelineno-0-13" name="__codelineno-0-13" href="#__codelineno-0-13"></a>
 </span><span id="__span-0-14"><a id="__codelineno-0-14" name="__codelineno-0-14" href="#__codelineno-0-14"></a><span class="n">sigma</span> <span class="o">=</span> <span class="mf">0.5</span>
 </span><span id="__span-0-15"><a id="__codelineno-0-15" name="__codelineno-0-15" href="#__codelineno-0-15"></a><span class="n">sizes</span> <span class="o">=</span> <span class="p">[</span><span class="mi">257</span><span class="p">,</span> <span class="mi">513</span><span class="p">,</span> <span class="mi">1025</span><span class="p">,</span> <span class="mi">2049</span><span class="p">,</span> <span class="mi">4097</span><span class="p">]</span>
-</span><span id="__span-0-16"><a id="__codelineno-0-16" name="__codelineno-0-16" href="#__codelineno-0-16"></a><span class="n">backends</span> <span class="o">=</span> <span class="p">[</span><span class="s2">"dense"</span><span class="p">,</span> <span class="s2">"fmm"</span><span class="p">,</span> <span class="s2">"fft"</span><span class="p">]</span>  <span class="c1"># "auto" takes the dense backend up to n = 2000 and the FMM above</span>
+</span><span id="__span-0-16"><a id="__codelineno-0-16" name="__codelineno-0-16" href="#__codelineno-0-16"></a><span class="n">backends</span> <span class="o">=</span> <span class="p">[</span><span class="s2">"dense"</span><span class="p">,</span> <span class="s2">"fmm"</span><span class="p">,</span> <span class="s2">"fft"</span><span class="p">]</span>  <span class="c1"># "auto" takes the dense backend up to n = 400, then a fast one</span>
 </span><span id="__span-0-17"><a id="__codelineno-0-17" name="__codelineno-0-17" href="#__codelineno-0-17"></a><span class="n">planned</span> <span class="o">=</span> <span class="p">{</span><span class="n">backend</span><span class="p">:</span> <span class="p">[]</span> <span class="k">for</span> <span class="n">backend</span> <span class="ow">in</span> <span class="n">backends</span><span class="p">}</span>
 </span><span id="__span-0-18"><a id="__codelineno-0-18" name="__codelineno-0-18" href="#__codelineno-0-18"></a><span class="n">executed</span> <span class="o">=</span> <span class="p">{</span><span class="n">backend</span><span class="p">:</span> <span class="p">[]</span> <span class="k">for</span> <span class="n">backend</span> <span class="ow">in</span> <span class="n">backends</span><span class="p">}</span>
 </span><span id="__span-0-19"><a id="__codelineno-0-19" name="__codelineno-0-19" href="#__codelineno-0-19"></a><span class="n">results</span> <span class="o">=</span> <span class="p">{}</span>
