@@ -67,7 +67,8 @@ On data that are even or odd, the limits of 400, 2000 and 2500 nodes count the $
   grid. So it takes the same grids as the FFT: difference kernels on Uniform grids and homogeneous kernels on Log grids.
   On grids of $10^5$ nodes $T$ needs a tenth of the memory of the FMM on `riesz()` and `abel()`, about the same on
   `stieltjes()` and `thin_disc()`, and `execute` runs 1 to 2.2 times as fast. The plan checks the sum at every distance
-  on the grid and raises `ValueError` where it misses `eps`, with the `eps` that it can meet. No sum fits a Gaussian,
+  on the grid and raises `ValueError` where it misses `eps`, with the `eps` that it can meet. It also raises where its terms
+  span past the floats, on Log grids over many decades with large data or result factors. No sum fits a Gaussian,
   noise, features of a few steps or hundreds of waves. Pass `eps=1e-12`, as many sums miss the default.
 - **fft** is for comparisons only, and `"auto"` never takes it. It applies to difference kernels on Uniform grids and
   homogeneous kernels on Log grids, where the terms are the same at every output, and raises on the plans that it

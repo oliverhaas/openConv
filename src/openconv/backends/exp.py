@@ -8,8 +8,9 @@ from typing import TYPE_CHECKING
 import numpy as np
 from scipy import linalg, sparse
 
-from openconv.backends.fft import SAME, balanced, on_lags
-from openconv.backends.fmm import MACHINE, TINY
+from openconv.backends import fmm
+from openconv.backends.fft import LEAVES, SAME, on_lags
+from openconv.backends.fmm import MACHINE, TINY, level
 
 if TYPE_CHECKING:
     from openconv.backends import Points
@@ -55,12 +56,13 @@ class Exp:
         z, lay = points.toeplitz, points.layout
         if z is None or lay is None:
             raise ValueError(f"{SAME.format('exp')}, and these points have no Toeplitz form on a layout")
-        core, rows, cols = on_lags(points, z, lay)
-        left, core, right = balanced(z, lay, core, "exp")
-        (left, high), (core, wide) = unit(left), unit(core)
-        fits = min(high + wide, 1023 - unit(right)[1])  # right times f then has the size of the terms where it can
-        self.left, self.right = np.ldexp(left, high + wide - fits), np.ldexp(right, fits)
         m, n = len(points.targets), len(points.sources)
+        points = level(points)
+        z = points.toeplitz or z  # level keeps the form, with y^power in left where the move leaves the floats
+        if z.power:
+            raise ValueError(LEAVES.format("exp", z.power, n, lay.h))
+        core, rows, cols = on_lags(points, z, lay)
+        self.left, self.right = np.asarray(z.left, float), np.asarray(z.right, float)
         ahead = lay.first + lay.theta  # the pairs at lag i - j lie i - j + ahead steps from the diagonal
         lo, hi = max(1 - n, math.ceil(NEAR - ahead)), min(m - 1, math.floor(-NEAR - ahead))  # each side's first far lag
         self.lo, self.hi = lo if m - lo >= SHORT else m, hi if n + hi >= SHORT else -n
@@ -82,7 +84,9 @@ class Exp:
         x = f.reshape(len(f), -1)
         if np.iscomplexobj(x):
             x = np.concatenate([x.real, x.imag], axis=1)
-        g = np.ascontiguousarray((self.right[:, None] * x).T)
+        _, e = np.frexp(np.abs(x).max(axis=0))
+        k = e - np.clip(e, -fmm.SPAN, fmm.SPAN)  # as in the FMM, whose level the factors took
+        g = np.ascontiguousarray((self.right[:, None] * np.ldexp(x, -k)).T)
         total = np.zeros((len(g), self.boxes, BOX))
         for a in range(0, self.near.shape[1], BOX):
             block = self.near[:, a : a + BOX]
@@ -95,7 +99,7 @@ class Exp:
             first = BOX - 1 - self.hi
             x = boxes(g, first, max(self.boxes, -(-(g.shape[1] - first) // BOX)))
             total += self.far(self.upper, x[:, ::-1])[:, ::-1, ::-1]
-        out = (total.reshape(len(g), -1)[:, : self.targets].T + self.left_out @ g.T) * self.left[:, None]
+        out = np.ldexp((total.reshape(len(g), -1)[:, : self.targets].T + self.left_out @ g.T) * self.left[:, None], k)
         if np.iscomplexobj(f):
             half = len(g) // 2
             out = out[:, :half] + 1j * out[:, half:]
@@ -297,12 +301,6 @@ def boxes(x: np.ndarray, start: int, count: int) -> np.ndarray:
     if hi > lo:
         out[:, lo - start : hi - start] = x[:, lo:hi]
     return out.reshape(len(x), count, BOX)
-
-
-def unit(x: np.ndarray) -> tuple[np.ndarray, int]:
-    """x over the power of 2 above its largest value, and the exponent of that power."""
-    power = int(np.frexp(np.abs(x).max(initial=0.0))[1])
-    return np.ldexp(x, -power), power
 
 
 def reals(x: np.ndarray) -> np.ndarray:

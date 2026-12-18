@@ -1,7 +1,8 @@
 """The FMM backend (spec Section 11): Chebyshev interpolation with an exponential shift, on a tree in t."""
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from functools import partial
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -28,6 +29,11 @@ POINTS = 2**20  # points times columns times pairs per batch of pairs that take 
 BAD = 2**20  # pairs per batch of the terms of the near blocks that are not finite
 APART = 1.0  # a pair takes rates of its own only if one lies further than this from its side's rate, in w / 2
 SPAN = 512  # data columns past 2^SPAN or below 2^-SPAN scale by an exact power of 2: their moments stay in float64
+NORMAL = -1021  # the exponent of frexp at the smallest normal float, 2^-1022
+BEYOND = 4096  # an exponent of 2 past every float, where ldexp gives 0 or inf
+HEAD = 64  # bits that level keeps free above the core and right times data: a far field sums up to 2^34 such values
+# and shifts them by up to e^LIMIT < 2^29
+LN2, LN2_HIGH, LN2_LOW = math.log(2), 6.93147180369123816490e-01, 1.90821492927058770002e-10  # k LN2_HIGH is exact
 
 type Pairs = tuple[np.ndarray, np.ndarray]  # target and source boxes, or rows and columns
 type Pair = tuple[int, int]
@@ -340,6 +346,7 @@ class FMM:
         self.eps = eps
         self.chebyshev = Chebyshev(self.p)
         self.tree = tree(points, self.p)
+        points = level(points)
         lay = points.layout
         form = None if lay is None else points.toeplitz  # a Toeplitz form shares operators on a layout only
         self.shared = form is not None
@@ -592,6 +599,88 @@ def largest(x: np.ndarray) -> float:
     a = np.abs(x)
     a = a[np.isfinite(a)]
     return float(a.max()) if len(a) else 1.0
+
+
+def level(points: Points) -> Points:
+    """points with y^power of a Toeplitz form moved from left into the core and right, and the three scaled by powers
+    of 2: left to at most 1, so that the sums have the size of the outputs (a left of 1e-10 under outputs of 1e300 left
+    inf), right to HEAD bits below the floats times data of 2^SPAN, and the core to HEAD bits below the floats. Without
+    the move, or as they are, where a nonzero factor would lose digits or a row of left would move away from both 1 and
+    where it was, by more than a factor of 4."""
+    form, lay = points.toeplitz, points.layout
+    m, n = len(points.targets), len(points.sources)
+    if form is None or lay is None or not m or not n:
+        return points
+    left, right = np.asarray(form.left, float), np.asarray(form.right, float)
+    lag = np.arange(-(n - 1), m)
+    u = (-lag - lay.first - lay.theta) * lay.h  # t - s at each lag
+    with np.errstate(all="ignore"):
+        core = np.broadcast_to(np.asarray(form.core(u)), u.shape)
+    kept = inside(points.support, np.zeros_like(u), u)
+    middle = (n - 1) / 2
+    factors = (left, core[kept], right)
+    seen = [np.isfinite(x) & (x != 0) for x in factors]
+    if not all(ok.any() for ok in seen):
+        return points
+    plain = [exponents(x[ok], 0.0) for x, ok in zip(factors, seen, strict=True)]
+    s = 52 - math.frexp(abs(form.power * lay.h) * 2 * (m + n))[1]  # a multiple of 2^-s times |k| <= 2 (m + n) is exact,
+    near = math.ldexp(round(math.ldexp(form.power * lay.h, s)), -s)  # so the tilts cancel in each term bit for bit
+    for a in dict.fromkeys((near, 0.0)):
+        tilts = (-a * (np.arange(m) - middle), a * lag[kept], a * (np.arange(n) - middle))
+        sizes = [exponents(x[ok], t[ok]) for x, t, ok in zip(factors, tilts, seen, strict=True)]
+        high, wide, room = (int(e.max()) for e in sizes)
+        into = min(high + wide, 1023 - SPAN - HEAD - room)  # what right takes of the sizes of left and the core
+        shifts = (-high, high - into, into)
+        normal = zip(sizes, shifts, plain, strict=True)
+        if (
+            wide + shifts[1] <= 1023 - HEAD
+            and all(np.all(e + k >= np.minimum(was, NORMAL)) for e, k, was in normal)
+            and np.all(sizes[0] - high >= np.minimum(plain[0], 1) - 2)
+        ):
+            tilt = partial(scaled, form.core, a / lay.h, a * (lay.first + lay.theta), shifts[1])
+            left, right = tilted(left, tilts[0], shifts[0]), tilted(right, tilts[2], shifts[2])
+            z = replace(form, core=tilt, left=left, right=right, power=0.0 if a else form.power)
+            return replace(points, toeplitz=z)
+    return points
+
+
+def scaled(core: Curve, power: float, shift: float, e: int, u: np.ndarray) -> np.ndarray:
+    """core(u) e^(-power u - shift) 2^e: the core of a form that level tilted."""
+    with np.errstate(all="ignore"):
+        v = np.asarray(core(u))
+    return tilted(v, -power * np.asarray(u) - shift, e)
+
+
+def tilted(x: np.ndarray, a: np.ndarray, e: int = 0) -> np.ndarray:
+    """x e^a 2^e, with e^a split into a power of 2 and a factor near 1, so that neither overflows where x e^a does not;
+    exact where a is 0."""
+    y, k = apart(x, a)
+    with np.errstate(over="ignore"):  # inf where x e^a 2^e leaves the floats, which fft.balanced raises on
+        return ldexp(y, np.clip(k + e, -BEYOND, BEYOND).astype(np.intc))
+
+
+def apart(x: np.ndarray, a: np.ndarray | float) -> tuple[np.ndarray, np.ndarray]:
+    """y and k with x e^a = y 2^k and |y| from 0.35 to 1.42, where x is nonzero and finite; 0, inf and nan stay."""
+    _, e = np.frexp(np.abs(x))
+    k = np.rint(np.asarray(a) / LN2)
+    with np.errstate(invalid="ignore"):
+        y = ldexp(x, -e) * np.exp(a - k * LN2_HIGH - k * LN2_LOW)
+    return y, k.astype(np.int64) + e
+
+
+def exponents(x: np.ndarray, a: np.ndarray | float) -> np.ndarray:
+    """The exponent of frexp at each x e^a, for x nonzero and finite."""
+    y, k = apart(x, a)
+    return np.frexp(np.abs(y))[1] + k
+
+
+def ldexp(x: np.ndarray, k: np.ndarray | int) -> np.ndarray:
+    """x 2^k, by parts where x is complex."""
+    if not np.iscomplexobj(x):
+        return np.ldexp(x, k)
+    out = np.empty(np.shape(x), x.dtype)
+    out.real, out.imag = np.ldexp(x.real, k), np.ldexp(x.imag, k)
+    return out
 
 
 def pair_key(level: int, a: np.ndarray, b: np.ndarray) -> np.ndarray:

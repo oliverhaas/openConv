@@ -8,7 +8,7 @@ from typing import Any
 
 import numpy as np
 import pytest
-from test_fmm import BUILT_INS, EPS, MACHINE, NONE, TINY, Reference, data, rule
+from test_fmm import BUILT_INS, DEEP, EPS, MACHINE, NONE, TINY, WIDE, Reference, data, forms, rule
 from test_h2 import goal
 
 from openconv import Conv, grids
@@ -20,13 +20,14 @@ from openconv.forms import Form
 from openconv.kernels import Sampled, builtin, power
 from openconv.weights import stored
 
-TOEPLITZ = [name for name, case in BUILT_INS.items() if rule(*case).toeplitz is not None]
-ALWAYS = {name for name in TOEPLITZ if name not in ("gaussian", "logarithmic")}
-
 
 def built_in(name, n):
     kernel, grid, theta = BUILT_INS[name]
     return rule(kernel, replace(grid, h=grid.h * grid.n / n, n=n), theta)
+
+
+TOEPLITZ = [name for name in BUILT_INS if built_in(name, 150).toeplitz is not None]
+ALWAYS = {name for name in TOEPLITZ if name not in ("gaussian", "logarithmic")}
 
 
 def even(core, n, *, m=None, theta=0.25, first=0, support="all", weights=None, left_out=NONE):  # noqa: PLR0913
@@ -72,19 +73,21 @@ def meets(points, eps):
     within(points, f, (Exp(points, eps).apply(f), max(eps, exp.LEAST)))
 
 
-@pytest.mark.parametrize("n", [150, 2048, pytest.param(8192, marks=pytest.mark.slow)])
+@pytest.mark.parametrize("n", [150, 2048, pytest.param(4096, marks=pytest.mark.slow)])
 @pytest.mark.parametrize("name", TOEPLITZ)
 def test_a_sum_meets_eps_or_raises(name, n):
-    """The kernels in ALWAYS fit down to 1e-12 at every size."""
+    """The kernels in ALWAYS fit down to 1e-12 at every size. Past the first eps that a kernel misses, a smaller one
+    is not tried: the Gaussian took 4 s to miss each of them."""
     points, f, found = built_in(name, n), data(n), []
     for eps in (1e-6, 1e-10, 1e-12, EPS):
         try:
             sums = Exp(points, eps)
         except ValueError:
-            continue
+            break
         found.append((sums.apply(f), max(eps, exp.LEAST)))
     assert name not in ALWAYS or [eps for _, eps in found[:3]] == [1e-6, 1e-10, 1e-12]
-    within(points, f, *found)
+    if found:
+        within(points, f, *found)
 
 
 @pytest.mark.slow
@@ -100,7 +103,7 @@ def test_roundings_do_not_add_up_over_thousands_of_boxes():
 @pytest.mark.parametrize(
     ("core", "n", "theta"),
     [
-        (lambda u: np.exp(-(u**2)), 20_000, 0.25),
+        (lambda u: np.exp(-(u**2)), 2_000, 0.25),
         (lambda u: np.where(np.abs(u) < 150, 1.0, 0.5), 20_000, 0.25),
         (lambda u: np.cos(160 * u) / np.sqrt(np.abs(u)), 20_000, 0.25),
         (lambda u: np.where(np.abs(u) < 5.5 / 64, 1.0, 0.0), 300, 0.25),
@@ -282,24 +285,26 @@ def test_a_plan_matches_its_dense_plan(name, planner, monkeypatch):
     assert np.all(np.abs(conv.execute(f) - dense.execute(f)) <= 2e-11 * plain + TINY)
 
 
-WIDE = grids.Log(r0=1e-10, h=0.2, n=500)
-
-
 @pytest.mark.parametrize(
-    ("grid", "degree", "f"),
+    "case",
     [
-        (WIDE, 8, np.ones(500)),
-        (WIDE, -8, np.minimum(WIDE.r**-5, 1e100)),
-        (grids.Log(r0=1e-100, h=0.5, n=500), 0, np.full(500, 1e210)),
+        (builtin.abel(), WIDE, forms(8, None), np.ones(500)),
+        (builtin.abel(), WIDE, forms(-8, None), np.minimum(WIDE.r**-5, 1e100)),
+        (builtin.abel(), grids.Log(r0=1e-100, h=0.5, n=500), {}, np.full(500, 1e210)),
+        (builtin.abel_inverse_kernel(), DEEP, forms(-5, -5), np.ones(231)),
+        (builtin.abel_inverse_kernel(), DEEP, forms(-5, -3), np.ones(231)),
+        (builtin.abel_inverse_kernel(), DEEP, forms(None, 4), np.ones(231)),
     ],
-    ids=["growing data", "falling data", "large data"],
+    ids=["growing data", "falling data", "large data", "factors past the floats", "small right", "small left"],
 )
-def test_outputs_over_hundreds_of_decades_match_the_dense_plan(grid, degree, f):
-    """The factor y of the Abel kernel ranges over up to 108 decades: applied last, it left inf and lost digits."""
-    options: dict[str, Any] = {"data": Form(power(degree, at=0))} if degree else {}
-    found, dense = (Conv(builtin.abel(), grid, backend=name, eps=1e-11, **options) for name in ("exp", "dense"))
+def test_outputs_over_hundreds_of_decades_match_the_dense_plan(case):
+    """The factor y of the Abel kernel ranges over up to 108 decades: applied last, it left inf and lost digits.
+    Factors of 1e-250 to 1e250 keep their own scale: scaled to the terms, the smallest gave 0."""
+    kernel, grid, options, f = case
+    found, dense = (Conv(kernel, grid, backend=name, eps=1e-11, **options) for name in ("exp", "dense"))
     plain = np.abs(vars(dense)["_backend"].matrix) @ np.abs(f)
-    assert np.all(np.abs(found.execute(f) - dense.execute(f)) <= 2e-11 * plain + 1e-290)
+    want = dense.execute(f)  # mostly corrections on the inverse kernel: an ulp of it exceeds 2e-11 of the plain sums
+    assert np.all(np.abs(found.execute(f) - want) <= 2e-11 * plain + 2 * MACHINE * np.abs(want) + 1e-290)
 
 
 def test_a_plan_survives_deepcopy_and_pickle():

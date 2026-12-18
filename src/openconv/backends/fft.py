@@ -7,7 +7,7 @@ import numpy as np
 from scipy import fft, sparse
 
 from openconv.backends.dense import NotFiniteError
-from openconv.backends.fmm import outer
+from openconv.backends.fmm import outer, tilted
 from openconv.kernels.terms import inside
 
 if TYPE_CHECKING:
@@ -18,6 +18,10 @@ TOEPLITZ = (
     " grids of span (n + 1) h below 709.78"
 )
 SAME = "backend {!r} needs the same terms at every output"
+LEAVES = (
+    "backend {!r} moves the factor y^{:g} of the targets into the terms, and on this grid of {} nodes with steps of"
+    " {:.3g} they leave the floats: the dense, FMM and H² backends take it"
+)
 SPREAD = 10.0  # the sums off the grid, which the FFT drops, may reach SPREAD times the largest output on it
 
 
@@ -93,10 +97,7 @@ def balanced(z: Toeplitz, lay: Layout, core: np.ndarray, name: str) -> tuple[np.
     right = tilted(right, z.power * lay.h * (np.arange(n) - middle))
     core = tilted(core, z.power * lay.h * np.arange(-(n - 1), m))
     if not (np.isfinite(left).all() and np.isfinite(right).all() and np.isfinite(core).all()):
-        raise ValueError(
-            f"backend {name!r} moves the factor y^{z.power:g} of the targets into the terms, and on this grid of {n}"
-            f" nodes with steps of {lay.h:.3g} they leave the floats: the dense and FMM backends take it",
-        )
+        raise ValueError(LEAVES.format(name, z.power, n, lay.h))
     return left, core, right
 
 
@@ -111,9 +112,3 @@ def spread(sums: np.ndarray, m: int, data: str) -> None:
             " largest output on the grid, and their error spreads to every output: the dense and FMM backends take"
             " it",
         )
-
-
-def tilted(x: np.ndarray, a: np.ndarray) -> np.ndarray:
-    """x e^a from the logarithm of |x|, so that e^a does not overflow where x is small."""
-    with np.errstate(divide="ignore", over="ignore"):
-        return np.sign(x) * np.exp(np.log(np.abs(x)) + a)

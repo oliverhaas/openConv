@@ -9,7 +9,7 @@ from scipy import sparse
 
 from openconv.backends import fmm, skeleton
 from openconv.backends.dense import NotFiniteError
-from openconv.backends.fmm import SPAN, TINY, Pairs, largest, pair_key
+from openconv.backends.fmm import SPAN, TINY, Pairs, largest, ldexp, pair_key
 from openconv.backends.skeleton import GOLDEN, Basis, basis, compare, draw, frame, key, mix, rank, scaled, tolerance
 from openconv.kernels.terms import inside
 
@@ -161,14 +161,6 @@ def stack(pieces: list[tuple[int, int, np.ndarray]], shape: tuple[int, int], dty
     c = np.concatenate([c0 + np.tile(np.arange(v.shape[1]), v.shape[0]) for _, c0, v in pieces])
     v = np.concatenate([v.ravel() for _, _, v in pieces]).astype(dtype)
     return sparse.csr_array((v, (r, c)), shape=shape)
-
-
-def ldexp(x: np.ndarray, k: np.ndarray) -> np.ndarray:
-    if not np.iscomplexobj(x):
-        return np.ldexp(x, k)
-    out = np.empty(x.shape, x.dtype)
-    out.real, out.imag = np.ldexp(x.real, k), np.ldexp(x.imag, k)
-    return out
 
 
 class Planner:
@@ -802,6 +794,7 @@ class H2:
     def __init__(self, points: Points, eps: float) -> None:
         self.eps = eps
         self.tree = fmm.tree(points, fmm.order(eps))
+        points = fmm.level(points)
         self.shared = points.layout is not None and points.toeplitz is not None
         plan = (SharedPlanner if self.shared else Planner)(points, eps, self.tree)
         structure, near = plan.structure()

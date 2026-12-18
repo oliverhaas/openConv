@@ -273,7 +273,12 @@
 - The new `backend="exp"`, experimental, sums difference kernels on Uniform grids and homogeneous kernels on Log grids by
   a fit of exponentials: at 100000 nodes and `eps=1e-12` the $T$ of `abel()` takes 2.5 MB instead of the 23 MB of the
   FMM, and `execute` 2.4 ms instead of 4.1 ms. The plan checks the fit at every distance on the grid and raises
-  `ValueError` where it misses `eps`, as for the Gaussian. `"auto"` never takes it.
+  `ValueError` where it misses `eps`, as for the Gaussian, and where its terms span past the floats, on Log grids
+  over many decades with large data or result factors. `"auto"` never takes it.
+- On Log grids over many decades, `backend="fmm"` and `backend="h2"` could return `inf` or lose digits where the dense
+  sum is finite: they applied the factor $y^{q+1}$ of a homogeneous kernel after their sums, so outputs near
+  $10^{300}$ overflowed in between. Both now move it into the terms and scale their factors by powers of 2, as
+  `backend="exp"` does. Plans keep their size, and their outputs change by rounding. No action is needed.
 - Warnings, errors and `summary()` state the cause and the remedy without citing sections of the design spec.
 
 ### Kernels

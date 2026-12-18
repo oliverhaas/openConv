@@ -159,7 +159,7 @@ The plan fits at `eps` first. Where that fit misses `eps`, it fits once more at 
 
 At the default `eps` many fits raise, so the docs tell users to pass `eps`. Values of $c$ below $10^{-292}$ of the largest on their side count as that share.
 
-**Scales.** The plan moves $y^{\,q+1}$ of a homogeneous kernel from $\ell$ into $c$ and $\rho$, as the FFT does (core spec 11), and raises where these leave the floats. It also takes the powers of 2 next to the largest $\lvert \ell \rvert$ and $\lvert c \rvert$ into $\rho$, so that $\rho f$ has the size of the terms. Without that, a Log grid over 40 decades with the data factor $r^8$ gave `inf` where the dense sum is finite.
+**Scales.** The plan moves $y^{\,q+1}$ of a homogeneous kernel from $\ell$ into $c$ and $\rho$ and scales the three by powers of 2, as the FMM and the H² do (core spec 11), and scales each column of data as they do. It raises where the move does not hold, since the fit is accurate to a share of the largest $\lvert c \rvert$ only. Without the scales, a Log grid over 40 decades with the data factor $r^8$ gives `inf` where the dense sum is finite.
 
 **Apply**, per side, with the sources as a matrix of $B$ rows and one column per box:
 
@@ -183,7 +183,7 @@ The running sums have a Python version, the reference, and a C version for core 
 
 ## 6. Tests
 
-- **Products against the dense backend:** the kernels of Section 2, on Uniform, Log, Sinh, Atomic and DoubleExp grids, at $n = 2048$ by default and 8192 as `slow`, at $\varepsilon = 10^{-6}$, $10^{-10}$, $10^{-12}$ and the default, with the bound of goal 2.
+- **Products against the dense backend:** the kernels of Section 2, on Uniform, Log, Sinh, Atomic and DoubleExp grids, at $n = 1024$ by default on every output and 8192 as `slow` on every 127th, at $\varepsilon = 10^{-6}$, $10^{-10}$, $10^{-12}$ and the default, with the bound of goal 2.
 - **Every feature of `Points`:** one-sided supports, left-out pairs, parity, output shifts, scale, zero weights, complex data, and data of shape `(n, m)`.
 - **Range:** `screened_multipole(0, 100)` where $e^{\kappa r}$ overflows but the terms do not.
 - **Kernels that must fail the check** at $\varepsilon = 10^{-12}$: every other built-in, the wave written as a sum at $k = 100$, a product plus a ridge of $10^{-9}$, a sum of two products, and a product with noise of $10^{-10}$.
@@ -234,6 +234,11 @@ M11a and M11b bring the gain for atomic work. M11c stands alone and can wait.
     8. The accuracy goal is never below $10^{-13}$, as for the running sums (goal 2).
     9. The factor $y^{\,q+1}$ moves into the terms, as in the FFT, and powers of 2 balance the scales (5.4, from the review).
     10. `Sampled` kernels on their own grid are no longer a non-goal (4).
+
+- 2026-12-17, the builder changed after M11, for the author to review:
+    1. The FMM and the H² take the same scales as `exp` (5.4), on request of the author: they gave `inf` on the same grid, and lost digits where the data factor falls like $r^{-8}$ (core spec 11).
+    2. The move and the scales of `exp`, the FMM and the H² hold where no nonzero factor leaves the normal floats or, below them already, gets smaller, and no row of $\ell$ moves away from both 1 and its old size by more than a factor of 4; elsewhere the FMM and the H² take the form as it is, and `exp` raises (core spec 11). The move takes a multiple of a power of 2 near $(q + 1) h$, at which the factors cancel in each term bit for bit. Without these rules, the scales round the smallest factors to 0 where $\ell$ spans $10^{-250}$ to $10^{250}$, $\rho$ times data near $2^{512}$ leaves the floats, and `exp` gives outputs wrong by their whole size on three grids where it now raises (two reviews by Gemini 4 Neon).
+    3. No test takes more than a few seconds, slow tests included, on request of the author. The tests check the FMM's growth from $10^4$ to $10^5$ nodes, where they went to $10^6$ (core spec criterion 5), and the H² at $n = 1024$, where they took 2048 and 8192 (black-box spec Section 7), and off Toeplitz forms at 4096 nodes, where they took $10^5$ (they still take $10^5$ on Toeplitz forms). Rows at many nodes check 20 to 50 spread outputs, and the references of the tests take fewer digits where these agree with more to 10 digits, or the compiled values at twice the precision where mpmath takes seconds (compiled-core spec 8.29). `python -m openconv.weights.shipped --check` replays every shipped table in the publish and slow jobs, where the default suite replays every 400th.
 
 ## 9. Left to the builder
 

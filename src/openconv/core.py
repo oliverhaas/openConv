@@ -14,6 +14,7 @@ from openconv._core.sites import analyse
 from openconv.backends import PRODUCT, cap, last, within
 from openconv.backends.dense import Dense, NotFiniteError
 from openconv.backends.exp import Exp
+from openconv.backends.fmm import level
 from openconv.backends.separable import NotProductError, Separable
 from openconv.memory import held, size
 from openconv.trapezoid import Sites
@@ -204,7 +205,7 @@ class CoreFMM:
     theta: float
 
     def __init__(self, kern: Kern, points: Points, eps: float, budget: int | None = None) -> None:
-        vars(self).update(fmm.setup(kern, points, eps, budget))
+        vars(self).update(fmm.setup(kern, level(points), eps, budget))
         self.tree = CoreTree(self.depth, self.size)
 
     def apply(self, f: np.ndarray) -> np.ndarray:
@@ -237,7 +238,7 @@ class CoreH2:
     against: str | None = None
 
     def __init__(self, kern: Kern, points: Points, eps: float, budget: int | None = None) -> None:
-        vars(self).update(h2.setup(kern, points, eps, budget))
+        vars(self).update(h2.setup(kern, level(points), eps, budget))
         self.tree = CoreTree(self.depth, self.size)
 
     def apply(self, f: np.ndarray) -> np.ndarray:

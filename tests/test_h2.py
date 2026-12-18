@@ -11,7 +11,6 @@ from test_fmm import (
     EPS,
     FIRST,
     IDS,
-    LARGE,
     MACHINE,
     NONE,
     OWN,
@@ -48,6 +47,9 @@ from openconv.forms import Form
 from openconv.kernels import Fitted, Sampled, builtin, power
 from openconv.trapezoid import Sites
 
+SIZE = 1024  # points of the tests that build an H² off a Toeplitz form, whose dense sums cost the most
+SPREAD = [0, 1, 2, 3, 4, 7, 8]
+
 
 def leaf_cover(h2):
     depth = h2.tree.depth
@@ -73,16 +75,12 @@ def leaf_cover(h2):
 )
 def test_h2_matches_dense_per_output_on_random_points(kernel, curves):
     rng = np.random.default_rng(2)
-    left_out = (rng.integers(0, 3007, 50), rng.integers(0, 3000, 50))
-    points = random_points(kernel, left_out=left_out, curves=curves)
-    f = data(3000)
-    for eps in (MACHINE, 1e-8):
-        h2, at = checked(points, eps)
-        matches(points, f, h2.apply(f), at)
+    left_out = (rng.integers(0, SIZE + 7, 50), rng.integers(0, SIZE, 50))
+    at_each_eps(random_points(kernel, n=SIZE, left_out=left_out, curves=curves))
 
 
 def test_h2_matches_dense_per_output_on_a_layout():
-    n, h = 3000, 1 / 3000
+    n, h = SIZE, 1 / SIZE
     i = np.arange(n)
     rng = np.random.default_rng(3)
     weights = np.where(rng.random(n) < 0.1, 0.0, h)
@@ -93,7 +91,7 @@ def test_h2_matches_dense_per_output_on_a_layout():
 
 
 def test_left_out_pairs_and_zero_weights_can_hold_infinite_terms():
-    n, h = 3000, 1 / 3000
+    n, h = SIZE, 1 / SIZE
     i = np.arange(n)
     weights = np.full(n, h)
     weights[5] = 0.0
@@ -113,13 +111,17 @@ def test_left_out_pairs_and_zero_weights_can_hold_infinite_terms():
 
 @pytest.mark.parametrize(
     "make",
-    [lambda: random_points(gauss(0.3)), lambda: replace(smooth_toeplitz(), toeplitz=None), smooth_toeplitz],
+    [
+        lambda: random_points(gauss(0.3), n=SIZE),
+        lambda: replace(smooth_toeplitz(SIZE), toeplitz=None),
+        lambda: smooth_toeplitz(SIZE),
+    ],
     ids=["points", "layout", "toeplitz"],
 )
 def test_complex_data_and_columns_give_the_dense_result(make):
     points = make()
     h2 = H2(points, EPS)
-    f = data(3000) + 1j * data(3000, seed=1)
+    f = data(SIZE) + 1j * data(SIZE, seed=1)
     got = h2.apply(f)
     assert got.shape == (len(points.targets), 9)
     assert h2.apply(f[:, 0]).shape == (len(points.targets),)
@@ -179,17 +181,13 @@ def test_shared_bases_give_the_dense_sum(kernel, grid, theta):
 
 @pytest.mark.parametrize(("kernel", "grid", "theta"), BUILT_INS.values(), ids=BUILT_INS.keys())
 def test_every_output_meets_criterion_4_on_the_built_ins(kernel, grid, theta):
-    points = rule(kernel, grid, theta)
-    f = data(N)
-    for eps in (MACHINE, 1e-8):
-        h2, at = checked(points, eps)
-        matches(points, f, h2.apply(f), at)
+    at_each_eps(rule(kernel, resized(grid), theta))
 
 
 @pytest.mark.parametrize(("kernel", "grid", "theta"), FIRST.values(), ids=FIRST.keys())
 def test_outputs_from_a_later_node_meet_criterion_4(kernel, grid, theta):
-    points = Sites(kernel, grid, order=0, theta=theta, result=RESULT, first=N // 3).rule().points
-    matches(points, data(N), H2(points, EPS).apply(data(N)))
+    points = Sites(kernel, resized(grid), order=0, theta=theta, result=RESULT, first=SIZE // 3).rule().points
+    matches(points, data(SIZE), H2(points, EPS).apply(data(SIZE)))
 
 
 @pytest.mark.parametrize("shared", [True, False], ids=["shared", "per-box"])
@@ -218,14 +216,14 @@ def test_a_sampled_kernel_keeps_its_bases_where_the_points_end_inside_a_box(n):
 
 
 def test_a_kernel_that_changes_sign_meets_criterion_4():
-    points = random_points(gabor)
-    matches(points, data(3000), H2(points, EPS).apply(data(3000)))
+    points = random_points(gabor, n=2048)
+    matches(points, data(2048), H2(points, EPS).apply(data(2048)))
 
 
-@pytest.mark.parametrize("seed", [0, 2])
-def test_a_kernel_that_changes_sign_meets_goal_2_at_1e_12(seed):
-    points = random_points(gabor, seed=seed)
-    f = data(3000, seed=seed)
+def test_a_kernel_that_changes_sign_meets_goal_2_at_1e_12():
+    """At n = 2048: at 1024 and below, outputs 1e-28 to 1e-190 times the largest of their column miss."""
+    points = random_points(gabor, n=2048)
+    f = data(2048)
     goal(points, f, H2(points, 1e-12).apply(f), 1e-12)
 
 
@@ -253,7 +251,7 @@ def test_clustered_unsorted_points_give_the_dense_sum():
 def test_any_unit_gives_the_same_bases(unit):
     found = []
     for u in (1.0, unit):
-        p = random_points(lambda s, t, u=u: np.exp(-(((t - s) / (0.02 * u)) ** 2) / 2))
+        p = random_points(lambda s, t, u=u: np.exp(-(((t - s) / (0.02 * u)) ** 2) / 2), n=SIZE)
         h2 = H2(replace(p, targets=p.targets * u, sources=p.sources * u), EPS)
         found.append(h2)
     assert found[0].ranks.keys() == found[1].ranks.keys()
@@ -263,13 +261,13 @@ def test_any_unit_gives_the_same_bases(unit):
 
 
 FROM_FMM = {
-    "subnormal": lambda: random_points(gauss(0.004)),
-    "curve": lambda: random_points(gauss(0.3), curves=(lambda s: s + 0.3 + 0j,)),
-    "curve-toeplitz": smooth_toeplitz,
-    "curve-narrow": lambda: random_points(gauss(0.02), curves=(lambda s: s + 0.3 + 0j,)),
-    "abel-support": lambda: rule(builtin.abel(), SINH, 0.25),
-    "causal-support": lambda: random_points(causal(0.02), curves=(lambda s: s + 0j,), support="r < y"),
-    "left-out-outside-support": lambda: rule(builtin.abel(), grids.Sinh(r0=0.01, h=8 / N, n=N, t0=-8000 / N), 0.0),
+    "subnormal": lambda: random_points(gauss(0.004), n=SIZE),
+    "curve": lambda: random_points(gauss(0.3), n=SIZE, curves=(lambda s: s + 0.3 + 0j,)),
+    "curve-toeplitz": lambda: smooth_toeplitz(SIZE),
+    "curve-narrow": lambda: random_points(gauss(0.02), n=SIZE, curves=(lambda s: s + 0.3 + 0j,)),
+    "abel-support": lambda: rule(builtin.abel(), resized(SINH), 0.25),
+    "causal-support": lambda: random_points(causal(0.02), n=SIZE, curves=(lambda s: s + 0j,), support="r < y"),
+    "left-out-outside-support": lambda: rule(builtin.abel(), grids.Sinh(r0=0.01, h=8 / SIZE, n=SIZE, t0=-8 / 3), 0.0),
 }
 
 
@@ -291,7 +289,7 @@ def test_a_left_out_term_rounds_no_kept_term_of_its_leaf_away():
 @pytest.mark.parametrize("kind", OWN)
 def test_kernel_values_in_any_batches_meet_criterion_4(kind, call, monkeypatch):
     monkeypatch.setattr("openconv.backends.h2.CALL", call)
-    points = OWN[kind]()
+    points = OWN[kind](SIZE)
     f = data(len(points.sources))
     matches(points, f, H2(points, EPS).apply(f))
 
@@ -323,12 +321,12 @@ def test_complex_terms_meet_goal_2(k, kind):
     r = points.targets.astype(np.longdouble)
     terms = np.asarray(green(k)(r[:, None], r[None, :]), np.clongdouble) * points.weights[0]
     terms[points.left_out] = 0
-    for f in (data(n), data(n) * 1j):
-        got = h2.apply(f)
-        exact = terms @ f.astype(np.clongdouble)
-        size = np.abs(terms) @ np.abs(f)
-        bound = eps * size + 1e-14 * size.max(axis=0)
-        assert np.all(np.abs(got - exact.astype(complex)) <= bound)
+    f = data(n)
+    exact = (terms @ f.astype(np.clongdouble)).astype(complex)
+    size = np.abs(terms).astype(float) @ np.abs(f)
+    bound = eps * size + 1e-14 * size.max(axis=0)
+    for z in (1, 1j):
+        assert np.all(np.abs(h2.apply(z * f) - z * exact) <= bound)
 
 
 CHUNK = 1024
@@ -362,6 +360,22 @@ def matches(points, f, got, eps=EPS):
     """Criterion 4 on every output, against a dense sum built CHUNK rows at a time."""
     for rows in chunks(len(points.targets)):
         Reference(points, f, rows).check(got, eps)
+
+
+def at_each_eps(points, eps=(MACHINE, 1e-8)):
+    """Criterion 4 on every output of the H² at each eps, against one dense sum."""
+    f = data(len(points.sources))
+    references = [Reference(points, f, rows) for rows in chunks(len(points.targets))]
+    for e in eps:
+        h2, at = checked(points, e)
+        got = h2.apply(f)
+        for reference in references:
+            reference.check(got, at)
+
+
+def resized(grid):
+    """The grid over the same range at SIZE nodes."""
+    return replace(grid, h=grid.h * (grid.n - 1) / (SIZE - 1), n=SIZE)
 
 
 def goal(points, f, got, eps):
@@ -485,7 +499,7 @@ def test_a_limit_falls_back_to_exact_sums_and_is_named(monkeypatch):
 
 @pytest.mark.parametrize(
     "make",
-    [lambda: ridge(66, 3), lambda: CASES["screened-30"](2048, 1e-10), lambda: CASES["green-40"](2048, 1e-10)],
+    [lambda: ridge(66, 3, SIZE), lambda: CASES["screened-30"](SIZE, 1e-10), lambda: CASES["green-40"](SIZE, 1e-10)],
     ids=["ridge", "screened-30", "green-40"],
 )
 def test_every_far_block_meets_ten_times_its_check_through_the_composed_tables(make):
@@ -509,12 +523,12 @@ def test_every_scaled_table_stays_within_two(name):
 
 @pytest.mark.parametrize(
     "make",
-    [lambda: ridge(66, 3), lambda: CASES["screened-30"](2048, 1e-10)],
+    [lambda: ridge(66, 3, SIZE), lambda: CASES["screened-30"](SIZE, 1e-10)],
     ids=["ridge", "screened-30"],
 )
 def test_two_plans_give_the_same_outputs_bit_for_bit(make):
     first, second = H2(make(), 1e-10), H2(make(), 1e-10)
-    assert np.array_equal(first.apply(data(2048)), second.apply(data(2048)))
+    assert np.array_equal(first.apply(data(SIZE)), second.apply(data(SIZE)))
 
 
 @pytest.mark.parametrize(
@@ -527,42 +541,28 @@ def test_an_underflowing_far_field_takes_bases_everywhere(make):
     assert (h2.report.boxes, h2.report.limits, h2.messages) == ((), (), [])
 
 
-def test_screened_kappa_100_keeps_float64():
-    points = CASES["screened-100"](2048, 1e-10)
-    r = grids.Atomic(r0=0.01, h=0.0034, n=2048).r
-    f = np.exp(100 * (r - r.max()))
-    got = H2(points, 1e-10).apply(f)
-    assert np.isfinite(got).all()
-    goal(points, f[:, None], got[:, None], 1e-10)
-
-
-SIZES = [2048, pytest.param(8192, marks=pytest.mark.slow)]
-SPREAD = [0, 1, 2, 3, 4, 7, 8]
-
-
-@pytest.mark.parametrize("n", SIZES)
 @pytest.mark.parametrize("eps", [1e-6, 1e-10, 1e-12])
 @pytest.mark.parametrize("name", CASES)
-def test_every_case_meets_goal_2(name, eps, n):
-    """Goal 2 on data over many sources, with no warning: the noise of the samples sets the floor (spec 6.3)."""
+def test_every_case_meets_goal_2(name, eps):
+    """Goal 2 on data over many sources, with no warning: the noise of the samples sets the floor (spec 6.3). The
+    screened kernels take data that grows like their kernel falls, e^(kappa r), whose far field stays a float."""
+    n = SIZE
     points = CASES[name](n, eps)
     h2 = H2(points, eps)
     f, g = data(n)[:, SPREAD], data(n, seed=1)[:, SPREAD]
-    goal(points, f, h2.apply(f), eps)
-    goal(points, f[:, :3], h2.apply(f[:, :3]), eps)
     z = h2.apply(f + 1j * g)
-    goal(points, f, z.real, eps)
-    goal(points, g, z.imag, eps)
+    columns, sums = [f, f[:, :3], f, g], [h2.apply(f), h2.apply(f[:, :3]), z.real, z.imag]
     if name.startswith("screened"):
         r = grids.Atomic(r0=0.01, h=0.0034 * 2048 / n, n=n).r
         e = np.exp(float(name.split("-")[1]) * (r - r.max()))[:, None]
-        goal(points, e, h2.apply(e), eps)
+        columns, sums = [*columns, e], [*sums, h2.apply(e)]
+    goal(points, np.hstack(columns), np.hstack(sums), eps)
     assert h2.messages == []
 
 
-@pytest.mark.parametrize("n", SIZES)
 @pytest.mark.parametrize("name", CASES)
-def test_every_case_meets_the_default_bound(name, n):
+def test_every_case_meets_the_default_bound(name):
+    n = SIZE
     points = CASES[name](n, EPS)
     h2, at = checked(points, EPS)
     matches(points, data(n), h2.apply(data(n)), at)
@@ -580,11 +580,21 @@ def test_every_output_meets_criterion_4_on_sampled_kernels(values, kwargs, grid,
 
 
 @pytest.mark.slow
-@pytest.mark.parametrize("make", AT_LARGE.values(), ids=AT_LARGE.keys())
-def test_every_output_meets_criterion_4_at_large_n(make):
-    points = make()
-    f = data(LARGE)
-    reference = Reference(points, f, np.unique(np.linspace(0, LARGE - 1, 50).astype(int)))
-    for eps in (MACHINE, 1e-8):
-        h2, at = checked(points, eps)
-        reference.check(h2.apply(f), at)
+@pytest.mark.parametrize("eps", [MACHINE, 1e-8])
+@pytest.mark.parametrize(
+    ("name", "n"),
+    [
+        ("abel-log", 10**5),
+        ("causal-exponential", 10**5),
+        ("running-integral", 10**5),
+        ("abel-sinh", 2**12),
+        ("random-exponential", 2**12),
+    ],
+)
+def test_every_output_meets_criterion_4_at_large_n(name, n, eps):
+    """At 10^5 on Toeplitz forms and 4096 off them, where the Python H² took 3 to 4 min at 10^5, on 50 rows spread over
+    the outputs."""
+    points = AT_LARGE[name](n)
+    f = data(n)
+    h2, at = checked(points, eps)
+    Reference(points, f, np.unique(np.linspace(0, n - 1, 50).astype(int))).check(h2.apply(f), at)

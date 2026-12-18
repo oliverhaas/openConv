@@ -2743,10 +2743,14 @@ def test_the_core_fmm_takes_far_pairs_at_rates_of_their_own():
     assert [sorted(zip(o.a.tolist(), o.b.tolist(), strict=True)) for o in backend.own] == want
     assert sum(map(len, want)) > 0
     f = data(OWN_GRID.n)
-    Reference(points, f).check(backend.apply(f), EPS)
+    Reference(points, f, np.arange(0, OWN_GRID.n, 5)).check(backend.apply(f), EPS)  # dense sums of 4000 rows take 3 s
 
 
-ATOMIC = oc.grids.Atomic(r0=0.01, h=0.0034, n=2048)
+H2_N = 1024
+ATOMIC = oc.grids.Atomic(r0=0.01, h=0.0068, n=H2_N)
+# The same range at twice the nodes: on ATOMIC the last box of screened-100 lies at the rounding floor, where a change of
+# r0 by 2^-50 moves its ranks, and the Fitted ridge changes faster than the far end resolves
+FINE = oc.grids.Atomic(r0=0.01, h=0.0034, n=2048)
 GENERAL = {
     "screened-30": (lambda: K.screened_multipole(0, 30.0), ATOMIC, {"theta": 0.5, "data": Form(K.power(2.0, at=0.0))}),
     "screened-100": (
@@ -2768,16 +2772,16 @@ GENERAL = {
 }
 
 
-def general(name):
-    kernel, grid, options = GENERAL[name]
-    sites = core.CoreSites(kernel(), grid, order=0, **options)
+def general(name, grid=None):
+    kernel, own, options = GENERAL[name]
+    sites = core.CoreSites(kernel(), grid or own, order=0, **options)
     return sites, sites.rule()
 
 
 @pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
 @pytest.mark.parametrize("name", GENERAL)
 def test_the_core_h2_takes_the_bases_of_the_python_h2(name):
-    sites, rule = general(name)
+    sites, rule = general(name, FINE)
     plan = core_h2.setup(describe(sites), rule.points, 1e-10)
     python = H2(rule.points, 1e-10)
     assert plan["ranks"].keys() == python.ranks.keys()
@@ -2792,7 +2796,7 @@ def pairs(a, b):
 @pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
 @pytest.mark.parametrize("name", GENERAL)
 def test_the_core_h2_takes_the_pairs_and_report_of_the_python_h2(name):
-    sites, rule = general(name)
+    sites, rule = general(name, FINE)
     plan = core_h2.setup(describe(sites), rule.points, 1e-10)
     python = H2(rule.points, 1e-10)
     assert [pairs(f.a, f.b) for f in plan["far"]] == [pairs(f.a, f.b) for f in python.far]
@@ -2806,9 +2810,10 @@ def test_the_core_h2_takes_the_pairs_and_report_of_the_python_h2(name):
 @pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
 @pytest.mark.parametrize("name", ["ridge", "screened-30"])
 def test_kernel_values_in_any_batches_give_the_same_core_plan(name, monkeypatch):
+    """In batches of 97 values, a prime that splits the blocks of every descent: batches of 7 took 4 s on the ridge."""
     sites, rule = general(name)
     plan = core_h2.setup(describe(sites), rule.points, 1e-10)
-    monkeypatch.setattr("openconv.backends.h2.CALL", 7)
+    monkeypatch.setattr("openconv.backends.h2.CALL", 97)
     small = core_h2.setup(describe(sites), rule.points, 1e-10)
     assert [pairs(f.a, f.b) for f in small["far"]] == [pairs(f.a, f.b) for f in plan["far"]]
     assert pairs(*small["near"]) == pairs(*plan["near"])
@@ -2820,7 +2825,7 @@ def test_kernel_values_in_any_batches_give_the_same_core_plan(name, monkeypatch)
 @pytest.mark.parametrize("name", GENERAL)
 def test_the_core_h2_agrees_with_the_python_h2_within_eps_per_output(name, eps):
     sites, rule = general(name)
-    f = data(2048)
+    f = data(H2_N)
     got = core.CoreH2(describe(sites), rule.points, eps).apply(f)
     want = H2(rule.points, eps).apply(f)
     assert np.all(np.abs(got - want) <= eps * Reference(rule.points, f).plain + TINY)
@@ -2832,13 +2837,11 @@ def test_the_core_h2_agrees_with_the_python_h2_within_eps_per_output(name, eps):
 def test_the_core_h2_meets_goal_2(name, eps):
     sites, rule = general(name)
     backend = core.CoreH2(describe(sites), rule.points, eps)
-    f = data(2048)
-    goal(rule.points, f, backend.apply(f), eps)
-    goal(rule.points, f[:, :3], backend.apply(f[:, :3]), eps)
-    z = f + 1j * data(2048, seed=1)
+    f = data(H2_N)
+    z = f + 1j * data(H2_N, seed=1)
     got = backend.apply(z)
-    for part, value in ((z.real, got.real), (z.imag, got.imag)):
-        goal(rule.points, part, value, eps)
+    columns, sums = [f, f[:, :3], z.real, z.imag], [backend.apply(f), backend.apply(f[:, :3]), got.real, got.imag]
+    goal(rule.points, np.hstack(columns), np.hstack(sums), eps)
     assert backend.messages == []
     if name == "abel":
         assert backend.report.boxes == ()
@@ -2850,7 +2853,7 @@ def test_the_core_h2_gives_the_same_outputs_bit_for_bit(name):
     sites, rule = general(name)
     first = core.CoreH2(describe(sites), rule.points, 1e-10)
     second = core.CoreH2(describe(sites), rule.points, 1e-10)
-    assert np.array_equal(first.apply(data(2048)), second.apply(data(2048)))
+    assert np.array_equal(first.apply(data(H2_N)), second.apply(data(H2_N)))
 
 
 @pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
@@ -2912,16 +2915,16 @@ def test_the_core_h2_meets_criterion_4_from_a_later_node(name):
 def test_the_core_h2_scales_data_near_the_ends_of_float64(scale, plan):
     sites, rule = plan()
     backend = core.CoreH2(describe(sites), rule.points, 1e-10)
-    f = data(2048)
+    f = data(H2_N)
     assert np.array_equal(backend.apply(f * scale), backend.apply(f) * scale)
 
 
-SAMPLED_UNIFORM = U(h=0.02, n=2048, start=-20)
+SAMPLED_UNIFORM = U(h=0.04, n=H2_N, start=-20)
 SAMPLED_OFFSETS = fmm_offsets(SAMPLED_UNIFORM, 0.25) * SAMPLED_UNIFORM.h
 TOEPLITZ = {
-    "abel": (K.abel, oc.grids.Log(r0=1e-4, h=12 / 2048, n=2048), 0.0),
-    "riesz": (lambda: K.riesz(0.5), U(h=0.01, n=2048, start=-10), 0.25),
-    "gaussian": (lambda: K.gaussian(1.0), U(h=0.01, n=2048, start=-10), 0.25),
+    "abel": (K.abel, oc.grids.Log(r0=1e-4, h=12 / H2_N, n=H2_N), 0.0),
+    "riesz": (lambda: K.riesz(0.5), U(h=0.02, n=H2_N, start=-10), 0.25),
+    "gaussian": (lambda: K.gaussian(1.0), U(h=0.02, n=H2_N, start=-10), 0.25),
     "sampled-10": (
         lambda: K.Sampled(np.cos(10 * SAMPLED_OFFSETS) / (1 + SAMPLED_OFFSETS**2 / 25)).bind(
             SAMPLED_UNIFORM,
@@ -2932,7 +2935,7 @@ TOEPLITZ = {
         SAMPLED_UNIFORM,
         0.25,
     ),
-    "airy": (lambda: K.Fitted(lambda x: airy(x)[0], difference=True), U(h=0.04, n=2048, start=-41), 0.25),
+    "airy": (lambda: K.Fitted(lambda x: airy(x)[0], difference=True), U(h=0.08, n=H2_N, start=-41), 0.25),
 }
 
 
@@ -2946,7 +2949,7 @@ def toeplitz(name):
 @pytest.mark.parametrize("name", TOEPLITZ)
 def test_the_core_h2_takes_the_shared_bases_of_the_python_h2(name):
     sites, rule = toeplitz(name)
-    plan = core_h2.setup(describe(sites), rule.points, 1e-10)
+    plan = core_h2.setup(describe(sites), fmm.level(rule.points), 1e-10)
     python = H2(rule.points, 1e-10)
     assert plan["shared"]
     assert plan["ranks"].keys() == python.ranks.keys()
@@ -2958,7 +2961,7 @@ def test_the_core_h2_takes_the_shared_bases_of_the_python_h2(name):
 @pytest.mark.parametrize("name", TOEPLITZ)
 def test_the_core_h2_takes_the_shared_pairs_and_report_of_the_python_h2(name):
     sites, rule = toeplitz(name)
-    plan = core_h2.setup(describe(sites), rule.points, 1e-10)
+    plan = core_h2.setup(describe(sites), fmm.level(rule.points), 1e-10)
     python = H2(rule.points, 1e-10)
     assert [pairs(f.a, f.b) for f in plan["far"]] == [pairs(f.a, f.b) for f in python.far]
     assert pairs(*plan["near"]) == pairs(*python.near)
@@ -2972,7 +2975,7 @@ def test_the_core_h2_takes_the_shared_pairs_and_report_of_the_python_h2(name):
 @pytest.mark.parametrize("name", ["sampled-10", "airy"])
 def test_the_core_h2_takes_the_python_h2_on_rows_of_both_signs(name):
     sites, rule = toeplitz(name)
-    plan = core_h2.setup(describe(sites), rule.points, 1e-12)
+    plan = core_h2.setup(describe(sites), fmm.level(rule.points), 1e-12)
     python = H2(rule.points, 1e-12)
     assert plan["ranks"].keys() == python.ranks.keys()
     assert all(np.array_equal(plan["ranks"][k], python.ranks[k]) for k in python.ranks)
@@ -3002,7 +3005,7 @@ def test_kernel_values_in_any_batches_give_the_same_shared_core_plan(name, monke
 @pytest.mark.parametrize("name", TOEPLITZ)
 def test_the_shared_core_h2_agrees_with_the_python_h2_within_eps_per_output(name, eps):
     sites, rule = toeplitz(name)
-    f = data(2048)
+    f = data(H2_N)
     got = core.CoreH2(describe(sites), rule.points, eps).apply(f)
     want = H2(rule.points, eps).apply(f)
     assert np.all(np.abs(got - want) <= eps * Reference(rule.points, f).plain + TINY)
@@ -3014,13 +3017,11 @@ def test_the_shared_core_h2_agrees_with_the_python_h2_within_eps_per_output(name
 def test_the_shared_core_h2_meets_goal_2(name, eps):
     sites, rule = toeplitz(name)
     backend = core.CoreH2(describe(sites), rule.points, eps)
-    f = data(2048)
-    goal(rule.points, f, backend.apply(f), eps)
-    goal(rule.points, f[:, :3], backend.apply(f[:, :3]), eps)
-    z = f + 1j * data(2048, seed=1)
+    f = data(H2_N)
+    z = f + 1j * data(H2_N, seed=1)
     got = backend.apply(z)
-    for part, value in ((z.real, got.real), (z.imag, got.imag)):
-        goal(rule.points, part, value, eps)
+    columns, sums = [f, f[:, :3], z.real, z.imag], [backend.apply(f), backend.apply(f[:, :3]), got.real, got.imag]
+    goal(rule.points, np.hstack(columns), np.hstack(sums), eps)
     assert backend.shared
     if eps >= 1e-10:
         assert backend.messages == []
@@ -3034,7 +3035,7 @@ def test_the_shared_core_h2_gives_the_same_outputs_bit_for_bit(name):
     sites, rule = toeplitz(name)
     first = core.CoreH2(describe(sites), rule.points, 1e-10)
     second = core.CoreH2(describe(sites), rule.points, 1e-10)
-    assert np.array_equal(first.apply(data(2048)), second.apply(data(2048)))
+    assert np.array_equal(first.apply(data(H2_N)), second.apply(data(H2_N)))
 
 
 @pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
@@ -3069,7 +3070,7 @@ def test_a_plan_on_h2_takes_the_core_off_toeplitz_forms():
     assert "planner: core" in text
     assert "T: H² with" in text
     points = core.CoreSites(kernel, ATOMIC, order=0, theta=0.5, data=form).rule().points
-    f = data(2048)
+    f = data(H2_N)
     reference = Reference(points, f)
     bound = 1e-10 * reference.plain + 10 * MACHINE * reference.conditioned + TINY * reference.data
     assert np.all(np.abs(conv.execute(f) - dense.execute(f)) <= np.maximum(bound, TINY))
@@ -3077,14 +3078,14 @@ def test_a_plan_on_h2_takes_the_core_off_toeplitz_forms():
 
 @pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
 def test_a_plan_on_h2_takes_the_core_on_toeplitz_forms():
-    kernel, grid = K.gaussian(1.0), U(h=0.01, n=2048, start=-10)
+    kernel, grid = K.gaussian(1.0), U(h=0.02, n=H2_N, start=-10)
     conv = oc.Conv(kernel, grid, order=6, output_shift=0.25, backend="h2", eps=1e-10)
     dense = oc.Conv(kernel, grid, order=6, output_shift=0.25, backend="dense", eps=1e-10)
     text = conv.summary()
     assert "planner: core" in text
     assert "shared bases" in text
     points = core.CoreSites(kernel, grid, order=6, theta=0.25).rule().points
-    f = data(2048)
+    f = data(H2_N)
     reference = Reference(points, f)
     bound = 1e-10 * reference.plain + 10 * MACHINE * reference.conditioned + TINY * reference.data
     assert np.all(np.abs(conv.execute(f) - dense.execute(f)) <= np.maximum(bound, TINY))
@@ -3092,12 +3093,12 @@ def test_a_plan_on_h2_takes_the_core_on_toeplitz_forms():
 
 @pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
 def test_a_narrow_kernel_whose_far_levels_have_rank_0_plans_on_the_core_h2():
-    kernel, grid = K.gaussian(0.02), U(h=0.01, n=2048, start=-10)
+    kernel, grid = K.gaussian(0.02), U(h=0.01, n=H2_N, start=-5)
     conv = oc.Conv(kernel, grid, order=0, output_shift=0.25, backend="h2", eps=1e-10)
     dense = oc.Conv(kernel, grid, order=0, output_shift=0.25, backend="dense", eps=1e-10)
     assert "planner: core" in conv.summary()
     points = core.CoreSites(kernel, grid, order=0, theta=0.25).rule().points
-    f = data(2048)
+    f = data(H2_N)
     reference = Reference(points, f)
     bound = 1e-10 * reference.plain + 10 * MACHINE * reference.conditioned + TINY * reference.data
     assert np.all(np.abs(conv.execute(f) - dense.execute(f)) <= np.maximum(bound, TINY))
@@ -3113,7 +3114,7 @@ def test_a_limit_falls_back_to_exact_sums_and_is_named_in_the_core(module, name,
     monkeypatch.setattr(module, name, value)
     sites, rule = general("ridge")
     backend = core.CoreH2(describe(sites), rule.points, 1e-10)
-    goal(rule.points, data(2048), backend.apply(data(2048)), 1e-10)
+    goal(rule.points, data(H2_N), backend.apply(data(H2_N)), 1e-10)
     python = H2(rule.points, 1e-10)
     assert name in backend.report.limits
     assert any(name in message for message in backend.messages) == (backend.report.exact > 1 / 4)
@@ -3123,9 +3124,9 @@ def test_a_limit_falls_back_to_exact_sums_and_is_named_in_the_core(module, name,
 @pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
 def test_the_core_h2_warning_reaches_the_caller(monkeypatch):
     monkeypatch.setattr(skeleton, "MAX_RANK", 2)
-    kernel, grid, _ = GENERAL["ridge"]
+    kernel, _, _ = GENERAL["ridge"]
     with pytest.warns(UserWarning, match="backend h2: ") as caught:
-        conv = oc.Conv(kernel(), grid, order=0, output_shift=0.5, backend="h2", eps=1e-10)
+        conv = oc.Conv(kernel(), FINE, order=0, output_shift=0.5, backend="h2", eps=1e-10)
     assert "planner: core" in conv.summary()
     assert any("MAX_RANK" in str(warning.message) for warning in caught)
 
@@ -3198,7 +3199,7 @@ def test_a_budget_it_meets_leaves_the_core_h2_as_without(form, name):
     sites, rule = H2_FORMS[form](name)
     plain = core.CoreH2(describe(sites), rule.points, 1e-10)
     budgeted = core.CoreH2(describe(sites), rule.points, 1e-10, budget=plain.bound)
-    f = data(2048)
+    f = data(H2_N)
     assert np.array_equal(budgeted.apply(f), plain.apply(f))
 
 

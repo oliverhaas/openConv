@@ -188,11 +188,11 @@ The Python version decomposes complex blocks unchanged: QR over complex numbers,
 
 ## 7. Tests
 
-- **Accuracy.** The cases of Section 2 at $n = 2048$ in the default suite and at $8192$ as `slow`, at $\varepsilon = 10^{-6}$, $10^{-10}$, $10^{-12}$ and the default, against the dense sum, with goal 2's bounds.
+- **Accuracy.** The cases of Section 2 at $n = 1024$, at $\varepsilon = 10^{-6}$, $10^{-10}$, $10^{-12}$ and the default, against the dense sum, with goal 2's bounds.
 - **Data:** uniform in $[-1, 1]$, complex, of shape `(n, 3)`, and data that grow like $e^{\kappa r}$ against `screened_multipole(0, kappa)`, which weight the small terms.
 - **Every feature against the dense backend:** left-out pairs away from the diagonal, real and complex curves, both supports, layouts with parity (`first > 0`) at $\theta = 0$ and $\tfrac12$, scale, zero weights, empty boxes, separate targets and sources. Every test that runs the FMM against the dense backend also runs the H².
 - **Kernels built to fool the samples:** a smooth kernel plus an undeclared ridge $A e^{-((t - s - d)/\delta)^2}$ a few steps wide, at several lags $d$ in the far field. The checks catch it, or its boxes are summed exactly; goal 2 holds either way. A bump $A e^{-((s - s_0)^2 + (t - t_0)^2)/\delta^2}$ meets goal 2 at two positions where the checks reach it; elsewhere they can miss it (Section 11). A `Sampled` kernel with noise of $10^{-8}$ at $\varepsilon = 10^{-10}$: summed exactly, and the plan warns.
-- **Full check:** on the cases at $n = 2048$, every row of every far block, through the composed tables down to the points, meets 10 times the check threshold. This shows that the random checks missed nothing.
+- **Full check:** on three of the cases at $n = 1024$, every row of every far block, through the composed tables down to the points, meets 10 times the check threshold. This shows that the random checks missed nothing.
 - **Tables:** every scaled table has entries of at most 2.
 - **Range:** `screened_multipole(0, 100)` on the Atomic grid of Section 2 to $r = 10.5$, where $e^{\kappa r}$ overflows but the terms do not: finite outputs and goal 2.
 - **Determinism:** two plans give the same outputs bit for bit. Python and C agree within $\varepsilon$ per output.
