@@ -69,6 +69,7 @@ def shared_check(
     cols: np.ndarray,
     cond: float,
     eps: float,
+    theta: float,
 ) -> tuple[bool, float, np.ndarray | None, int, int, float]: ...
 
 class Plan(python.Planner):

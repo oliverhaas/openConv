@@ -44,6 +44,7 @@ from openconv._core.skeleton cimport (
 cdef double TINY = python_fmm.TINY
 cdef double MACHINE = python_fmm.MACHINE
 cdef double BIG = np.finfo(float).max
+cdef double SLACK = python_skeleton.SLACK
 cdef int SOURCE = python.SOURCE
 cdef int TARGET = python.TARGET
 cdef int SEPARATED = python.SEPARATED
@@ -529,7 +530,7 @@ cdef class Level:
                 ck[q] = tolerance_of(self.eps, k, fl[q])
             grow(&self.fail, m, sizeof(bint))
             fail = <bint *>self.fail.p
-            compare_into(E, ap, m, nc, ck, D, fail, &worst)
+            compare_into(E, ap, m, nc, ck, D, NULL, 0, fail, &worst)
             nf = 0
             for q in range(m):
                 nf += fail[q] != 0
@@ -803,14 +804,19 @@ cdef enum:  # the int64 entries per job of a batch of pair checks
     JOB = 6
 
 
-def pair_checks(Kern kern, tables, int level, int depth, a, b, cond, r_t, r_s, double eps, Py_ssize_t call, int qc):
+def pair_checks(Kern kern, tables, int level, int depth, a, b, cond, r_t, r_s, x_t, x_s, double eps, Py_ssize_t call,
+                int qc):
     """Planner.check_pairs in C, in batches of at most call values unless one pair needs more: per pair whether it
-    passed and its CHECK, the couplings, and the values, rows checked, rows failed and largest error."""
+    passed and its CHECK, the couplings, and the values, rows checked, rows failed and largest error; r_t and r_s the
+    sorted points in r, x_t and x_s as the points give them."""
     cdef Tables t0 = tables[TARGET, 0], t1 = tables[TARGET, 1], s0 = tables[SOURCE, 0], s1 = tables[SOURCE, 1]
     cdef Tables tu, tv
     cdef const int64_t[::1] av = ints(a), bv = ints(b)
     cdef const double[::1] cv = np.ascontiguousarray(cond, float), rt = np.ascontiguousarray(r_t, float)
     cdef const double[::1] rs = np.ascontiguousarray(r_s, float)
+    cdef const double[::1] xt = np.ascontiguousarray(x_t, float), xs = np.ascontiguousarray(x_s, float)
+    cdef const double *pxt = &xt[0] if xt.shape[0] else NULL
+    cdef const double *pxs = &xs[0] if xs.shape[0] else NULL
     cdef Py_ssize_t n = len(a), nj = 0, p, j, j0, j1, total, size, e, done, nrc, ncp = 0, nvals = 0
     cdef Py_ssize_t values = 0, checked = 0, failed = 0, i, q, c
     cdef int64_t m = (<int64_t>1) << (depth - level), x, y, lo_a, hi_a, lo_b, hi_b, parts[7]
@@ -967,9 +973,9 @@ def pair_checks(Kern kern, tables, int level, int depth, a, b, cond, r_t, r_s, d
                 grow(&bfail, max(nr, ncol), sizeof(bint))
                 fail = <bint *>bfail.p
                 worst_r = worst_c = 0.0
-                compare_into(er, R, nr, nb, ckr, NULL, fail, &worst_r)
+                compare_into(er, R, nr, nb, ckr, NULL, pxs + lo_b, 0, fail, &worst_r)
                 fails = count(fail, nr)
-                compare_into(ec, C, ncol, na, ckc, NULL, fail, &worst_c)
+                compare_into(ec, C, ncol, na, ckc, NULL, pxt + lo_a, 0, fail, &worst_c)
                 fails += count(fail, ncol)
                 checked += nr + ncol
                 failed += fails
@@ -1067,10 +1073,11 @@ cdef void widest(const double *x, Py_ssize_t step, Py_ssize_t n, double r, doubl
 
 
 cdef void misses(
-    const double *x, Py_ssize_t step, const double *y, Py_ssize_t n, bint one, const double *cmax, double check,
-    row_t *s,
+    const double *x, Py_ssize_t step, const double *y, Py_ssize_t n, bint one, const double *cmax, const double *near,
+    double check, row_t *s,
 ) noexcept nogil:
-    """skeleton.scan of n entries x[step j] against y: adds the entries that miss and the largest scaled error."""
+    """skeleton.scan of n entries x[step j] against y, with positions: adds the entries that miss and the largest
+    scaled error; near the row's bound at these entries as Side.envelope gives it."""
     cdef Py_ssize_t j, k, end = n - n % 4
     cdef double w[4]
     cdef double v, e, a, scale, err, q
@@ -1081,7 +1088,7 @@ cdef void misses(
             v = x[step * (j + k)]
             e = v if kept(fabs(v)) > 0 else 0.0
             a = y[j + k] if fabs(y[j + k]) <= BIG else 0.0
-            scale = fabs(e) if one else s.r * cmax[j + k]
+            scale = fabs(e) if one else min(s.r * cmax[j + k], near[j + k])
             err = fabs(e - a)
             q = max(err - TINY, 0.0) / scale if scale > 0 else 0.0
             s.off += err > check * scale + TINY or not fabs(v) <= BIG or not fabs(y[j + k]) <= BIG
@@ -1090,7 +1097,7 @@ cdef void misses(
         v = x[step * j]
         e = v if kept(fabs(v)) > 0 else 0.0
         a = y[j] if fabs(y[j]) <= BIG else 0.0
-        scale = fabs(e) if one else s.r * cmax[j]
+        scale = fabs(e) if one else min(s.r * cmax[j], near[j])
         err = fabs(e - a)
         q = max(err - TINY, 0.0) / scale if scale > 0 else 0.0
         s.off += err > check * scale + TINY or not fabs(v) <= BIG or not fabs(y[j]) <= BIG
@@ -1196,26 +1203,34 @@ cdef class Side:
     cdef const double *L
     cdef const int64_t *v
     cdef Py_ssize_t[::1] base
+    cdef Py_ssize_t half
+    cdef double theta
     cdef int rows, n, step, runs
     cdef int64_t[::1] starts, ends
     cdef row_t *stats
     cdef double *cmax
+    cdef double *near
 
     def __cinit__(self):
-        self.stats, self.cmax = NULL, NULL
+        self.stats, self.cmax, self.near = NULL, NULL, NULL
 
     def __dealloc__(self):
         free(self.stats)
         free(self.cmax)
+        free(self.near)
 
-    cdef int setup(self, const double *L, base, int step, const int64_t *v, int n) except -1:
+    cdef int setup(
+        self, const double *L, base, int step, const int64_t *v, int n, Py_ssize_t half, double theta,
+    ) except -1:
+        """The rows; L[half] the core at lag 0, theta the output shift in steps."""
         cdef int q, j, runs = 0
-        self.L, self.v, self.n, self.step = L, v, n, step
+        self.L, self.v, self.n, self.step, self.half, self.theta = L, v, n, step, half, theta
         self.base = np.ascontiguousarray(base, np.intp)
         self.rows = self.base.shape[0]
         self.stats = <row_t *>calloc(max(1, self.rows), sizeof(row_t))
         self.cmax = <double *>calloc(max(1, n), sizeof(double))
-        if self.stats == NULL or self.cmax == NULL:
+        self.near = <double *>calloc(max(1, n), sizeof(double))
+        if self.stats == NULL or self.cmax == NULL or self.near == NULL:
             raise MemoryError
         self.starts, self.ends = np.zeros(max(1, n), np.int64), np.zeros(max(1, n), np.int64)
         for j in range(n):
@@ -1261,6 +1276,32 @@ cdef class Side:
     cdef inline bint one(self, int q) noexcept nogil:
         return self.stats[q].pos == self.n or self.stats[q].neg == self.n
 
+    cdef inline double entry(self, int q, Py_ssize_t j) noexcept nogil:
+        cdef double x = self.at(q, j)[0]
+        return x if kept(fabs(x)) > 0 else 0.0
+
+    cdef inline double position(self, int q, Py_ssize_t j) noexcept nogil:
+        """The lag of row q's slot j less theta, in steps."""
+        return <double>(self.base[q] + self.step * self.v[j] - self.half) - self.theta
+
+    cdef void envelope(self, int q, double check) noexcept nogil:
+        """skeleton.misses' bound on row q, of both signs, at its slots in order, into near: SLACK times the hull of
+        the kept |x|, or 10 u swing / check where larger, the positions the lags less theta."""
+        cdef Py_ssize_t j, lo, hi
+        cdef double a = 0.0, dx, slope
+        for j in range(self.n - 1, -1, -1):
+            a = max(a, kept(fabs(self.at(q, j)[0])))
+            self.near[j] = a
+        a = 0.0
+        for j in range(self.n):
+            a = max(a, kept(fabs(self.at(q, j)[0])))
+            lo, hi = max(j - 1, 0), min(j + 1, self.n - 1)
+            dx = fabs(self.position(q, hi) - self.position(q, lo))
+            slope = fabs(self.entry(q, hi) - self.entry(q, lo)) / dx if dx > 0 else 0.0
+            self.near[j] = max(
+                SLACK * min(a, self.near[j]), 10 * MACHINE * (fabs(self.position(q, j)) * slope) / check,
+            )
+
     cdef int compare(self, Chain chain, const double *coef, bint empty, const double *check, double *worst) except -1:
         """compare_into against coef times the chain's basis, row by row: the rows that miss, and the largest scaled
         error of the others into worst; empty for an approximation of zeros."""
@@ -1280,10 +1321,12 @@ cdef class Side:
         for q in range(self.rows):
             if not empty:
                 chain.row(&work[q * per], &row[0])
+            if not self.one(q):
+                self.envelope(q, check[q])
             for u in range(self.runs):
                 j = self.starts[u]
                 misses(self.at(q, j), self.step, &row[self.v[j]], self.ends[u] - j, self.one(q), self.cmax + j,
-                       check[q], &self.stats[q])
+                       self.near + j, check[q], &self.stats[q])
         for q in range(self.rows):
             if self.stats[q].off:
                 fails += 1
@@ -1293,10 +1336,10 @@ cdef class Side:
 
 
 def shared_check(lags, int64_t shift, target_skeleton, source_skeleton, target_tables, source_tables, ti, sj, rows,
-                 cols, double cond, double eps):
+                 cols, double cond, double eps, double theta):
     """SharedPlanner.check_pairs at one offset of shift slots, in C on the lags and the tables of each side down to
     the leaves: whether it passed, its CHECK, its coupling (None unless it passed), the rows checked and failed, and
-    the largest error."""
+    the largest error; theta the output shift in steps."""
     cdef const double[::1] L = np.ascontiguousarray(lags, float)
     cdef const int64_t[::1] tk = ints(target_skeleton), sk = ints(source_skeleton), vi = ints(ti), vj = ints(sj)
     cdef const int64_t[::1] vr = ints(rows), vc = ints(cols)
@@ -1314,8 +1357,8 @@ def shared_check(lags, int64_t shift, target_skeleton, source_skeleton, target_t
     for i in range(ka):
         for k in range(kb):
             c[i * kb + k] = L[zero + sk[k] - tk[i]]
-    across.setup(&L[0], zero - np.asarray(vr), 1, &vj[0] if nsj else NULL, nsj)
-    down.setup(&L[0], zero + np.asarray(vc), -1, &vi[0] if nti else NULL, nti)
+    across.setup(&L[0], zero - np.asarray(vr), 1, &vj[0] if nsj else NULL, nsj, (L.shape[0] - 1) // 2, theta)
+    down.setup(&L[0], zero + np.asarray(vc), -1, &vi[0] if nti else NULL, nti, (L.shape[0] - 1) // 2, theta)
     across.tolerances(cond, eps, kk, &ckr[0])
     down.tolerances(cond, eps, kk, &ckc[0])
     check = max(most(&ckr[0], nr), most(&ckc[0], nc))
@@ -1443,7 +1486,7 @@ class Plan(python.Planner):
             return np.zeros(0, bool), np.zeros(0)
         passed, check, couplings, values, checked, failed, largest = pair_checks(
             self.kern, self.tables, level, self.tree.depth, a, b, self.kernel.condition(level, a, b),
-            self.r[TARGET], self.r[SOURCE], self.eps, python.CALL, python.QC,
+            self.r[TARGET], self.r[SOURCE], self.coords[SOURCE], self.coords[TARGET], self.eps, python.CALL, python.QC,
         )
         self.couplings[level] = couplings
         self.values += values
@@ -1603,7 +1646,7 @@ class SharedPlan(python.SharedPlanner):
             cond = float(self.kernel.condition(level, a[at[:1]], b[at[:1]])[0])
             ok, value, coupling, rows_checked, rows_failed, worst = shared_check(
                 self.lags, delta * m, tb.skeleton, sb.skeleton, self.chain(level, TARGET, u),
-                self.chain(level, SOURCE, v), ti, sj, rows, cols, cond, self.eps,
+                self.chain(level, SOURCE, v), ti, sj, rows, cols, cond, self.eps, self.theta,
             )
             check[at] = value
             self.checked += rows_checked

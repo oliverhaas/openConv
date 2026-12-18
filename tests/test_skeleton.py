@@ -119,6 +119,23 @@ def test_a_basis_reproduces_its_samples_in_the_norm_they_are_checked_in(module):
     assert found.bound <= 2
 
 
+def test_rows_of_both_signs_with_positions_are_held_to_their_hull_or_to_what_rounding_the_positions_makes(module):
+    x = np.linspace(1.0, 1.5, 64)
+    fall = np.exp(-(((x - 1) / 0.1) ** 2) / 2) * np.cos(x / 0.02)
+    exact = np.stack([fall, fall[::-1]])
+    approx = exact.copy()
+    approx[0, -1] += 1e-12
+    check = np.full(2, 1e-11)
+    assert not module.compare(exact, approx, check)[0].any()
+    assert module.compare(exact, approx, check, at=x)[0].tolist() == [True, False]
+    assert not module.compare(exact, approx, check, at=x + 1e7)[0].any()
+    for at in (x, x + 1e7):
+        assert np.array_equal(
+            module.misses(exact, approx, check, at=at)[1],
+            skeleton.misses(exact, approx, check, at=at)[1],
+        )
+
+
 def test_zero_columns_and_values_below_the_smallest_normal_float_drop_out(module):
     k = cauchy()[:60]
     k[:, 7] = 0.0

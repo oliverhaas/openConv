@@ -51,6 +51,8 @@ cdef int compare_into(
     int cols,
     const double *check,
     const double *colscale,
+    const double *positions,
+    Py_ssize_t stride,
     bint *fail,
     double *largest,
 ) except -1 nogil

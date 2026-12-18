@@ -3029,6 +3029,33 @@ def test_the_shared_core_h2_meets_goal_2(name, eps):
         assert backend.report.boxes == ()
 
 
+def gabor(width, period):
+    return lambda x: np.exp(-(x**2) / (2 * width**2)) * np.cos(x / period)
+
+
+GABOR = {
+    "general": (lambda: K.Fitted(gabor(0.05, 0.02), difference=True), ATOMIC, 0.5),
+    "toeplitz": (
+        lambda: K.Sampled(gabor(0.4, 0.16)(SAMPLED_OFFSETS)).bind(SAMPLED_UNIFORM, 0.25, order=0, eps=1e-10),
+        SAMPLED_UNIFORM,
+        0.25,
+    ),
+}
+
+
+@pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
+@pytest.mark.parametrize("eps", [1e-10, 1e-12])
+@pytest.mark.parametrize("form", GABOR)
+def test_the_core_h2_meets_goal_2_where_the_envelope_of_the_kernel_falls_by_orders(form, eps):
+    kernel, grid, theta = GABOR[form]
+    sites = core.CoreSites(kernel(), grid, order=0, theta=theta)
+    rule = sites.rule()
+    backend = core.CoreH2(describe(sites), rule.points, eps)
+    f = data(H2_N)
+    goal(rule.points, f, backend.apply(f), eps)
+    assert backend.shared == (form == "toeplitz")
+
+
 @pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
 @pytest.mark.parametrize("name", ["gaussian", "sampled-10"])
 def test_the_shared_core_h2_gives_the_same_outputs_bit_for_bit(name):

@@ -181,11 +181,11 @@ class Planner:
         self.supported = fmm.supported(points, tree)
         self.nodes = fmm.Chebyshev(fmm.order(eps)).nodes
         leaves = np.arange(2**tree.depth + 1)
-        self.order: list[np.ndarray] = []  # per role, the points of nonzero factor sorted by leaf
+        self.order: list[np.ndarray] = []  # per role, the points of nonzero factor sorted by leaf, then coordinate
         self.start: list[np.ndarray] = []  # per role, where each leaf's points start in that order
-        for boxes, factor in ((tree.source_boxes, self.right), (tree.target_boxes, self.left)):
+        for boxes, factor, x in ((tree.source_boxes, self.right, self.t), (tree.target_boxes, self.left, self.s)):
             live = np.flatnonzero(factor != 0)
-            ordered = live[np.argsort(boxes[live], kind="stable")]
+            ordered = live[np.lexsort((x[live], boxes[live]))]
             self.order.append(ordered)
             self.start.append(np.searchsorted(boxes[ordered], leaves))
         rows, cols = (np.asarray(x, int) for x in points.left_out)
@@ -561,8 +561,10 @@ class Planner:
             check[p] = max(check_r.max(initial=0.0), check_c.max(initial=0.0))
             if not np.isfinite(c).all():
                 continue
-            fail_r, worst_r = compare(e_rows, ua[rows] @ c @ vb, check_r)
-            fail_c, worst_c = compare(e_cols, (ua @ c @ vb[:, cols]).T, check_c)
+            at_r = self.t[self.order[SOURCE][ss[y * m] : ss[(y + 1) * m]]]
+            at_c = self.s[self.order[TARGET][st[x * m] : st[(x + 1) * m]]]
+            fail_r, worst_r = compare(e_rows, ua[rows] @ c @ vb, check_r, at=at_r)
+            fail_c, worst_c = compare(e_cols, (ua @ c @ vb[:, cols]).T, check_c, at=at_c)
             self.checked += len(rows) + len(cols)
             self.failed += int(fail_r.sum() + fail_c.sum())
             if not (fail_r.any() or fail_c.any()):
@@ -723,8 +725,9 @@ class SharedPlanner(Planner):
             check[at] = max(check_r.max(initial=0.0), check_c.max(initial=0.0))
             if not np.isfinite(c).all():
                 continue
-            fail_r, worst_r = compare(e_rows, ua[rows] @ c @ vb[:, sj], check_r)
-            fail_c, worst_c = compare(e_cols.T, (ua[ti] @ c @ vb[:, cols]).T, check_c)
+            at_r, at_c = lags[1] - self.theta, lags[2].T - self.theta
+            fail_r, worst_r = compare(e_rows, ua[rows] @ c @ vb[:, sj], check_r, at=at_r)
+            fail_c, worst_c = compare(e_cols.T, (ua[ti] @ c @ vb[:, cols]).T, check_c, at=at_c)
             self.checked += len(rows) + len(cols)
             self.failed += int(fail_r.sum() + fail_c.sum())
             if not (fail_r.any() or fail_c.any()):

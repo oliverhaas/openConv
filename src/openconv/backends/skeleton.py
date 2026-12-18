@@ -13,6 +13,7 @@ GOLDEN = np.uint64(0x9E3779B97F4A7C15)
 F = 2.0  # each swap multiplies |det R11| by more than this, so the swaps end
 MAX_SWAPS = 64
 MAX_RANK = 256
+SLACK = 10.0
 
 
 def mix(x: np.ndarray | np.integer) -> np.ndarray:
@@ -139,21 +140,43 @@ def frame(
     return m, cols, least, floors
 
 
+def hull(a: np.ndarray) -> np.ndarray:
+    """Per row, the least function of one peak at or above a: the smaller of its running maxima from either end."""
+    return np.minimum(np.maximum.accumulate(a, axis=1), np.maximum.accumulate(a[:, ::-1], axis=1)[:, ::-1])
+
+
+def swing(e: np.ndarray, x: np.ndarray) -> np.ndarray:
+    """Per entry, |x de/dx| along the row: the change in e that a change of x by u |x| makes, from the differences to
+    its neighbours (to one of them at either end), 0 where the two have the same x."""
+    x = np.broadcast_to(x, e.shape)
+    j = np.arange(e.shape[1])
+    lo, hi = np.maximum(j - 1, 0), np.minimum(j + 1, e.shape[1] - 1)
+    dx = np.abs(x[:, hi] - x[:, lo])
+    with np.errstate(all="ignore"):
+        return np.abs(x) * np.where(dx > 0, np.abs(e[:, hi] - e[:, lo]) / np.where(dx > 0, dx, 1.0), 0.0)
+
+
 def misses(
     exact: np.ndarray,
     approx: np.ndarray,
     check: np.ndarray,
     cols: np.ndarray | None = None,
+    *,
+    at: np.ndarray | None = None,
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Per entry, off by more than CHECK_i s_ij + TINY or not finite, and its error past TINY over s_ij (Section 6.5):
-    s_ij = |e_ij| on real rows of one sign, else r_i c_j, c_j the column's largest e_ij / r_i or cols where larger."""
+    """Per entry, off by more than CHECK_i s_ij + TINY or not finite, and its error past TINY over s_ij, with s_ij the
+    norm of Section 6.5; positions at, in order along each row, turn on its hull and swing terms."""
     e = np.where(np.isfinite(exact) & (np.abs(exact) >= TINY), exact, 0)
     r = np.abs(e).max(axis=1, initial=0.0)[:, None]
     with np.errstate(all="ignore"):
         unit = np.where(r > 0, np.abs(e) / np.where(r > 0, r, 1.0), 0.0)
         c = unit.max(axis=0, initial=0.0) if cols is None else np.maximum(cols, unit)
         one = np.isrealobj(exact) & (np.all(exact > 0, axis=1) | np.all(exact < 0, axis=1))
-        scale = np.where(one[:, None], np.abs(e), r * c)
+        mixed = r * c
+        if at is not None and e.size:
+            near = np.maximum(SLACK * hull(np.abs(e)), 10 * MACHINE * swing(e, at) / np.reshape(check, (-1, 1)))
+            mixed = np.minimum(mixed, near)
+        scale = np.where(one[:, None], np.abs(e), mixed)
         err = np.abs(e - np.where(np.isfinite(approx), approx, 0))
         ratio = np.where(scale > 0, np.maximum(err - TINY, 0) / np.where(scale > 0, scale, 1.0), 0.0)
         off = err > np.reshape(check, (-1, 1)) * scale + TINY
@@ -165,9 +188,11 @@ def compare(
     approx: np.ndarray,
     check: np.ndarray,
     cols: np.ndarray | None = None,
+    *,
+    at: np.ndarray | None = None,
 ) -> tuple[np.ndarray, float]:
     """Rows with an entry that misses, and the largest scaled error of the other rows."""
-    miss, ratio = misses(exact, approx, check, cols)
+    miss, ratio = misses(exact, approx, check, cols, at=at)
     fail = miss.any(axis=1)
     return fail, float(ratio[~fail].max(initial=0.0))
 

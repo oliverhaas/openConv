@@ -220,10 +220,22 @@ def test_a_kernel_that_changes_sign_meets_criterion_4():
     matches(points, data(2048), H2(points, EPS).apply(data(2048)))
 
 
-def test_a_kernel_that_changes_sign_meets_goal_2_at_1e_12():
-    """At n = 2048: at 1024 and below, outputs 1e-28 to 1e-190 times the largest of their column miss."""
-    points = random_points(gabor, n=2048)
-    f = data(2048)
+def gabor_toeplitz(n):
+    h, i = 1 / n, np.arange(n)
+    z = Toeplitz(lambda u: gabor(0.0, u), np.ones(n), np.full(n, h), ())
+    return Points(i * h, i * h, np.full(n, h), gabor, NONE, layout=Layout(0.0, h, 0.0), toeplitz=z)
+
+
+@pytest.mark.parametrize(
+    "make",
+    [lambda: random_points(gabor, n=512, seed=2), lambda: random_points(gabor, n=1024), lambda: gabor_toeplitz(1024)],
+    ids=["points-512", "points-1024", "toeplitz"],
+)
+def test_a_kernel_that_changes_sign_meets_goal_2_at_1e_12(make):
+    """Outputs 1e-28 to 1e-195 times the largest of their column, where the envelope of the kernel falls by orders
+    across a far pair."""
+    points = make()
+    f = data(len(points.sources))
     goal(points, f, H2(points, 1e-12).apply(f), 1e-12)
 
 
