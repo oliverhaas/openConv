@@ -1309,22 +1309,24 @@ cdef class Side:
         ends the slots just past them."""
         cdef Py_ssize_t j, n = self.n
         cdef int64_t past
-        cdef double a = 0.0, here, right, x, ahead, after, before
+        cdef double a = 0.0, left, here, right, back, x, ahead, after, before, slope
         for j in range(n - 1, -1, -1):
             a = max(a, kept(fabs(self.at(q, j)[0])))
             self.near[j] = a
         if n == 0:
             return
         a, here, x = 0.0, self.entry(q, 0), self.position(q, self.v[0])
-        before = secant(self.outside(q, self.v[0] - 1), here, self.position(q, self.v[0] - 1), x)
+        left, back = self.outside(q, self.v[0] - 1), self.position(q, self.v[0] - 1)
+        before = secant(left, here, back, x)
         for j in range(n):
             a = max(a, fabs(here))
             past = self.v[j + 1] if j + 1 < n else self.v[n - 1] + 1
             right = self.entry(q, j + 1) if j + 1 < n else self.outside(q, past)
             ahead = self.position(q, past)
             after = secant(here, right, x, ahead)
-            self.near[j] = max(SLACK * min(a, self.near[j]), 10 * MACHINE * (fabs(x) * min(before, after)) / check)
-            here, x, before = right, ahead, after
+            slope = min(min(before, after), secant(left, right, back, ahead))
+            self.near[j] = max(SLACK * min(a, self.near[j]), 10 * MACHINE * (fabs(x) * slope) / check)
+            left, back, here, x, before = here, x, right, ahead, after
 
     cdef int compare(self, Chain chain, const double *coef, bint empty, const double *check, double *worst) except -1:
         """compare_into against coef times the chain's basis, row by row: the rows that miss, and the largest scaled

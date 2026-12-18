@@ -125,7 +125,7 @@ def test_rows_of_both_signs_with_positions_are_held_to_their_hull_or_to_what_rou
     full = np.stack([fall, fall[::-1]])
     exact, beyond = full[:, 1:-1], full[:, [0, -1]]
     approx = exact.copy()
-    approx[0, -1] += 1e-12
+    approx[0, 61] += 1e-12
     check = np.full(2, 1e-11)
     assert not module.compare(exact, approx, check)[0].any()
     assert module.compare(exact, approx, check, along=(x, beyond))[0].tolist() == [True, False]
@@ -150,6 +150,19 @@ def test_an_entry_next_to_a_much_larger_one_is_held_to_the_slope_on_its_smaller_
             module.misses(exact, approx, check, along=(at, beyond))[1],
             skeleton.misses(exact, approx, check, along=(at, beyond))[1],
         )
+
+
+def test_an_entry_at_a_peak_of_its_row_is_held_to_the_slope_across_the_peak(module):
+    at = 1e7 + np.arange(-1.0, 9.0)
+    tail = 1e-6 * np.cos(0.5 * np.arange(-2.0, 5.0))
+    exact = np.array([[1, -1, *tail[:6]], [-1, 1, -1, 1, -1, 1, -1, 1]])
+    approx = exact + np.array([[0, 0, 0, 0, 1e-15, 0, 0, 0], np.zeros(8)])
+    beyond = np.array([[1.0, tail[6]], [1.0, -1.0]])
+    assert module.compare(exact, approx, np.full(2, 1e-11), along=(at, beyond))[0].tolist() == [True, False]
+    assert np.array_equal(
+        module.misses(exact, approx, np.full(2, 1e-11), along=(at, beyond))[1],
+        skeleton.misses(exact, approx, np.full(2, 1e-11), along=(at, beyond))[1],
+    )
 
 
 def test_zero_columns_and_values_below_the_smallest_normal_float_drop_out(module):

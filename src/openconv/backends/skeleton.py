@@ -146,15 +146,16 @@ def hull(a: np.ndarray) -> np.ndarray:
 
 
 def swing(e: np.ndarray, x: np.ndarray, beyond: np.ndarray) -> np.ndarray:
-    """Per entry, |x de/dx| along the row: |x| times the smaller of the slopes to its two neighbours, at the ends to
-    the entries beyond; x holds one more position at either end, and a slope with no position (nan), no finite value or
-    a step of 0 counts as 0."""
+    """Per entry, |x de/dx| along the row: |x| times the smallest of the slopes to its two neighbours and between
+    them, at the ends to the entries beyond; x holds one more position at either end, and a slope that is not finite
+    (no position, no finite value, a step of 0) counts as 0."""
     full = np.concatenate([beyond[:, :1], e, beyond[:, 1:]], axis=1)
     x = np.broadcast_to(x, full.shape)
     with np.errstate(all="ignore"):
         d = np.abs(np.diff(full, axis=1)) / np.abs(np.diff(x, axis=1))
-        d = np.where(np.isfinite(d), d, 0.0)
-    return np.abs(x[:, 1:-1]) * np.minimum(d[:, :-1], d[:, 1:])
+        c = np.abs(full[:, 2:] - full[:, :-2]) / np.abs(x[:, 2:] - x[:, :-2])
+        d, c = (np.where(np.isfinite(v), v, 0.0) for v in (d, c))
+    return np.abs(x[:, 1:-1]) * np.minimum(np.minimum(d[:, :-1], d[:, 1:]), c)
 
 
 def misses(

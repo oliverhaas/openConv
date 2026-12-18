@@ -365,7 +365,7 @@ cdef void scan(
     cdef int i, j
     cdef Py_ssize_t at
     cdef const double *x
-    cdef double r, e, unit, c, scale, err, a, q, worst = 0.0, row_worst, prefix, before = 0.0, after, right, near
+    cdef double r, e, unit, c, scale, err, a, q, worst = 0.0, row_worst, prefix, before = 0.0, after, left = 0.0, right, near
     cdef bint pos, neg, one, off, row_fail
     if colscale == NULL:
         for j in range(cols):
@@ -406,12 +406,13 @@ cdef void scan(
                 prefix = max(prefix, fabs(e))
                 x = positions + i * stride
                 if j == 0:
-                    before = secant(outside(beyond[2 * i]), e, x[0], x[1])
+                    left = outside(beyond[2 * i])
+                    before = secant(left, e, x[0], x[1])
                 right = entry(exact[at + 1]) if j + 1 < cols else outside(beyond[2 * i + 1])
                 after = secant(e, right, x[j + 1], x[j + 2])
-                near = 10 * MACHINE * (fabs(x[j + 1]) * min(before, after)) / check[i]
-                near = max(SLACK * min(prefix, suffix[j]), near)
-                scale, before = min(scale, near), after
+                near = min(min(before, after), secant(left, right, x[j], x[j + 2]))
+                near = max(SLACK * min(prefix, suffix[j]), 10 * MACHINE * (fabs(x[j + 1]) * near) / check[i])
+                scale, before, left = min(scale, near), after, e
             a = approx[at]
             err = fabs(e - (a if isfinite(a) else 0.0))
             q = max(err - TINY, 0.0) / scale if scale > 0 else 0.0
