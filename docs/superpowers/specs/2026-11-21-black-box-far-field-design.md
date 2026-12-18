@@ -217,6 +217,7 @@ The Python version decomposes complex blocks unchanged: QR over complex numbers,
 - 2026-11-21, the author confirmed the six spec changes of the M10a plan: pair checks, the norm, limits that fall back, Toeplitz samples over the union of offsets, the warning's count of full-rank pairs, and blocks from $m = 0$.
 - 2026-12-09, the author accepted the misses of the build gates of goal 5 in M10b (Section 12): the H² builds from kernel values only. In M10c `"auto"` takes the H² where it applies faster and holds less memory than the FMM, and keeps the FMM elsewhere.
 - 2026-12-09, the author chose "Build both, keep clear wins" after the rule of fewer bytes (spec change 1 of the M10c plan) kept the H² of `abel()` at 500 to 5000 nodes on Uniform, Sinh, Atomic and DoubleExp grids: 0.87 to 0.94 of the bytes of the FMM, 8 to 18 % slower to apply, and warm plans 2.7 to 10 times slower. `"auto"` builds both far fields past `CORE_DENSE_LIMIT` and keeps the H² where it holds at most 0.8 of the bytes of the FMM (Section 13).
+- 2026-12-18, the author accepted the six spec changes of Section 16: the norm of the pair checks with the hull and the swing, the factor 10, and the room the swing gives where the points are far from zero.
 
 ## 10. Left to the builder
 
