@@ -32,7 +32,7 @@ jobs:
       - run: uv run ruff check --no-fix
       - run: uv run ruff format --check
       - run: uv run ty check src tests
-      - run: uv run pytest
+      - run: uv run pytest -n auto
       # The moments of the archive, computed afresh before the wheel ships it.
       - run: uv run python -m openconv.weights.shipped --check
 
