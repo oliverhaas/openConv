@@ -145,15 +145,16 @@ def hull(a: np.ndarray) -> np.ndarray:
     return np.minimum(np.maximum.accumulate(a, axis=1), np.maximum.accumulate(a[:, ::-1], axis=1)[:, ::-1])
 
 
-def swing(e: np.ndarray, x: np.ndarray) -> np.ndarray:
-    """Per entry, |x de/dx| along the row: the change in e that a change of x by u |x| makes, from the differences to
-    its neighbours (to one of them at either end), 0 where the two have the same x."""
-    x = np.broadcast_to(x, e.shape)
-    j = np.arange(e.shape[1])
-    lo, hi = np.maximum(j - 1, 0), np.minimum(j + 1, e.shape[1] - 1)
-    dx = np.abs(x[:, hi] - x[:, lo])
+def swing(e: np.ndarray, x: np.ndarray, beyond: np.ndarray) -> np.ndarray:
+    """Per entry, |x de/dx| along the row: |x| times the smaller of the slopes to its two neighbours, at the ends to
+    the entries beyond; x holds one more position at either end, and a slope with no position (nan), no finite value or
+    a step of 0 counts as 0."""
+    full = np.concatenate([beyond[:, :1], e, beyond[:, 1:]], axis=1)
+    x = np.broadcast_to(x, full.shape)
     with np.errstate(all="ignore"):
-        return np.abs(x) * np.where(dx > 0, np.abs(e[:, hi] - e[:, lo]) / np.where(dx > 0, dx, 1.0), 0.0)
+        d = np.abs(np.diff(full, axis=1)) / np.abs(np.diff(x, axis=1))
+        d = np.where(np.isfinite(d), d, 0.0)
+    return np.abs(x[:, 1:-1]) * np.minimum(d[:, :-1], d[:, 1:])
 
 
 def misses(
@@ -162,10 +163,11 @@ def misses(
     check: np.ndarray,
     cols: np.ndarray | None = None,
     *,
-    at: np.ndarray | None = None,
+    along: tuple[np.ndarray, np.ndarray] | None = None,
 ) -> tuple[np.ndarray, np.ndarray]:
     """Per entry, off by more than CHECK_i s_ij + TINY or not finite, and its error past TINY over s_ij, with s_ij the
-    norm of Section 6.5; positions at, in order along each row, turn on its hull and swing terms."""
+    norm of Section 6.5; along, the positions in order along each row with one more at either end and the entries past
+    those ends (two per row), turns on its hull and swing terms."""
     e = np.where(np.isfinite(exact) & (np.abs(exact) >= TINY), exact, 0)
     r = np.abs(e).max(axis=1, initial=0.0)[:, None]
     with np.errstate(all="ignore"):
@@ -173,8 +175,11 @@ def misses(
         c = unit.max(axis=0, initial=0.0) if cols is None else np.maximum(cols, unit)
         one = np.isrealobj(exact) & (np.all(exact > 0, axis=1) | np.all(exact < 0, axis=1))
         mixed = r * c
-        if at is not None and e.size:
-            near = np.maximum(SLACK * hull(np.abs(e)), 10 * MACHINE * swing(e, at) / np.reshape(check, (-1, 1)))
+        if along is not None and e.size:
+            at, beyond = along
+            edge = np.where(np.abs(beyond) < TINY, 0, beyond)
+            slope = swing(e, at, np.broadcast_to(edge, (len(e), 2)))
+            near = np.maximum(SLACK * hull(np.abs(e)), 10 * MACHINE * slope / np.reshape(check, (-1, 1)))
             mixed = np.minimum(mixed, near)
         scale = np.where(one[:, None], np.abs(e), mixed)
         err = np.abs(e - np.where(np.isfinite(approx), approx, 0))
@@ -189,10 +194,10 @@ def compare(
     check: np.ndarray,
     cols: np.ndarray | None = None,
     *,
-    at: np.ndarray | None = None,
+    along: tuple[np.ndarray, np.ndarray] | None = None,
 ) -> tuple[np.ndarray, float]:
     """Rows with an entry that misses, and the largest scaled error of the other rows."""
-    miss, ratio = misses(exact, approx, check, cols, at=at)
+    miss, ratio = misses(exact, approx, check, cols, along=along)
     fail = miss.any(axis=1)
     return fail, float(ratio[~fail].max(initial=0.0))
 

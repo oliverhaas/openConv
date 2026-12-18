@@ -2,7 +2,7 @@
 """The H² of core plans (Section 6.12): backends.h2.Planner on the core kernel, with its screen, samples, bases and
 checks in C over pooled tables, and SharedPlanner on Toeplitz forms over one table of the core at every lag."""
 
-from libc.math cimport INFINITY, fabs, isfinite, ldexp, log
+from libc.math cimport INFINITY, NAN, fabs, isfinite, ldexp, log
 from libc.stdint cimport int64_t, uint8_t, uint64_t
 from libc.stdlib cimport calloc, free, malloc, realloc
 from libc.string cimport memcpy, memset
@@ -36,6 +36,7 @@ from openconv._core.skeleton cimport (
     limits_t,
     rank_into,
     scale_into,
+    secant,
     swing,
     tolerance_of,
     work_size,
@@ -530,7 +531,7 @@ cdef class Level:
                 ck[q] = tolerance_of(self.eps, k, fl[q])
             grow(&self.fail, m, sizeof(bint))
             fail = <bint *>self.fail.p
-            compare_into(E, ap, m, nc, ck, D, NULL, 0, fail, &worst)
+            compare_into(E, ap, m, nc, ck, D, NULL, 0, NULL, fail, &worst)
             nf = 0
             for q in range(m):
                 nf += fail[q] != 0
@@ -808,15 +809,17 @@ def pair_checks(Kern kern, tables, int level, int depth, a, b, cond, r_t, r_s, x
                 int qc):
     """Planner.check_pairs in C, in batches of at most call values unless one pair needs more: per pair whether it
     passed and its CHECK, the couplings, and the values, rows checked, rows failed and largest error; r_t and r_s the
-    sorted points in r, x_t and x_s as the points give them."""
+    sorted points in r, x_t and x_s as the points give them, each row also taking the points just past its box."""
     cdef Tables t0 = tables[TARGET, 0], t1 = tables[TARGET, 1], s0 = tables[SOURCE, 0], s1 = tables[SOURCE, 1]
     cdef Tables tu, tv
     cdef const int64_t[::1] av = ints(a), bv = ints(b)
     cdef const double[::1] cv = np.ascontiguousarray(cond, float), rt = np.ascontiguousarray(r_t, float)
     cdef const double[::1] rs = np.ascontiguousarray(r_s, float)
-    cdef const double[::1] xt = np.ascontiguousarray(x_t, float), xs = np.ascontiguousarray(x_s, float)
-    cdef const double *pxt = &xt[0] if xt.shape[0] else NULL
-    cdef const double *pxs = &xs[0] if xs.shape[0] else NULL
+    cdef const double[::1] xt = np.concatenate([[np.nan], np.asarray(x_t, float), [np.nan]])
+    cdef const double[::1] xs = np.concatenate([[np.nan], np.asarray(x_s, float), [np.nan]])
+    cdef const double *pxt = &xt[0]
+    cdef const double *pxs = &xs[0]
+    cdef Py_ssize_t last_t = rt.shape[0] - 1, last_s = rs.shape[0] - 1
     cdef Py_ssize_t n = len(a), nj = 0, p, j, j0, j1, total, size, e, done, nrc, ncp = 0, nvals = 0
     cdef Py_ssize_t values = 0, checked = 0, failed = 0, i, q, c
     cdef int64_t m = (<int64_t>1) << (depth - level), x, y, lo_a, hi_a, lo_b, hi_b, parts[7]
@@ -885,7 +888,7 @@ def pair_checks(Kern kern, tables, int level, int depth, a, b, cond, r_t, r_s, x
                 nr = checked_into(hi_a - lo_a, key64(parts, 7), qc, rows)
                 parts[1], parts[2], parts[3], parts[4] = y, v, SOURCE, x
                 ncol = checked_into(hi_b - lo_b, key64(parts, 7), qc, rows + nr)
-                size = <Py_ssize_t>ka * kb + <Py_ssize_t>nr * (hi_b - lo_b) + <Py_ssize_t>ncol * (hi_a - lo_a)
+                size = <Py_ssize_t>ka * kb + <Py_ssize_t>nr * (hi_b - lo_b + 2) + <Py_ssize_t>ncol * (hi_a - lo_a + 2)
                 if j1 > j0 and total + size > call:
                     break
                 grow(&bmeta, (j1 - j0 + 1) * JOB, sizeof(int64_t))
@@ -922,6 +925,14 @@ def pair_checks(Kern kern, tables, int level, int depth, a, b, cond, r_t, r_s, x
                     for i in range(lo_a, hi_a):
                         S[e], T[e] = rt[i], t
                         e += 1
+                for q in range(meta[JOB_NR]):
+                    s = rt[lo_a + rows[q]]
+                    S[e], T[e], S[e + 1], T[e + 1] = s, rs[max(lo_b - 1, 0)], s, rs[min(hi_b, last_s)]
+                    e += 2
+                for q in range(meta[JOB_NC]):
+                    t = rs[lo_b + cols[q]]
+                    S[e], T[e], S[e + 1], T[e + 1] = rt[max(lo_a - 1, 0)], t, rt[min(hi_a, last_t)], t
+                    e += 2
             done = 0
             while done < total:
                 size = min(call, total - done)
@@ -973,9 +984,10 @@ def pair_checks(Kern kern, tables, int level, int depth, a, b, cond, r_t, r_s, x
                 grow(&bfail, max(nr, ncol), sizeof(bint))
                 fail = <bint *>bfail.p
                 worst_r = worst_c = 0.0
-                compare_into(er, R, nr, nb, ckr, NULL, pxs + lo_b, 0, fail, &worst_r)
+                compare_into(er, R, nr, nb, ckr, NULL, pxs + lo_b, 0, ec + <Py_ssize_t>ncol * na, fail, &worst_r)
                 fails = count(fail, nr)
-                compare_into(ec, C, ncol, na, ckc, NULL, pxt + lo_a, 0, fail, &worst_c)
+                compare_into(ec, C, ncol, na, ckc, NULL, pxt + lo_a, 0, ec + <Py_ssize_t>ncol * na + 2 * nr, fail,
+                             &worst_c)
                 fails += count(fail, ncol)
                 checked += nr + ncol
                 failed += fails
@@ -1201,6 +1213,7 @@ cdef class Side:
     is coef[q] times the basis of a chain at the slots v."""
 
     cdef const double *L
+    cdef Py_ssize_t size
     cdef const int64_t *v
     cdef Py_ssize_t[::1] base
     cdef Py_ssize_t half
@@ -1220,11 +1233,11 @@ cdef class Side:
         free(self.near)
 
     cdef int setup(
-        self, const double *L, base, int step, const int64_t *v, int n, Py_ssize_t half, double theta,
+        self, const double *L, Py_ssize_t size, base, int step, const int64_t *v, int n, Py_ssize_t half, double theta,
     ) except -1:
-        """The rows; L[half] the core at lag 0, theta the output shift in steps."""
+        """The rows; L[half] the core at lag 0 of size lags, theta the output shift in steps."""
         cdef int q, j, runs = 0
-        self.L, self.v, self.n, self.step, self.half, self.theta = L, v, n, step, half, theta
+        self.L, self.size, self.v, self.n, self.step, self.half, self.theta = L, size, v, n, step, half, theta
         self.base = np.ascontiguousarray(base, np.intp)
         self.rows = self.base.shape[0]
         self.stats = <row_t *>calloc(max(1, self.rows), sizeof(row_t))
@@ -1280,27 +1293,38 @@ cdef class Side:
         cdef double x = self.at(q, j)[0]
         return x if kept(fabs(x)) > 0 else 0.0
 
-    cdef inline double position(self, int q, Py_ssize_t j) noexcept nogil:
-        """The lag of row q's slot j less theta, in steps."""
-        return <double>(self.base[q] + self.step * self.v[j] - self.half) - self.theta
+    cdef inline double position(self, int q, int64_t slot) noexcept nogil:
+        """The lag of row q at a slot less theta, in steps."""
+        return <double>(self.base[q] + self.step * slot - self.half) - self.theta
+
+    cdef inline double outside(self, int q, int64_t slot) noexcept nogil:
+        """Row q's entry at a slot past its ends as skeleton.misses keeps it: 0 below TINY, NaN past the lags."""
+        cdef Py_ssize_t at = self.base[q] + self.step * slot
+        cdef double x = self.L[at] if 0 <= at < self.size else NAN
+        return 0.0 if fabs(x) < TINY else x
 
     cdef void envelope(self, int q, double check) noexcept nogil:
         """skeleton.misses' bound on row q, of both signs, at its slots in order, into near: SLACK times the hull of
-        the kept |x|, or 10 u swing / check where larger, the positions the lags less theta."""
-        cdef Py_ssize_t j, lo, hi
-        cdef double a = 0.0, dx, slope
-        for j in range(self.n - 1, -1, -1):
+        the kept |x|, or 10 u swing / check where larger, the positions the lags less theta and the neighbours of the
+        ends the slots just past them."""
+        cdef Py_ssize_t j, n = self.n
+        cdef int64_t past
+        cdef double a = 0.0, here, right, x, ahead, after, before
+        for j in range(n - 1, -1, -1):
             a = max(a, kept(fabs(self.at(q, j)[0])))
             self.near[j] = a
-        a = 0.0
-        for j in range(self.n):
-            a = max(a, kept(fabs(self.at(q, j)[0])))
-            lo, hi = max(j - 1, 0), min(j + 1, self.n - 1)
-            dx = fabs(self.position(q, hi) - self.position(q, lo))
-            slope = fabs(self.entry(q, hi) - self.entry(q, lo)) / dx if dx > 0 else 0.0
-            self.near[j] = max(
-                SLACK * min(a, self.near[j]), 10 * MACHINE * (fabs(self.position(q, j)) * slope) / check,
-            )
+        if n == 0:
+            return
+        a, here, x = 0.0, self.entry(q, 0), self.position(q, self.v[0])
+        before = secant(self.outside(q, self.v[0] - 1), here, self.position(q, self.v[0] - 1), x)
+        for j in range(n):
+            a = max(a, fabs(here))
+            past = self.v[j + 1] if j + 1 < n else self.v[n - 1] + 1
+            right = self.entry(q, j + 1) if j + 1 < n else self.outside(q, past)
+            ahead = self.position(q, past)
+            after = secant(here, right, x, ahead)
+            self.near[j] = max(SLACK * min(a, self.near[j]), 10 * MACHINE * (fabs(x) * min(before, after)) / check)
+            here, x, before = right, ahead, after
 
     cdef int compare(self, Chain chain, const double *coef, bint empty, const double *check, double *worst) except -1:
         """compare_into against coef times the chain's basis, row by row: the rows that miss, and the largest scaled
@@ -1345,7 +1369,8 @@ def shared_check(lags, int64_t shift, target_skeleton, source_skeleton, target_t
     cdef const int64_t[::1] vr = ints(rows), vc = ints(cols)
     cdef int ka = tk.shape[0], kb = sk.shape[0], nti = vi.shape[0], nsj = vj.shape[0], nr = vr.shape[0]
     cdef int nc = vc.shape[0], q, i, k, kk = max(ka, kb), fails
-    cdef int64_t zero = (L.shape[0] - 1) // 2 + shift
+    cdef Py_ssize_t half = (L.shape[0] - 1) // 2
+    cdef int64_t zero = half + shift
     cdef double worst = 0.0, one = 1.0, nil = 0.0, check
     cdef char no = b'N', tr = b'T'
     cdef double[::1] c = np.empty(max(1, ka * kb)), ckr = np.empty(max(1, nr)), ckc = np.empty(max(1, nc))
@@ -1357,8 +1382,8 @@ def shared_check(lags, int64_t shift, target_skeleton, source_skeleton, target_t
     for i in range(ka):
         for k in range(kb):
             c[i * kb + k] = L[zero + sk[k] - tk[i]]
-    across.setup(&L[0], zero - np.asarray(vr), 1, &vj[0] if nsj else NULL, nsj, (L.shape[0] - 1) // 2, theta)
-    down.setup(&L[0], zero + np.asarray(vc), -1, &vi[0] if nti else NULL, nti, (L.shape[0] - 1) // 2, theta)
+    across.setup(&L[0], L.shape[0], zero - np.asarray(vr), 1, &vj[0] if nsj else NULL, nsj, half, theta)
+    down.setup(&L[0], L.shape[0], zero + np.asarray(vc), -1, &vi[0] if nti else NULL, nti, half, theta)
     across.tolerances(cond, eps, kk, &ckr[0])
     down.tolerances(cond, eps, kk, &ckc[0])
     check = max(most(&ckr[0], nr), most(&ckc[0], nc))
@@ -1561,12 +1586,12 @@ class Plan(python.Planner):
 
 class SharedPlan(python.SharedPlanner):
     """backends.h2.SharedPlanner with the samples, bases and checks in C on one table of the core at every lag between
-    slots (M10b2)."""
+    slots and one past either end (M10b2)."""
 
     def __init__(self, points, double eps, tree, budget=None):
         super().__init__(points, eps, tree)
         slots = 2**tree.depth * self.leaf
-        self.lags = np.ascontiguousarray(self.core(np.arange(1 - slots, slots)), float)
+        self.lags = np.ascontiguousarray(self.core(np.arange(-slots, slots + 1)), float)
         self.budget, self.exact, self.unchecked = budget, python.EMPTY, None  # offsets of exact blocks, of leaf pairs
 
     def structure(self):

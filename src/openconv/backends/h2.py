@@ -530,6 +530,9 @@ class Planner:
         rb = np.where(side_b == 0, sb[0].rank[b], sb[1].rank[b])
         cond = self.kernel.condition(level, a, b)
         st, ss = self.start[TARGET], self.start[SOURCE]
+        nt, ns = len(self.order[TARGET]), len(self.order[SOURCE])
+        x_t = np.concatenate([[np.nan], self.s[self.order[TARGET]], [np.nan]])
+        x_s = np.concatenate([[np.nan], self.t[self.order[SOURCE]], [np.nan]])
         jobs, ti, sj = [], [], []
         for p in np.flatnonzero((ra >= 0) & (rb >= 0)).tolist():
             x, y, u, v = int(a[p]), int(b[p]), int(side_a[p]), int(side_b[p])
@@ -540,15 +543,17 @@ class Planner:
                 grid(tb[u].skeleton[x], sb[v].skeleton[y]),
                 grid(lo_a + rows, np.arange(lo_b, hi_b)),
                 grid(np.arange(lo_a, hi_a), lo_b + cols),
+                grid(lo_a + rows, np.clip([lo_b - 1, hi_b], 0, ns - 1)),
+                grid(np.clip([lo_a - 1, hi_a], 0, nt - 1), lo_b + cols),
             ):
                 ti.append(i)
                 sj.append(j)
-            jobs.append((p, x, y, u, v, rows, cols))
+            jobs.append((p, x, y, u, v, rows, cols, lo_a, hi_a, lo_b, hi_b))
         if not jobs:
             return passed, check
         values = self.value(self.order[TARGET][np.concatenate(ti)], self.order[SOURCE][np.concatenate(sj)])
         at = 0
-        for p, x, y, u, v, rows, cols in jobs:
+        for p, x, y, u, v, rows, cols, lo_a, hi_a, lo_b, hi_b in jobs:
             ua, vb = tb[u].composed[x].T, sb[v].composed[y]
             ka, kb, na, nb = ua.shape[1], vb.shape[0], ua.shape[0], vb.shape[1]
             c = values[at : at + ka * kb].reshape(ka, kb)
@@ -556,15 +561,16 @@ class Planner:
             at += ka * kb + len(rows) * nb
             e_cols = values[at : at + na * len(cols)].reshape(na, len(cols)).T
             at += na * len(cols)
+            edge_r = values[at : at + 2 * len(rows)].reshape(len(rows), 2)
+            edge_c = values[at + 2 * len(rows) : at + 2 * len(rows) + 2 * len(cols)].reshape(2, len(cols)).T
+            at += 2 * len(rows) + 2 * len(cols)
             check_r = tolerance(self.eps, max(ka, kb), skeleton.floor(e_rows, cond[p]))
             check_c = tolerance(self.eps, max(ka, kb), skeleton.floor(e_cols, cond[p]))
             check[p] = max(check_r.max(initial=0.0), check_c.max(initial=0.0))
             if not np.isfinite(c).all():
                 continue
-            at_r = self.t[self.order[SOURCE][ss[y * m] : ss[(y + 1) * m]]]
-            at_c = self.s[self.order[TARGET][st[x * m] : st[(x + 1) * m]]]
-            fail_r, worst_r = compare(e_rows, ua[rows] @ c @ vb, check_r, at=at_r)
-            fail_c, worst_c = compare(e_cols, (ua @ c @ vb[:, cols]).T, check_c, at=at_c)
+            fail_r, worst_r = compare(e_rows, ua[rows] @ c @ vb, check_r, along=(x_s[lo_b : hi_b + 2], edge_r))
+            fail_c, worst_c = compare(e_cols, (ua @ c @ vb[:, cols]).T, check_c, along=(x_t[lo_a : hi_a + 2], edge_c))
             self.checked += len(rows) + len(cols)
             self.failed += int(fail_r.sum() + fail_c.sum())
             if not (fail_r.any() or fail_c.any()):
@@ -709,25 +715,29 @@ class SharedPlanner(Planner):
             ti, sj = self.existing(level, TARGET, a[at]), self.existing(level, SOURCE, b[at])
             rows = ti[checked(len(ti), key(level, 0, u, TARGET, delta, 0, 2))]
             cols = sj[checked(len(sj), key(level, 0, v, SOURCE, delta, 0, 2))]
+            beyond = [np.concatenate([x[:1] - 1, x, x[-1:] + 1]) for x in (sj, ti)]
             lags = [
                 delta * m + q[None, :] - p[:, None]
-                for p, q in ((tb.skeleton[0], sb.skeleton[0]), (rows, sj), (ti, cols))
+                for p, q in ((tb.skeleton[0], sb.skeleton[0]), (rows, beyond[0]), (beyond[1], cols))
             ]
             values = np.split(
                 self.core(np.concatenate([x.ravel() for x in lags])),
                 np.cumsum([x.size for x in lags])[:-1],
             )
-            c, e_rows, e_cols = (x.reshape(lag.shape) for x, lag in zip(values, lags, strict=True))
+            c, full_r, full_c = (x.reshape(lag.shape) for x, lag in zip(values, lags, strict=True))
+            full_c = full_c.T
+            e_rows, e_cols = full_r[:, 1:-1], full_c[:, 1:-1]
+            along_r = (lags[1] - self.theta, full_r[:, [0, -1]]) if full_r.size else None
+            along_c = (lags[2].T - self.theta, full_c[:, [0, -1]]) if full_c.size else None
             ua, vb = tb.composed[0].T, sb.composed[0]
             cond = float(self.kernel.condition(level, a[at[:1]], b[at[:1]])[0])
             check_r = tolerance(self.eps, max(c.shape), skeleton.floor(e_rows, cond, lags=True))
-            check_c = tolerance(self.eps, max(c.shape), skeleton.floor(e_cols.T, cond, lags=True))
+            check_c = tolerance(self.eps, max(c.shape), skeleton.floor(e_cols, cond, lags=True))
             check[at] = max(check_r.max(initial=0.0), check_c.max(initial=0.0))
             if not np.isfinite(c).all():
                 continue
-            at_r, at_c = lags[1] - self.theta, lags[2].T - self.theta
-            fail_r, worst_r = compare(e_rows, ua[rows] @ c @ vb[:, sj], check_r, at=at_r)
-            fail_c, worst_c = compare(e_cols.T, (ua[ti] @ c @ vb[:, cols]).T, check_c, at=at_c)
+            fail_r, worst_r = compare(e_rows, ua[rows] @ c @ vb[:, sj], check_r, along=along_r)
+            fail_c, worst_c = compare(e_cols, (ua[ti] @ c @ vb[:, cols]).T, check_c, along=along_c)
             self.checked += len(rows) + len(cols)
             self.failed += int(fail_r.sum() + fail_c.sum())
             if not (fail_r.any() or fail_c.any()):

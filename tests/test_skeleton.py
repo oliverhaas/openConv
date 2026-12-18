@@ -120,19 +120,35 @@ def test_a_basis_reproduces_its_samples_in_the_norm_they_are_checked_in(module):
 
 
 def test_rows_of_both_signs_with_positions_are_held_to_their_hull_or_to_what_rounding_the_positions_makes(module):
-    x = np.linspace(1.0, 1.5, 64)
+    x = np.linspace(1.0, 1.5, 66)
     fall = np.exp(-(((x - 1) / 0.1) ** 2) / 2) * np.cos(x / 0.02)
-    exact = np.stack([fall, fall[::-1]])
+    full = np.stack([fall, fall[::-1]])
+    exact, beyond = full[:, 1:-1], full[:, [0, -1]]
     approx = exact.copy()
     approx[0, -1] += 1e-12
     check = np.full(2, 1e-11)
     assert not module.compare(exact, approx, check)[0].any()
-    assert module.compare(exact, approx, check, at=x)[0].tolist() == [True, False]
-    assert not module.compare(exact, approx, check, at=x + 1e7)[0].any()
+    assert module.compare(exact, approx, check, along=(x, beyond))[0].tolist() == [True, False]
+    assert not module.compare(exact, approx, check, along=(x + 1e7, beyond))[0].any()
     for at in (x, x + 1e7):
         assert np.array_equal(
-            module.misses(exact, approx, check, at=at)[1],
-            skeleton.misses(exact, approx, check, at=at)[1],
+            module.misses(exact, approx, check, along=(at, beyond))[1],
+            skeleton.misses(exact, approx, check, along=(at, beyond))[1],
+        )
+
+
+def test_an_entry_next_to_a_much_larger_one_is_held_to_the_slope_on_its_smaller_side(module):
+    at = 1e7 + np.arange(-1.0, 9.0)
+    exact = np.array([[1e-8, -1, 1, -1, 1, -1, 1, -1], [1, -1, 1, -1, 1e-4, 1e-8, 1e-12, 1e-16]])
+    approx = exact + np.array([[1e-13, 0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 1e-13, 0, 0]])
+    check = np.full(2, 1e-11)
+    small, large = np.array([[1e-16, 1.0], [1.0, 0.0]]), np.array([[1.0, 1.0], [1.0, 0.0]])
+    assert module.compare(exact, approx, check, along=(at, small))[0].tolist() == [True, True]
+    assert module.compare(exact, approx, check, along=(at, large))[0].tolist() == [False, True]
+    for beyond in (small, large):
+        assert np.array_equal(
+            module.misses(exact, approx, check, along=(at, beyond))[1],
+            skeleton.misses(exact, approx, check, along=(at, beyond))[1],
         )
 
 

@@ -335,13 +335,9 @@ cdef inline double entry(double v) noexcept nogil:
     return v if isfinite(v) and fabs(v) >= TINY else 0.0
 
 
-cdef inline double nearby(const double *e, const double *x, int j, int n, double hull, double check) noexcept nogil:
-    """skeleton.misses' bound on entry j of a row of both signs, its entries e and positions x: SLACK hull, or
-    10 u swing / check where larger."""
-    cdef int lo = max(j - 1, 0), hi = min(j + 1, n - 1)
-    cdef double dx = fabs(x[hi] - x[lo])
-    cdef double slope = fabs(entry(e[hi]) - entry(e[lo])) / dx if dx > 0 else 0.0
-    return max(SLACK * hull, 10 * MACHINE * (fabs(x[j]) * slope) / check)
+cdef inline double outside(double v) noexcept nogil:
+    """An entry beyond a row's end as skeleton.misses keeps it: 0 below TINY, else as it is."""
+    return 0.0 if fabs(v) < TINY else v
 
 
 cdef void scan(
@@ -355,6 +351,7 @@ cdef void scan(
     double *suffix,
     const double *positions,
     Py_ssize_t stride,
+    const double *beyond,
     uint8_t *miss,
     double *ratio,
     bint *fail,
@@ -362,11 +359,13 @@ cdef void scan(
     uint8_t *colmiss,
 ) noexcept nogil:
     """skeleton.misses entry by entry, row-major: per entry miss and ratio, per row fail, the largest ratio of rows
-    that pass, per column a miss; each output NULL for none, cmax the column scratch where colscale is NULL; the
-    positions of the entries of row i from positions + i stride, with suffix a column scratch, or NULL for none."""
+    that pass, per column a miss; each output NULL for none, cmax the column scratch where colscale is NULL; on rows
+    of both signs the positions of row i at positions + i stride, one more at either end, and the entries past its
+    ends at beyond + 2 i, with suffix a column scratch, or NULL for none."""
     cdef int i, j
     cdef Py_ssize_t at
-    cdef double r, e, unit, c, scale, err, a, q, worst = 0.0, row_worst, prefix
+    cdef const double *x
+    cdef double r, e, unit, c, scale, err, a, q, worst = 0.0, row_worst, prefix, before = 0.0, after, right, near
     cdef bint pos, neg, one, off, row_fail
     if colscale == NULL:
         for j in range(cols):
@@ -405,8 +404,14 @@ cdef void scan(
             scale = fabs(e) if one else r * c
             if positions != NULL and not one:
                 prefix = max(prefix, fabs(e))
-                scale = min(scale, nearby(exact + <Py_ssize_t>i * cols, positions + i * stride, j, cols,
-                                          min(prefix, suffix[j]), check[i]))
+                x = positions + i * stride
+                if j == 0:
+                    before = secant(outside(beyond[2 * i]), e, x[0], x[1])
+                right = entry(exact[at + 1]) if j + 1 < cols else outside(beyond[2 * i + 1])
+                after = secant(e, right, x[j + 1], x[j + 2])
+                near = 10 * MACHINE * (fabs(x[j + 1]) * min(before, after)) / check[i]
+                near = max(SLACK * min(prefix, suffix[j]), near)
+                scale, before = min(scale, near), after
             a = approx[at]
             err = fabs(e - (a if isfinite(a) else 0.0))
             q = max(err - TINY, 0.0) / scale if scale > 0 else 0.0
@@ -436,6 +441,7 @@ cdef int compare_into(
     const double *colscale,
     const double *positions,
     Py_ssize_t stride,
+    const double *beyond,
     bint *fail,
     double *largest,
 ) except -1 nogil:
@@ -448,7 +454,7 @@ cdef int compare_into(
             with gil:
                 raise MemoryError
     scan(exact, approx, rows, cols, check, colscale, work, work + cols if positions != NULL else NULL, positions, stride,
-         NULL, NULL, fail, largest, NULL)
+         beyond, NULL, NULL, fail, largest, NULL)
     free(work)
     return 0
 
@@ -470,7 +476,7 @@ cdef int forced_into(
         dgemm(&no, &no, &cols, &rows, &k, &one, s.T0, &cols, s.Ej, &k, &zero, s.Ap, &cols)
     else:
         memset(s.Ap, 0, <Py_ssize_t>rows * cols * sizeof(double))
-    scan(block, s.Ap, rows, cols, check, NULL, s.cmax, NULL, NULL, 0, NULL, NULL, NULL, NULL, s.colmiss)
+    scan(block, s.Ap, rows, cols, check, NULL, s.cmax, NULL, NULL, 0, NULL, NULL, NULL, NULL, NULL, s.colmiss)
     for q in range(k):
         s.colmiss[s.J[q]] = 0
     for c in range(cols):
@@ -750,7 +756,7 @@ def frame(
 
 
 def misses(
-    exact: object, approx: object, check: object, cols: object = None, *, at: object = None,
+    exact: object, approx: object, check: object, cols: object = None, *, along: object = None,
 ) -> tuple[np.ndarray, np.ndarray]:
     """Per entry, off by more than CHECK_i s_ij + TINY or not finite, and its error past TINY over s_ij."""
     e, a = real(exact), real(approx)
@@ -773,16 +779,21 @@ def misses(
         sv = colscale
         sp = &sv[0]
     cdef const double[:, ::1] pv
+    cdef const double[:, ::1] bv
     cdef const double *pp = NULL
-    if at is not None:
-        pv = np.ascontiguousarray(np.broadcast_to(np.asarray(at, np.float64), (rows, n)))
-        pp = &pv[0, 0]
-    scan(&ev[0, 0], &av[0, 0], rows, n, &kv[0], sp, &xv[0], &uv[0], pp, n, &mv[0, 0], &rv[0, 0], NULL, NULL, NULL)
+    cdef const double *bp = NULL
+    if along is not None:
+        at, beyond = along
+        pv = np.ascontiguousarray(np.broadcast_to(np.asarray(at, np.float64), (rows, n + 2)))
+        bv = np.ascontiguousarray(np.broadcast_to(np.asarray(beyond, np.float64), (rows, 2)))
+        pp, bp = &pv[0, 0], &bv[0, 0]
+    scan(&ev[0, 0], &av[0, 0], rows, n, &kv[0], sp, &xv[0], &uv[0], pp, n + 2, bp, &mv[0, 0], &rv[0, 0], NULL, NULL,
+         NULL)
     return miss.astype(bool), ratio
 
 
 def compare(
-    exact: object, approx: object, check: object, cols: object = None, *, at: object = None,
+    exact: object, approx: object, check: object, cols: object = None, *, along: object = None,
 ) -> tuple[np.ndarray, float]:
     """Rows with an entry that misses, and the largest scaled error of the other rows."""
     e, a = real(exact), real(approx)
@@ -803,12 +814,17 @@ def compare(
         sv = colscale
         sp = &sv[0]
     cdef const double[:, ::1] pv
+    cdef const double[:, ::1] bv
     cdef const double *pp = NULL
-    if at is not None and n:
-        pv = np.ascontiguousarray(np.broadcast_to(np.asarray(at, np.float64), (rows, n)))
-        pp = &pv[0, 0]
+    cdef const double *bp = NULL
+    if along is not None and n:
+        at, beyond = along
+        pv = np.ascontiguousarray(np.broadcast_to(np.asarray(at, np.float64), (rows, n + 2)))
+        bv = np.ascontiguousarray(np.broadcast_to(np.asarray(beyond, np.float64), (rows, 2)))
+        pp, bp = &pv[0, 0], &bv[0, 0]
     compare_into(
-        &ev[0, 0] if n else NULL, &av[0, 0] if n else NULL, rows, n, &kv[0], sp, pp, n, <bint *>&fv[0], &largest,
+        &ev[0, 0] if n else NULL, &av[0, 0] if n else NULL, rows, n, &kv[0], sp, pp, n + 2, bp, <bint *>&fv[0],
+        &largest,
     )
     return fail.astype(bool), largest
 

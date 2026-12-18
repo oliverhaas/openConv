@@ -1,3 +1,4 @@
+from libc.math cimport fabs, isfinite
 from libc.stdint cimport int64_t, uint64_t
 
 
@@ -53,7 +54,17 @@ cdef int compare_into(
     const double *colscale,
     const double *positions,
     Py_ssize_t stride,
+    const double *beyond,
     bint *fail,
     double *largest,
 ) except -1 nogil
 cdef double tolerance_of(double eps, int rank, double floor) noexcept nogil
+
+
+cdef inline double secant(double a, double b, double xa, double xb) noexcept nogil:
+    """skeleton.swing's slope from a at xa to b at xb: 0 where it is not finite."""
+    cdef double dx = fabs(xb - xa), d
+    if not dx > 0:
+        return 0.0
+    d = fabs(b - a) / dx
+    return d if isfinite(d) else 0.0
