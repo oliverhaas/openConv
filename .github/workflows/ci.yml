@@ -67,3 +67,13 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y libgmp-dev libmpfr-dev libflint-dev
       - run: uv sync --locked --no-default-groups --group dev
       - run: uv run --no-sync pytest -n auto
+
+  # The one check that the protection of master requires: it passes only when every job above passed.
+  gate:
+    if: always()
+    needs: [lint, test, test-free-threaded]
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: for r in $RESULTS; do [ "$r" = success ] || exit 1; done
