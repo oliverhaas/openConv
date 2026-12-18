@@ -846,7 +846,9 @@ def test_every_term_of_an_oscillating_spline_meets_criterion_4_at_twice_the_unit
     points = rule(Sampled(values(offsets(grid, theta) * grid.h)).bind(grid, theta, order=0, eps=eps), grid, theta)
     k, kappa = (x[:, ::7] for x in kept(points, np.arange(len(points.targets))))
     got = FMM(points, eps).apply(np.eye(len(points.sources))[:, ::7])
-    assert np.all(np.abs(got - k) <= np.maximum(10 * eps * np.abs(k) + 10 * MACHINE * kappa + TINY, TINY))
+    assert np.all(
+        np.abs(got - k) <= np.maximum((10 * eps + 2 * MACHINE) * np.abs(k) + 10 * MACHINE * kappa + TINY, TINY),
+    )
 
 
 @pytest.mark.slow

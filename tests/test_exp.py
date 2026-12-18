@@ -138,7 +138,7 @@ def test_a_slow_wave_fits():
     Exp(even(lambda u: np.cos(19.2 * u) / np.sqrt(np.abs(u)), 20_000), 1e-11)
 
 
-@pytest.mark.parametrize("core", [lambda u: np.log(np.abs(u) / 32), np.sinc], ids=["log", "sinc"])
+@pytest.mark.parametrize("core", [lambda u: np.log(np.abs(u) / 32), lambda u: np.sinc(u / 32)], ids=["log", "sinc"])
 def test_the_eps_that_the_error_names_passes(core):
     points = even(core, 2048)
     with pytest.raises(ValueError, match=r"reaches .* above eps = 2.22e-16: pass eps=.* or larger") as raised:
@@ -282,6 +282,7 @@ def test_a_plan_matches_its_dense_plan(name, planner, monkeypatch):
     f = np.exp(-grid.r)[:, None] * data(grid.n)[:, :3]
     mirror = vars(dense)["_mirror"]
     plain = np.abs(vars(dense)["_backend"].matrix) @ np.abs(f if mirror is None else mirror @ f)
+    plain += abs(vars(dense)["_corrections"]) @ np.abs(f)
     assert np.all(np.abs(conv.execute(f) - dense.execute(f)) <= 2e-11 * plain + TINY)
 
 

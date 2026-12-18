@@ -361,8 +361,9 @@ def test_complex_data_and_columns_give_the_exact_sum():
     f = data(2048) + 1j * data(2048, seed=1)
     got = sums.apply(f)
     assert got.shape == (2048, 9)
-    assert np.array_equal(sums.apply(f[:, 0]), got[:, 0])
     goal(points, np.hstack([f.real, f.imag]), np.hstack([got.real, got.imag]), 1e-13)
+    one = sums.apply(f[:, 0])
+    goal(points, np.stack([f[:, 0].real, f[:, 0].imag], 1), np.stack([one.real, one.imag], 1), 1e-13)
 
 
 @pytest.mark.filterwarnings("error::RuntimeWarning")

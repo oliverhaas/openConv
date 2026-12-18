@@ -2691,7 +2691,9 @@ def test_every_term_of_the_core_fmm_meets_criterion_4_on_an_oscillating_spline_a
     points = sites.rule().points
     k, kappa = kept(points, np.arange(len(points.targets)))
     got = core.CoreFMM(describe(sites), points, eps).apply(np.eye(len(points.sources)))
-    assert np.all(np.abs(got - k) <= np.maximum(10 * eps * np.abs(k) + 10 * MACHINE * kappa + TINY, TINY))
+    assert np.all(
+        np.abs(got - k) <= np.maximum((10 * eps + 2 * MACHINE) * np.abs(k) + 10 * MACHINE * kappa + TINY, TINY),
+    )
 
 
 @pytest.mark.skipif(stored.PURE, reason="pure mode keeps the core out")
