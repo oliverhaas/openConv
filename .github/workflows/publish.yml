@@ -34,7 +34,7 @@ jobs:
       - run: uv run ty check src tests
       - run: uv run pytest
       # The moments of the archive, computed afresh before the wheel ships it.
-      - run: uv run pytest -m slow tests/weights/test_shipped.py
+      - run: uv run python -m openconv.weights.shipped --check
 
   wheels:
     needs: test

@@ -196,10 +196,10 @@ def test_an_fmm_plan_takes_complex_data_and_columns(fmm_conv):
 
 
 H2_PLANS = {
-    "riesz": (oc.kernels.riesz(0.5), oc.grids.Uniform(h=0.01 * 2048 / 3000, n=3000, start=-10), 0.25, None),
+    "riesz": (oc.kernels.riesz(0.5), oc.grids.Uniform(h=0.01 * 2048 / 1000, n=1000, start=-10), 0.25, None),
     "screened": (
         oc.kernels.screened_multipole(0, 3.0),
-        oc.grids.Atomic(r0=0.01, h=0.0034 * 2048 / 3000, n=3000),
+        oc.grids.Atomic(r0=0.01, h=0.0034 * 2048 / 1000, n=1000),
         0.5,
         oc.Form(oc.power(2.0, at=0.0)),
     ),

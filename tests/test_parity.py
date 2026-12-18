@@ -98,14 +98,13 @@ def sites(kernel, grid, sign, **options):
     return Sites(parity.folded(kernel, line.sign), grid, start=line.start, images=len(kernel.terms), **options)
 
 
-def prefetched(grid, plans, names):
-    """The grid name, after the moments of the named cases on it are computed in parallel for the plans (k, h)."""
+def prefetched(grid, plans):
+    """The grid name, after the moments of the plans (case, k, h) on it are computed in parallel."""
     prefetch(
         [
             p
-            for kernel, theta, _, _ in (CASES[name] for name in names)
-            for k, h in plans
-            for p in sites(kernel, GRIDS[grid](h), 1, order=k, theta=theta).needed()
+            for name, k, h in plans
+            for p in sites(CASES[name][0], GRIDS[grid](h), 1, order=k, theta=CASES[name][1]).needed()
         ],
     )
     return grid
@@ -127,10 +126,12 @@ def prefetched(grid, plans, names):
 def fold(request):
     """A grid where parity folds the kernel, at the steps h and h/2. The default run takes each kind of grid, the slow
     job also a DoubleExp and a Mapped one (spec Section 14)."""
-    steps = {STEPS[request.param]} | {h for (grid, _, _), h in CASE_STEPS.items() if grid == request.param}
-    plans = [(k, s) for h in steps for k in (2, 6) for s in (h, h / 2)] + [(10, h / 2) for h in steps]
-    plans += [(k, s) for (grid, _, k), h in ORDER_STEPS.items() if grid == request.param for s in (h, h / 2)]
-    return prefetched(request.param, plans, CASES)
+    grid, plans = request.param, set()
+    for name in CASES:
+        for h in {step(grid, name, sign) for sign in (1, -1)}:
+            plans |= {(name, k, s) for k in (2, 6) for s in (h, h / 2)} | {(name, 10, h / 2)}
+    plans |= {(name, k, s) for (g, name, k), h in ORDER_STEPS.items() if g == grid for s in (h, h / 2)}
+    return prefetched(grid, plans)
 
 
 @pytest.fixture(
@@ -140,7 +141,7 @@ def fold(request):
 def full_line(request):
     """A grid that parity takes onto the full line, at the step h/2. The default run takes one start of each kind of
     grid, the slow job also the other one (spec Section 14)."""
-    return prefetched(request.param, [(k, STEPS[request.param] / 2) for k in (2, 6, 10)], FULL_LINE)
+    return prefetched(request.param, [(name, k, STEPS[request.param] / 2) for name in FULL_LINE for k in (2, 6, 10)])
 
 
 def error(name, grid, sign, k, h):

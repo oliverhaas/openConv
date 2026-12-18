@@ -31,3 +31,5 @@ jobs:
           echo "LIBRARY_PATH=$(brew --prefix)/lib" >> "$GITHUB_ENV"
       - run: uv sync --locked
       - run: uv run pytest -m "" -n auto
+      # The moments of the archive, computed afresh.
+      - run: uv run python -m openconv.weights.shipped --check

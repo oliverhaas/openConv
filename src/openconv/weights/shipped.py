@@ -1,4 +1,5 @@
-"""The moments that ship with the package (spec Section 9.5): python -m openconv.weights.shipped writes them."""
+"""The moments that ship with the package (spec Section 9.5): python -m openconv.weights.shipped writes them, and with
+--check compares them with those computed afresh."""
 
 import sys
 import time
@@ -75,15 +76,43 @@ def problems(n: int = N, h: float = STEP) -> dict[str, Problem]:
     return out
 
 
-def main(path: Path) -> None:
-    """Computes the moments of problems() afresh, in parallel processes, and writes them with their keys to path."""
-    start = time.perf_counter()
+def afresh() -> dict[str, list[str]]:
+    """The moments of problems() computed afresh, in parallel processes, by key."""
     found = dict(sorted(problems().items()))
     with ProcessPoolExecutor(mp_context=cache.START) as pool:
-        strings = list(pool.map(cache.reference, found.values()))
-    np.savez_compressed(path, keys=np.array(list(found), dtype="S"), moments=np.array(strings, dtype="S"))
-    print(f"{len(found)} problems in {time.perf_counter() - start:.1f} s to {path}")  # noqa: T201
+        return dict(zip(found, pool.map(cache.reference, found.values()), strict=True))
+
+
+def main(path: Path) -> None:
+    """Writes the moments of problems(), computed afresh, with their keys to path."""
+    start = time.perf_counter()
+    strings = afresh()
+    np.savez_compressed(
+        path,
+        keys=np.array(list(strings), dtype="S"),
+        moments=np.array(list(strings.values()), dtype="S"),
+    )
+    print(f"{len(strings)} problems in {time.perf_counter() - start:.1f} s to {path}")  # noqa: T201
+
+
+def check() -> int:
+    """Compares the archive of the package with the moments of problems() computed afresh: 1 if a key or a value
+    differs, the release check of python -m openconv.weights.shipped --check."""
+    strings, archive = afresh(), cache.packaged()
+    stale = archive.keys() - strings.keys() | {
+        k for k, s in strings.items() if [b.decode() for b in archive.get(k, ())] != s
+    }
+    print(f"{len(strings)} problems, {len(stale)} differ from the archive: {sorted(stale)[:10]}")  # noqa: T201
+    return 1 if stale else 0
 
 
 if __name__ == "__main__":
-    main(Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).with_name(cache.SHIPPED))
+    match sys.argv[1:]:
+        case ["--check"]:
+            sys.exit(check())
+        case []:
+            main(Path(__file__).with_name(cache.SHIPPED))
+        case [path] if not path.startswith("-"):
+            main(Path(path))
+        case _:
+            sys.exit("usage: python -m openconv.weights.shipped [--check | PATH]")

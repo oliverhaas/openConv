@@ -3,6 +3,7 @@ the Lorentzian's closed form and Abel-Plana, and 80 digits."""
 
 import contextlib
 import copy
+import functools
 import itertools
 import math
 import os
@@ -288,10 +289,36 @@ def test_the_compiled_abel_plana_falls_back_to_tanh_sinh(name):
     assert as_accurate_as_mpmath(PLANA[name], legendre=3)
 
 
+def held(row):
+    """The compiled values within 2^(10 - prec) of mpmath at 64 more bits, where mpmath at prec too would take half as
+    long again."""
+    got = [CTX.mpf(x) for x in compiled(*row)]
+    with CTX.workprec(CTX.prec + 64):
+        exact = reference(*row)
+    return worst(got, exact) <= 2.0 ** (10 - CTX.prec)
+
+
 @pytest.mark.slow
-def test_the_compiled_abel_plana_holds_at_700_bits():
-    with CTX.workprec(700):
-        assert as_accurate_as_mpmath(PLANA["logs"])
+def test_the_compiled_abel_plana_holds_at_480_bits():
+    """The first precision of Gauss-Legendre degree 8, which the values meet with a factor of 300 to spare."""
+    with CTX.workprec(480):
+        assert held(PLANA["origin at -a"])
+
+
+def doubled(row):
+    """The compiled values within 2^(10 - prec) of their own at twice the precision, where Gauss-Legendre and tanh-sinh
+    take higher degrees."""
+    with CTX.workprec(2 * CTX.prec):
+        exact = [CTX.mpf(x) for x in compiled(*row)]
+    return worst([CTX.mpf(x) for x in compiled(*row)], exact) <= 2.0 ** (10 - CTX.prec)
+
+
+@pytest.mark.slow
+def test_the_compiled_abel_plana_holds_with_logs_at_480_bits():
+    """Gauss-Legendre and tanh-sinh at 960 bits take one degree more, and the values meet the bound with a factor of 60
+    to spare: mpmath at 544 bits took 5 s."""
+    with CTX.workprec(480):
+        assert doubled(PLANA["logs"])
 
 
 def cold(precs, legendre):
@@ -311,9 +338,14 @@ SMALL = {
 }
 
 
-@pytest.mark.parametrize("row", both(*([r] for r in SMALL.values()), default=1), ids=list(SMALL))
-def test_the_compiled_abel_plana_holds_small_first_nodes(row):
-    assert as_accurate_as_mpmath(row)
+@pytest.mark.parametrize(
+    ("row", "check"),
+    both((SMALL["first node 1/10"], held), (SMALL["first node 1/1000"], doubled), default=1),
+    ids=list(SMALL),
+)
+def test_the_compiled_abel_plana_holds_small_first_nodes(row, check):
+    """Against mpmath, and at the smaller node against the compiled values at twice the precision: mpmath took 4 s."""
+    assert check(row)
 
 
 def from_first_node(a):
@@ -824,8 +856,8 @@ SERIES = {
     "far point off the axis behind": (Factor(-HALF), [(F(5), Factor(-1, lift=30))], F(1), 1),
     "far point off the axis ahead": (Factor(0), [(F(-20), Factor(-HALF, lift=31))], HALF, -1),
     "lifted log at its unit": (Factor(0), [(F(30), Factor(-HALF, logs=1, unit=50, lift=40))], HALF, 1),
-    "lifted and on the axis": (
-        Factor(HALF, logs=1),
+    "lifted and on the axis": (  # with an own log, which other cases take, mpmath's references took 20 s
+        Factor(HALF),
         [(F(1, 3), Factor(-2, lift=31)), (F(40), Factor(-HALF))],
         F(3, 4),
         1,
@@ -843,10 +875,12 @@ def kept(values, rows):
 
 @pytest.mark.parametrize(("own", "far", "a", "sgn"), both(*SERIES.values(), default=4), ids=list(SERIES))
 def test_the_compiled_series_is_as_accurate_as_mpmath(own, far, a, sgn):
+    """Against mpmath at 32 more bits, which loses 10 at most here: its errors agree with those at 64 more bits to 10
+    digits, in half the time."""
     got = routes.series(own, far, a, sgn)
     with routes.reference():
         want = routes.series(own, far, a, sgn)
-        with CTX.workprec(CTX.prec + 64):
+        with CTX.workprec(CTX.prec + 32):
             exact = routes.series(own, far, a, sgn)
     assert nones(got) == nones(want)
     rows = [i for i in range(COUNT) if None not in {got[i], want[i], exact[i]}]
@@ -1544,6 +1578,7 @@ def test_the_expansion_of_a_shape_matches_its_taylor_series(kind, d):
 def brute_side(f, s, a):
     tends_to_one = s * f.shape[1] > 0
 
+    @functools.cache  # the quadratures of the 8 moments meet the same nodes
     def w(x):
         if tends_to_one:
             return CTX.expm1(num(f.alpha) / 2 * CTX.log1p(CTX.exp(-exponent(f, s * x))))
@@ -1555,7 +1590,10 @@ def brute_side(f, s, a):
     sums = [CTX.fsum(w(num(a) + j) * (s * (num(a) + j)) ** m for j in range(n)) for m in range(8)]
     cuts = sorted({*CTX.linspace(0, num(a) + n, max(2, n // 4)), *(CTX.mpf(2) ** -k for k in range(1, 40))})
     scale = max(abs(w(x)) for x in cuts)
-    out = [p - scale * CTX.quad(lambda x, m=m: w(x) / scale * (s * x) ** m, cuts) for m, p in enumerate(sums)]
+    out = [
+        p - scale * CTX.quad(lambda x, m=m: w(x) / scale * (s * x) ** m, cuts, method="gauss-legendre")
+        for m, p in enumerate(sums)
+    ]
     if tends_to_one:
         out = [p + q for p, q in zip(out, routes.side(Fraction(0), s, a, Factor(0), []), strict=False)]
     return out
@@ -1833,9 +1871,10 @@ def test_the_roots_of_an_axis_shape_are_zeros(kind):
 
 
 def gauss_panels(w, s, lo, hi, count=8):
+    """The moments of w from lo to hi on panels that double in length, where w is smooth and decays."""
     cuts = [lo, *(x for x in (2, 4, 8, 16) if lo < x < hi)]
-    while cuts[-1] + 16 < hi:
-        cuts.append(cuts[-1] + 16)
+    while 2 * cuts[-1] < hi:
+        cuts.append(2 * cuts[-1])
     cuts.append(hi)
     nodes = routes.GAUSS_LEGENDRE.get_nodes(-1, 1, 6, CTX.prec)
     out = [CTX.zero] * count

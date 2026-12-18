@@ -1,7 +1,6 @@
 """The moments that ship with the package (spec Section 9.5): what they hold, how they load, and their values."""
 
 import warnings
-from concurrent.futures import ProcessPoolExecutor
 from fractions import Fraction
 from types import SimpleNamespace
 
@@ -25,7 +24,7 @@ def test_the_package_ships_the_problems_of_the_built_ins():
     assert set(cache.packaged()) == set(shipped.problems())
 
 
-@pytest.mark.parametrize(("n", "h"), [(65, 1 / 4), (97, 1 / 16), (161, 1 / 128), (641, 1 / 32)])
+@pytest.mark.parametrize(("n", "h"), [(65, 1 / 4), (97, 1 / 16), (161, 1 / 128), (321, 1 / 32)])
 def test_grids_of_other_sizes_and_steps_need_no_other_problems(n, h):
     assert set(shipped.problems(n, h)) <= set(cache.packaged())
 
@@ -102,19 +101,18 @@ def test_a_package_without_its_moments_computes_them(tmp_path, monkeypatch, dama
 
 
 def test_the_shipped_moments_are_finite():
-    """The slow and publish workflows compute them afresh: here every value of the archive is a finite number."""
+    """Every value of the archive is a finite number."""
     values = [float(s) for found in cache.packaged().values() for s in found]
     assert np.all(np.isfinite(values))
 
 
-@pytest.mark.slow
 def test_the_shipped_moments_are_those_computed_afresh():
-    """About a thousand problems: 95 s on 16 processes."""
-    found = shipped.problems()
-    with ProcessPoolExecutor(mp_context=cache.START) as pool:
-        strings = dict(zip(found, pool.map(cache.reference, found.values()), strict=True))
+    """Every 400th of about a thousand problems, at 0.7 s each: the publish and slow workflows compute all of them
+    afresh with python -m openconv.weights.shipped --check."""
+    found = dict(sorted(shipped.problems().items()))
     archive = cache.packaged()
-    assert all([s.decode() for s in archive[key]] == strings[key] for key in found)
+    for key in list(found)[::400]:
+        assert [s.decode() for s in archive[key]] == cache.reference(found[key])
 
 
 def test_the_package_ships_the_solved_weights_of_the_builtins():

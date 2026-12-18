@@ -2,7 +2,7 @@
 
 import math
 from dataclasses import dataclass
-from functools import partial
+from functools import cache, partial
 from typing import TYPE_CHECKING
 
 import mpmath as mp
@@ -359,21 +359,24 @@ def runs():
 
 @pytest.fixture(scope="module")
 def grid(request):
-    """A grid, after the moments of the cases that run on it in this job are computed in parallel."""
-    grid, natural = request.param
-    make, _ = GRIDS[grid]
-    cases = [c for c in CASES.values() if grid in c.steps and (next(iter(c.steps)) == grid) == natural]
-    plans = [(c, k, s) for c in cases for k, h in c.steps[grid].items() for s in (h, h / 2)]
-    plans += [(c, 10, step_10(c, grid)) for c in cases]
+    """The name of a grid, from the grid and whether it is natural to the case."""
+    return request.param[0]
+
+
+@cache
+def prefetched(name, grid):
+    """The moments of the plans of a case on a grid, computed in parallel per case, so that no first row waits for all
+    the cases."""
+    case, (make, _) = CASES[name], GRIDS[grid]
+    plans = [(k, s) for k, h in case.steps[grid].items() for s in (h, h / 2)] + [(10, step_10(case, grid))]
     prefetch(
         [
             p
-            for case, k, h in plans
+            for k, h in plans
             for theta in case.thetas
             for p in Sites(case.kernel, make(h), order=k, theta=theta, data=declared(case, grid)).needed()
         ],
     )
-    return grid
 
 
 def order(coarse, fine):
@@ -572,6 +575,7 @@ def errors(case, grid, h, k, theta):
 @pytest.mark.parametrize(("name", "grid", "theta"), runs(), indirect=["grid"], scope="module")
 def test_orders_on_the_supported_grids(name, grid, k, theta):
     """Criterion 3 near each grid end and criterion 2 away from them, between the steps h and h/2."""
+    prefetched(name, grid)
     case = CASES[name]
     h = case.steps[grid][k]
     (start, end, far), (start_fine, end_fine, far_fine) = (errors(case, grid, s, k, theta) for s in (h, h / 2))
@@ -618,6 +622,7 @@ def test_multipole_plans_large_l_where_its_pieces_underflow():
 @pytest.mark.parametrize(("name", "grid", "theta"), runs(), indirect=["grid"], scope="module")
 def test_order_10_is_held_to_tolerances(name, grid, theta):
     """At order 10 the errors approach their order so slowly that rounding sets in first (criterion 3)."""
+    prefetched(name, grid)
     start, end, far = errors(CASES[name], grid, step_10(CASES[name], grid), 10, theta)
     near, away = CASES[name].tolerances[grid]
     assert start < near

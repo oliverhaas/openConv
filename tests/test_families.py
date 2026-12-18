@@ -1,6 +1,8 @@
 """Extra families of the data (spec 9.4): data S (f_0 + R f_1) with R = |r - a|^g log|r - a|^l, summed with mixed
 weights, through Conv."""
 
+import itertools
+
 import mpmath as mp
 import numpy as np
 import pytest
@@ -23,7 +25,11 @@ GAUSSIAN = oc.Kernel(oc.Term(lambda y, r: np.exp(-((y - r) ** 2))))
 
 
 def poly(r, c):
-    return sum(a * r**m for m, a in enumerate(c))
+    """By Horner's rule, which in mpf arithmetic takes a third of the time of the powers."""
+    out = 0
+    for a in reversed(c):
+        out = out * r + a
+    return out
 
 
 def family(r, g, a, logs=0):
@@ -63,8 +69,13 @@ def quad(integrand, lo, hi, breaks):
         return float(mp.quad(finite, sorted({lo, hi, *(b for b in breaks if lo < b < hi)})))
 
 
-def running(f, y, breaks):
-    return quad(f, 0.0, min(y, 1.0), breaks)
+def running(f, ys, breaks):
+    """The integrals from 0 to the outputs, summed piece by piece between them: a piece away from the breaks converges
+    at once, where an integral from 0 to each output would start over at each break (9 times the time)."""
+    ends = sorted({mp.mpf(0), *(max(0, min(y, 1)) for y in ys)})
+    pieces = (mp.mpf(quad(f, lo, hi, breaks)) for lo, hi in itertools.pairwise(ends))
+    at = dict(zip(ends, itertools.accumulate(pieces, initial=mp.mpf(0)), strict=True))
+    return [float(at[max(0, min(y, 1))]) for y in ys]
 
 
 def abel(f, y, breaks, hi=1.0):
@@ -75,11 +86,16 @@ def riemann(f, y, breaks):
     return quad(lambda r: f(r) / mp.sqrt(y - r), 0.0, min(y, 1.0), breaks)
 
 
+def each(exact):
+    """The exact transform at one output, taken at each output in turn."""
+    return lambda f, ys, breaks: [exact(f, y, breaks) for y in ys]
+
+
 def error(conv, x, f, exact, families):
-    """The largest error of the plan on the samples x of f, against the exact transform at each output as an mpf: a
-    float y * y would round, and r * r - y * y turn negative near r = y."""
-    breaks = [fam[1] for fam in families]
-    return max(abs(got - exact(f, mp.mpf(float(y)), breaks)) for got, y in zip(conv.execute(x), conv.y, strict=True))
+    """The largest error of the plan on the samples x of f, against the exact transform at the outputs, each as an mpf:
+    a float y * y would round, and r * r - y * y turn negative near r = y."""
+    want = exact(f, [mp.mpf(float(y)) for y in conv.y], [fam[1] for fam in families])
+    return max(abs(got - w) for got, w in zip(conv.execute(x), want, strict=True))
 
 
 @pytest.mark.parametrize(
@@ -259,11 +275,11 @@ def test_mixed_weights_as_large_as_the_moments_they_match_neither_warn_nor_refus
 @pytest.mark.parametrize(
     ("kernel", "exact", "fam", "options"),
     [
-        (ABEL, abel, (0.5, 0.0), {}),
-        (ABEL, abel, (0.5, 0.0), {"output_shift": 0.5}),
-        (ABEL, abel, (0.5, 0.33), {}),
-        (RIEMANN, riemann, (0.5, 0.4), {"output_shift": 0.5}),
-        (RIEMANN, riemann, (0.5, float(GRID.r[10])), {}),  # its 1/2 cancels the kernel's -1/2 at y = 0.5
+        (ABEL, each(abel), (0.5, 0.0), {}),
+        (ABEL, each(abel), (0.5, 0.0), {"output_shift": 0.5}),
+        (ABEL, each(abel), (0.5, 0.33), {}),
+        (RIEMANN, each(riemann), (0.5, 0.4), {"output_shift": 0.5}),
+        (RIEMANN, each(riemann), (0.5, float(GRID.r[10])), {}),  # its 1/2 cancels the kernel's -1/2 at y = 0.5
     ],
     ids=["abel-at-zero", "abel-at-zero-shifted", "abel-between-nodes", "riemann-between-nodes", "riemann-on-y"],
 )

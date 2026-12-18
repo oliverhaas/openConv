@@ -1,5 +1,6 @@
 """The built-in kernels 12 to 15 (spec Sections 3, 6.5 and 14): formulas, references and orders on their grids."""
 
+import functools
 import math
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
@@ -201,10 +202,26 @@ def step_10(case, grid):
     return case.steps[grid][6] / 2 if grid == "doubleexp" else STEP_10
 
 
-def without_orders(name, grid):
-    """Skips a case that has no orders on the grid."""
+def prepared(name, grid):
+    """Skips a case that has no orders on the grid, or computes the moments of its plans there in parallel, once."""
     if grid not in CASES[name].steps:
         pytest.skip(f"{name} misses its orders on {grid} grids: test_doubleexp_records_the_errors_outside_coverage")
+    prefetched(name, grid)
+
+
+@functools.cache
+def prefetched(name, grid):
+    """The moments of the plans of a case on a grid, per case so that no first row waits for all of them."""
+    case, (make, _) = CASES[name], GRIDS[grid]
+    plans = [(k, s) for k, h in case.steps[grid].items() for s in (h, h / 2)] + [(10, step_10(case, grid))]
+    prefetch(
+        [
+            p
+            for k, h in plans
+            for theta in THETAS
+            for p in Sites(case.kernel, make(h), order=k, theta=theta, data=declared(case, grid)).needed()
+        ],
+    )
 
 
 @pytest.mark.parametrize(
@@ -361,20 +378,7 @@ def errors(case, grid, h, k, theta):
     params=["log", *(pytest.param(name, marks=pytest.mark.slow) for name in list(GRIDS)[1:])],
 )
 def grid(request):
-    """A grid for kernels 12 to 15, after their moments on it are computed in parallel. Log is their natural grid, and
-    the others run in the slow job (spec Section 14)."""
-    make, _ = GRIDS[request.param]
-    cases = [case for case in CASES.values() if request.param in case.steps]
-    plans = [(case, k, s) for case in cases for k, h in case.steps[request.param].items() for s in (h, h / 2)]
-    plans += [(case, 10, step_10(case, request.param)) for case in cases]
-    prefetch(
-        [
-            p
-            for case, k, h in plans
-            for theta in THETAS
-            for p in Sites(case.kernel, make(h), order=k, theta=theta, data=declared(case, request.param)).needed()
-        ],
-    )
+    """A grid for kernels 12 to 15. Log is their natural grid, and the others run in the slow job (spec Section 14)."""
     return request.param
 
 
@@ -383,7 +387,7 @@ def grid(request):
 @pytest.mark.parametrize("name", CASES)
 def test_orders_on_the_supported_grids(name, grid, k, theta):
     """Criterion 3 near each grid end and criterion 2 away from them, between the steps h and h/2."""
-    without_orders(name, grid)
+    prepared(name, grid)
     case = CASES[name]
     h = case.steps[grid][k]
     (start, end, far), (start_fine, end_fine, far_fine) = (errors(case, grid, s, k, theta) for s in (h, h / 2))
@@ -396,7 +400,7 @@ def test_orders_on_the_supported_grids(name, grid, k, theta):
 @pytest.mark.parametrize("name", CASES)
 def test_order_10_is_held_to_tolerances(name, grid, theta):
     """At order 10 the errors approach their order so slowly that rounding sets in first (criterion 3)."""
-    without_orders(name, grid)
+    prepared(name, grid)
     start, end, far = errors(CASES[name], grid, step_10(CASES[name], grid), 10, theta)
     near, away = CASES[name].tolerances[grid]
     assert start < near

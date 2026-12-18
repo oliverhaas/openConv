@@ -27,6 +27,8 @@ SINH_HALF = oc.grids.Sinh(r0=0.5, h=1 / 64, n=365, t0=1 / 128)
 G_HALF = oc.grids.Sinh(r0=0.5, h=1 / 64, n=319, t0=1 / 128)
 LOG = oc.grids.Log(r0=1e-13, h=1 / 64, n=2032)  # to r = 6
 LOG_W = oc.grids.Log(r0=1e-13, h=1 / 64, n=2042)  # to x = 7, where e^-x^2 has decayed
+COARSE = oc.grids.Log(r0=1e-13, h=1 / 32, n=1016)  # LOG at twice the step: a quarter of the time of Python plans
+COARSE_W = oc.grids.Log(r0=1e-13, h=1 / 32, n=1030)  # to x = 9: the last stencils reach back twice as far
 
 
 def gaussian(y: np.ndarray) -> np.ndarray:
@@ -593,10 +595,10 @@ PLAN_CASES = {
     "sinh family": lambda: (sinh_family(), G, {"parity": "even", "data": FAMILY}, ga(G.r)),
     "families from half a step": lambda: (half_family(), G_HALF, {"parity": "even", "data": FAMILY}, ga(G_HALF.r)),
     "log tail": lambda: (
-        Sampled(np.exp(-(LOG_W.r**2)), grid=LOG_W, parity="even"),
-        LOG,
+        Sampled(np.exp(-(COARSE_W.r**2)), grid=COARSE_W, parity="even"),
+        COARSE,
         {"parity": "even", "output_shift": 0.5},
-        np.exp(-(LOG.r**2)),
+        np.exp(-(COARSE.r**2)),
     ),
     "atomic odd": lambda: (
         Sampled(ATOMIC.r * np.exp(-ATOMIC.r), grid=ATOMIC, parity="odd"),

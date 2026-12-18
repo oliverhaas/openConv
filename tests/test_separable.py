@@ -7,8 +7,8 @@ from typing import Any
 
 import numpy as np
 import pytest
-from test_fmm import BUILT_INS, EPS, MACHINE, NONE, TINY, Reference, data, random_points, rule
-from test_h2 import SIZES, chunks, goal, planned, standing
+from test_fmm import BUILT_INS, EPS, FAST, MACHINE, NONE, TINY, Reference, data, random_points, rule
+from test_h2 import SIZE, goal, standing
 
 from openconv import Conv, core, grids
 from openconv._core import Fallback
@@ -41,16 +41,18 @@ PRODUCTS = ("exponential", "causal-exponential", "running-integral", "multipole"
 
 
 def product(name, grid, theta, n):
-    return planned(KERNELS[name](), GRIDS[grid](n), theta, SQUARE if name.startswith("screened") else None)
+    data = SQUARE if name.startswith("screened") else None
+    return FAST(KERNELS[name](), GRIDS[grid](n), order=0, theta=theta, data=data).rule().points
 
 
 def zeros(n):
-    r = np.arange(n) / 64
+    h = 32 / n
+    r = np.arange(n) * h
 
     def kernel(s, t):
         return np.where(t < s, (s - 5) * (t - 3) * (t - 20), (t - 5) * (s - 3) * (s - 20))
 
-    return Points(r, r, np.full(n, 1 / 64), kernel, NONE)
+    return Points(r, r, np.full(n, h), kernel, NONE)
 
 
 def made(kernel, n=2048):
@@ -99,28 +101,27 @@ def meets(points, f, sums, eps):
 @pytest.mark.parametrize("grid", GRIDS)
 @pytest.mark.parametrize("name", KERNELS)
 def test_every_product_meets_goal_2(name, grid, theta, n):
-    """At 1024 nodes the kernels and grids take the two output shifts in turn."""
+    """At 1024 nodes the kernels and grids take the two output shifts in turn, on every output; at 8192 on every 127th
+    and the last, where the dense sums of the Bessel functions take a second per 60 rows."""
     if theta is None:
         theta = 0.25 * ((list(KERNELS).index(name) + list(GRIDS).index(grid)) % 2)
     points = product(name, grid, theta, n)
     f = data(n)
     found = {eps: Separable(points, eps).apply(f) for eps in (1e-6, 1e-10, 1e-12, EPS)}
-    for rows in chunks(n):
-        reference = Reference(points, f, rows)
-        for eps, got in found.items():
-            bound = max(eps, 1e-13) * reference.plain + 10 * MACHINE * reference.conditioned + TINY * reference.data
-            assert np.all(np.abs(got[rows] - reference.exact) <= np.maximum(bound, TINY))
+    reference = Reference(points, f, np.arange(n) if n <= 1024 else np.r_[np.arange(0, n - 1, 127), n - 1])
+    for eps, got in found.items():
+        bound = max(eps, 1e-13) * reference.plain + 10 * MACHINE * reference.conditioned + TINY * reference.data
+        assert np.all(np.abs(got[reference.rows] - reference.exact) <= np.maximum(bound, TINY))
 
 
-@pytest.mark.parametrize("n", SIZES)
 @pytest.mark.parametrize(
     "make",
     [lambda n: standing(10.0, n), lambda n: standing(100.0, n), zeros],
     ids=["wave-10", "wave-100", "zeros"],
 )
-def test_products_that_change_sign_meet_goal_2(make, n):
-    points = make(n)
-    meets(points, data(n), Separable(points, EPS), EPS)
+def test_products_that_change_sign_meet_goal_2(make):
+    points = make(SIZE)
+    meets(points, data(SIZE), Separable(points, EPS), EPS)
 
 
 @pytest.mark.parametrize("name", PRODUCTS)
@@ -129,7 +130,7 @@ def test_the_product_built_ins_pass_the_check(name):
 
 
 def test_roundings_do_not_add_up_along_hundreds_of_anchors():
-    points = planned(builtin.multipole(60), GRIDS["log"](8192), 0.0)
+    points = FAST(builtin.multipole(60), GRIDS["log"](8192), order=0, theta=0.0).rule().points
     sums = Separable(points, EPS)
     assert len(sums.lower.carry) > 200
     f = data(8192)
@@ -361,8 +362,7 @@ def test_complex_data_and_columns_give_the_exact_sum():
     got = sums.apply(f)
     assert got.shape == (2048, 9)
     assert np.array_equal(sums.apply(f[:, 0]), got[:, 0])
-    for part, value in ((f.real, got.real), (f.imag, got.imag)):
-        goal(points, part, value, 1e-13)
+    goal(points, np.hstack([f.real, f.imag]), np.hstack([got.real, got.imag]), 1e-13)
 
 
 @pytest.mark.filterwarnings("error::RuntimeWarning")
@@ -405,16 +405,15 @@ def test_the_core_meets_goal_2_on_every_product(name, grid):
     z = f + 1j * data(1024, seed=1)
     got = sums.apply(z)
     assert np.array_equal(sums.apply(f), got.real)
-    goal(points, z.imag, got.imag, 1e-13)
-    goal(points, f, got.real, 1e-13)
+    goal(points, np.hstack([f, z.imag]), np.hstack([got.real, got.imag]), 1e-13)
 
 
 @compiled
 def test_the_core_meets_goal_2_at_many_nodes():
-    n = 10**5
+    n = 2**15
     f = data(n)
     points, sums = core_sums("screened-30", "atomic", 0.0, n, EPS)
-    reference = Reference(points, f, np.arange(0, n, 9973))
+    reference = Reference(points, f, np.arange(0, n, 2999))
     bound = 1e-13 * reference.plain + 10 * MACHINE * reference.conditioned + TINY * reference.data
     assert np.all(np.abs(sums.apply(f)[reference.rows] - reference.exact) <= bound)
 

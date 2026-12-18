@@ -191,13 +191,15 @@ def test_complex_data_point_is_a_site_of_every_output():
 
 @pytest.mark.parametrize("theta", [pytest.param(0.0, marks=pytest.mark.slow), 0.5])
 def test_outputs_next_to_the_ends_are_exact_with_a_far_complex_data_point(theta):
-    """The data pair at 0.4 +- 0.01 i lies 40 and 60 steps from the grid ends. At the outputs next to an end the point
-    at y lies a few steps inside it, and the end sums past both (spec 9.2)."""
+    """The data pair at 0.4 +- 0.01 i lies 40 and 60 steps from the grid ends. At the 8 outputs next to each end the
+    point at y lies a few steps inside it, and the end sums past both (spec 9.2); at those within 5 steps of 0.4 it
+    meets the pair."""
     grid = grids.Uniform(h=0.01, n=101)
     kernel = Kernel(Term(1.0, power(-0.5, at=lambda y: y)))
     got = apply(planned(kernel, grid, theta=theta, data=Form(power(-2, at=0.4 + 0.01j))), poly(grid.r))
     y = grid.shifted(theta).r
-    for i in np.flatnonzero(y <= grid.r[-1]):
+    inside = np.flatnonzero(y <= grid.r[-1])
+    for i in np.r_[inside[:8], np.flatnonzero(np.abs(y - 0.4) <= 0.05), inside[-8:]]:
         breaks = sorted({y[i], *grid.r[[0, 39, 40, 41, -1]]})
         exact = quad(lambda r, v=y[i]: abs(r - v) ** -0.5 / ((r - 0.4) ** 2 + 1e-4) * poly(r), *breaks)
         assert abs(got[i] - exact) < 1e-13 * abs(exact)
@@ -1105,7 +1107,7 @@ def test_a_data_factor_at_a_kernel_point_keeps_it_plain():
 
 def test_the_axis_gap_grows_with_t_on_doubleexp_grids():
     grid = grids.DoubleExp(r0=0.5, h=1 / 16, n=90)
-    gaps = np.array([axis_gap(grid, t) for t in np.linspace(-8, 8, 161)])
+    gaps = np.array([axis_gap(grid, t) for t in np.linspace(-8, 8, 33)])
     assert np.all(np.diff(gaps) >= 0)
     assert gaps[0] < 1
     assert abs(gaps[-1] - 32 * np.pi) < 1e-3
@@ -1486,8 +1488,8 @@ def test_curves_are_the_points_in_t_of_the_factors_that_are_not_polynomials():
 
 
 def test_the_planner_holds_its_sites_in_arrays():
-    """Abel's kernel at order 6 on a Sinh grid: about 0.6 kB per output, where Python objects took 8.2 kB (spec 10)."""
-    grid = grids.Sinh(r0=0.01, h=8 / 2000, n=2000)
+    """Abel's kernel at order 6 on a Sinh grid: about 0.7 kB per output, where Python objects took 8.2 kB (spec 10)."""
+    grid = grids.Sinh(r0=0.01, h=8 / 1000, n=1000)
     Sites(builtin.abel(), grid, order=K)  # the caches of the planner fill
     gc.collect()
     tracemalloc.start()

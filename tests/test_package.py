@@ -165,9 +165,15 @@ def test_benchmark_accuracy_table_says_when_no_size_meets_a_target():
     assert rows[1][2] == "none up to 64"
 
 
-def test_benchmark_tables_leave_the_user_cache_alone(tmp_path, monkeypatch):
+@pytest.mark.parametrize(
+    "table",
+    [("size", "--sizes", "16"), ("accuracy", "--targets", "1e-1", "--scan", "16")],
+    ids=["size", "accuracy"],
+)
+def test_benchmark_tables_leave_the_user_cache_alone(table, tmp_path, monkeypatch):
+    """The accuracy table plans in its own process and in children, the size table in children only; on Atomic grids
+    even 16 nodes need moments that the package does not ship."""
     monkeypatch.setenv("OPENCONV_CACHE_DIR", str(tmp_path))
-    once = ("--grids", "Atomic", "--rounds", "1", "--executes", "1")
-    table_rows("size", "--sizes", "64", *once)
-    table_rows("accuracy", "--targets", "1e-1", "--scan", "64", *once)
+    rows = table_rows(*table, "--grids", "Atomic", "--rounds", "1", "--executes", "1")
+    assert "16" in rows[0]
     assert list(tmp_path.iterdir()) == []

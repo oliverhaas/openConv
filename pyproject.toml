@@ -98,8 +98,13 @@ environment = { CPATH = "$(brew --prefix)/include", LIBRARY_PATH = "$(brew --pre
 [tool.pytest.ini_options]
 addopts = "-m 'not slow' --strict-markers"
 markers = ["slow: long regression runs; select with -m slow or -m ''"]
-# A warning that a test does not expect fails it.
-filterwarnings = ["error::UserWarning"]
+# A warning that a test does not expect fails it. A full store of solved weights depends on what ran before in the same
+# cache folder or process, as after a run of every test, so its warnings do not.
+filterwarnings = [
+  "error::UserWarning",
+  "ignore:openconv adds no more solved weights:UserWarning",
+  "ignore:openconv keeps no more solved weights:UserWarning",
+]
 testpaths = ["tests"]
 xfail_strict = true
 
