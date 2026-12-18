@@ -33,7 +33,7 @@ license-files = ["LICENSE"]
 name = "openconv"
 readme = "README.md"
 requires-python = ">=3.14"
-version = "0.1.0.dev0"
+version = "0.1.0"
 
 [project.urls]
 Changelog = "https://github.com/oliverhaas/openConv/blob/master/docs/reference/changelog.md"

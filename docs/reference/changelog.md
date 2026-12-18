@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.0.dev0 (unreleased)
+## 0.1.0 (December 2026)
 
 ### Plans and backends
 
