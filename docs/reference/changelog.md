@@ -279,6 +279,12 @@
   sum is finite: they applied the factor $y^{q+1}$ of a homogeneous kernel after their sums, so outputs near
   $10^{300}$ overflowed in between. Both now move it into the terms and scale their factors by powers of 2, as
   `backend="exp"` does. Plans keep their size, and their outputs change by rounding. No action is needed.
+- `backend="h2"`, and `"auto"` where it keeps the H², could miss the accuracy goal by more than $10^{22}$ times at
+  outputs far below the largest of their column, on kernels that change sign under an envelope that falls by orders
+  across the grid, such as a Gaussian times a cosine. Those outputs now meet it. No action is needed. Such plans can sum
+  a few more terms exactly, and plans of other kernels of both signs take up to a quarter longer to build. The checks
+  of the H² held each error to the largest values of its row and column; they now hold it to the values next to it in
+  the row, or to the rounding that the positions of the points allow there.
 - Warnings, errors and `summary()` state the cause and the remedy without citing sections of the design spec.
 
 ### Kernels

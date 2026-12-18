@@ -140,7 +140,7 @@ The far rows of a source box $b$ on a side are the targets of every far pair $(a
 
 - **Block checks.** After the decomposition, one fresh random row per block, not among the samples, is checked against the candidates. A row that fails joins the samples, and the decomposition runs again, up to `MAX_ROUNDS` = 8 rounds.
 - **Pair checks.** After the bases, every far pair is checked through the composed tables down to the points: rows of the target box against all points of the source box, and columns of the source box against all points of the target box. The rows are graded from both ends, at offsets $0, 1, 2, 4, \dots$ while twice the offset is below half the box's points, plus `QC` = 8 stratified random rows (all rows of a box of at most 8 points). A pair that fails splits into its four children, which are checked in turn with the same bases; at the leaves it is near. Block checks alone miss a ridge the samples do not hold, and adding the failed rows to the samples does not converge (Section 7's ridges).
-- **Norm.** An entry $e_{ij}$ with approximation $a_{ij}$ fails where $\lvert e_{ij} - a_{ij} \rvert > \text{CHECK}_i\, s_{ij} + \text{TINY}$, or where either is not finite; entries below TINY count as zero. On real rows of one sign $s_{ij} = \lvert e_{ij} \rvert$: goal 2 holds each term of such a row to $\varepsilon$. On other rows $s_{ij} = r_i c_j$, with $r_i$ the largest $\lvert e \rvert$ of the row and $c_j$ the largest of the column after rows are divided by $r$, or the column divisor of the samples where that is larger.
+- **Norm.** An entry $e_{ij}$ with approximation $a_{ij}$ fails where $\lvert e_{ij} - a_{ij} \rvert > \text{CHECK}_i\, s_{ij} + \text{TINY}$, or where either is not finite; entries below TINY count as zero. On real rows of one sign $s_{ij} = \lvert e_{ij} \rvert$: goal 2 holds each term of such a row to $\varepsilon$. On other rows $s_{ij} = r_i c_j$, with $r_i$ the largest $\lvert e \rvert$ of the row and $c_j$ the largest of the column after rows are divided by $r$, or the column divisor of the samples where that is larger. The pair checks take $s_{ij} = \min\big(r_i c_j,\ \max(10\, h_{ij},\ 10 u\, g_{ij} / \text{CHECK}_i)\big)$ there, the entries of the row in order of their positions $x_j$: the coordinates of the points on general points, the lags less $\theta$ on a Toeplitz form. $h_{ij}$ is the hull of the row, the smaller of the largest $\lvert e \rvert$ from either end of the row up to $j$. $g_{ij} = \lvert x_j \rvert\, \lvert e_{i,j+1} - e_{i,j-1} \rvert / \lvert x_{j+1} - x_{j-1} \rvert$ is the change of $e_{ij}$ that a change of $x_j$ by $u \lvert x_j \rvert$ makes, from its neighbours in the row (from $j$ and its one neighbour at either end, 0 where the two have the same position; Section 16).
 - **Threshold.** $\text{CHECK}_i = \max(\varepsilon / 10,\ 2 (k + 1) u + 2\, \text{floor}_i)$: the floors of the fresh entry and of the skeleton entries, and the rounding of $k$ products.
 - The checks are the plan's error estimate, as in adaptive quadrature. `summary` reports the rows checked, the rows that failed and the largest error of a passed check.
 
@@ -605,3 +605,77 @@ The Python H² at the default `eps` on the cases of Section 2 at $n = 2048$, aft
 ### Far fields at $10^{-10}$
 
 The table "Both far fields" of `docs/benchmarks.md`, `benchmarks/far_fields.py` at `eps=1e-10` on its nine kernels, rerun on M10e at a load average of 0.9 to 1.4; the H² row of sampled-10 at $10^5$ nodes was taken again in a second process after a load spike. The bytes are those of M10d within 3 %, and `"auto"` keeps the same far fields. On the sampled kernels and Airy the floors pass $\tau = 10^{-3} \varepsilon$: on sampled-10 at $10^5$ nodes the median rank falls from 11 to 10, 35 of 4,044 checked rows fail against 30, the bytes fall from 2.89 to 2.88 MB, and the H² builds in 0.212 and 0.213 s against 0.194 and 0.188 s in two quiet interleaved rounds. On sampled-40 at $10^5$ nodes no checked row fails against 27. The largest error, $8.5 \times 10^{-14}$ of the FMM on sampled-10 at $10^4$ nodes, is that of M10d; the page gave $3 \times 10^{-14}$ as its bound.
+
+## 16. Outputs far below their column
+
+### Spec changes
+
+1. The pair checks of Section 6.5 take $s_{ij} = \min\big(r_i c_j,\ \max(10\, h_{ij},\ 10 u\, g_{ij} / \text{CHECK}_i)\big)$ on rows that are not real and of one sign, with the hull $h$ and the swing $g$ of the Norm bullet; the block checks keep $r_i c_j$. The planners order the points of each leaf by their coordinates, so the entries of every checked row and column are in order of their positions.
+2. Where the envelope of a kernel falls by orders across a far pair, $r_i c_j$ passes $\lvert e_{ij} \rvert$ by as many orders, and errors that pass the checks miss goal 2 at outputs far below the largest of their column. The Gabor kernel $e^{-x^2 / (2 w^2)} \cos(x / p)$ of the tests, $w = 0.01$ and $p = 0.004$, missed it by up to $5.5 \times 10^{19}$ times at 512 random points, at outputs $10^{-28}$ to $10^{-195}$ of the largest of their column.
+3. As $h_{ij} \ge \lvert e_{ij} \rvert$ and $r_i c_j \ge \lvert e_{ij} \rvert$, $s_{ij}$ lies between $\lvert e_{ij} \rvert$ and $r_i c_j$: no check passes an error that $r_i c_j$ fails, and none holds an entry to less than its own size. In order of the positions it bridges the zeros inside a row at the smaller of the peaks next to them, and on a row of both signs under an envelope of one peak it is about that envelope. The factor 10 is the largest of 1, 10 and 100 that meets goal 2 with the hull alone on every Gabor case below at $10^{-10}$ and $10^{-12}$; at 100 the wide case misses it 7.6 times at $10^{-10}$.
+4. The hull alone holds an entry next to a zero at an end of a row to about its own size, which the rounding of the kernel's values cannot meet; oscillating kernels on fine grids have many such rows. The H² then summed many more terms exactly: at 65536 points and $10^{-12}$ the H² of sampled-10 took 23.5 MB instead of 2.46 MB and applied in 17.3 ms instead of 2.24 ms. Goal 2 allows these errors, as its term $10 u\, \kappa_{ij} \lvert K_{ij} \rvert$ holds $\lvert x K'(x) \rvert$, and $10 u\, g_{ij}$ is that term at the checked entry. With the swing the H² of these kernels keeps the bytes and execute times of $r_i c_j$ (below).
+5. A hull that also bridges the ends of a row, at its first and last peak, needs no swing on the sampled kernels and Airy, but on the Gabor kernel at 512 random points and the default `eps` it passes errors $3.8 \times 10^{12}$ times the bound of goal 2: rows of 68 entries that fall from $10^{-217}$ below TINY without a peak inside.
+
+### The Gabor kernel
+
+The Python H² of master and of this change against the dense sum at all rows: the largest error per output over the bound of goal 2, and the share of terms summed exactly. Points: sources $x^2$ for $x$ uniform in $[0, 1]$, targets uniform in $[-0.2, 1.1]$ (seed 2 at 512 points). Toeplitz: $n$ nodes of step $1/n$; the wide case takes $w = 0.03$, $p = 0.01$.
+
+| case | n | eps | error master | error new | exact master | exact new |
+|---|---|---|---|---|---|---|
+| points | 512 | $10^{-10}$ | 4.3e17 | 2.6e-4 | 0.416 | 0.441 |
+| points | 512 | $10^{-12}$ | 5.5e19 | 1.2e-3 | 0.400 | 0.455 |
+| points | 512 | default | 3.0e16 | 0.15 | 0.343 | 0.384 |
+| points | 1024 | $10^{-10}$ | 2.1 | 9.3e-2 | 0.439 | 0.455 |
+| points | 1024 | $10^{-12}$ | 220 | 1.1e-2 | 0.434 | 0.461 |
+| points | 1024 | default | 7.3 | 0.16 | 0.423 | 0.453 |
+| Toeplitz | 1024 | $10^{-10}$ | 11 | 4.8e-5 | 0.514 | 0.573 |
+| Toeplitz | 1024 | $10^{-12}$ | 31 | 3.6e-4 | 0.543 | 0.573 |
+| Toeplitz | 1024 | default | 11 | 5.9e-2 | 0.508 | 0.537 |
+| Toeplitz | 4096 | $10^{-10}$ | 0.69 | 0.69 | 0.210 | 0.222 |
+| Toeplitz | 4096 | $10^{-12}$ | 0.30 | 0.30 | 0.558 | 0.558 |
+| Toeplitz | 4096 | default | 0.53 | 0.53 | 0.576 | 0.576 |
+| wide | 4096 | $10^{-10}$ | 7.6 | 0.59 | 0.000 | 0.000 |
+| wide | 4096 | $10^{-12}$ | 0.52 | 0.52 | 0.027 | 0.027 |
+| wide | 4096 | default | 7.6 | 2.3 | 0.120 | 0.124 |
+
+The wide case at the default `eps` misses the bound 2.3 times, below the floor of $10^{-12}$. At $10^{-10}$ and $10^{-12}$ the errors are those of the hull alone.
+
+The kernels of the core's tests at 1024 nodes: `Sampled` on a Uniform grid of step 0.04 with $p = 0.4 w$, a Toeplitz form, and `Fitted` on the same grid and on `Atomic(r0=0.01, h=0.0068, n=1024)`, general points. The core H² takes the pairs and the share of terms summed exactly of the Python H² on every row; its errors are those of the Python H² within 4 %.
+
+| case | $w$ | eps | error master | error new | exact master | exact new |
+|---|---|---|---|---|---|---|
+| `Sampled` | 0.4 | $10^{-10}$ | 63 | 4.2e-6 | 0.524 | 0.583 |
+| `Sampled` | 0.4 | $10^{-12}$ | 6.4 | 3.4e-4 | 0.553 | 0.583 |
+| `Sampled` | 0.2 | $10^{-10}$ | 1.9e10 | 3.9e-6 | 0.260 | 0.319 |
+| `Sampled` | 0.2 | $10^{-12}$ | 3.6e-4 | 3.6e-4 | 0.344 | 0.344 |
+| `Fitted`, Uniform | 0.4 | $10^{-10}$ | 6.2 | 4.3e-6 | 0.543 | 0.573 |
+| `Fitted`, Uniform | 0.4 | $10^{-12}$ | 8.2 | 3.8e-4 | 0.543 | 0.573 |
+| `Fitted`, Atomic | 0.4 | $10^{-10}$ | 9.6e-2 | 9.6e-2 | 0.063 | 0.066 |
+| `Fitted`, Atomic | 0.4 | $10^{-12}$ | 4.3e-2 | 4.3e-2 | 0.214 | 0.216 |
+| `Fitted`, Atomic | 0.1 | $10^{-10}$ | 2.0e13 | 0.40 | 0.225 | 0.231 |
+| `Fitted`, Atomic | 0.1 | $10^{-12}$ | 4.6e20 | 5.8e-2 | 0.301 | 0.314 |
+| `Fitted`, Atomic | 0.05 | $10^{-10}$ | 7.5e22 | 0.28 | 0.198 | 0.209 |
+| `Fitted`, Atomic | 0.05 | $10^{-12}$ | 2.4e19 | 5.9e-2 | 0.282 | 0.295 |
+
+### Cost
+
+The core H² at order 0 on the plans of `benchmarks/far_fields.py`, with $r_i c_j$, with the hull alone and with this change, one process per case, $r_i c_j$ and this change interleaved; bytes and the execute of one column as `benchmarks/far_fields.py` takes them, and the build of $T$ from `summary()`. `"auto"` keeps the far field of $r_i c_j$ on every row.
+
+| case | n | eps | bytes $r c$ | bytes hull | bytes new | execute $r c$ (ms) | execute hull | execute new | build $r c$ (s) | build new |
+|---|---|---|---|---|---|---|---|---|---|---|
+| sampled-10 | 8192 | $10^{-12}$ | 663 kB | 1.32 MB | 663 kB | 0.453 | 0.956 | 0.457 | 0.110 | 0.117 |
+| sampled-10 | 8192 | default | 502 kB | 1.09 MB | 502 kB | 0.360 | 0.667 | 0.363 | 0.068 | 0.075 |
+| sampled-40 | 8192 | $10^{-12}$ | 536 kB | 656 kB | 536 kB | 0.411 | 0.476 | 0.394 | 0.058 | 0.064 |
+| sampled-40 | 8192 | default | 491 kB | 684 kB | 491 kB | 0.330 | 0.462 | 0.329 | 0.055 | 0.062 |
+| airy | 8192 | $10^{-12}$ | 6.43 MB | 6.73 MB | 6.43 MB | 1.68 | 1.67 | 1.44 | 0.337 | 0.345 |
+| airy | 8192 | default | 5.53 MB | 5.75 MB | 5.53 MB | 1.75 | 1.82 | 1.58 | 0.284 | 0.289 |
+| sampled-10 | 65536 | $10^{-12}$ | 2.46 MB | 23.5 MB | 2.46 MB | 2.24 | 17.3 | 2.27 | 0.303 | 0.376 |
+| sampled-10 | 65536 | default | 2.92 MB | 22 MB | 2.92 MB | 3.50 | 22.6 | 3.50 | 0.325 | 0.404 |
+| sampled-40 | 65536 | $10^{-12}$ | 83.6 MB | 128 MB | 83.6 MB | 57.7 | 95.4 | 57.4 | 3.92 | 3.56 |
+| sampled-40 | 65536 | default | 17.8 MB | 34.7 MB | 17.8 MB | 33.7 | 65.2 | 33.7 | 1.02 | 1.13 |
+| airy | 65536 | $10^{-12}$ | 69.1 MB | 77.7 MB | 69.1 MB | 34.3 | 41.5 | 34.3 | 3.73 | 3.76 |
+| airy | 65536 | default | 30.8 MB | 41.8 MB | 30.8 MB | 22.5 | 33.5 | 22.6 | 1.86 | 1.92 |
+
+- The swing and the positions cost up to a quarter of the build: 0.303 to 0.376 s on sampled-10 at 65536 points.
+- At $10^{-10}$ this change keeps the bytes of $r_i c_j$ within 1 %, the hull alone within 3 %.
+- The Python H² at 65536 points shows the same at $10^{-12}$ and the default `eps`: with this change it sums exactly the share of terms of $r_i c_j$ (0 to 0.089 on the sampled kernels, 0.087 and 0.246 on Airy), and its pair checks fail on as many rows within one.
