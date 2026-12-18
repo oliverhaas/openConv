@@ -1,0 +1,2433 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="One-dimensional integral transforms of sampled data with singular kernels">
+      
+      
+      
+        <link rel="canonical" href="https://oliverhaas.github.io/openConv/0.1.0/math/">
+      
+      
+        <link rel="prev" href="../benchmarks/">
+      
+      
+        <link rel="next" href="../examples/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
+    
+    
+      
+        <title>The math - openConv</title>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="red" data-md-color-accent="red">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#the-math" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+      <div data-md-color-scheme="default" data-md-component="outdated" hidden>
+        
+      </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href=".." title="openConv" class="md-header__button md-logo" aria-label="openConv" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            openConv
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              The math
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="red" data-md-color-accent="red"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a4 4 0 0 0-4 4 4 4 0 0 0 4 4 4 4 0 0 0 4-4 4 4 0 0 0-4-4m0 10a6 6 0 0 1-6-6 6 6 0 0 1 6-6 6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="red" data-md-color-accent="red"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 18c-.89 0-1.74-.2-2.5-.55C11.56 16.5 13 14.42 13 12s-1.44-4.5-3.5-5.45C10.26 6.2 11.11 6 12 6a6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/oliverhaas/openConv" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    oliverhaas/openConv
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href=".." title="openConv" class="md-nav__button md-logo" aria-label="openConv" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    openConv
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/oliverhaas/openConv" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    oliverhaas/openConv
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href=".." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Home
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../getting-started/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Getting started
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_3" id="__nav_3_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Guide
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Guide
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../grids/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Grids
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../kernels/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    The kernel catalogue
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../forms-and-chains/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Forms and chains
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../backends-and-accuracy/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Backends and accuracy
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../declaring-kernels/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Declaring kernels
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../benchmarks/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Benchmarks
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    The math
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    The math
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#the-corrected-trapezoidal-rule" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The corrected trapezoidal rule
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#sites-with-several-points" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Sites with several points
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#computing-the-moments" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Computing the moments
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#grids" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Grids
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-fast-multipole-method" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The fast multipole method
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-h2-matrix" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The H² matrix
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#singular-data-and-results" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Singular data and results
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-stored-tables" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The stored tables
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#references" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        References
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Examples
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Examples
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../examples/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Examples
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../examples/example001/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    example001_gaussian
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../examples/example002/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    example002_lorentzian
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../examples/example003/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    example003_soft_coulomb
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../examples/example004/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    example004_exponential
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../examples/example005/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    example005_causal_exponential
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../examples/example006/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    example006_running_integral
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../examples/example007/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    example007_riesz
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../examples/example008/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    example008_riemann_liouville
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../examples/example009/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    example009_logarithmic
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../examples/example010/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    example010_hilbert
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../examples/example011/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    example011_finite_hilbert
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../examples/example012/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    example012_abel
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../examples/example013/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    example013_abel_inverse_kernel
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../examples/example014/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    example014_cormack
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../examples/example015/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    example015_erdelyi_kober
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../examples/example016/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    example016_stieltjes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../examples/example017/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    example017_kramers_kronig
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../examples/example018/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    example018_multipole
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../examples/example019/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    example019_screened_multipole
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../examples/example020/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    example020_thin_disc
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../examples/example101/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    example101_declared_kernel
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../examples/example102/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    example102_fitted_black_box
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../examples/example103/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    example103_mixed_grids
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../examples/example104/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    example104_parity
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../examples/example105/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    example105_backends
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../examples/example106/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    example106_error_estimate
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../examples/example107/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    example107_sampled_on_its_grid
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../examples/example201/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    example201_plane_convolution
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../examples/example202/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    example202_screened_hydrogen
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../examples/example203/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    example203_chains_on_every_grid
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_5" >
+        
+          
+          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Reference
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Reference
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/api/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    API reference
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/changelog/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Changelog
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#the-corrected-trapezoidal-rule" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The corrected trapezoidal rule
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#sites-with-several-points" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Sites with several points
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#computing-the-moments" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Computing the moments
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#grids" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Grids
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-fast-multipole-method" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The fast multipole method
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-h2-matrix" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The H² matrix
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#singular-data-and-results" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Singular data and results
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-stored-tables" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The stored tables
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#references" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        References
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+  
+
+
+<h1 id="the-math">The math<a class="headerlink" href="#the-math" title="Permanent link">&para;</a></h1>
+<p>A plan computes</p>
+<div class="arithmatex">\[
+g(y) = \int_a^b K(y, r)\, f(r)\, \mathrm{d}r
+\]</div>
+<p>from the samples of <span class="arithmatex">\(f\)</span> with the trapezoidal rule, plus corrections near each point where the integrand is singular and
+near the ends of the range. The corrections at a site come from one linear system, with the regularized moments of the
+singular factors on its right side. The same system gives the weights of a single singular point, the weights where
+points merge, the weights on mapped grids and the weights for data with singular points of their own. It also gives the
+tables that openAbel and the 2020 openConv stored.</p>
+<h2 id="the-corrected-trapezoidal-rule">The corrected trapezoidal rule<a class="headerlink" href="#the-corrected-trapezoidal-rule" title="Permanent link">&para;</a></h2>
+<p>Near one end of the range, let <span class="arithmatex">\(x \ge 0\)</span> be the distance into it, and write the integrand as</p>
+<div class="arithmatex">\[
+F(x) = x^{\alpha}\, u(x) \qquad \text{or} \qquad F(x) = x^{\alpha} \log x \; u(x), \qquad \alpha &gt; -1,
+\]</div>
+<p>with <span class="arithmatex">\(u\)</span> smooth. A regular end has <span class="arithmatex">\(\alpha = 0\)</span>, and the Abel kernels have <span class="arithmatex">\(\alpha = -\tfrac12\)</span> at <span class="arithmatex">\(r = y\)</span>. The nodes
+near the end are <span class="arithmatex">\(x_j = (j + \theta) h\)</span> with <span class="arithmatex">\(0 \le \theta &lt; 1\)</span>: <span class="arithmatex">\(\theta = 0\)</span> puts the end on a node, and
+<span class="arithmatex">\(\theta = \tfrac12\)</span> half a step from it, as <code>output_shift=0.5</code> does with the points <span class="arithmatex">\(r = y\)</span> of the kernel.</p>
+<p>The plain sum takes the nodes inside the range and leaves out a node on the end:</p>
+<div class="arithmatex">\[
+T_h = h \sum_{x_j &gt; 0} F(x_j) .
+\]</div>
+<p>Navot (1961) extended the Euler-Maclaurin formula to <span class="arithmatex">\(F = x^{\alpha} u\)</span>. With the offset <span class="arithmatex">\(\theta\)</span>, the Hurwitz zeta
+function <span class="arithmatex">\(\zeta(s, a)\)</span> takes the place of <span class="arithmatex">\(\zeta(s)\)</span>, and the error of the plain sum has the asymptotic expansion</p>
+<div class="arithmatex">\[
+T_h - \int_0^{\infty} F(x)\, \mathrm{d}x \;\sim\; \sum_{\ell = 0}^{\infty} \frac{\zeta(-\alpha - \ell, a)}{\ell!}\, u^{(\ell)}(0)\, h^{\ell + \alpha + 1},
+\]</div>
+<p>with <span class="arithmatex">\(a = 1\)</span> for <span class="arithmatex">\(\theta = 0\)</span> and <span class="arithmatex">\(a = \theta\)</span> otherwise, the position of the first node inside in steps. The far end
+adds terms of its own, which its own corrections remove.</p>
+<p><strong>Weights.</strong> A stencil <span class="arithmatex">\(S\)</span> of <span class="arithmatex">\(k\)</span> nodes near the end adds</p>
+<div class="arithmatex">\[
+Q_h = T_h + h^{1 + \alpha} \sum_{j \in S} d_j\, u(x_j) .
+\]</div>
+<p><span class="arithmatex">\(Q_h\)</span> is exact for <span class="arithmatex">\(u(x) = x^m\)</span>, <span class="arithmatex">\(m = 0, \dots, k - 1\)</span>, which removes the first <span class="arithmatex">\(k\)</span> terms of the expansion. That is a
+<span class="arithmatex">\(k \times k\)</span> system:</p>
+<div class="arithmatex">\[
+\sum_{j \in S} d_j\, (j + \theta)^m = -\zeta(-\alpha - m, a), \qquad m = 0, \dots, k - 1 .
+\]</div>
+<p>The weights depend only on <span class="arithmatex">\(\alpha\)</span>, <span class="arithmatex">\(\theta\)</span> and <span class="arithmatex">\(S\)</span>, and not on <span class="arithmatex">\(h\)</span>, the kernel or the data. The error of <span class="arithmatex">\(Q_h\)</span> is
+<span class="arithmatex">\(O(h^{k + 1 + \alpha})\)</span>, and <code>order</code> sets <span class="arithmatex">\(k\)</span>. The stencil is
+<span class="arithmatex">\(S_+ = \{-\lfloor (k - 1)/2 \rfloor, \dots, \lfloor k/2 \rfloor\}\)</span> around the site, moved to stay inside the grid, so
+that it is one-sided at a grid end. Kapur and Rokhlin (1997) tabulate such weights for <span class="arithmatex">\(\lvert x \rvert^{\lambda}\)</span> and
+<span class="arithmatex">\(\log \lvert x \rvert\)</span>, and Wu and Martinsson (2021) build them from zeta values, as here.</p>
+<p><strong>Logs.</strong> For <span class="arithmatex">\(F = x^{\alpha} \log x \; u\)</span>, the derivative of the expansion in <span class="arithmatex">\(\alpha\)</span> gives</p>
+<div class="arithmatex">\[
+Q_h = T_h + h^{1 + \alpha} \sum_{j \in S} \bigl( d_j \log h + e_j \bigr)\, u(x_j), \qquad \sum_{j \in S} e_j\, (j + \theta)^m = \zeta'(-\alpha - m, a),
+\]</div>
+<p>with <span class="arithmatex">\(\zeta'\)</span> the derivative in <span class="arithmatex">\(s\)</span> and <span class="arithmatex">\(d_j\)</span> the weights above. The error gains a factor <span class="arithmatex">\(\log h\)</span>.</p>
+<p><strong>Two known cases.</strong> For <span class="arithmatex">\(\alpha = 0\)</span> and <span class="arithmatex">\(m \ge 1\)</span>, <span class="arithmatex">\(\zeta(-m) = -B_{m+1}/(m + 1)\)</span> with the Bernoulli numbers <span class="arithmatex">\(B\)</span>: the
+end corrections of the 2020 openConv. For <span class="arithmatex">\(\alpha = -\tfrac12\)</span> the right side is <span class="arithmatex">\(-\zeta(\tfrac12 - m)\)</span>: the corrections
+of openAbel at <span class="arithmatex">\(r = y\)</span>.</p>
+<p><strong>Points inside the range.</strong> A point such as <span class="arithmatex">\(\lvert r - y \rvert^{\alpha}\)</span> with data on both sides takes the rule on
+each side, with the offset of that side and one stencil for both, and reaches the order <span class="arithmatex">\(k + 1 + \alpha\)</span>.</p>
+<h2 id="sites-with-several-points">Sites with several points<a class="headerlink" href="#sites-with-several-points" title="Permanent link">&para;</a></h2>
+<p>The integral</p>
+<div class="arithmatex">\[
+\int_y^{\infty} f(r)\, \frac{r}{\sqrt{r^2 - y^2}}\, \mathrm{d}r ,
+\]</div>
+<p>half of what <code>abel()</code> computes, has a kernel that is singular at <span class="arithmatex">\(r = y\)</span>, the end of the range, and nearly singular from
+the point <span class="arithmatex">\(r = -y\)</span> outside the range, <span class="arithmatex">\(2y\)</span> away. As <span class="arithmatex">\(y \to 0\)</span> the two points merge, and at <span class="arithmatex">\(y = 0\)</span> the kernel is 1. The
+weights of <span class="arithmatex">\(x^{-1/2}\)</span> alone lose digits there, as the table below shows. The rule needs no split of the kernel into a
+singular part and a nearly singular part: it keeps both in a weight <span class="arithmatex">\(W\)</span> and expands only the rest in the polynomial
+basis. With <span class="arithmatex">\(x = r - y\)</span> the integral is</p>
+<div class="arithmatex">\[
+\int_0^{\infty} W(x)\, u(x)\, \mathrm{d}x, \qquad W(x) = \frac{y + x}{\sqrt{x (x + 2y)}}, \qquad u(x) = f(y + x) .
+\]</div>
+<p><strong>The general rule.</strong> A site is a declared point, a support boundary or a grid end. At a site, measure <span class="arithmatex">\(t\)</span> in steps,
+<span class="arithmatex">\(\xi = (t - t_*)/h\)</span>, with the nodes at <span class="arithmatex">\(\xi_j = j + \theta\)</span>. <span class="arithmatex">\(W\)</span> is the product of the declared factors that the site
+holds: its own, and those of the other sites and outside points within reach (below). <span class="arithmatex">\(u\)</span> is all the rest: the
+coefficient, the far factors, the distortion of the grid, <span class="arithmatex">\(\varphi'\)</span> and the data. If the exponents in <span class="arithmatex">\(W\)</span> add up to
+<span class="arithmatex">\(p\)</span>, then <span class="arithmatex">\(W = h^p\, w(\xi)\)</span>, and</p>
+<div class="arithmatex">\[
+\int W u\, \mathrm{d}t \approx h \sum_{\xi_j \ne 0} W(\xi_j)\, u(\xi_j) + h^{1 + p} \sum_{j \in S} d_j\, u(\xi_j), \qquad \sum_{j \in S} d_j\, (j + \theta)^m = -Z_m ,
+\]</div>
+<p>with the regularized moments of <span class="arithmatex">\(w\)</span> over the sides of the site,</p>
+<div class="arithmatex">\[
+Z_m = \operatorname{reg} \Bigl[ \sum_{\xi_j \ne 0} w(\xi_j)\, \xi_j^{\,m} - \int w(\xi)\, \xi^m\, \mathrm{d}\xi \Bigr] .
+\]</div>
+<p>"reg" leaves out the far ends, which have corrections of their own, and keeps the constant that belongs to the site. For
+<span class="arithmatex">\(w = \xi^{\alpha}\)</span> on one unbounded side, <span class="arithmatex">\(Z_m = \zeta(-\alpha - m, a)\)</span>, the rule of the last section. The weights
+depend on <span class="arithmatex">\(w\)</span>, the sides, <span class="arithmatex">\(\theta\)</span>, <span class="arithmatex">\(S\)</span> and <span class="arithmatex">\(k\)</span>, and not on <span class="arithmatex">\(h\)</span>, the coefficient or the data.</p>
+<p>For the Abel kernel, <span class="arithmatex">\(w_n(\xi) = (n + \xi)/\sqrt{\xi (\xi + 2n)}\)</span> with <span class="arithmatex">\(n = y/h\)</span>, and <span class="arithmatex">\(p = 0\)</span>. The weights depend on <span class="arithmatex">\(n\)</span>
+alone, so on a Uniform grid they form a table in <span class="arithmatex">\(n\)</span>, as in openAbel. For <span class="arithmatex">\(f = e^{-r^2}\)</span>, whose integral is
+<span class="arithmatex">\(\tfrac{\sqrt{\pi}}{2} e^{-y^2}\)</span>, at order 6 and <span class="arithmatex">\(h = 1/64\)</span> the errors at <span class="arithmatex">\(y = n h\)</span> are:</p>
+<table>
+<thead>
+<tr>
+<th><span class="arithmatex">\(n\)</span></th>
+<th>weights of <span class="arithmatex">\(x^{-1/2}\)</span></th>
+<th>weights of <span class="arithmatex">\(Z_m(n)\)</span></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>0</td>
+<td>not used: the kernel is 1</td>
+<td><span class="arithmatex">\(4.9 \times 10^{-14}\)</span></td>
+</tr>
+<tr>
+<td>1</td>
+<td>none: a node of the stencil lies on <span class="arithmatex">\(r = -y\)</span></td>
+<td><span class="arithmatex">\(8.6 \times 10^{-14}\)</span></td>
+</tr>
+<tr>
+<td>2</td>
+<td><span class="arithmatex">\(2.2 \times 10^{-6}\)</span></td>
+<td><span class="arithmatex">\(1.1 \times 10^{-13}\)</span></td>
+</tr>
+<tr>
+<td>3</td>
+<td><span class="arithmatex">\(2.3 \times 10^{-7}\)</span></td>
+<td><span class="arithmatex">\(1.3 \times 10^{-13}\)</span></td>
+</tr>
+<tr>
+<td>4</td>
+<td><span class="arithmatex">\(5.0 \times 10^{-8}\)</span></td>
+<td><span class="arithmatex">\(1.5 \times 10^{-13}\)</span></td>
+</tr>
+<tr>
+<td>8</td>
+<td><span class="arithmatex">\(1.2 \times 10^{-9}\)</span></td>
+<td><span class="arithmatex">\(1.9 \times 10^{-13}\)</span></td>
+</tr>
+<tr>
+<td>16</td>
+<td><span class="arithmatex">\(2.9 \times 10^{-11}\)</span></td>
+<td><span class="arithmatex">\(1.9 \times 10^{-13}\)</span></td>
+</tr>
+<tr>
+<td>64</td>
+<td><span class="arithmatex">\(1.6 \times 10^{-12}\)</span></td>
+<td><span class="arithmatex">\(9.1 \times 10^{-13}\)</span></td>
+</tr>
+</tbody>
+</table>
+<p>With the weights of <span class="arithmatex">\(x^{-1/2}\)</span>, <span class="arithmatex">\(u\)</span> holds the factor <span class="arithmatex">\(r / \sqrt{r + y}\)</span>, which is not smooth on the scale of the steps
+where <span class="arithmatex">\(r = -y\)</span> is near.</p>
+<p><strong>Ordered sites.</strong> Sites within reach of each other are corrected in order: kernel points first, then data points, then
+kinks, then grid ends and support boundaries. A later site holds the factors of the earlier ones in its <span class="arithmatex">\(w\)</span>, and its
+moments are what their corrections leave over, so the corrections of all sites add. Where an earlier site with an
+exponent <span class="arithmatex">\(\alpha &gt; 1\)</span> lies within <span class="arithmatex">\((\alpha + k)/(\pi e)\)</span> steps of a range end, the two corrections grow far past their
+sum, as the moments of <span class="arithmatex">\(s^{\alpha}\)</span> grow like <span class="arithmatex">\(\Gamma(\alpha + m + 1)/(2\pi)^{\alpha + m + 1}\)</span>, and they would cancel in
+double. There the range end takes the earlier site into its own weights, as one rule on its stencil, unless another site
+holds one of the two.</p>
+<p><strong>Reach.</strong> A site leaves the points beyond its reach in <span class="arithmatex">\(u\)</span> and takes the weights of the factors it holds. A pair of
+complex points <span class="arithmatex">\(\lambda\)</span> steps from the axis changes the result by about <span class="arithmatex">\(2 e^{-2\pi\lambda}\)</span> in <span class="arithmatex">\(u\)</span>, so on mapped
+grids, where the pairs move with the output, a site leaves the pairs farther than <span class="arithmatex">\(\ln(2/\varepsilon)/(2\pi)\)</span> steps in
+<span class="arithmatex">\(u\)</span>, 5.5 at the default <code>eps</code>, and a range end holds more. Steeper points, of exponent <span class="arithmatex">\(-s\)</span> with <span class="arithmatex">\(s &gt; 1\)</span> at each point
+of the pair, alias about <span class="arithmatex">\(4 (\pi\lambda)^{\nu} K_{\nu}(2\pi\lambda)/\Gamma(\nu)\)</span> with <span class="arithmatex">\(\nu = s - \tfrac12\)</span>, so the
+sites hold them farther: 8.6 steps for <span class="arithmatex">\(s = 10\)</span>. A real point <span class="arithmatex">\(\rho\)</span> steps from a range end changes the result
+in <span class="arithmatex">\(u\)</span> by at most <span class="arithmatex">\(C_k (\rho - (k - 1)/2)^{-(k + 1)}\)</span> of the sum of the magnitudes of the terms, the order of a regular
+end, so a range end holds the points of its range within 163 steps at the default order and <code>eps</code>, and within 55 at
+order 10. It holds the points beyond the other end of the range, such as <span class="arithmatex">\(-y\)</span> of Abel's kernel at the far end, within
+its stencil, as openAbel does, since their moments would depend on two gaps. In <span class="arithmatex">\(u\)</span> they cost order <span class="arithmatex">\(k + 1\)</span> there:
+<span class="arithmatex">\(\lvert r + 0.3 \rvert^{-1}\)</span> with data of degree 5 on Uniform grids from <span class="arithmatex">\(r = 0\)</span> with <span class="arithmatex">\(h = 0.025\)</span>, at order 6, misses
+by <span class="arithmatex">\(1.7 \times 10^{-11}\)</span> of the largest output on 41 nodes, where the far end lies 52 steps from the point, and by
+<span class="arithmatex">\(1.3 \times 10^{-15}\)</span> on 161 nodes. A steep factor costs more: in <span class="arithmatex">\(u\)</span> the derivative of order <span class="arithmatex">\(k + 1\)</span> of
+<span class="arithmatex">\(\lvert r - c \rvert^{\alpha}\)</span> grows like <span class="arithmatex">\(\binom{\alpha}{k + 1}\)</span>, so where that passes 1 in magnitude, as for
+<span class="arithmatex">\(\alpha &lt; -1\)</span>, the end holds the point within the reach for <span class="arithmatex">\(\varepsilon / \lvert\binom{\alpha}{k + 1}\rvert\)</span>, and
+each point of a complex pair with half its exponent. There <span class="arithmatex">\(\lvert r + 0.3 \rvert^{-2}\)</span> misses by
+<span class="arithmatex">\(1.8 \times 10^{-16}\)</span> on 41 nodes, where leaving it in <span class="arithmatex">\(u\)</span> would cost <span class="arithmatex">\(4.9 \times 10^{-11}\)</span>.</p>
+<h2 id="computing-the-moments">Computing the moments<a class="headerlink" href="#computing-the-moments" title="Permanent link">&para;</a></h2>
+<p>The moments run at 40 digits, the precision at which the rule gives the tables of openAbel to the bit up to order 19,
+with more digits where sums over many steps cancel. The compiled core computes them on FLINT's Arb, the Python planner
+in mpmath. The weights are rounded to double at the end. Five routes compute <span class="arithmatex">\(Z_m\)</span>.</p>
+<p><strong>Closed forms.</strong> The Hurwitz <span class="arithmatex">\(\zeta\)</span>, <span class="arithmatex">\(\zeta'\)</span> and, for principal values, the digamma function give the moments of a
+single factor with unbounded sides: the universal weights.</p>
+<p><strong>Finite sums and integrals</strong> over the nodes between a later site and the earlier sites, less the Beta integrals of the
+factors.</p>
+<p><strong>The large-<span class="arithmatex">\(n\)</span> series</strong>, where every other point lies at least 30 steps away. For the Abel kernel, the Taylor series of
+the factor that is smooth at <span class="arithmatex">\(\xi = 0\)</span>, <span class="arithmatex">\((n + \xi)/\sqrt{\xi + 2n} = \sum_q c_q(n)\, \xi^q\)</span>, and the rule term by term
+give</p>
+<div class="arithmatex">\[
+Z_m(n) \sim \sum_{q = 0}^{\infty} c_q(n)\, \zeta\bigl(\tfrac12 - m - q\bigr) .
+\]</div>
+<p>The series is asymptotic. Cut at its smallest term, it misses by about <span class="arithmatex">\(e^{-4\pi n} = e^{-2\pi d/h}\)</span>, with <span class="arithmatex">\(d = 2y\)</span> the
+distance to the other point. The trapezoidal rule converges with the same factor for an integrand with a pole at the
+distance <span class="arithmatex">\(d\)</span> from the real axis.</p>
+<p><strong>The Euler-Maclaurin formula</strong>, for unbounded sides with complex points: a direct sum up to a few steps past the
+points, and the Euler-Maclaurin series of the Taylor expansion of <span class="arithmatex">\(w\)</span> beyond.</p>
+<p><strong>The Abel-Plana formula</strong>, for each unbounded side where <span class="arithmatex">\(w\)</span> is analytic for <span class="arithmatex">\(\operatorname{Re} \xi \ge a\)</span>:</p>
+<div class="arithmatex">\[
+Z_m = \tfrac12 F(a) - 2 \int_0^{\infty} \frac{\operatorname{Im} F(a + \mathrm{i} t)}{e^{2\pi t} - 1}\, \mathrm{d}t - \int_0^a F(\xi)\, \mathrm{d}\xi, \qquad F(\xi) = w(\xi)\, \xi^m .
+\]</div>
+<p>It needs <span class="arithmatex">\(w\)</span> only on <span class="arithmatex">\([0, a]\)</span> and on the line <span class="arithmatex">\(\operatorname{Re} \xi = a\)</span>, so it computes the moments of any analytic
+<span class="arithmatex">\(w\)</span>, merging points included, with no series to derive. The integral over <span class="arithmatex">\([0, a]\)</span> holds the singular point at
+<span class="arithmatex">\(\xi = 0\)</span>, which a substitution such as <span class="arithmatex">\(\xi = s^2\)</span> makes smooth. At 40 digits it agrees with the large-<span class="arithmatex">\(n\)</span> series to
+<span class="arithmatex">\(10^{-39}\)</span> at <span class="arithmatex">\(n = 20\)</span>, 64 and 128, and it takes about 0.1 s per moment.</p>
+<p>The moments depend only on the local problem in steps. So the package ships the moments of the built-in kernels that
+depend on no parameter, for their natural grids, and keeps the others in <a href="../backends-and-accuracy/#the-cache">the
+cache</a>.</p>
+<h2 id="grids">Grids<a class="headerlink" href="#grids" title="Permanent link">&para;</a></h2>
+<p>A grid has the nodes <span class="arithmatex">\(r_j = \varphi(t_j)\)</span> with uniform <span class="arithmatex">\(t_j\)</span>, and the plan integrates in <span class="arithmatex">\(t\)</span>:</p>
+<div class="arithmatex">\[
+g(y) = \int K\bigl(y, \varphi(t)\bigr)\, f\bigl(\varphi(t)\bigr)\, \varphi'(t)\, \mathrm{d}t .
+\]</div>
+<p><strong>The type of a point survives the map.</strong> A factor <span class="arithmatex">\(\lvert r - \rho \rvert^{\alpha}\)</span> with <span class="arithmatex">\(\rho = \varphi(\sigma)\)</span>
+becomes</p>
+<div class="arithmatex">\[
+\lvert \varphi(t) - \varphi(\sigma) \rvert^{\alpha} = \lvert t - \sigma \rvert^{\alpha} \left\lvert \frac{\varphi(t) - \varphi(\sigma)}{t - \sigma} \right\rvert^{\alpha} .
+\]</div>
+<p>The second factor is smooth and goes into <span class="arithmatex">\(u\)</span> with <span class="arithmatex">\(\varphi'\)</span>, so the weights above apply in <span class="arithmatex">\(t\)</span>. A log factor
+<span class="arithmatex">\(\log \lvert r - \rho \rvert\)</span> becomes <span class="arithmatex">\(\log \lvert t - \sigma \rvert\)</span> plus the log of the same smooth ratio.</p>
+<p><strong>The location of a point does not.</strong> Take the Abel kernel with <span class="arithmatex">\(y = \varphi(s)\)</span>. The point <span class="arithmatex">\(r = y\)</span> stays at <span class="arithmatex">\(t = s\)</span>,
+but the point <span class="arithmatex">\(r = -y\)</span> moves with the map:</p>
+<table>
+<thead>
+<tr>
+<th>grid</th>
+<th>map</th>
+<th><span class="arithmatex">\(r = -y\)</span> lies at</th>
+<th>weights</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Uniform</td>
+<td><span class="arithmatex">\(r = t\)</span></td>
+<td><span class="arithmatex">\(t = -s\)</span>, <span class="arithmatex">\(2n\)</span> steps away</td>
+<td>tables in <span class="arithmatex">\(n\)</span></td>
+</tr>
+<tr>
+<td>Sinh</td>
+<td><span class="arithmatex">\(r = r_0 \sinh t\)</span></td>
+<td><span class="arithmatex">\(t = -s\)</span></td>
+<td>the same tables in <span class="arithmatex">\(n\)</span>, with smooth factors in <span class="arithmatex">\(u\)</span></td>
+</tr>
+<tr>
+<td>Log</td>
+<td><span class="arithmatex">\(r = r_0 e^t\)</span></td>
+<td><span class="arithmatex">\(t = s + \mathrm{i}\pi\)</span>, <span class="arithmatex">\(\pi/h\)</span> steps off the axis</td>
+<td>universal weights at every <span class="arithmatex">\(y\)</span> where <span class="arithmatex">\(\pi/h\)</span> lies past end reach, 172 steps at the default order and <code>eps</code>; nearer, by Euler-Maclaurin at <span class="arithmatex">\(y\)</span> and folded at the far end, with weights that all outputs share, since <span class="arithmatex">\(\varphi(t) + y = y\,(e^{t - s} + 1)\)</span>. From <span class="arithmatex">\(h = 0.0365\)</span> the point <span class="arithmatex">\(r = y\)</span> takes an axis shape, and the weights at <span class="arithmatex">\(y\)</span> and at the far end come from Euler-Maclaurin per output</td>
+</tr>
+<tr>
+<td>Atomic</td>
+<td><span class="arithmatex">\(r = r_0 (e^t - 1)\)</span></td>
+<td><span class="arithmatex">\(t = \ln(1 - y/r_0)\)</span>: between nodes for <span class="arithmatex">\(y &lt; r_0\)</span>, off the axis for <span class="arithmatex">\(y &gt; r_0\)</span></td>
+<td>per output for <span class="arithmatex">\(y &lt; r_0\)</span>; for <span class="arithmatex">\(y &gt; r_0\)</span> with the reaches of the Log row, per output</td>
+</tr>
+</tbody>
+</table>
+<p>On a Sinh grid <span class="arithmatex">\(\sinh^2 t - \sinh^2 s = \sinh(t - s) \sinh(t + s)\)</span>, so with <span class="arithmatex">\(t = h (n + \xi)\)</span> and <span class="arithmatex">\(s = h n\)</span> the kernel
+is <span class="arithmatex">\(w_n(\xi)\)</span> times a smooth factor:</p>
+<div class="arithmatex">\[
+\frac{r}{\sqrt{r^2 - y^2}} = \frac{n + \xi}{\sqrt{\xi (\xi + 2n)}} \cdot \frac{\operatorname{sinhc}(t)}{\sqrt{\operatorname{sinhc}(h \xi)\, \operatorname{sinhc}\bigl(h (\xi + 2n)\bigr)}}, \qquad \operatorname{sinhc}(x) = \frac{\sinh x}{x} .
+\]</div>
+<p>On a Log grid the kernel is <span class="arithmatex">\((1 - e^{-2\tau})^{-1/2}\)</span> with <span class="arithmatex">\(\tau = t - s\)</span>, a function of <span class="arithmatex">\(t - s\)</span> alone. A real point
+<span class="arithmatex">\(\sigma\)</span> that a map sends off the axis has its exponent <span class="arithmatex">\(\alpha\)</span> at <span class="arithmatex">\(\tau\)</span> and at <span class="arithmatex">\(\bar\tau\)</span>, since
+<span class="arithmatex">\(\varphi(\bar\tau) = \varphi(\tau)\)</span>. Beyond reach it stays in <span class="arithmatex">\(u\)</span>. Within reach <span class="arithmatex">\(W\)</span> holds it as a pair factor
+<span class="arithmatex">\(\lvert t - \tau \rvert^{2\alpha}\)</span>, and <span class="arithmatex">\(u\)</span> takes the smooth factor
+<span class="arithmatex">\(\bigl(\lvert \varphi(t) - \sigma \rvert / \lvert t - \tau \rvert^2\bigr)^{\alpha}\)</span>. A map can send <span class="arithmatex">\(\sigma\)</span> to more
+points than <span class="arithmatex">\(\tau\)</span> and <span class="arithmatex">\(\bar\tau\)</span>: on Log and Atomic grids to <span class="arithmatex">\(\tau + 2\pi\mathrm{i}m\)</span>, on DoubleExp grids to the
+other branches of the Lambert W, which near the first node lie about three times as far off the axis. For
+<span class="arithmatex">\(-1 \le \alpha &lt; 0\)</span> without logs or an odd sign, on these grids <span class="arithmatex">\(W\)</span> holds the whole factor, every such point at once.
+Below <span class="arithmatex">\(-1\)</span>, <span class="arithmatex">\(u\,\varphi'\)</span> would grow like <span class="arithmatex">\(\varphi^{\alpha + 1}\)</span> towards the start, faster than the corrections follow,
+and <span class="arithmatex">\(W\)</span> holds the pair alone. With
+<span class="arithmatex">\(\varphi(t) - \sigma = c\,(e^{g} + 1)\)</span> and <span class="arithmatex">\(g\)</span> real on the axis, <span class="arithmatex">\(W\)</span> holds <span class="arithmatex">\((1 + e^{-g})^{\alpha}\)</span> and <span class="arithmatex">\(u\)</span> takes
+<span class="arithmatex">\((c\,e^{g})^{\alpha}\)</span>. On Log and Atomic grids <span class="arithmatex">\(g = t - \operatorname{Re}\tau\)</span>, a function of the distance in steps,
+and on Log grids, where <span class="arithmatex">\(\operatorname{Re}\tau = s\)</span>, all outputs share the weights. On DoubleExp grids
+<span class="arithmatex">\(g = t - e^{-t} - \log(\lvert\sigma\rvert / r_0)\)</span>.</p>
+<p>The point <span class="arithmatex">\(r = y\)</span> that stays at <span class="arithmatex">\(t = s\)</span> has further preimages off the axis: <span class="arithmatex">\(\varphi(t) = y\)</span> at <span class="arithmatex">\(t = s + 2\pi\mathrm{i}m\)</span>
+on Log and Atomic grids, <span class="arithmatex">\(2\pi/h\)</span> steps apart, and on DoubleExp grids at roots that near the first node come as close
+to the axis as a few steps. Where one lies within end reach, a kernel point with <span class="arithmatex">\(-1 \le \alpha &lt; 0\)</span> and no logs, odd
+or not, takes an axis shape: with <span class="arithmatex">\(\varphi(t) - y = c\,(e^{g} - 1)\)</span>, <span class="arithmatex">\(g = t - s\)</span> on Log and Atomic grids and
+<span class="arithmatex">\(g = t - e^{-t} - (s - e^{-s})\)</span> on DoubleExp grids, <span class="arithmatex">\(W\)</span> holds <span class="arithmatex">\(\lvert\varphi(t) - y\rvert^{\alpha}\varphi'(t)/\varphi'(s)\)</span>
+up to a constant, every root at once, and <span class="arithmatex">\(u\)</span> takes the rest of the kernel times the data.</p>
+<p><strong>Toeplitz forms.</strong> Where <span class="arithmatex">\(K\bigl(\varphi(s), \varphi(t)\bigr)\, \varphi'(t)\)</span> is a function of <span class="arithmatex">\(t - s\)</span> times factors of
+each output and each node, the matrix of <span class="arithmatex">\(T\)</span> is Toeplitz. That holds for difference kernels, functions of <span class="arithmatex">\(y - r\)</span>, on
+Uniform grids, and for homogeneous kernels of degree <span class="arithmatex">\(q\)</span>, with <span class="arithmatex">\(K(c y, c r) = c^q K(y, r)\)</span>, on Log grids, with the
+factor <span class="arithmatex">\(y^{q + 1}\)</span> of each output. The FMM then shares its operators between boxes, and the FFT applies.</p>
+<h2 id="the-fast-multipole-method">The fast multipole method<a class="headerlink" href="#the-fast-multipole-method" title="Permanent link">&para;</a></h2>
+<p><span class="arithmatex">\(T\)</span> is a dense matrix of <span class="arithmatex">\(n^2\)</span> entries. The FMM builds a binary tree of boxes in <span class="arithmatex">\(t\)</span>, with the depth
+<span class="arithmatex">\(\lfloor \log_2 (n/p) \rfloor\)</span>. For a pair of boxes far enough apart, it interpolates the kernel in both variables on
+<span class="arithmatex">\(p\)</span> Chebyshev nodes per box, after Fong and Darve (2009) and Tausch (2012), so that the block of the pair becomes a
+product of rank <span class="arithmatex">\(p\)</span>. The other pairs split down to the leaves and are summed directly. The order is
+<span class="arithmatex">\(p = \max(4, \lfloor 1 - 0.55 \ln(2\varepsilon) \rfloor)\)</span>, 19 at the default <code>eps</code>.</p>
+<ul>
+<li><strong>Exponential shift.</strong> The FMM interpolates <span class="arithmatex">\(\tilde K(s, t)\, e^{\lambda (t - s)}\)</span>, with one rate <span class="arithmatex">\(\lambda\)</span> per side,
+  fitted to the samples of the kernel at plan time, and moves the factor <span class="arithmatex">\(e^{-\lambda (t - s)}\)</span> into the expansions. So
+  kernels that decay or grow exponentially keep their accuracy relative to each output far out.</li>
+<li><strong>Far pairs.</strong> A pair is far only where no declared point of the kernel, real or complex, comes near the source box,
+  and where the shifted kernel at the <span class="arithmatex">\(p \times p\)</span> nodes is resolved: its last two Chebyshev coefficients in each
+  variable lie below the floor times its least sample. Where the samples change sign, the coefficients lie below the
+  floor times the largest sample, and below the floor times the smallest row or, at every node, about a tenth of the
+  error that the accuracy goal allows: the floor times the sample plus
+  <span class="arithmatex">\(u (\lvert s\, \partial_s K \rvert + \lvert t\, \partial_t K \rvert)\)</span>, or <span class="arithmatex">\(u \lvert (t - s)\, \partial_t K \rvert\)</span> on
+  a Toeplitz form; a pair under that last bar also needs its interpolant within half the allowed error at the <span class="arithmatex">\(p + 1\)</span>
+  Chebyshev extrema in each variable. The floor is the largest of <span class="arithmatex">\(\varepsilon\)</span>, four times the unit roundoff <span class="arithmatex">\(u\)</span> and
+  the rounding noise of the samples.</li>
+<li><strong>Shared operators.</strong> On a Toeplitz form one operator serves every far pair of a level with the same offset and rate.
+  Other kernels store an operator per pair, 15 to 30 times <span class="arithmatex">\(n p\)</span> bytes, plus 0.5 to 2 kB per node for the pairs
+  near the diagonal, which it sums directly. At the default <code>eps</code> a narrow Gaussian on a grid that does not share
+  operators takes the most, up to about 10 kB per node.</li>
+<li><strong>Large <code>eps</code>.</strong> For <code>eps</code> above <span class="arithmatex">\(3.5 \times 10^{-4}\)</span>, <span class="arithmatex">\(p = 4\)</span>, and the FMM can keep far more near the diagonal: a
+  Gaussian with <span class="arithmatex">\(\sigma = 0.05\)</span> on a Sinh grid of 20000 nodes keeps 56 kB per node, 14 times as much as at the
+  default <code>eps</code>, and other widths up to about 130 kB per node.</li>
+<li><strong>Underflow.</strong> A pair whose terms all lie below the smallest normal float drops out, which adds at most that float
+  times <span class="arithmatex">\(\sum_j \lvert f_j \rvert\)</span> to an output.</li>
+</ul>
+<h2 id="the-h2-matrix">The H² matrix<a class="headerlink" href="#the-h2-matrix" title="Permanent link">&para;</a></h2>
+<p>The H² backend builds the far field of <span class="arithmatex">\(T\)</span> from samples of the kernel alone, on the tree of boxes of the FMM. Each
+box takes a basis from interpolative decompositions of sampled rows, nested from the leaves up, so that the block of
+a far pair becomes a product through the two bases. On a Toeplitz form the boxes share their bases.</p>
+<ul>
+<li><strong>Checks.</strong> As in adaptive quadrature, it checks every far pair against exact terms at rows that it draws, splits
+  the pairs that fail, and sums them exactly at the leaves.</li>
+<li><strong>Rounding.</strong> Below the default <code>eps</code>, and where its ranks pass 50, its checks stop at the rounding of the products
+  of its bases, <span class="arithmatex">\(2 (m + 1)\)</span> times the machine epsilon at rank <span class="arithmatex">\(m\)</span>: on an oscillating kernel at rank 236 single
+  sources reach 120 times the machine epsilon. On a Toeplitz form whose kernel takes both signs, they also stop at
+  the rounding of the samples in rows of both signs, which grows with the spread of the values in a row.</li>
+<li><strong>Measured.</strong> At the default <code>eps</code> on 2048 nodes, <code>Sampled</code> values of <span class="arithmatex">\(\cos(kx) / (1 + x^2 / 25)\)</span> at <span class="arithmatex">\(k = 10\)</span>
+  and 40 and a <code>Fitted</code> Airy function keep the outputs of random data, blocks, spikes and a cosine within 92 to 500
+  times the machine epsilon of the largest <span class="arithmatex">\(\sum_j \lvert K_{ij} f_j \rvert\)</span> of the result, about
+  <span class="arithmatex">\(2 \times 10^{-14}\)</span> to <span class="arithmatex">\(1.1 \times 10^{-13}\)</span>.</li>
+</ul>
+<h2 id="singular-data-and-results">Singular data and results<a class="headerlink" href="#singular-data-and-results" title="Permanent link">&para;</a></h2>
+<p>A form writes a function as</p>
+<div class="arithmatex">\[
+f(r) = S(r) \Big[ f_0(r) + \sum_e R_e(r)\, f_e(r) \Big],
+\]</div>
+<p>with declared factors <span class="arithmatex">\(S\)</span> and <span class="arithmatex">\(R_e\)</span> and smooth <span class="arithmatex">\(f_0\)</span> and <span class="arithmatex">\(f_e\)</span> (<a href="../forms-and-chains/">forms and chains</a>).</p>
+<ul>
+<li>A factor <span class="arithmatex">\(S\)</span> of the data is one more declared factor in every term. It needs no new kind of weights, only new sites
+  where its points meet the points of the kernel and the grid ends. A data point is a later site than the kernel points,
+  so its moments hold their factors after their corrections, and where it lies on one of them the two are one site.</li>
+<li>A factor <span class="arithmatex">\(R\)</span> of the result makes the plan return <span class="arithmatex">\(g/R\)</span>, so the coefficient of each term gains <span class="arithmatex">\(1/R(y)\)</span>. At an output
+  where <span class="arithmatex">\(R\)</span> is infinite, the row is the limit of the local problem as the output approaches the point: a limit row.
+  Where <span class="arithmatex">\(R\)</span> is zero at an output, the plan raises.</li>
+<li>The extra families <span class="arithmatex">\(R_e\)</span> are corrected on the samples themselves.</li>
+</ul>
+<p><strong>Extra families on samples.</strong> Let the integrand near an end at <span class="arithmatex">\(x = 0\)</span> be <span class="arithmatex">\(\Phi(x) = \sum_c x^{\gamma_c} u_c(x)\)</span>, known
+only as samples <span class="arithmatex">\(\Phi_j\)</span>, with <span class="arithmatex">\(\gamma_0 = 0\)</span> for the smooth part. The correction <span class="arithmatex">\(h \sum_{j \in S} e_j \Phi_j\)</span> corrects
+every family at the same time if</p>
+<div class="arithmatex">\[
+\sum_{j \in S} e_j\, (j + \theta)^{\gamma_c + m} = -\zeta(-\gamma_c - m, a), \qquad m &lt; k - \gamma_c ,
+\]</div>
+<p>for every <span class="arithmatex">\(c\)</span>, which corrects each family to the order <span class="arithmatex">\(k + 1\)</span> of the smooth part. Logs follow from the derivative in
+<span class="arithmatex">\(\gamma\)</span>, and near the points of the kernel the right side becomes <span class="arithmatex">\(-Z^{(c)}_m\)</span>, the moments of <span class="arithmatex">\(w\)</span> times the factor of
+the family. Families with <span class="arithmatex">\(\gamma_c \ge k\)</span> need no correction. The system has more conditions than the <span class="arithmatex">\(k\)</span> of the smooth
+part, so it takes wider stencils and the weights of minimum norm, solved at 80 digits from moments of 40. The weights
+grow past the 7 of smooth data: at order 10 on 160 nodes, with noise of <span class="arithmatex">\(10^{-16}\)</span> on the samples, the
+weights at a grid end reach <span class="arithmatex">\(4 \times 10^2\)</span> for <span class="arithmatex">\(x^{1/2}\)</span>, <span class="arithmatex">\(x^{3/2}\)</span> and <span class="arithmatex">\(x^2 \log x\)</span>, with errors up to
+<span class="arithmatex">\(1.2 \times 10^{-13}\)</span>, <span class="arithmatex">\(6 \times 10^4\)</span> for <span class="arithmatex">\(x^{-1/2}\)</span>, with <span class="arithmatex">\(2.0 \times 10^{-12}\)</span>, and about <span class="arithmatex">\(10^9\)</span> for
+<span class="arithmatex">\(x^{1/2} \log x\)</span>, with <span class="arithmatex">\(7.6 \times 10^{-10}\)</span>. Where a weight passes <span class="arithmatex">\(10^9\)</span>, which leaves fewer than 7 digits, the plan
+warns, since a lower order is then more accurate. Near a grid end the weights of <span class="arithmatex">\(x^{1/2} \log x\)</span> grow further: at order
+6 on 41 nodes to <span class="arithmatex">\(5 \times 10^8\)</span> on the end node, with an error of <span class="arithmatex">\(4 \times 10^{-9}\)</span>, and to <span class="arithmatex">\(10^{14}\)</span> half a step from
+it, where the plan warns.</p>
+<p><strong>Meeting points.</strong> Near a value <span class="arithmatex">\(y_*\)</span> where declared points meet as <span class="arithmatex">\(y\)</span> varies,</p>
+<div class="arithmatex">\[
+g(y) = g_0(y) + \lvert y - y_* \rvert^{\gamma} \bigl( \log \lvert y - y_* \rvert \bigr)^{p} g_1(y), \qquad \gamma = 1 + \sum_i \alpha_i ,
+\]</div>
+<p>with the sum over the exponents of the factors that meet, smooth <span class="arithmatex">\(g_0\)</span> and <span class="arithmatex">\(g_1\)</span>, and <span class="arithmatex">\(p\)</span> the number of logs of the
+factors that meet. A complex point counts <span class="arithmatex">\(\alpha/2\)</span>, since its declaration stands for the conjugate pair. For the
+samples <span class="arithmatex">\(g/R\)</span> the order <span class="arithmatex">\(s\)</span> of <span class="arithmatex">\(1/R\)</span> at <span class="arithmatex">\(y_*\)</span> adds to <span class="arithmatex">\(\gamma\)</span>, and where <span class="arithmatex">\(s\)</span> is not whole, <span class="arithmatex">\(g_0/R\)</span> adds the terms
+<span class="arithmatex">\(\lvert y - y_* \rvert^{s + m}\)</span>. A log more appears where <span class="arithmatex">\(\gamma + m\)</span>, for <span class="arithmatex">\(m = 0, 1, \dots\)</span>, equals a power in the
+series of <span class="arithmatex">\(g_0\)</span>. A complex meeting point <span class="arithmatex">\(y_*\)</span> stands for the conjugate pair, and its family is declared like a data
+factor there, with the exponent <span class="arithmatex">\(2\gamma\)</span>.
+The rule gives the lowest exponent that can occur and a superset of the terms, and cancellations can remove some, as the
+zeros of the Beta function below show:</p>
+<table>
+<thead>
+<tr>
+<th>transform</th>
+<th>data</th>
+<th>result near the point</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Abel, <code>abel()</code></td>
+<td><span class="arithmatex">\(e^{-r}\)</span></td>
+<td><span class="arithmatex">\(2 y K_1(y) = 2 + y^2 \log(y/2) + O(y^2)\)</span></td>
+</tr>
+<tr>
+<td>Abel</td>
+<td><span class="arithmatex">\(r^{\beta + m}\)</span></td>
+<td><span class="arithmatex">\(B\bigl(-\tfrac{\beta + 1 + m}{2}, \tfrac12\bigr)\, y^{\beta + 1 + m}\)</span> plus the regular series; poles give logs, and the term is zero where <span class="arithmatex">\(\beta + m\)</span> is an even integer <span class="arithmatex">\(\ge 0\)</span></td>
+</tr>
+<tr>
+<td>openAbel's mode <span class="arithmatex">\(-2\)</span></td>
+<td><span class="arithmatex">\(h = r^m\)</span></td>
+<td><span class="arithmatex">\(H = B\bigl(\tfrac{2 - m}{2}, \tfrac12\bigr)\, y^m\)</span>: <span class="arithmatex">\(y^m \log y\)</span> for even <span class="arithmatex">\(m \ge 2\)</span>, zero for odd <span class="arithmatex">\(m \ge 3\)</span></td>
+</tr>
+<tr>
+<td>Abel</td>
+<td><span class="arithmatex">\(1/(r^2 + c^2)\)</span></td>
+<td><span class="arithmatex">\(\pi/\sqrt{y^2 + c^2} = \pi \lvert y - \mathrm{i} c \rvert^{-1}\)</span> on real <span class="arithmatex">\(y\)</span>, the family <code>power(-1, at=1j * c)</code></td>
+</tr>
+<tr>
+<td>Hilbert</td>
+<td>a jump at <span class="arithmatex">\(a\)</span></td>
+<td><span class="arithmatex">\(\log \lvert y - a \rvert\)</span></td>
+</tr>
+</tbody>
+</table>
+<p><strong>Why a result is not split.</strong> The split <span class="arithmatex">\(g = g_0 + \lvert y - y_* \rvert^{\gamma} g_1\)</span> is fixed only asymptotically at
+<span class="arithmatex">\(y_*\)</span>: the Taylor coefficients of <span class="arithmatex">\(g_1\)</span> are defined there, and <span class="arithmatex">\(g_1\)</span> away from <span class="arithmatex">\(y_*\)</span> is not. A local polynomial for
+<span class="arithmatex">\(g_1\)</span> from <span class="arithmatex">\(k\)</span> nodes, extended over <span class="arithmatex">\(L\)</span> nodes, multiplies the rounding errors by about <span class="arithmatex">\((2L)^k\)</span>. So a plan returns the
+samples of <span class="arithmatex">\(g\)</span>, or of <span class="arithmatex">\(g/R\)</span>, and passes the families on as declarations, and the next plan corrects them on the samples.</p>
+<h2 id="the-stored-tables">The stored tables<a class="headerlink" href="#the-stored-tables" title="Permanent link">&para;</a></h2>
+<p>The tests compute the stored tables of openAbel 0.7.0 and the 2020 openConv for the orders 1 to 19 again from the system
+above, at 40 digits:</p>
+<table>
+<thead>
+<tr>
+<th>table</th>
+<th><span class="arithmatex">\(\alpha\)</span></th>
+<th><span class="arithmatex">\(\theta\)</span></th>
+<th>stencil</th>
+<th>largest difference</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>openConv <code>coeffs_smooth_XX</code></td>
+<td><span class="arithmatex">\(0\)</span></td>
+<td><span class="arithmatex">\(0\)</span></td>
+<td><span class="arithmatex">\(S_+\)</span>, stored mirrored</td>
+<td><span class="arithmatex">\(2 \times 10^{-17}\)</span>, absolute</td>
+</tr>
+<tr>
+<td>openAbel <code>coeffs_inv_sqrt_sing_XX</code></td>
+<td><span class="arithmatex">\(-\tfrac12\)</span></td>
+<td><span class="arithmatex">\(0\)</span></td>
+<td><span class="arithmatex">\(S_-\)</span>, the mirror image of <span class="arithmatex">\(S_+\)</span></td>
+<td><span class="arithmatex">\(0\)</span></td>
+</tr>
+<tr>
+<td>openAbel <code>coeffs_inv_sqrt_diff_sq*_sing_large_XX</code>, row 0</td>
+<td><span class="arithmatex">\(-\tfrac12\)</span></td>
+<td><span class="arithmatex">\(0\)</span></td>
+<td><span class="arithmatex">\(S_+\)</span></td>
+<td><span class="arithmatex">\(0\)</span></td>
+</tr>
+</tbody>
+</table>
+<p>The tables of openAbel near <span class="arithmatex">\(y = 0\)</span> are the weights of <span class="arithmatex">\(Z_m(n)\)</span>: for the kernel <span class="arithmatex">\(r/\sqrt{r^2 - y^2}\)</span> the rule gives
+every row of <code>coeffs_inv_sqrt_diff_sq_lin_sing_small_XX</code>, from <span class="arithmatex">\(n = 0\)</span> to 128, to the bit. The 2020 openConv tables
+store <span class="arithmatex">\(c_j = d_{-j} - \tfrac12 \delta_{j0}\)</span>: the term <span class="arithmatex">\(-\tfrac12 \delta_{j0}\)</span> removes the end weight that the
+trapezoidal rule carries, and the mirror image fits their use at the right end. So the large-<span class="arithmatex">\(y\)</span> weights of openAbel and
+the smooth corrections of the 2020 openConv are one Vandermonde system with a zeta right side, for two values of
+<span class="arithmatex">\(\alpha\)</span>.</p>
+<h2 id="references">References<a class="headerlink" href="#references" title="Permanent link">&para;</a></h2>
+<ul>
+<li>I. Navot, <em>An extension of the Euler-Maclaurin summation formula to functions with a branch singularity</em>, J. Math. and
+  Phys. 40 (1961) 271-276. <a href="https://onlinelibrary.wiley.com/doi/abs/10.1002/sapm1961401271">doi:10.1002/sapm1961401271</a>.
+  The expansion of the first section.</li>
+<li>S. Kapur, V. Rokhlin, <em>High-order corrected trapezoidal quadrature rules for singular functions</em>, SIAM J. Numer. Anal.
+  34 (1997) 1331-1356. <a href="https://dx.doi.org/10.1137/S0036142995287847">doi:10.1137/S0036142995287847</a>. Weight tables for
+  <span class="arithmatex">\(\lvert x \rvert^{\lambda}\)</span> and <span class="arithmatex">\(\log \lvert x \rvert\)</span>.</li>
+<li>B. Wu, P.-G. Martinsson, <em>Zeta correction: a new approach to constructing corrected trapezoidal quadrature rules for
+  singular integral operators</em>, Adv. Comput. Math. (2021).
+  <a href="https://doi.org/10.1007/s10444-021-09872-9">doi:10.1007/s10444-021-09872-9</a>.</li>
+<li>B. Wu, <em>An extension of the Euler-Maclaurin summation formula to nearly singular functions</em>,
+  <a href="https://arxiv.org/abs/2409.19192">arXiv:2409.19192</a>. Nearly singular factors kept exact, as <span class="arithmatex">\(w_n\)</span> is here, for poles
+  near an interior point.</li>
+<li>W. Fong, E. Darve, <em>The black-box fast multipole method</em>, J. Comput. Phys. 228 (2009) 8712-8725. Chebyshev
+  interpolation for any smooth kernel.</li>
+<li>J. Tausch, <em>Fast Nyström methods for parabolic boundary integral equations</em>, in: Fast Boundary Element Methods in
+  Engineering and Industrial Applications, Lecture Notes in Applied and Computational Mechanics 63, Springer (2012)
+  185-219. <a href="https://doi.org/10.1007/978-3-642-25670-7_6">doi:10.1007/978-3-642-25670-7_6</a>. The Chebyshev interpolation
+  FMM that openAbel and the 2020 openConv adapted.</li>
+</ul>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+      <div class="md-progress" data-md-component="progress" role="progressbar"></div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["navigation.instant", "navigation.instant.progress", "navigation.tracking", "navigation.sections", "navigation.expand", "content.code.copy", "content.code.annotate"], "search": "../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": {"provider": "mike"}}</script>
+    
+    
+      <script src="../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+        <script src="../javascripts/mathjax.js"></script>
+      
+        <script src="https://unpkg.com/mathjax@3/es5/tex-mml-chtml.js"></script>
+      
+    
+  </body>
+</html>

@@ -1,0 +1,2136 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="One-dimensional integral transforms of sampled data with singular kernels">
+      
+      
+      
+        <link rel="canonical" href="https://oliverhaas.github.io/openConv/0.1.0/backends-and-accuracy/">
+      
+      
+        <link rel="prev" href="../forms-and-chains/">
+      
+      
+        <link rel="next" href="../declaring-kernels/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
+    
+    
+      
+        <title>Backends and accuracy - openConv</title>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="red" data-md-color-accent="red">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#backends-and-accuracy" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+      <div data-md-color-scheme="default" data-md-component="outdated" hidden>
+        
+      </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href=".." title="openConv" class="md-header__button md-logo" aria-label="openConv" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            openConv
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Backends and accuracy
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="red" data-md-color-accent="red"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a4 4 0 0 0-4 4 4 4 0 0 0 4 4 4 4 0 0 0 4-4 4 4 0 0 0-4-4m0 10a6 6 0 0 1-6-6 6 6 0 0 1 6-6 6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="red" data-md-color-accent="red"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 18c-.89 0-1.74-.2-2.5-.55C11.56 16.5 13 14.42 13 12s-1.44-4.5-3.5-5.45C10.26 6.2 11.11 6 12 6a6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/oliverhaas/openConv" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    oliverhaas/openConv
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href=".." title="openConv" class="md-nav__button md-logo" aria-label="openConv" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    openConv
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/oliverhaas/openConv" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    oliverhaas/openConv
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href=".." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Home
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../getting-started/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Getting started
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_3" id="__nav_3_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Guide
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Guide
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../grids/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Grids
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../kernels/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    The kernel catalogue
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../forms-and-chains/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Forms and chains
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Backends and accuracy
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Backends and accuracy
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#the-backends" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The backends
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#order-and-eps" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Order and eps
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-error-estimate" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The error estimate
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-cache" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The cache
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#memory-and-threads" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Memory and threads
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../declaring-kernels/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Declaring kernels
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../benchmarks/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Benchmarks
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../math/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    The math
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Examples
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Examples
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../examples/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Examples
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../examples/example001/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    example001_gaussian
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../examples/example002/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    example002_lorentzian
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../examples/example003/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    example003_soft_coulomb
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../examples/example004/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    example004_exponential
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../examples/example005/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    example005_causal_exponential
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../examples/example006/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    example006_running_integral
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../examples/example007/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    example007_riesz
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../examples/example008/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    example008_riemann_liouville
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../examples/example009/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    example009_logarithmic
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../examples/example010/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    example010_hilbert
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../examples/example011/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    example011_finite_hilbert
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../examples/example012/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    example012_abel
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../examples/example013/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    example013_abel_inverse_kernel
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../examples/example014/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    example014_cormack
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../examples/example015/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    example015_erdelyi_kober
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../examples/example016/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    example016_stieltjes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../examples/example017/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    example017_kramers_kronig
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../examples/example018/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    example018_multipole
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../examples/example019/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    example019_screened_multipole
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../examples/example020/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    example020_thin_disc
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../examples/example101/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    example101_declared_kernel
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../examples/example102/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    example102_fitted_black_box
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../examples/example103/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    example103_mixed_grids
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../examples/example104/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    example104_parity
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../examples/example105/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    example105_backends
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../examples/example106/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    example106_error_estimate
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../examples/example107/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    example107_sampled_on_its_grid
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../examples/example201/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    example201_plane_convolution
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../examples/example202/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    example202_screened_hydrogen
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../examples/example203/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    example203_chains_on_every_grid
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_5" >
+        
+          
+          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Reference
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Reference
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/api/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    API reference
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/changelog/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Changelog
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#the-backends" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The backends
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#order-and-eps" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Order and eps
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-error-estimate" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The error estimate
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-cache" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The cache
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#memory-and-threads" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Memory and threads
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+  
+
+
+<h1 id="backends-and-accuracy">Backends and accuracy<a class="headerlink" href="#backends-and-accuracy" title="Permanent link">&para;</a></h1>
+<p>Most plans need none of the options on this page: leave <code>backend="auto"</code> and <code>eps</code> at their defaults, and start with
+<code>order=6</code>.</p>
+<p>A plan computes <span class="arithmatex">\(g = T f + C f\)</span>. <span class="arithmatex">\(T\)</span> is the trapezoidal sum over all pairs of nodes, and <span class="arithmatex">\(C\)</span> holds the corrections near
+the singular points and the grid ends, a few entries per output. The backend applies <span class="arithmatex">\(T\)</span>, and <code>scipy.sparse</code> applies
+<span class="arithmatex">\(C\)</span>. <code>execute</code> calls no kernel, so its cost is the cost of the two products.</p>
+<h2 id="the-backends">The backends<a class="headerlink" href="#the-backends" title="Permanent link">&para;</a></h2>
+<p>Leave <code>backend="auto"</code>: it takes the dense matrix on small grids and a fast method on large ones. Pass
+<code>backend="dense"</code> to test a kernel of your own on a small grid, and <code>backend="fmm"</code> where a plan on a large grid must
+build fast.</p>
+<table>
+<thead>
+<tr>
+<th>backend</th>
+<th>use it for</th>
+<th>time per execute</th>
+<th>memory</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>"dense"</code></td>
+<td>small grids, and as the reference in tests</td>
+<td><span class="arithmatex">\(n^2\)</span></td>
+<td><span class="arithmatex">\(8 n^2\)</span> bytes, 32 MB at <span class="arithmatex">\(n = 2000\)</span></td>
+</tr>
+<tr>
+<td><code>"fmm"</code></td>
+<td>large grids, with a fast build</td>
+<td><span class="arithmatex">\(n p\)</span></td>
+<td>a few hundred bytes to 10 kB per node, up to 130 kB for <code>eps</code> above <span class="arithmatex">\(3.5 \times 10^{-4}\)</span></td>
+</tr>
+<tr>
+<td><code>"h2"</code></td>
+<td>large grids, with the least memory on kernels that oscillate or grow and on sampled kernels</td>
+<td><span class="arithmatex">\(n k\)</span>, <span class="arithmatex">\(k\)</span> the rank of the far field</td>
+<td>30 to 950 bytes per node; the build peaks at 2 to 26 kB per node</td>
+</tr>
+<tr>
+<td><code>"separable"</code></td>
+<td>kernels that are one product <span class="arithmatex">\(u(y)\, v(r)\)</span> on each side of <span class="arithmatex">\(r = y\)</span></td>
+<td><span class="arithmatex">\(n\)</span></td>
+<td>about 70 bytes per node</td>
+</tr>
+<tr>
+<td><code>"exp"</code>, experimental</td>
+<td>difference kernels on Uniform grids and homogeneous kernels on Log grids, with the least memory</td>
+<td><span class="arithmatex">\(n m\)</span>, <span class="arithmatex">\(m\)</span> the number of exponentials</td>
+<td>about 25 bytes per node at <span class="arithmatex">\(n = 10^5\)</span>, up to 100 at 2000</td>
+</tr>
+<tr>
+<td><code>"fft"</code></td>
+<td>comparisons only</td>
+<td><span class="arithmatex">\(n \log n\)</span></td>
+<td><span class="arithmatex">\(n\)</span></td>
+</tr>
+</tbody>
+</table>
+<p>The compiled core makes nearly every plan, and <code>summary()</code> shows <code>planner: core</code>. Where it does not, the Python planner
+makes the plan, and <code>summary()</code> shows <code>planner: Python</code> and the reason, such as <code>backend="fft"</code>. Both planners give the
+same result, up to rounding.</p>
+<p><code>"auto"</code> takes the dense matrix up to <span class="arithmatex">\(n = 400\)</span>, and up to 2000 in the Python planner. Above that:</p>
+<ol>
+<li>It tests whether the kernel is one product on each side of <span class="arithmatex">\(r = y\)</span>, and takes the running sums of <code>"separable"</code> if
+   so. On other kernels the test ends after 1 to 2 ms on <span class="arithmatex">\(10^4\)</span> nodes.</li>
+<li>Else it builds both the FMM and the H², and keeps the H² where it needs at most 0.8 of the memory of the FMM, else
+   the FMM. A build of both takes 1.2 to 31 times as long as the FMM alone
+   (<a href="../benchmarks/#both-far-fields">benchmarks</a>). The Python planner builds the FMM alone.</li>
+<li>It stops either one at 20 kB per node, or at the size of the dense matrix if that is less, and takes the other.
+   Where both stop, it takes the dense matrix up to 2500 nodes and raises <code>ValueError</code> on larger grids. A grid with too
+   few nodes per wavelength of the kernel causes that, and so can a small <code>eps</code>. <code>backend="fmm"</code>, <code>"h2"</code> and <code>"dense"</code>
+   build without this limit.</li>
+</ol>
+<p>On data that are even or odd, the limits of 400, 2000 and 2500 nodes count the <span class="arithmatex">\(2n - 1\)</span> or <span class="arithmatex">\(2n\)</span> nodes of the full line
+(<a href="../grids/#data-that-is-even-or-odd">grids</a>), and the 20 kB are per node of the grid. The line of <span class="arithmatex">\(T\)</span> in <code>summary()</code> says what <code>"auto"</code> took and why, as in
+<code>T: H² with 5 levels and per-box bases, ..., 2.39 MB; auto kept it against the FMM of 7.28 MB</code>.</p>
+<ul>
+<li><strong>dense</strong> stores <span class="arithmatex">\(T\)</span> as a matrix and sums it with NumPy, so its error is the rounding of the sums. The tests take it
+  as the reference.</li>
+<li><strong>fmm</strong> is a fast multipole method. It groups the nodes into boxes and, between boxes far apart, interpolates the
+  kernel on <span class="arithmatex">\(p\)</span> nodes per box, <span class="arithmatex">\(p = 19\)</span> at the default <code>eps</code> (<a href="../math/#the-fast-multipole-method">the math</a>). Where the
+  kernel is a function of <span class="arithmatex">\(y - r\)</span> on a Uniform grid, or homogeneous on a Log grid, the boxes share their operators and
+  the FMM takes a few hundred bytes per node. It reads the kernel of boxes far apart at its interpolation nodes only,
+  so it can miss a kernel that is not finite at a node. The dense backend reports such a kernel.</li>
+<li><strong>h2</strong> compresses the blocks of <span class="arithmatex">\(T\)</span> between boxes far apart from samples of the kernel alone, so it needs nothing
+  known about the kernel. Kernels that oscillate or grow, and sampled kernels, which the FMM sums mostly pair by pair,
+  take a few numbers per box. It checks each block against exact sums at rows that it draws, and sums the blocks that
+  fail exactly. So it can miss a feature that no drawn row reaches, such as a bump a few steps wide at one place in the
+  kernel. It takes complex terms. Where it sums more than a quarter of the terms exactly, a plan that keeps it warns.
+  Noise in the samples beyond rounding, float32 samples, a feature that the steps do not resolve or a kernel that falls
+  by many orders of magnitude across a box causes that (<a href="../math/#the-h2-matrix">the math</a>).</li>
+<li><strong>separable</strong> takes kernels that are one product <span class="arithmatex">\(u(y)\, v(r)\)</span> for <span class="arithmatex">\(r &lt; y\)</span> and one for <span class="arithmatex">\(r &gt; y\)</span>, such as
+  <code>exponential()</code>, <code>causal_exponential()</code>, <code>running_integral()</code>, <code>multipole()</code> and <code>screened_multipole()</code>. A running
+  total of <span class="arithmatex">\(v f\)</span> on each side then replaces the far field: on grids of <span class="arithmatex">\(10^5\)</span> nodes <span class="arithmatex">\(T\)</span> applies 5 to 50 times faster than
+  with the better of the FMM and the H². It finds the products from kernel values, so a kernel of your own needs no
+  declaration. It checks them against other kernel values, at rows that it draws, and raises <code>ValueError</code> where the
+  kernel is no such product. Like the H², it can miss a feature that no drawn row reaches.</li>
+<li><strong>exp</strong> is experimental, and <code>"auto"</code> never takes it. It fits a sum of 1 to about 80 exponentials to the kernel on each
+  side of the diagonal, as a function of the distance in <span class="arithmatex">\(t\)</span>, and carries one running total per exponential through the
+  grid. So it takes the same grids as the FFT: difference kernels on Uniform grids and homogeneous kernels on Log grids.
+  On grids of <span class="arithmatex">\(10^5\)</span> nodes <span class="arithmatex">\(T\)</span> needs a tenth of the memory of the FMM on <code>riesz()</code> and <code>abel()</code>, about the same on
+  <code>stieltjes()</code> and <code>thin_disc()</code>, and <code>execute</code> runs 1 to 2.2 times as fast. The plan checks the sum at every distance
+  on the grid and raises <code>ValueError</code> where it misses <code>eps</code>, with the <code>eps</code> that it can meet. It also raises where its terms
+  span past the floats, on Log grids over many decades with large data or result factors. No sum fits a Gaussian,
+  noise, features of a few steps or hundreds of waves. Pass <code>eps=1e-12</code>, as many sums miss the default.</li>
+<li><strong>fft</strong> is for comparisons only, and <code>"auto"</code> never takes it. It applies to difference kernels on Uniform grids and
+  homogeneous kernels on Log grids, where the terms are the same at every output, and raises on the plans that it
+  cannot sum (<a href="../reference/api/#openconvconv">the API reference</a>). Its error scales with the largest output, not with
+  each output, so small outputs lose their digits.</li>
+</ul>
+<p>The Gaussian <span class="arithmatex">\(e^{-(y - r)^2 / (2 \sigma^2)}\)</span> with <span class="arithmatex">\(\sigma = 1/2\)</span> applied to <span class="arithmatex">\(e^{-r^2}\)</span> on <span class="arithmatex">\([0, 8]\)</span> shows the difference.
+The result peaks at 0.69 near <span class="arithmatex">\(y = 0.47\)</span> and falls to <span class="arithmatex">\(3 \times 10^{-19}\)</span> at <span class="arithmatex">\(y = 8\)</span>:</p>
+<div class="language-python highlight"><pre><span></span><code><span id="__span-0-1"><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
+</span><span id="__span-0-2"><a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a><span class="kn">from</span><span class="w"> </span><span class="nn">scipy.special</span><span class="w"> </span><span class="kn">import</span> <span class="n">erf</span>
+</span><span id="__span-0-3"><a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>
+</span><span id="__span-0-4"><a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a><span class="kn">import</span><span class="w"> </span><span class="nn">openconv</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">oc</span>
+</span><span id="__span-0-5"><a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>
+</span><span id="__span-0-6"><a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a><span class="n">sigma</span> <span class="o">=</span> <span class="mf">0.5</span>
+</span><span id="__span-0-7"><a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a><span class="n">grid</span> <span class="o">=</span> <span class="n">oc</span><span class="o">.</span><span class="n">grids</span><span class="o">.</span><span class="n">Uniform</span><span class="p">(</span><span class="n">h</span><span class="o">=</span><span class="mi">1</span> <span class="o">/</span> <span class="mi">512</span><span class="p">,</span> <span class="n">n</span><span class="o">=</span><span class="mi">4097</span><span class="p">)</span>  <span class="c1"># from r = 0 to 8</span>
+</span><span id="__span-0-8"><a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a><span class="n">f</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">exp</span><span class="p">(</span><span class="o">-</span><span class="p">(</span><span class="n">grid</span><span class="o">.</span><span class="n">r</span><span class="o">**</span><span class="mi">2</span><span class="p">))</span>
+</span><span id="__span-0-9"><a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a><span class="n">y</span> <span class="o">=</span> <span class="n">grid</span><span class="o">.</span><span class="n">r</span>
+</span><span id="__span-0-10"><a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a><span class="n">c</span><span class="p">,</span> <span class="n">m</span> <span class="o">=</span> <span class="mi">1</span> <span class="o">+</span> <span class="mi">1</span> <span class="o">/</span> <span class="p">(</span><span class="mi">2</span> <span class="o">*</span> <span class="n">sigma</span><span class="o">**</span><span class="mi">2</span><span class="p">),</span> <span class="n">y</span> <span class="o">/</span> <span class="p">(</span><span class="mi">1</span> <span class="o">+</span> <span class="mi">2</span> <span class="o">*</span> <span class="n">sigma</span><span class="o">**</span><span class="mi">2</span><span class="p">)</span>
+</span><span id="__span-0-11"><a id="__codelineno-0-11" name="__codelineno-0-11" href="#__codelineno-0-11"></a><span class="n">reference</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">exp</span><span class="p">(</span><span class="o">-</span><span class="n">c</span> <span class="o">*</span> <span class="n">m</span> <span class="o">*</span> <span class="p">(</span><span class="n">y</span> <span class="o">-</span> <span class="n">m</span><span class="p">))</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">sqrt</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">pi</span> <span class="o">/</span> <span class="n">c</span><span class="p">)</span> <span class="o">/</span> <span class="mi">2</span> <span class="o">*</span> <span class="p">(</span><span class="n">erf</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">sqrt</span><span class="p">(</span><span class="n">c</span><span class="p">)</span> <span class="o">*</span> <span class="p">(</span><span class="mi">8</span> <span class="o">-</span> <span class="n">m</span><span class="p">))</span> <span class="o">+</span> <span class="n">erf</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">sqrt</span><span class="p">(</span><span class="n">c</span><span class="p">)</span> <span class="o">*</span> <span class="n">m</span><span class="p">))</span>
+</span><span id="__span-0-12"><a id="__codelineno-0-12" name="__codelineno-0-12" href="#__codelineno-0-12"></a><span class="k">for</span> <span class="n">backend</span> <span class="ow">in</span> <span class="p">[</span><span class="s2">"dense"</span><span class="p">,</span> <span class="s2">"fmm"</span><span class="p">,</span> <span class="s2">"fft"</span><span class="p">]:</span>
+</span><span id="__span-0-13"><a id="__codelineno-0-13" name="__codelineno-0-13" href="#__codelineno-0-13"></a>    <span class="n">g</span> <span class="o">=</span> <span class="n">oc</span><span class="o">.</span><span class="n">Conv</span><span class="p">(</span><span class="n">oc</span><span class="o">.</span><span class="n">kernels</span><span class="o">.</span><span class="n">gaussian</span><span class="p">(</span><span class="n">sigma</span><span class="p">),</span> <span class="n">grid</span><span class="p">,</span> <span class="n">backend</span><span class="o">=</span><span class="n">backend</span><span class="p">)</span><span class="o">.</span><span class="n">execute</span><span class="p">(</span><span class="n">f</span><span class="p">)</span>
+</span><span id="__span-0-14"><a id="__codelineno-0-14" name="__codelineno-0-14" href="#__codelineno-0-14"></a>    <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">backend</span><span class="si">}</span><span class="s2">: largest error divided by the result </span><span class="si">{</span><span class="n">np</span><span class="o">.</span><span class="n">max</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">abs</span><span class="p">(</span><span class="n">g</span><span class="w"> </span><span class="o">-</span><span class="w"> </span><span class="n">reference</span><span class="p">)</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="n">reference</span><span class="p">)</span><span class="si">:</span><span class="s2">.1e</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
+</span></code></pre></div>
+<p>It prints <span class="arithmatex">\(6.4 \times 10^{-15}\)</span> for the dense backend, <span class="arithmatex">\(5.6 \times 10^{-15}\)</span> for the FMM and 210 for the FFT. The FFT
+misses each output by up to <span class="arithmatex">\(4.4 \times 10^{-16}\)</span>, about the rounding of the largest output, so the outputs near <span class="arithmatex">\(y = 8\)</span>
+are off by up to 210 times their size. <a href="../examples/example105/">example105</a> plots the times to plan and to execute from
+257 to 4097 nodes, and the error at every output. <a href="../benchmarks/">Benchmarks</a> gives the times and errors on every grid
+up to <span class="arithmatex">\(10^4\)</span> nodes.</p>
+<h2 id="order-and-eps">Order and eps<a class="headerlink" href="#order-and-eps" title="Permanent link">&para;</a></h2>
+<p>Raise <code>order</code> for more digits on data that are smooth on the scale of the steps, and refine the grid for data with
+features a few steps wide. Leave <code>eps</code> at its default.</p>
+<p><code>order</code>, from 0 to 19, sets the corrections. Near a point with the exponent <span class="arithmatex">\(\alpha\)</span> the error falls like
+<span class="arithmatex">\(h^{\mathrm{order} + 1 + \alpha}\)</span>, and like <span class="arithmatex">\(h^{\mathrm{order} + 1}\)</span> at a grid end with smooth data. The Abel transform
+of <a href="../getting-started/">getting started</a> on its Log grid misses by</p>
+<table>
+<thead>
+<tr>
+<th><code>order</code></th>
+<th>2</th>
+<th>4</th>
+<th>6</th>
+<th>8</th>
+<th>10</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>largest error</td>
+<td><span class="arithmatex">\(3.2 \times 10^{-5}\)</span></td>
+<td><span class="arithmatex">\(1.1 \times 10^{-7}\)</span></td>
+<td><span class="arithmatex">\(1.2 \times 10^{-9}\)</span></td>
+<td><span class="arithmatex">\(2.1 \times 10^{-11}\)</span></td>
+<td><span class="arithmatex">\(6.9 \times 10^{-13}\)</span></td>
+</tr>
+</tbody>
+</table>
+<p>A higher order costs little: on that grid a first plan at orders 10 to 19 takes under 0.1 s, and <span class="arithmatex">\(C\)</span> grows from 3,423
+entries at order 6 to 10,602 at order 19. A grid needs at least <code>order + 2</code> nodes, and data with features on the scale
+of a few steps gain little from a higher order. Orders 3 and below plan slowly on Log, Sinh and Atomic grids, where the
+corrections at the grid ends reach every node: 2.5 s on that grid at order 2, against 0.25 s at order 6.</p>
+<p><code>eps</code>, from the machine epsilon to <span class="arithmatex">\(10^{-2}\)</span>, is the accuracy goal of the sums of each output, relative to the size of
+its terms: about <code>eps</code> times <span class="arithmatex">\(\sum_j |K_{ij} f_j|\)</span>, plus the rounding of the points of the kernel. The default is
+<span class="arithmatex">\(2.22 \times 10^{-15}\)</span>, ten times the machine epsilon. The error of the corrections at the chosen order, which <code>eps</code>
+does not bound, usually decides the accuracy, so a larger <code>eps</code> gains little. A <code>Sampled</code> kernel takes the <code>eps</code> that
+its samples hold (<a href="../reference/api/#sampled">the API reference</a>).</p>
+<ul>
+<li>The dense backend and the corrections meet the goal by construction.</li>
+<li>The FMM takes its <span class="arithmatex">\(p\)</span> from <code>eps</code>: 5 at <span class="arithmatex">\(10^{-4}\)</span>, 10 at <span class="arithmatex">\(10^{-8}\)</span> and 19 at the default. It keeps every output within
+  about ten times the goal, also in the tails of kernels that decay exponentially.</li>
+<li>The H² meets the goal down to the default <code>eps</code>. Below it, and on kernels that need a high rank, its own rounding sets
+  the floor: up to <span class="arithmatex">\(1.1 \times 10^{-13}\)</span> of the largest sum of terms in the tests (<a href="../math/#the-h2-matrix">the math</a>).</li>
+<li>The running sums meet the goal down to <span class="arithmatex">\(10^{-13}\)</span>, and a smaller <code>eps</code> gains nothing there. A plan on a kernel that
+  misses a product by more raises <code>ValueError</code>.</li>
+<li>The exponential sums meet the goal down to <span class="arithmatex">\(10^{-13}\)</span> as well, or the plan raises. Most built-ins that they take
+  reach <span class="arithmatex">\(10^{-12}\)</span> on grids of up to <span class="arithmatex">\(10^6\)</span> nodes. <code>riemann_liouville(nu)</code> and <code>erdelyi_kober(nu)</code> with <span class="arithmatex">\(\nu\)</span> of 2 and
+  more and <code>cormack(l)</code> with <span class="arithmatex">\(l\)</span> of 6 and more, which grow away from the diagonal, can end at <span class="arithmatex">\(10^{-12}\)</span> to <span class="arithmatex">\(10^{-6}\)</span>:
+  the rounding of the large terms at the far end shows next to the diagonal. Where a kernel passes through zero, the error counts against the size of the
+  kernel around that distance, not against its value there.</li>
+<li>An output whose terms are all zero, such as <span class="arithmatex">\(y = 0\)</span> on an Atomic grid for <code>multipole(l)</code> and
+  <code>screened_multipole(l)</code> with <span class="arithmatex">\(l \ge 1\)</span>, gets the rounding of the interpolation, up to <span class="arithmatex">\(1.4 \times 10^{-17}\)</span> for data
+  near 1.</li>
+</ul>
+<p><code>eps</code> also sets how far the corrections at the grid ends look for the points of the kernel: 163 steps at the default
+order and <code>eps</code>, and 55 at order 10 (<a href="../math/#sites-with-several-points">the math</a>).</p>
+<h2 id="the-error-estimate">The error estimate<a class="headerlink" href="#the-error-estimate" title="Permanent link">&para;</a></h2>
+<p><code>estimate_error(f)</code> estimates the error at every fourth output without a reference result. An estimated order well
+below the order of the plan points to a singular point that the plan does not know of.</p>
+<p>It runs the transform again on every second and every fourth node, with the same kernel and options (<code>backend="exp"</code>
+takes <code>"auto"</code> there), and returns
+<code>Estimate(y, error, order)</code> at every fourth output, where the three grids share their outputs. With <span class="arithmatex">\(g_1\)</span>, <span class="arithmatex">\(g_2\)</span> and
+<span class="arithmatex">\(g_4\)</span> the results on the three grids, the order is <span class="arithmatex">\(q = \log_2 \left(|g_2 - g_4| / |g_1 - g_2|\right)\)</span>, and the error
+is <span class="arithmatex">\(|g_1 - g_2| / (2^q - 1)\)</span>, with <span class="arithmatex">\(q\)</span> clipped to <span class="arithmatex">\([1, \mathrm{order} + 2]\)</span>. The order is NaN where the differences
+reach the floor <span class="arithmatex">\(\mathrm{eps} \cdot \max |g_1|\)</span>.</p>
+<p>The running integral of <span class="arithmatex">\(\sqrt{r}\, e^{-r}\)</span> has the point <span class="arithmatex">\(r^{1/2}\)</span> at the grid end:</p>
+<div class="language-python highlight"><pre><span></span><code><span id="__span-1-1"><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="n">grid</span> <span class="o">=</span> <span class="n">oc</span><span class="o">.</span><span class="n">grids</span><span class="o">.</span><span class="n">Uniform</span><span class="p">(</span><span class="n">h</span><span class="o">=</span><span class="mi">1</span> <span class="o">/</span> <span class="mi">16</span><span class="p">,</span> <span class="n">n</span><span class="o">=</span><span class="mi">257</span><span class="p">)</span>  <span class="c1"># from r = 0 to 16</span>
+</span><span id="__span-1-2"><a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a><span class="n">r</span> <span class="o">=</span> <span class="n">grid</span><span class="o">.</span><span class="n">r</span>
+</span><span id="__span-1-3"><a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a><span class="n">undeclared</span> <span class="o">=</span> <span class="n">oc</span><span class="o">.</span><span class="n">Conv</span><span class="p">(</span><span class="n">oc</span><span class="o">.</span><span class="n">kernels</span><span class="o">.</span><span class="n">running_integral</span><span class="p">(),</span> <span class="n">grid</span><span class="p">)</span>
+</span><span id="__span-1-4"><a id="__codelineno-1-4" name="__codelineno-1-4" href="#__codelineno-1-4"></a><span class="n">declared</span> <span class="o">=</span> <span class="n">oc</span><span class="o">.</span><span class="n">Conv</span><span class="p">(</span><span class="n">oc</span><span class="o">.</span><span class="n">kernels</span><span class="o">.</span><span class="n">running_integral</span><span class="p">(),</span> <span class="n">grid</span><span class="p">,</span> <span class="n">data</span><span class="o">=</span><span class="n">oc</span><span class="o">.</span><span class="n">Form</span><span class="p">(</span><span class="n">oc</span><span class="o">.</span><span class="n">power</span><span class="p">(</span><span class="mf">0.5</span><span class="p">,</span> <span class="n">at</span><span class="o">=</span><span class="mi">0</span><span class="p">)))</span>
+</span><span id="__span-1-5"><a id="__codelineno-1-5" name="__codelineno-1-5" href="#__codelineno-1-5"></a><span class="k">for</span> <span class="n">name</span><span class="p">,</span> <span class="n">conv</span><span class="p">,</span> <span class="n">samples</span> <span class="ow">in</span> <span class="p">[(</span><span class="s2">"undeclared"</span><span class="p">,</span> <span class="n">undeclared</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">sqrt</span><span class="p">(</span><span class="n">r</span><span class="p">)</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">exp</span><span class="p">(</span><span class="o">-</span><span class="n">r</span><span class="p">)),</span> <span class="p">(</span><span class="s2">"declared"</span><span class="p">,</span> <span class="n">declared</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">exp</span><span class="p">(</span><span class="o">-</span><span class="n">r</span><span class="p">))]:</span>
+</span><span id="__span-1-6"><a id="__codelineno-1-6" name="__codelineno-1-6" href="#__codelineno-1-6"></a>    <span class="n">estimate</span> <span class="o">=</span> <span class="n">conv</span><span class="o">.</span><span class="n">estimate_error</span><span class="p">(</span><span class="n">samples</span><span class="p">)</span>
+</span><span id="__span-1-7"><a id="__codelineno-1-7" name="__codelineno-1-7" href="#__codelineno-1-7"></a>    <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">name</span><span class="si">}</span><span class="s2">: largest estimate </span><span class="si">{</span><span class="n">estimate</span><span class="o">.</span><span class="n">error</span><span class="o">.</span><span class="n">max</span><span class="p">()</span><span class="si">:</span><span class="s2">.1e</span><span class="si">}</span><span class="s2">, median order </span><span class="si">{</span><span class="n">np</span><span class="o">.</span><span class="n">nanmedian</span><span class="p">(</span><span class="n">estimate</span><span class="o">.</span><span class="n">order</span><span class="p">)</span><span class="si">:</span><span class="s2">.1f</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
+</span></code></pre></div>
+<p>Undeclared, it prints the largest estimate <span class="arithmatex">\(1.2 \times 10^{-3}\)</span> and the median order 1.5, the order of the corrections
+at the point <span class="arithmatex">\(r^{1/2}\)</span> that they treat as smooth. With the point declared in the data form (<a href="../forms-and-chains/">forms and
+chains</a>) it prints <span class="arithmatex">\(5.4 \times 10^{-12}\)</span> and 7.1. The true errors are <span class="arithmatex">\(1.2 \times 10^{-3}\)</span> and
+<span class="arithmatex">\(7.3 \times 10^{-12}\)</span>. <a href="../examples/example106/">example106</a> plots the estimates against the errors.</p>
+<p>How far the estimate holds:</p>
+<ul>
+<li>With the outputs on the nodes, <code>output_shift=0</code>, on a grid that does not start half a step from <span class="arithmatex">\(r = 0\)</span>, the
+  estimate follows the error. At order 6 on the built-in kernels it lies at 1.0 to 1.8 times the error at the median
+  output, and the largest estimate at 0.9 to 5.4 times the largest error. Where the largest error lies at a grid end,
+  as for <code>multipole(2)</code>, the estimate can fall to a quarter of it.</li>
+<li>With the outputs half a step off the nodes, or on a grid that starts half a step from <span class="arithmatex">\(r = 0\)</span>, the outputs lie at
+  different places between the nodes of the three grids, and the estimate gives only the order of magnitude: at order
+  6 the median of the estimate over the error lies between 0.06 and 12. It can be ten times low at most outputs, as for
+  <code>screened_multipole</code> on an Atomic grid from half a step, but there the largest estimate stays above the largest
+  error.</li>
+<li>Within a few coarse steps of a grid end or a meeting point, the order can fall to <code>order</code> without a wrong
+  declaration.</li>
+<li>Where the errors reach the rounding of the result, the estimate gives its floor, <code>eps</code> times the largest output.</li>
+</ul>
+<p>It needs <span class="arithmatex">\(n - 1\)</span> divisible by 4, as on a grid of 289 nodes (<a href="../grids/#choosing-a-grid-and-its-size">choosing a grid</a>).
+Otherwise it uses the largest leading part of the grid that is, and warns. It raises below <code>4 * order + 5</code> nodes, where
+every fourth node leaves fewer than <code>order + 2</code>, and under parity on a grid that starts half a step from <span class="arithmatex">\(r = 0\)</span>. Where
+a plan on fewer nodes raises, the message names its nodes. The first call builds the plans on every second and every
+fourth node and keeps them, and <code>summary()</code> lists them with their memory. They repeat the warnings of the plan, since
+every fourth node can leave the kernel short of steps where the grid itself resolves it.</p>
+<h2 id="the-cache">The cache<a class="headerlink" href="#the-cache" title="Permanent link">&para;</a></h2>
+<p>The first plan of a kernel on a grid computes the weights of its corrections and stores them on disk, so later plans,
+also in other processes, read them in milliseconds. The weights come from moments: integrals of the singular factors
+of the kernel times powers of <span class="arithmatex">\(r\)</span> over the steps near each singular point, computed to 40 digits. Moments and weights
+depend only on the local problem in units of the step: the types of the points near a site and their offsets from the
+nodes. So one set of moments serves every grid with the same local problem, and every order up to 19.</p>
+<ul>
+<li><strong>Shipped.</strong> The package ships the moments of the built-in kernels that depend on no parameter of the kernel, on
+  their natural grids, with the outputs on the nodes or half a step off them, and the weights solved from them at the
+  default order. <code>lorentzian</code>, <code>soft_coulomb</code>, <code>riesz</code>, <code>riemann_liouville</code>, <code>cormack</code>, <code>erdelyi_kober</code>, <code>multipole</code>
+  and <code>screened_multipole</code> compute the moments for their parameters at the first plan (<a href="../kernels/#grids-steps-and-weights">the kernel
+  catalogue</a>).</li>
+<li><strong>Cached.</strong> Other moments and weights are computed at first use and stored in <code>$OPENCONV_CACHE_DIR</code>, or in
+  <code>platformdirs.user_cache_dir("openconv")</code> where it is not set. Parallel processes share the cache. Delete the folder
+  to clear it. <a href="../reference/api/#convsummary">The API reference</a> gives its files and their limits.</li>
+</ul>
+<p><code>summary()</code> counts the weights that the plan reads and where they came from, as in <code>weights: 4 shipped, 0 cached, 33
+computed</code> for the first run of the declared plan above. A later run reads them from the cache:
+<code>weights: 4 shipped, 33 cached, 0 computed</code>.</p>
+<h2 id="memory-and-threads">Memory and threads<a class="headerlink" href="#memory-and-threads" title="Permanent link">&para;</a></h2>
+<p><code>summary()</code> gives the memory of <span class="arithmatex">\(T\)</span> and <span class="arithmatex">\(C\)</span> as the bytes of their arrays, the backend and its parameters, and the time
+each part of the plan took. A plan holds no state that <code>execute</code> changes, so threads can share one plan.
+<code>estimate_error</code> builds its plans once, under a lock, and <code>copy.deepcopy</code> copies a plan with them.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+      <div class="md-progress" data-md-component="progress" role="progressbar"></div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["navigation.instant", "navigation.instant.progress", "navigation.tracking", "navigation.sections", "navigation.expand", "content.code.copy", "content.code.annotate"], "search": "../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": {"provider": "mike"}}</script>
+    
+    
+      <script src="../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+        <script src="../javascripts/mathjax.js"></script>
+      
+        <script src="https://unpkg.com/mathjax@3/es5/tex-mml-chtml.js"></script>
+      
+    
+  </body>
+</html>
