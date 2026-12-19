@@ -1817,38 +1817,31 @@
 
 <h1 id="openconv">openConv<a class="headerlink" href="#openconv" title="Permanent link">&para;</a></h1>
 <p><a href="https://github.com/oliverhaas/openConv/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/oliverhaas/openConv/actions/workflows/ci.yml/badge.svg" /></a></p>
-<p>openConv computes integral transforms</p>
-<div class="arithmatex">\[
-g(y) = \int_a^b K(y, r) f(r) \mathrm{d}r
-\]</div>
-<p>of a function <span class="arithmatex">\(f\)</span> that is known only at the nodes of a grid, for kernels <span class="arithmatex">\(K\)</span> that are singular, such as
-<span class="arithmatex">\(1/\sqrt{r^2 - y^2}\)</span> in the Abel transform or <span class="arithmatex">\(1/(y - r)\)</span> in the Hilbert transform. Near such a point a plain sum over
-the nodes converges slowly, often only as fast as the square root of the step. openConv adds correction weights near
-each singular point and at the grid ends, so that the error falls with the 6th power of the step by default, or a
-higher power up to the 19th. On large grids a fast multipole method or an H² matrix computes all outputs in a time that
-grows about linearly with the number of nodes.</p>
+<p>openConv computes integrals g(y) = ∫ K(y, r) f(r) dr of a function f that is known only at the nodes of a grid.
+The kernel K may be singular, such as 1/√(r² − y²) in the Abel transform or 1/(y − r) in the Hilbert transform, and so
+may the data, such as √r near r = 0.</p>
 <ul>
+<li><strong>Singular points in the weights.</strong> The plan builds the singular points of the kernel and of the data into its
+  weights, so the error falls with a high power of the step near them too. <code>order</code> sets that power, up to about the
+  20th.</li>
+<li><strong>Grids</strong> with equal steps, steps that grow with r, steps that shrink double exponentially towards r = 0
+  (there the start needs no corrections), or a map of your own. Outputs lie on the nodes or between them.</li>
 <li><strong>20 built-in kernels</strong>, among them the Abel, Hilbert and Stieltjes transforms, the Kramers-Kronig relations,
   fractional integrals, the Gaussian and the Lorentzian.</li>
 <li><strong>Kernels of your own</strong>, declared by their singular points, fitted from a smooth function, or taken from samples.</li>
-<li><strong>Grids</strong> with equal steps or with steps that grow with <span class="arithmatex">\(r\)</span>, and grids of your own; outputs on the nodes or between
-  them.</li>
-<li><strong>Singular data</strong>, such as <span class="arithmatex">\(\sqrt{r}\)</span> near <span class="arithmatex">\(r = 0\)</span>: a form names the singular factor, and the plan builds it into its
-  weights. The result of one transform can then be the data of the next.</li>
+<li><strong>Chains</strong>: the result of one transform, with its singular points, can be the data of the next.</li>
+<li><strong>Fast on large grids</strong>: a fast multipole method, an H² matrix or exact running sums apply the plan in a time that
+  grows about linearly with the number of nodes. The plan picks one.</li>
 <li><strong>An error estimate</strong> from the same transform on coarser grids.</li>
 </ul>
 <h2 id="install">Install<a class="headerlink" href="#install" title="Permanent link">&para;</a></h2>
-<div class="language-bash highlight"><pre><span></span><code><span id="__span-0-1"><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>pip<span class="w"> </span>install<span class="w"> </span>openconv
+<div class="language-bash highlight"><pre><span></span><code><span id="__span-0-1"><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>uv<span class="w"> </span>add<span class="w"> </span>openconv
 </span></code></pre></div>
-<p>openConv needs Python 3.14 on Linux or macOS. pip installs a ready-built wheel on Linux x86_64 and on macOS 15 or later
+<p>openConv needs Python 3.14 on Linux or macOS. uv installs a ready-built wheel on Linux x86_64 and on macOS 15 or later
 on arm64. Other systems build the package from source, which needs a C compiler and three math libraries
 (<a href="https://oliverhaas.github.io/openConv/latest/getting-started/">getting started</a> lists them).</p>
 <h2 id="example">Example<a class="headerlink" href="#example" title="Permanent link">&para;</a></h2>
-<p>The Abel transform</p>
-<div class="arithmatex">\[
-g(y) = \int_y^\infty \frac{2r\, f(r)}{\sqrt{r^2 - y^2}}\, \mathrm{d}r
-\]</div>
-<p>of <span class="arithmatex">\(f(r) = e^{-r^2}\)</span> is <span class="arithmatex">\(\sqrt{\pi}\, e^{-y^2}\)</span>:</p>
+<p>The Abel transform g(y) = ∫ 2r f(r) / √(r² − y²) dr, over r from y to ∞, of f(r) = exp(−r²) is √π exp(−y²):</p>
 <div class="language-python highlight"><pre><span></span><code><span id="__span-1-1"><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
 </span><span id="__span-1-2"><a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a>
 </span><span id="__span-1-3"><a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a><span class="kn">import</span><span class="w"> </span><span class="nn">openconv</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">oc</span>
@@ -1860,8 +1853,8 @@ g(y) = \int_y^\infty \frac{2r\, f(r)}{\sqrt{r^2 - y^2}}\, \mathrm{d}r
 </span><span id="__span-1-9"><a id="__codelineno-1-9" name="__codelineno-1-9" href="#__codelineno-1-9"></a><span class="n">reference</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">sqrt</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">pi</span><span class="p">)</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">exp</span><span class="p">(</span><span class="o">-</span><span class="p">(</span><span class="n">abel</span><span class="o">.</span><span class="n">y</span><span class="o">**</span><span class="mi">2</span><span class="p">))</span>
 </span><span id="__span-1-10"><a id="__codelineno-1-10" name="__codelineno-1-10" href="#__codelineno-1-10"></a><span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"largest error </span><span class="si">{</span><span class="n">np</span><span class="o">.</span><span class="n">abs</span><span class="p">(</span><span class="n">g</span><span class="w"> </span><span class="o">-</span><span class="w"> </span><span class="n">reference</span><span class="p">)</span><span class="o">.</span><span class="n">max</span><span class="p">()</span><span class="si">:</span><span class="s2">.1e</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
 </span></code></pre></div>
-<p>It prints a largest error of about <span class="arithmatex">\(10^{-9}\)</span>. One plan serves any number of data sets: <code>execute</code> reuses everything
-that the plan computed.</p>
+<p>It prints a largest error of about 1e-9. One plan serves any number of data sets: <code>execute</code> reuses everything that
+the plan computed.</p>
 <h2 id="documentation">Documentation<a class="headerlink" href="#documentation" title="Permanent link">&para;</a></h2>
 <p>The <a href="https://oliverhaas.github.io/openConv/">documentation</a> starts with
 <a href="https://oliverhaas.github.io/openConv/latest/getting-started/">getting started</a>. The
