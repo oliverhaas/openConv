@@ -50,7 +50,7 @@ dev = [
   "pytest==9.2.0",
   "pytest-xdist==3.8.0",
   "ruff==0.17.6",
-  "ty==0.0.111",
+  "ty==1.3.0",
 ]
 docs = ["mike==2.2.0", "mkdocs==1.6.1", "mkdocs-material==9.8.2"]
 # The example scripts, which tests/test_examples.py runs and skips without it.
