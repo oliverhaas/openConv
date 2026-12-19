@@ -9,7 +9,7 @@ import numpy as np
 
 import openconv as oc
 
-oc.__version__  # "0.1.0"
+oc.__version__  # "0.1.1"
 oc.__all__  # ["Conv", "Form", "Kernel", "Term", "grids", "interpolate", "kernels", "log", "power"]
 ```
 

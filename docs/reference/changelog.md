@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.1 (December 2026)
 
 ### Examples and documentation
 
