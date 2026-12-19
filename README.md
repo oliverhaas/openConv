@@ -2,47 +2,36 @@
 
 [![CI](https://github.com/oliverhaas/openConv/actions/workflows/ci.yml/badge.svg)](https://github.com/oliverhaas/openConv/actions/workflows/ci.yml)
 
-openConv computes integral transforms
+openConv computes integrals g(y) = ∫ K(y, r) f(r) dr of a function f that is known only at the nodes of a grid.
+The kernel K may be singular, such as 1/√(r² − y²) in the Abel transform or 1/(y − r) in the Hilbert transform, and so
+may the data, such as √r near r = 0.
 
-$$
-g(y) = \int_a^b K(y, r) f(r) \mathrm{d}r
-$$
-
-of a function $f$ that is known only at the nodes of a grid, for kernels $K$ that are singular, such as
-$1/\sqrt{r^2 - y^2}$ in the Abel transform or $1/(y - r)$ in the Hilbert transform. Near such a point a plain sum over
-the nodes converges slowly, often only as fast as the square root of the step. openConv adds correction weights near
-each singular point and at the grid ends, so that the error falls with the 6th power of the step by default, or a
-higher power up to the 19th. On large grids a fast multipole method or an H² matrix computes all outputs in a time that
-grows about linearly with the number of nodes.
-
+- **Singular points in the weights.** The plan builds the singular points of the kernel and of the data into its
+  weights, so the error falls with a high power of the step near them too. `order` sets that power, up to about the
+  20th.
+- **Grids** with equal steps, steps that grow with r, steps that shrink double exponentially towards r = 0
+  (there the start needs no corrections), or a map of your own. Outputs lie on the nodes or between them.
 - **20 built-in kernels**, among them the Abel, Hilbert and Stieltjes transforms, the Kramers-Kronig relations,
   fractional integrals, the Gaussian and the Lorentzian.
 - **Kernels of your own**, declared by their singular points, fitted from a smooth function, or taken from samples.
-- **Grids** with equal steps or with steps that grow with $r$, and grids of your own; outputs on the nodes or between
-  them.
-- **Singular data**, such as $\sqrt{r}$ near $r = 0$: a form names the singular factor, and the plan builds it into its
-  weights. The result of one transform can then be the data of the next.
+- **Chains**: the result of one transform, with its singular points, can be the data of the next.
+- **Fast on large grids**: a fast multipole method, an H² matrix or exact running sums apply the plan in a time that
+  grows about linearly with the number of nodes. The plan picks one.
 - **An error estimate** from the same transform on coarser grids.
 
 ## Install
 
 ```bash
-pip install openconv
+uv add openconv
 ```
 
-openConv needs Python 3.14 on Linux or macOS. pip installs a ready-built wheel on Linux x86_64 and on macOS 15 or later
+openConv needs Python 3.14 on Linux or macOS. uv installs a ready-built wheel on Linux x86_64 and on macOS 15 or later
 on arm64. Other systems build the package from source, which needs a C compiler and three math libraries
 ([getting started](https://oliverhaas.github.io/openConv/latest/getting-started/) lists them).
 
 ## Example
 
-The Abel transform
-
-$$
-g(y) = \int_y^\infty \frac{2r\, f(r)}{\sqrt{r^2 - y^2}}\, \mathrm{d}r
-$$
-
-of $f(r) = e^{-r^2}$ is $\sqrt{\pi}\, e^{-y^2}$:
+The Abel transform g(y) = ∫ 2r f(r) / √(r² − y²) dr, over r from y to ∞, of f(r) = exp(−r²) is √π exp(−y²):
 
 ```python
 import numpy as np
@@ -57,8 +46,8 @@ reference = np.sqrt(np.pi) * np.exp(-(abel.y**2))
 print(f"largest error {np.abs(g - reference).max():.1e}")
 ```
 
-It prints a largest error of about $10^{-9}$. One plan serves any number of data sets: `execute` reuses everything
-that the plan computed.
+It prints a largest error of about 1e-9. One plan serves any number of data sets: `execute` reuses everything that
+the plan computed.
 
 ## Documentation
 

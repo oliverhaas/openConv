@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Examples and documentation
+
+- The formulas of the README render on PyPI, as plain text. Its introduction covers singular points in the weights, the
+  order you choose and grids such as DoubleExp. The README and getting started install with `uv add openconv`.
+
 ## 0.1.0 (December 2026)
 
 ### Plans and backends

@@ -3,11 +3,11 @@
 ## Install
 
 ```bash
-pip install openconv
+uv add openconv
 ```
 
-openConv needs Python 3.14 on Linux or macOS; the free-threaded build 3.14t works too. pip installs a wheel on Linux
-x86_64 and on macOS 15 or later on arm64, together with NumPy, SciPy, mpmath and platformdirs. On other systems pip
+openConv needs Python 3.14 on Linux or macOS; the free-threaded build 3.14t works too. uv installs a wheel on Linux
+x86_64 and on macOS 15 or later on arm64, together with NumPy, SciPy, mpmath and platformdirs. On other systems uv
 builds openConv from source. That build needs GCC or Clang and the headers of GMP, MPFR and FLINT 3.0 or later:
 
 | system | install first |
