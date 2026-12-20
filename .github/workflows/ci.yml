@@ -17,7 +17,7 @@ jobs:
       UV_PYTHON: "3.14"
     steps:
       - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10.4.0
+      - uses: astral-sh/setup-uv@v10.4.2
       - run: uv python install 3.14
       - run: sudo apt-get update && sudo apt-get install -y libgmp-dev libmpfr-dev libflint-dev
       - run: uv sync --locked
@@ -36,7 +36,7 @@ jobs:
       UV_PYTHON: "3.14"
     steps:
       - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10.4.0
+      - uses: astral-sh/setup-uv@v10.4.2
       - run: uv python install 3.14
       - if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libgmp-dev libmpfr-dev libflint-dev
@@ -61,7 +61,7 @@ jobs:
       UV_PYTHON: "3.14t"
     steps:
       - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10.4.0
+      - uses: astral-sh/setup-uv@v10.4.2
       - run: uv python install 3.14t
       # The dev group alone, so the job needs no 3.14t wheel beyond NumPy and SciPy; the cross-checks and examples skip.
       - run: sudo apt-get update && sudo apt-get install -y libgmp-dev libmpfr-dev libflint-dev
