@@ -2179,7 +2179,10 @@ USER = {
 }
 NOT_AFFINE = {
     "square": lambda: oc.Kernel(oc.Term(1.0, oc.power(-0.5, at=lambda y: y * y))),
-    "root": lambda: oc.Kernel(oc.Term(1.0, oc.power(0.5, at=np.sqrt)), support="r > y"),
+    "root": lambda: oc.Kernel(
+        oc.Term(1.0, oc.power(0.5, at=lambda y: np.sqrt(np.where(y >= 0, y, np.nan)))),
+        support="r > y",
+    ),
 }
 COMPLEX_KERNELS = {
     "pair": lambda: oc.Kernel(oc.Term(lambda _y, r: 1 + r * r, oc.power(-0.5, at=lambda y: y + 0.3j))),

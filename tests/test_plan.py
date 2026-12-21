@@ -132,7 +132,7 @@ def test_execute_takes_complex_data_and_columns(plan, request):
         (np.array(["1"] * 21, dtype=object), TypeError, "f must be a numeric array, got ndarray"),
         ([10**400] * 21, ValueError, "f holds numbers beyond the range of float64"),
         pytest.param(
-            np.full(21, np.longdouble("1e400")),
+            np.full(21, np.finfo(np.longdouble).max),
             ValueError,
             "f holds numbers beyond the range of float64",
             marks=pytest.mark.skipif(bool(np.finfo(np.longdouble).max <= np.finfo(float).max), reason="no long double"),
